@@ -1,0 +1,1288 @@
+# Web sign-in and pages — Design
+
+- Size: full
+- Status: approved 2026-11-30
+- From: https://claude.ai/code/session_012U8BKMDCPmZpReTXvAzVWm
+- Split from the web sign-in, AI planning and decisions design at its
+  revision 5, one design per delivery part (owner, 2026-11-27). Its
+  siblings: the weather design (`2026-11-27-weather-design.md`), the planning loop design (`2026-11-27-planning-loop-design.md`), the decisions design (`2026-11-27-decisions-design.md`). Owner rulings made there carry over.
+## What we're building
+
+Web sign-in and public pages for the framework module, built on the
+approved connector design (docs/superpowers/specs/2026-11-17-connector-and-sign-in-design.md, "the connector design"). They serve a developer building
+an app on simplegoapp, and through that app a person who opens an invite
+link. The first app is thetraveler, whose invite page is its own design.
+
+1. **Pages.** An app serves public HTML pages (`app.Page`), rendered
+   safely, with every other path keeping the connector design's default
+   deny.
+2. **Web sign-in.** A link on a page can send the browser to sign in with
+   Google through WorkOS. When the browser comes back, the app is told at
+   most once who signed in, along with the data the page started with. No
+   browser session is kept.
+3. **Two shared pieces, shipped first.** `pkghttp.PostBytes`, a bounded
+   POST, and the leaf package `pkg/pagectx`, which marks a page's request
+   and carries its logged path. The sign-in exchange uses `PostBytes`; the
+   decisions design uses it too, and the planning loop and decisions
+   designs read the page mark. `pkg/llm`'s existing `Complete` refuses a
+   marked context from this part on.
+
+## Why
+
+**Problem.** The owner decided, for thetraveler's first slice:
+- A friend joins a trip from an invite link that opens a web page; joining
+  does not need Claude (owner).
+- Sign-up and sign-in are with Google (owner).
+- Shared pieces are built in the framework, and the framework's LLM
+  package is improved rather than replaced (owner). This is the standing
+  rule in recruiter/CLAUDE.md, "Where code lives": reusable API clients
+  are authored in simplegoapp's `pkg/`.
+
+The framework cannot do it today:
+
+- **No browser sign-in.** The connector design verifies bearer tokens only,
+  and lists sign-in for web apps as a non-goal.
+- **No public pages.** The connector design leaves only `/health` and the
+  metadata paths public. Its non-goal reads "Public paths an app declares.
+  None is needed yet (owner); a design adds them when an app needs one"
+  (connector design, "Non-goals"). This design is that one.
+- **No HTML responses.** Every response is JSON or a problem
+  (pkg/http/CLAUDE.md, "Handler flow").
+
+**Why now.** thetraveler's first slice starts with its invite page.
+
+**Success.** Each row is checked by the tests named.
+
+| Requirement | Source | Tests |
+|---|---|---|
+| A page link starts Google sign-in at WorkOS, and the app learns at most once who signed in | WorkOS AuthKit authorization URL and code exchange | W1, W2, W18, W27 |
+| A forged, cross-site or expired start or return is refused before any call to WorkOS; a replayed code is refused by WorkOS | OAuth 2.0 `state` and PKCE (RFC 6749 §10.12, RFC 7636); Fetch Metadata (`Sec-Fetch-Site`) | W3, W4, W7, W23 |
+| The person who signs in on the web is the subject the connector sees for the same WorkOS user | WorkOS user ID in both | W14, W16 |
+| Pages are public, everything else stays signed-in only, and a page's capability never reaches a log or a problem, except a path that matches no page route and lies outside every templated page's prefix, which keeps its address (owner) | the connector design's default deny | W11, W12, W22 |
+| Existing callers see no change | the framework today | C1 |
+
+The first real sign-in through Google is thetraveler's acceptance (owner).
+
+## Goals, non-goals, anti-goals
+
+**Goals**
+1. A page link starts a Google sign-in through WorkOS, and the app gets
+   the caller's `Identity` at most once, with the page's own data. Done:
+   W1–W10, W14, W16–W19, W21, W23, W25–W27.
+2. Pages are public by construction, and every other path keeps the
+   connector design's default deny. Done: W11–W13, W20, W22, W24.
+3. Pages render HTML safely. Done: W15.
+4. `pkghttp.PostBytes` and `pkg/pagectx`: a bounded POST, and the page
+   mark and logged path the sibling designs read, with `Complete`
+   refusing a marked context. Done: W22, W24, W28, W29.
+5. Existing callers see no change. Done: C1.
+6. No secret, cookie, authorization code, token or page capability
+   reaches a framework log line or a response, on success or failure
+   paths, panics included, except a path that matches no page route and
+   lies outside every templated page's prefix, which keeps its address
+   (owner). Done: G1, W22.
+
+**Non-goals**
+
+- Browser sessions, sign-out and account pages. They belong to the Expo web
+  app (part 2 of the standard).
+- Sign-in methods other than Google (owner). The authorize request always
+  names Google.
+- A per-caller rate limit. The framework has none. The connector design
+  bounds running tool calls; this design bounds code exchanges per
+  instance.
+- thetraveler's invite page and its screens.
+- A host (see "Hosting").
+
+**Anti-goals**
+
+- A browser finishing, or being sent into, a sign-in that its person did
+  not start on the app's own page (login CSRF).
+- A redirect, after sign-in, to another site (open redirect).
+- A page, redirect or log line that shows a token, an authorization code,
+  the WorkOS API key, the flow cookie's contents or a capability in a page
+  path.
+- A page request spending on AI: `Complete`, `Chat` or `Decide`.
+- An existing consumer breaking on upgrade.
+- A paid resource appearing without the owner opting in.
+
+## Fit with existing features
+
+This design builds on the connector design, which is approved and not yet
+built: `pkg/auth`, `Handler()`, default deny, `pkghttp.GetBytes`, the
+`env:` rule and the `router.go` entry kinds. "Delivery" names the part
+each of this design's parts needs.
+
+**Changed**
+| Thing | Change | What existing callers see |
+|---|---|---|
+| `pkg/auth` (connector design) | Gains web sign-in, switched on when `auth_client_id` is set (config keys below). New on `auth.Service`: `BeginWebSignIn`, `WebSignInOn` and `WebCallback`. New: the `WebSignInResult` interface. `Middleware()` is unchanged. | Nothing unless the keys are set. |
+| `Handler()` (connector design §2) | Before the chain, on the unmodified request, it does two things. It computes the logged path ("Routes") and stores it with `pagectx.WithLogPath`. It runs `mux.Router.Match` for the public-route check (owner): a match on a page route or `/auth/web/callback`, method included, skips whichever layer fills the auth slot, pkg/auth's middleware or the `SetAuthMiddleware` hook (pkg/http/middleware.go:206-219). Any other request goes through that layer unchanged. `TimeoutMW`'s 10 s becomes an unexported duration in `app`, which `router.go` passes to `WebCallback`. | Apps with no pages and no web sign-in: unchanged. |
+| `router.go` | Gains the entry kinds `app.Page(path, controller)` and `app.WebSignIn(result)` (owner). A page controller is parsed by the same function as a path pair, so its exported fields are injected and its `GET` and `POST` methods become routes. A page controller with `PUT`, `DELETE` or `SOCKET` stops startup (owner). Page routes and the callback are mounted after every other route (owner): as for `app.MCP`, `NewApp` takes the `app.Page` and `app.WebSignIn` entries out of the routes slice and passes the rest to `newRouter` unchanged, so its signature and its callers (app/app.go:96, app/router_test.go) are untouched. The connector design's mount function then mounts the metadata routes, the connector, the pages and the callback, in that order, and returns the list of page routes and the callback, which `NewApp` keeps on `App` for `Handler()`. The path-pair parser becomes a helper that `newRouter` and the page mount both call. Every page request's context, and the sign-in callback's, is marked with `pagectx.Mark`. For a page `POST`, `router.go` parses the form before the controller runs (below). | `app.Spec` and path pairs unchanged. |
+| Logged paths in `pkg/http` | Each site reads `pagectx.LogPath` first ("Routes"). `RequestLogger` (pkg/http/middleware.go:109-116) falls back to `r.URL.Path` and `Controller`'s five log lines (pkg/http/http.go:124, 180, 196, 235, 247) to `req.RequestURI`, each as today. `apierror.Write` omits `instance` (pkg/http/apierror/apierror.go:61) when a logged path is set, since a template is not a URI. On such a request `Problem` logs a fixed phrase and the error's type, never its text. `Recover` (pkg/http/middleware.go:61-66), which sees a page's panic after `TimeoutMW` re-panics it (:168-175), logs a fixed phrase, the request id and the stack on such a request, and the panic value only when it is a `runtime.Error`, as `SignedIn`'s panic is logged. | Apps with no pages: every site as today. |
+| `pkg/http` | Gains `Controller.RenderPage(w, r, status, page *Page, data any)` and `NewPage(fs embed.FS, name string) *Page` (owner). Gains `PostBytes(ctx, url string, header Header, body []byte, maxBytes int64) (status int, respHeader Header, respBody []byte, err error)` and the alias `Header = http.Header` beside `ResponseWriter` and `Request` (pkg/http/http.go:38-41). It uses the transport and no-redirect rule of the connector design's `GetBytes`, with no fixed client timeout: the call ends at `ctx`'s deadline, and after 10 s only when `ctx` has none. Its errors are told apart with `errors.Is`: `ErrNotSent` when no byte of the request was written (a refused or failed dial, TLS, or `ctx` ending first), seen through `httptrace`'s `WroteRequest`; `ErrTooLarge` when the body or its `Content-Length` passes `maxBytes`; `ctx.Err()` when `ctx` ends after the request was written; any other error is a failure after the request was written. | Additive. |
+| New `pkg/pagectx` | A leaf package that imports only `context` and `errors`: `Mark` and `IsPage`, `WithLogPath` and `LogPath`, and one shared sentinel `ErrFromPage` with `Guard(ctx) error`, which returns it on a marked context or any context derived from one. `pkg/http`, `apierror`, `pkg/llm`, `pkg/weather` and `pkg/decide` read it without importing each other; each spending package declares `var ErrFromPage = pagectx.ErrFromPage`, so one `errors.Is` answers for all. | New. |
+| `pkg/llm` | `Complete` calls `pagectx.Guard` first and, on a marked context, returns `llm.ErrFromPage` (declared here as `var ErrFromPage = pagectx.ErrFromPage`) before any provider request. | Callers that mark no context, recruiter included, see no change. `llm.Service`'s method set is unchanged, so its fake (recruiter's domain/triage/relevance_test.go:20) still compiles. |
+| Root `CLAUDE.md`, `api/CLAUDE.md`, `docs/BEST_PRACTICES.md`, the standard's code-quality lens | The rules that pages change are rewritten together (owner): <ul><li>Root `CLAUDE.md`'s "Errors to clients are always RFC 9457 problem+json" becomes "Errors to API clients ...; a page renders its own HTML screens".</li><li>Its golden flow 1's "Never hand-register public routes" becomes "public API routes; pages use `app.Page`".</li><li>`api/CLAUDE.md:21` adds pages and the callback to the out-of-contract routes.</li><li>`docs/BEST_PRACTICES.md`'s spec-first section (lines 232-241) names the page exception; §1's layout (line 24) gains `page/<name>/` beside `controller/<name>/`, its handlers-only rule (line 41) names `app/page/` too, and §9's checklist (line 481) gains a step for a new page.</li><li>`plugins/standard/skills/system-design/lenses/corduroy.md:16-18` gains the same exception, and the handlers-only rule for `app/page/` beside `app/controller/`, with the plugin's version bump (plugins/CLAUDE.md).</li></ul>recruiter's copies stay; it has no pages. | Docs only. |
+| `pkg/http/CLAUDE.md`, `app/CLAUDE.md` | Page and web sign-in patterns. New: `app/page/CLAUDE.md`. | Docs only. |
+
+**Pages.** A page package lives in `app/page/<name>/`, beside
+`app/controller/` and `app/tool/`. It holds a controller that embeds
+`pkghttp.Controller`, and its templates, embedded with `embed`. The
+`*Page` that `NewPage` returns is a package-level variable beside the
+`//go:embed` line, so a template that does not parse stops the program
+when it starts. The app's `WebSignInResult` lives in `app/page/signin/`: it
+returns redirect paths, which are an HTTP concern, so it is not domain
+code.
+
+- **Handlers only.** Page handlers and `SignedIn` do HTTP work and call a
+  domain service for every change of state, as `app/controller/` does.
+  `app/page/CLAUDE.md` and the code-quality lens say so.
+- **A page's own screens are HTML** (owner): a page renders its screens,
+  its "invite expired" or "not found" screen included, with
+  `this.RenderPage` and its own template.
+- **Errors from before or around the page's code stay problem+json on
+  every path** (owner): the router's 404 and 405, the form checks' 400,
+  413 and 415, the 504 from `TimeoutMW` and the 500 from `Recover`.
+- **Sign-in starts from a link** (owner): a page links to a path of its
+  own whose `GET` calls `BeginWebSignIn`. A link click on the app's own
+  page is the only start that works (below). A form cannot start it: the
+  page policy's `form-action 'self'` would block the redirect to WorkOS.
+- **A page never spends on AI** (owner). Two guards enforce it:
+  - `router.go` refuses a page controller or `app.WebSignIn` value with a
+    field whose type is `llm.Service`, `llm.ChatService` or
+    `decide.Service`. It compares each field's package path and type name
+    as text (owner), so `app` imports neither `pkg/llm` nor `pkg/decide`.
+  - `Complete`, `Chat` and `Decide` return `ErrFromPage` on a context
+    `router.go` has marked: every page request's, and the sign-in
+    callback's. `Complete` gains the check in §1; `Chat` and `Decide` have
+    it from their own designs. So neither
+    `SignedIn`, `Failed`, a page, nor a domain service any of them calls
+    can spend. Work a
+    page starts from `context.Background` escapes the mark;
+    `app/page/CLAUDE.md` says a page never starts background work.
+- **A capability in a page path** (an invite code) must hold at least 128
+  random bits, since pages have no rate limit. `app/page/CLAUDE.md` says
+  so. Every framework log line writes the logged path, and a problem omits
+  `instance`, so neither holds the code. Pages never use `Controller.ParseParams`, which logs query values
+  (pkg/http/http.go:172-186).
+
+**Not duplicates.**
+- `pkg/gmail/authorize.go` runs Google OAuth for this app's own outbound
+  Gmail calls. Web sign-in identifies a person to the app, through WorkOS.
+- `pkg/http.POST` (pkg/http/http.go:84) has no context, status or size
+  bound, and calls `log.Fatal` on a bad request. The code exchange and
+  `pkg/decide` need all three, so they use the new `PostBytes`. `POST` is
+  unchanged.
+- `golang.org/x/oauth2`, already in `go.mod` and used by
+  pkg/gmail/authorize.go, builds `Begin`'s PKCE verifier, S256 challenge
+  and authorize URL. Its token exchange is not used: WorkOS's exchange body
+  is JSON, and only `user.id` is read.
+
+**Consumers.** recruiter (v0.3.1, checked in the connector design) has no
+pages and no web sign-in, so it sees no change. Its copies of the rules
+this design rewrites stay.
+
+## API contract
+
+None to `api/v1/openapi.yml`. Pages and the callback are out of contract,
+as `/health` is (api/CLAUDE.md:21): they serve browsers, not API clients.
+
+**Go surface**
+
+```go
+// package app
+func Page(path string, controller interface{}) interface{}
+func WebSignIn(result interface{}) interface{} // a struct pointer implementing auth.WebSignInResult; exported fields injected
+
+// package auth (adds to the connector design's surface)
+type Service interface {
+    // ... the connector design's methods ...
+    BeginWebSignIn(w http.ResponseWriter, r *http.Request, data string) error
+    WebSignInOn() bool
+    WebCallback(result WebSignInResult, budget time.Duration) http.Handler
+}
+type FailReason string
+const (
+    FailExpired     FailReason = "expired"
+    FailDenied      FailReason = "denied"
+    FailUnavailable FailReason = "unavailable"
+)
+type WebSignInResult interface {
+    SignedIn(ctx context.Context, who Identity, data string) (path string, err error)
+    Failed(ctx context.Context, reason FailReason, data string) (path string)
+}
+var ErrWebSignInOff, ErrDataTooLarge, ErrCrossSite error
+
+// package http
+type Header = http.Header // beside ResponseWriter and Request
+type Page struct{ /* unexported */ }
+func NewPage(fs embed.FS, name string) *Page
+func (this Controller) RenderPage(w ResponseWriter, r *Request, status int, page *Page, data any) // status 200-599, not 204 or 304
+func PostBytes(ctx context.Context, url string, header Header, body []byte, maxBytes int64) (status int, respHeader Header, respBody []byte, err error)
+var ErrNotSent, ErrTooLarge error
+
+// package pagectx
+func Mark(ctx context.Context) context.Context
+func IsPage(ctx context.Context) bool
+func WithLogPath(ctx context.Context, path string) context.Context
+func LogPath(ctx context.Context) (path string, ok bool)
+var ErrFromPage error
+func Guard(ctx context.Context) error // ErrFromPage on a marked context, else nil
+
+```
+
+**Errors without a status** (designer's call): `PostBytes` returns
+`ErrNotSent` when nothing was written, `ErrTooLarge` for a body past
+`maxBytes`, `ctx.Err()` when `ctx` ends after the write, and a plain error
+for any other failure after the write. Each caller maps them to its own
+sentinels; the decisions design retries only `ErrNotSent`.
+
+**Wiring web sign-in** (owner). An app with web sign-in registers
+`auth.NewService` in its service list and adds
+`app.WebSignIn(&signin.Result{})` to its routes. `router.go` injects the
+value's exported fields, as for a controller, and mounts
+`GET /auth/web/callback` with `auth.Service.WebCallback(value, budget)` in
+the connector design's mount function, `budget` being `app`'s `TimeoutMW`
+duration. `WebCallback` panics on a budget under 8 s. `WebSignInOn` reports whether
+`auth_client_id` is set.
+
+**Web sign-in flow**
+
+1. A page's `GET` handler calls `BeginWebSignIn(w, r, data)`.
+   - It returns `ErrWebSignInOff` with web sign-in off.
+   - It returns `ErrDataTooLarge` when `data` passes 1 KiB.
+   - It returns `ErrCrossSite` unless the request's `Sec-Fetch-Site` is
+     `same-origin` (owner). A missing header is refused too; browsers sent
+     it from 2023 on. So only a click on the app's own page starts a flow,
+     and a link on another site, a typed address or a bookmark does not.
+     The page shows its link again.
+   - Otherwise it makes a 32-byte random `state` and a 32-byte PKCE
+     verifier, and sets the cookie `__Host-signin` (below). On the wire the
+     verifier is the 43-character base64url, without padding, of those 32
+     bytes (RFC 7636 §4.1). The challenge is
+     BASE64URL-NOPAD(SHA256(that string)) (§4.2), from x/oauth2's
+     `S256ChallengeOption`.
+   - It answers `302` to `<auth_workos_base_url>/user_management/authorize`,
+     with `Referrer-Policy: no-referrer`. x/oauth2's `AuthCodeURL` builds
+     the query: `response_type=code`, `client_id`, `redirect_uri`, `state`,
+     `code_challenge` and `code_challenge_method=S256`, plus
+     `provider=GoogleOAuth`.
+2. WorkOS signs the person in with Google, creating the WorkOS user on
+   first sign-in, and redirects to `/auth/web/callback`.
+3. The callback, in this order (owner):
+   1. Reads the cookie. It gives `Failed(expired, "")` when the cookie is
+      missing, over 4 KiB, unopenable, of another layout version, or past
+      its expiry, and clears the cookie. The log line names which: missing,
+      too large, tampered, old version or expired.
+   2. The query must hold exactly one `state`, of 43 characters, equal to
+      the cookie's in a constant-time compare. Otherwise:
+      `Failed(expired, "")`, and the cookie is left as it is. A return
+      that does not prove it belongs to this browser cannot end the
+      browser's flow, and nothing below runs.
+   3. If WorkOS returned `error`: `Failed(denied, data)`. The log line holds
+      the `error` value only when it is 1-64 bytes of `[a-z_]`, else
+      `other`. `error_description` is never read.
+   4. The query must hold exactly one `code`, of 1-512 bytes. Otherwise:
+      `Failed(expired, data)`, with no WorkOS call.
+   5. The exchange limit: at most 4 exchanges in flight and 60 started in
+      any 60 s per instance (below). Past either:
+      `Failed(unavailable, data)`, with no WorkOS call, logged.
+   6. Exchanges `code` with a 5 s deadline. This is a `PostBytes` of this
+      body, with the API key as `client_secret`, reading at most 64 KiB:
+
+      ```
+      <auth_workos_base_url>/user_management/authenticate
+      {"client_id","client_secret","grant_type":"authorization_code","code","code_verifier"}
+      ```
+
+      - The answer is decoded into a struct that holds only `user.id`
+        (owner). The tokens, the email and the rest of the profile are
+        never read, kept or logged.
+      - A `4xx` (the code is used, expired or unknown):
+        `Failed(expired, data)`.
+      - Any of these gives `Failed(unavailable, data)`, with the status
+        alone in the log line:
+        - a `5xx` or a timeout
+        - an answer over 64 KiB
+        - a body that is not JSON
+        - no non-empty `user.id`
+   7. Calls `SignedIn(ctx, Identity{Subject: user.id}, data)` with a
+      context that ends 8 s after the callback started, built as
+      `context.WithoutCancel(r.Context())` plus that deadline. It keeps
+      the page mark and the request's values, and a browser that
+      disconnects after WorkOS consumed the code does not cut it off. An error, the
+      deadline or a panic is logged as a fixed phrase and handled as
+      `Failed(unavailable, data)`. The phrase never holds the app's error
+      text (owner). A panic value is logged only when it is a
+      `runtime.Error`, as the connector design logs one.
+4. **The answer.** Every outcome answers `303`, with
+   `Referrer-Policy: no-referrer`, to the path the app returned.
+   - **The cookie.** Step 3.1 clears it and step 3.2 keeps it. From step
+     3.3 on, every outcome clears it.
+   - **`Failed`** gets its own context, which ends 9 s after the callback
+     started, built the same way from `r.Context()`, so it keeps the mark. A panic in it is logged as a fixed phrase, its value only when
+     it is a `runtime.Error`, and the answer goes to `/`.
+   - **The deadlines come from `budget`.** The exchange has 5 s, `SignedIn`'s
+     context ends at `budget` − 2 s and `Failed`'s at `budget` − 1 s: 8 s
+     and 9 s under `TimeoutMW`'s 10 s (app/app.go:116). The 8 s floor is
+     checked in the exported `WebCallback`. An unexported field on the
+     service, set only by tests in package `auth`, replaces the
+     three derived deadlines after that check (BLD-27's seam).
+5. **The return path.** It is kept only when all of these hold:
+   - It parses with `net/url` to an empty scheme and host.
+   - The raw path holds only bytes `0x21`-`0x7e`.
+   - Its percent-decoded form decodes, and holds no byte below `0x20` and
+     no `0x7f`. A space is allowed.
+   - Both forms start with exactly one `/` and hold no `\`.
+
+   Anything else, a path that fails to decode included, is logged as
+   `auth: web sign-in returned an unsafe path` and replaced with `/`.
+
+**At most once** (owner). `SignedIn` runs at most once per WorkOS code,
+because WorkOS refuses a used code. Two returns of the same code at once
+(a double click or a reload) both reach WorkOS. It accepts one, whose
+`SignedIn` runs, and refuses the other, which ends as `expired`. If WorkOS
+accepted the code and `SignedIn` then fails, the person is sent to the
+`Failed` path and the page's link starts a new flow. `SignedIn` must be
+safe to run twice for the same `Subject`; `app/page/CLAUDE.md` says so.
+
+The redirect URI is the origin of `auth_resource` followed by
+`/auth/web/callback`. It is registered in WorkOS's Redirects settings for
+the app.
+
+**The flow cookie.** It is named `__Host-signin`, with `Path=/`,
+`HttpOnly`, `Secure`, `SameSite=Lax` and `Max-Age=600`. `Lax` lets the
+browser send it on the top-level redirect back from WorkOS. A second
+`Begin` in the same browser replaces it, so only the newest flow can
+finish.
+
+- **Contents** (owner). A fixed layout:
+  - one version byte, `1`; a cookie with any other version ends as
+    `expired`
+  - the expiry, 10 minutes after `Begin`, as 8 bytes of Unix seconds
+  - the 32 bytes of `state`
+  - the 32 bytes of the verifier
+  - 2 bytes giving the length of `data`
+  - `data` itself, any bytes
+
+  At most 1,099 bytes, so 1,503 sealed and encoded. `data` reaches the app
+  byte for byte, UTF-8 or not.
+- **Sealing** (owner).
+  - AES-256-GCM.
+  - The key is HKDF-SHA256 of `auth_web_secret`, with no salt and the info
+    string `simplegoapp auth web sign-in v1`.
+  - A fresh 12-byte nonce from `crypto/rand` for every seal, sent before
+    the ciphertext.
+  - The cookie name as associated data.
+  - The value is base64url without padding.
+- **Rotation.** Rotating `auth_web_secret` has no grace period: flows
+  started in the previous 10 minutes end as `expired`.
+
+**The exchange limit.** A counter of exchanges in flight and the start
+times of the last 60 exchanges, under one mutex. A return may start an
+exchange when fewer than 4 are in flight and fewer than 60 started in the
+past 60 s (a sliding window); checking and recording happen under the
+lock. The in-flight count is released by a deferred call on every path. A
+return refused by either bound does not count as started.
+
+**Local development** (owner). `Secure` cookies work on
+`http://localhost` in Chrome and Firefox; Safari needs https.
+`app/page/CLAUDE.md` says so. A failed local flow logs why the cookie
+failed: missing, too large, tampered, old version or expired.
+
+**Pages.** `this.RenderPage` runs the template into a buffer first. Its
+`status` must be 200-599 and not 204 or 304, which carry no body; any
+other value is a programming error and panics with the page's name, as
+`NewPage` does (designer's call). On success it writes that status, these
+headers and the body:
+
+- `Content-Type: text/html; charset=utf-8`
+- `Content-Security-Policy: default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`
+- `X-Content-Type-Options: nosniff`
+- `Referrer-Policy: no-referrer`
+- `Cache-Control: no-store`
+
+A template that fails to run, or a page over 1 MiB, is logged as a fixed
+phrase with the template's name, never the error text. It is answered with
+`this.Problem` given `apierror`'s 500, so `Problem` logs nothing more and
+none of the page is sent. `NewPage` parses at startup, so a template that
+does not parse panics with its name.
+
+**Page bodies** (designer's call). `router.go` wraps the body of every
+page request, `GET` included, in `http.MaxBytesReader` at 64 KiB before the
+controller runs, so `r.FormValue` on a `GET` cannot buffer a large
+multipart body. `app/page/CLAUDE.md` says a page reads query values from
+`r.URL.Query()`.
+
+**Page forms** (owner). For a page `POST`, `router.go` parses the body
+before the controller runs, and the controller reads `r.PostForm`. Each
+problem's detail is fixed text, never built from the request (designer's
+call):
+
+- A body over 64 KiB: `413` (`apierror.TooLarge`, the connector design),
+  detail `request body too large`.
+- A non-empty body whose media type is not
+  `application/x-www-form-urlencoded`: `415`
+  (`apierror.UnsupportedMedia`, pkg/http/apierror/apierror.go:27), detail
+  `form body must be application/x-www-form-urlencoded`. A `charset`
+  parameter is allowed.
+- A non-empty body with no `Content-Type`, or one that does not parse
+  (`;;`): `415`, the same detail.
+- A `Content-Length` over 64 KiB: `413` before any byte is read.
+- A body that does not parse: `400`, detail `malformed form body`.
+- An empty body is allowed, whatever its `Content-Type`: a button with no
+  fields.
+
+**Routes**
+
+| Route | Registered when | Caller |
+|---|---|---|
+| `GET`/`POST <path>` of an `app.Page` | the entry exists | anonymous |
+| `GET /auth/web/callback` | an `app.WebSignIn` entry exists | anonymous |
+
+- **Public only on an exact match** (owner). A request is public only when
+  `mux.Router.Match` matches one of these routes, with its method.
+  - A wrong method does not match.
+  - A path whose decoded form differs from the route (`/invite/a%2Fb`), a
+    dot segment (`/invite/../x`) or a trailing slash does not match.
+  - So each of these gets the auth layer's `401` without a token.
+  - With web sign-in off, `/auth/web/callback` is not a route, so it gets
+    `401` without a token.
+- **Pages go last.** They are mounted after every other route, so a
+  templated page path such as `/{slug}` can never take a path that an
+  `app.Spec` or path-pair route serves.
+- **The logged path.** `Handler()` computes it before the chain, from
+  `router.go`'s list of page routes and the callback, and stores it with
+  `pagectx.WithLogPath`:
+  - A request whose path matches a listed route's path regexp
+    (`Route.GetPathRegexp`), under any method, gets the route's template
+    (`/invite/{code}`, `/auth/web/callback`).
+  - A request that matches none, under a listed route that has a variable,
+    whose path starts with that route's fixed prefix (the part before its
+    first `{`, such as `/invite/`), gets the prefix followed by `…`. So a
+    mistyped invite link keeps its shape but not its code.
+  - Anything else gets no logged path, and every site logs as today, so a
+    404 keeps its address (owner).
+  - A route with no variable never masks a miss. A page whose path starts
+    with a variable (`/{slug}`) would mask every miss, so
+    `app/page/CLAUDE.md` asks a capability page for a fixed first segment.
+
+**Registration mistakes**, each a startup panic with a named message,
+raised in `router.go` while parsing the routes:
+
+- a page path not starting with `/`
+- a page path that equals `/health`, a metadata path, the connector path or
+  `/auth/web/callback`; any other route at `/auth/web/callback` while web
+  sign-in is on
+- a page controller with neither `GET` nor `POST`, or with `PUT`, `DELETE`
+  or `SOCKET`
+- an unexported page-controller field (as for controllers)
+- a page controller or `app.WebSignIn` value with a field of type
+  `llm.Service`, `llm.ChatService` or `decide.Service`
+- an `app.WebSignIn` value that does not implement `auth.WebSignInResult`
+- two `app.Page` entries whose paths are the same template once variable
+  names are ignored (`/invite/{code}` and `/invite/{id}`)
+- a page whose path and method equal an `app.Spec` or path-pair route; a
+  different path such as `/{slug}` beside `/orders` is allowed
+- more than one `app.WebSignIn` entry
+- an `app.WebSignIn` entry with no `auth.Service` registered, or with
+  `WebSignInOn` false
+- `WebSignInOn` true with no `app.WebSignIn` entry
+
+**The exchange limiter** is the only limiter: a sliding 60 s window
+under a mutex, with the in-flight count released by a deferred call on
+every path.
+
+## Data model and migrations
+
+None. The flow cookie lives in the browser for 10 minutes.
+
+## Scaling
+
+**Load.** thetraveler, with figures from the owner:
+- 10 users and 10 web sign-ins a day.
+- Page requests follow sign-ins: about 10 invite and sign-in pages a day,
+  100 at 10 times.
+
+| Bound | Value |
+|---|---|
+| `Begin` data | 1 KiB |
+| Flow cookie lifetime and size | 10 minutes; 4 KiB read; 1,503 bytes written at most |
+| Callback `code` / `state` | 1-512 bytes / exactly 43 characters |
+| Code exchanges per instance | 4 in flight; 60 started in any 60 s |
+| Page `POST` body / rendered page | 64 KiB / 1 MiB |
+
+**Hot paths.**
+- Every request: one `mux.Router.Match` for the public check, and one path
+  regexp per page route and the callback for the logged path. Both cost
+  microseconds at this route count.
+- A page: the match, a form parse of up to 64 KiB, a render of up to 1 MiB
+  into a buffer, and `TimeoutMW`'s own buffer of the response.
+- `Begin`: random bytes, one seal, a redirect. No outbound call.
+- The callback: one cookie open, at most one WorkOS call with a 5 s
+  deadline, one app call within 8 s.
+
+**Concurrency.** The shared state is the exchange limiter, under its own
+lock. `Begin`, the callback and pages are safe to call from many
+goroutines.
+
+**Memory.**
+- A page holds up to 1 MiB twice, in its buffer and `TimeoutMW`'s.
+- The flow cookie is at most 4 KiB read and 1,503 bytes written.
+
+**What breaks first.** The exchange limit: 60 exchanges started in any
+60 s per instance. Someone sending made-up codes can fill it, and real
+sign-ins in that minute end as `unavailable` (owner, see "Security").
+
+## Infrastructure and dependencies
+
+**Libraries.** None new to the framework. `Begin` uses
+`golang.org/x/oauth2` v0.36.0, already a direct requirement (go.mod:17,
+used by pkg/gmail/authorize.go), for the PKCE verifier, the S256
+challenge and the authorize URL. The exchange is a `PostBytes`.
+
+**Services.**
+| Service | Unit price | Limits |
+|---|---|---|
+| WorkOS AuthKit with Google | $0 for the first 1,000,000 monthly active users (connector design) | 6,000 requests per 60 s per API key; `/user_management/authenticate` 10 per 60 s per email; 500 writes per 10 s per environment (workos.com/docs/reference/rate-limits, read 2026-11-26) |
+| Google OAuth client (owner) | $0 | Published In production with only the `openid`, `email` and `profile` scopes, so it needs no Google verification and has no user cap. In Testing, only up to 100 listed test users could sign in. |
+
+**Hosting** (owner). The host and its https origin are thetraveler's to
+choose and price. The constraint this design sets:
+- The callback origin must serve https for the `__Host-` cookie.
+
+**Config keys**, read from the flat map; an app declares the ones it uses.
+An empty or zero value of a declared key means its default (owner).
+
+| Key | Required | Default | Meaning |
+|---|---|---|---|
+| `auth_client_id` | for web sign-in | absent (off) | WorkOS client ID. Not a secret; committed. Web sign-in also needs the connector design's required `auth_provider`, `auth_issuer` and `auth_resource`: the redirect URI is `auth_resource`'s origin plus `/auth/web/callback`, so that origin must be the one that serves the pages and the callback. |
+| `auth_api_key` | with `auth_client_id` | none | WorkOS API key. Secret. |
+| `auth_web_secret` | with `auth_client_id` | none | At least 32 bytes; seals the flow cookie. Secret. |
+| `auth_workos_base_url` | no | `https://api.workos.com` | Test seam. |
+
+**Construction checks.** `auth.NewService` returns one value and panics
+naming the key, as in the connector design. The resolver registers only
+one-value constructors (app/resolver.go:132-133).
+
+- `auth.NewService` panics on any of these:
+  - `auth_client_id` set without `auth_api_key` or without
+    `auth_web_secret`
+  - an `auth_web_secret` under 32 bytes
+  - with `ENV=PRODUCTION`, an `auth_workos_base_url` not starting with
+    `https://`
+
+**Secrets.** They reach the app through the connector design's `env:` rule
+(its "Fit with existing features", config flattening, shipped in its §1).
+A variable set for an `env:`-tagged field replaces the YAML value, and
+`config.yml` holds the key empty. The holder is the owner.
+
+| Secret | Issued or made by | To rotate |
+|---|---|---|
+| `auth_api_key` | WorkOS dashboard, API Keys | Make a new key, change the host's variable, restart, then delete the old key. |
+| `auth_web_secret` | `openssl rand -base64 48` | Change the host's variable and restart. Flows started in the last 10 minutes end as `expired`. |
+| The Google OAuth client secret | Google Cloud Console; held in the WorkOS dashboard | Add a new secret in Google, enter it in WorkOS, then disable the old one. |
+
+**Switching off** (owner).
+
+| Resource | To switch off | Who | What stays |
+|---|---|---|---|
+| Web sign-in | Remove `auth_client_id` and the `app.WebSignIn` entry, then deploy. | the developer | The redirect URI in WorkOS and the Google OAuth client, both inert. |
+| Google OAuth client | Delete it in Google Cloud Console when the app is retired. | the owner | Nothing. |
+| WorkOS environment | As the connector design's "Switching off": delete it from the WorkOS dashboard when the app is retired. | the owner | Nothing. |
+
+**Owner tasks, done in thetraveler's setup.**
+- A Google OAuth client in Google Cloud Console with only the `openid`,
+  `email` and `profile` scopes, published In production, and entered in
+  WorkOS. WorkOS provides test credentials in its staging environment.
+- The redirect URI in WorkOS's Redirects settings: `auth_resource`'s
+  origin plus `/auth/web/callback`, with the pages served from that same
+  origin. The client ID, the API key and `auth_issuer`'s AuthKit domain
+  all come from the same WorkOS environment.
+
+## Security
+
+**Callers.** Pages and `/auth/web/callback` are anonymous. Everything else
+keeps the connector design's rules.
+
+**Web sign-in.**
+- **Login CSRF, both ways.**
+  - Only a click on the app's own page can start a flow (`Sec-Fetch-Site:
+    same-origin`). So another site cannot send a person into a sign-in
+    with data it chose, even when Google and WorkOS finish it without a
+    screen.
+  - The flow cookie ties a return to the browser that started it. `state`
+    must match before anything else is read, and the cookie is `HttpOnly`
+    and sealed. So a return can't be finished, or ended as `denied`, from a
+    browser that didn't start it.
+  - A return with a wrong `state` leaves the cookie alone, so a forged
+    return cannot end a real flow.
+- **Code interception.** PKCE, and the API key on the exchange.
+- **Replay.** The server keeps no record of used flows. A client that
+  keeps the old cookie and replays the return reaches WorkOS, which refuses
+  the used code: `expired`. So replay protection rests on WorkOS's
+  single-use codes.
+- **The anonymous exchange.** A same-origin start needs a person's click,
+  but a script can still send its own requests with any headers. Each
+  return with a made-up code costs one WorkOS call.
+  - The exchange limit (4 in flight, 60 a minute per instance) keeps an
+    instance far under WorkOS's 6,000 requests a minute per key.
+  - The accepted exposure (owner): someone doing this can fill the 60 a
+    minute, and real sign-ins in that minute end as `unavailable`.
+- **Open redirect.** The return path comes from the app and must pass the
+  path rule above. The rule catches a tab, CR or LF that a browser strips,
+  a percent-encoded `/` or `\`, and a path that does not decode.
+- **The cookie.** AES-256-GCM with a fresh nonce for every seal, and the
+  cookie name bound in as associated data.
+- **Referrer leaks.** The callback URL holds the code, so `Begin`'s
+  redirect, the callback's redirect and every page send
+  `Referrer-Policy: no-referrer`.
+- **What is trusted.** The `Identity` comes from WorkOS's response over
+  TLS, never from the browser.
+- **What is never shown.** None of these reaches a response or a log line:
+  - the API key and the code
+  - `error_description`
+  - the WorkOS tokens and profile
+  - the app's `SignedIn` error text
+  - the cookie's contents
+
+  A WorkOS failure is logged by status only.
+- **Input bounds.** `code`, `state`, `error`, the cookie and page bodies
+  are bounded as in "Scaling".
+
+**Pages.**
+- `html/template` escapes every value.
+- The policy allows no script, no framing and no third-party loads.
+- A page decides for itself what it shows an anonymous visitor. It never
+  holds `llm.Service`, `Chat` or `Decide`, and a page request's context
+  makes `Complete`, `Chat` and `Decide` refuse (see "Pages").
+- A capability in a page path holds at least 128 random bits. It never
+  reaches a log line, which writes the logged path, or a problem, which
+  omits `instance` on such a request. `Problem` logs a page's plain error
+  by type only, and `Recover` logs a page's panic value only when it is a
+  `runtime.Error`. The one exposure left: a mistyped link outside every
+  page prefix logs its raw path, since 404s keep their address (owner).
+- **Page inputs.** Pages are out of contract, so no schema bounds them.
+  `app/page/CLAUDE.md` says a page checks each path variable, query value
+  and form field for length and format before use, and shows its own
+  not-found screen for a bad one; a capability variable is checked for its
+  exact length and alphabet first (designer's call). net/http's 1 MiB
+  header cap bounds the path itself.
+
+**Where data goes** (owner).
+
+| Data | Sent to | Kept by |
+|---|---|---|
+| Sign-in | WorkOS | the user's email and profile (connector design); this server reads only the user ID |
+
+**Logs.**
+- Web sign-in: outcome, reason and, on a WorkOS failure, the status.
+- Every request: the logged path, not the raw path, where a page route or
+  the callback is involved.
+- Never logged: template error text, codes, cookies, tokens,
+  `error_description`, the WorkOS profile, the app's `SignedIn` error text,
+  page capabilities or keys.
+
+**Rate limiting.** None per caller (non-goal). The exchange limit is per
+instance.
+
+## Failure and rollback
+
+| Failure | Behaviour |
+|---|---|
+| A sign-in start from another site, a typed address or an old browser | `ErrCrossSite`; the page shows its link again. |
+| WorkOS down or slow during the exchange | `Failed(unavailable, data)` after at most 5 s; the app's page offers its link again. |
+| The exchange limit is reached | `Failed(unavailable, data)` at once. |
+| The person cancels at Google | `Failed(denied, data)`. |
+| Cookie missing, too large, tampered, of an old version or expired | `Failed(expired, "")`, cookie cleared. |
+| `state` wrong | `Failed(expired, "")`, cookie kept. |
+| A replayed or used code, or a second return of the same code at once | WorkOS answers `4xx`: `Failed(expired, data)`. |
+| `SignedIn` errors, panics or runs past 8 s | Logged as a fixed phrase; `Failed(unavailable, data)`. |
+| `SignedIn` or `Failed` ignores its context past 10 s | `TimeoutMW` answers `504` problem+json, and the cookie is kept; the person uses the link again. |
+| A page request reaches a paid call through a domain service: `Complete` (W29), or `Chat`, `Decide`, `FindPlace` or `Days` in their own designs | `ErrFromPage`, before anything is sent. G1 runs this row with W24's test domain service. |
+| A bad release | An app goes back to the previous tag. Nothing is stored, so there is nothing to undo. |
+
+## How we'll know it works
+
+All tests run in `go test ./... -count=1 -race`. None needs WorkOS, Google
+or a network. WorkOS is a fake server reached through the base-URL seam.
+
+Tests replace these unexported fields:
+- the clock and randomness in `pkg/auth`, and its unexported override of
+  the three callback deadlines, set after `WebCallback`'s 8 s check (200
+  ms, 300 ms and 400 ms), used only by tests in package `auth`, since Go
+  does not let package `app` set it
+- the transport and dialer in `pkghttp`, and `PostBytes`'s 10 s default
+  for a `ctx` with no deadline (100 ms in tests)
+- `app`'s `TimeoutMW` duration
+Every bound is tested on both sides: at the limit, accepted, and one past
+it, refused (owner). Every declared-but-empty config key is tested to give
+its default.
+
+**Web sign-in** (package `auth`, and end to end in `app/` with a page and
+an `app.WebSignIn` value defined in the test)
+
+- W1. `Begin` with `Sec-Fetch-Site: same-origin` answers `302` to
+  `<base>/user_management/authorize` with every parameter listed under
+  "Web sign-in flow", `provider=GoogleOAuth` included, and
+  `Referrer-Policy: no-referrer`. It sets `__Host-signin` with `Path=/`,
+  `HttpOnly`, `Secure`, `SameSite=Lax` and `Max-Age=600`. With the
+  randomness replaced to give RFC 7636 Appendix B's verifier
+  `dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk`, the `code_challenge` is
+  exactly `E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM`.
+- W2. A full return: the fake WorkOS receives JSON with the client ID, the
+  API key as `client_secret`, `grant_type`, the code and the PKCE verifier.
+  It checks the verifier against the authorize request's challenge, and
+  answers `400` on a mismatch.
+  `SignedIn` gets `Identity{Subject: "user_01TEST"}` and the data. The
+  answer is `303` to the returned path, with `Referrer-Policy:
+  no-referrer`, and the cookie is cleared. A cookie sealed with a different
+  verifier gives `Failed(expired, data)`.
+- W3. A `state` that differs from the cookie's, a missing `state` and two
+  `state` values: each `Failed(expired, "")`, with the cookie kept and no
+  WorkOS request.
+- W4. Each of these gives `Failed(expired, "")`, with the cookie cleared,
+  no WorkOS request, and the log line's reason:
+  - no cookie: missing
+  - a cookie of 4 KiB plus one byte: too large; exactly 4 KiB is read and
+    gives tampered
+  - a cookie with one byte changed, or sealed with another name as
+    associated data: tampered
+  - a cookie of layout version 2: old version
+  - a cookie 10 minutes and 1 s old on the test clock: expired; 10 minutes
+    exactly still opens
+- W5. `error=access_denied` with the right `state`: `Failed(denied, data)`,
+  cookie cleared, and the log holds `access_denied`. An `error` of
+  `<marker>` or of 65 bytes logs `other`. With a wrong `state`:
+  `Failed(expired, "")`, cookie kept. None makes a WorkOS request.
+- W6. Each of these gives `Failed(unavailable, data)`, with the cookie
+  cleared:
+  - the fake WorkOS answers `500`
+  - it never answers; the hang ends within the deadline plus 100 ms
+  - it answers `200` with `not json`, with no `user`, or with `"id": ""`
+  - it answers 64 KiB plus one byte; exactly 64 KiB is decoded
+
+  Codes:
+  - Of 512 bytes: reaches WorkOS.
+  - Missing, empty, of 513 bytes, or repeated: `Failed(expired, data)`,
+    with no request.
+- W7. The same return twice, against a fake WorkOS whose codes are
+  single-use:
+  - Through a cookie jar, the second finds no cookie: `Failed(expired, "")`,
+    with no WorkOS request.
+  - With the original cookie re-sent, the fake answers `400`:
+    `Failed(expired, data)`, with two WorkOS requests in all.
+- W8. The return path rule:
+  - Replaced by `/`, with the log line: `https://evil.example/`,
+    `//evil.example`, `\\evil`, `x`, `/\t/evil.example`, `/\r\n/evil`,
+    `/%09/evil.example`, `/%2F/evil.example`, `/%5Cevil` and `/%zz`.
+  - Kept: `/trips/abc?x=1` and `/invite/a%20b`.
+- W9. `Begin` data:
+  - 1,024 bytes, all `<`, round-trip into `SignedIn` exactly. So does
+    1,024 bytes of invalid UTF-8, and the cookie stays under 1,504 bytes.
+  - 1,025 bytes: `ErrDataTooLarge`, no cookie and no redirect.
+  - With web sign-in off: `ErrWebSignInOff`.
+- W10. Startup panics, by message:
+  - `auth_client_id` without `auth_api_key`, and without `auth_web_secret`
+  - an `auth_web_secret` of 31 bytes; 32 bytes starts
+  - with `ENV=PRODUCTION`, an `http://` `auth_workos_base_url`; a declared
+    but empty one uses the default
+- W11. Public routing, with sign-in registered and no token:
+  - Answering `200`: a page's `GET`, an empty `POST` and a form `POST`.
+  - Reached: `/auth/web/callback`.
+  - Answering `401`: an `app.Spec` route, `PUT` and `HEAD` on a page path,
+    `POST` and `HEAD` on `/auth/web/callback` (with no WorkOS request),
+    `/invite/a%2Fb`, `/invite/../x` and `/invite/abc/`.
+  - With web sign-in off and no `app.WebSignIn` entry,
+    `/auth/web/callback` answers `401`.
+  - With no `auth.Service` and a `SetAuthMiddleware` hook that refuses
+    everything, a page's `GET` answers `200` and an `app.Spec` route the
+    hook's refusal.
+- W12. Page paths:
+  - A page at `/invite/{code}`: `/invite/abc` is public, and
+    `/invite/abc/x` and `/invite/` answer `401` without a token.
+  - A page at `/{slug}` with an `app.Spec` route at `GET /orders` listed
+    after it: `GET /orders` without a token answers `401`, and with one
+    reaches the spec handler.
+  - A page at `/{slug}` with the connector at `/mcp`: `/mcp` reaches the
+    connector, and `/other` the page.
+- W13. Each registration mistake under "Registration mistakes" panics with
+  its message. The cases include:
+  - page controllers with `PUT`, `DELETE` and `SOCKET` methods
+  - a page controller with an `llm.Service` field
+  - the field matcher on its three (package path, type name) pairs, as
+    text: `llm.Service`, `llm.ChatService` and `decide.Service` are
+    refused, and a type named `Service` in another package is not. The
+    end-to-end `llm.ChatService` and `decide.Service` refusals are each
+    added by whichever PR merges second: §2, or the PR that adds the type.
+  - an `app.WebSignIn` value with an `llm.Service` field
+  - a test that `package app`'s imports include neither `pkg/llm` nor
+    `pkg/decide` (`go list -deps`)
+  - two pages at `/invite/{code}` and `/invite/{id}`, and a page at
+    `GET /orders` beside an `app.Spec` `GET /orders`
+- W14. The fake WorkOS returns user `id` `user_01TEST`; `SignedIn` receives
+  that exact string as `Subject`.
+- W15. `RenderPage`:
+  - It sends the five headers exactly, with the given status: 200, 404
+    and 410 each come back as sent.
+  - A status of 0, 99, 204, 304 and 600 panics with the page's name, and
+    no body is sent.
+  - A value of `<script>alert(1)</script>` is rendered escaped.
+  - A template that does not parse panics at `NewPage` with its name.
+  - A template that fails while running, and a page of 1 MiB plus one byte,
+    give the `500` problem. The log line holds the template's name and the
+    fixed phrase, and no error text. None of the page's text is in the
+    response. A page of exactly 1 MiB is sent.
+- W16. End to end in `app/`, the `Subject` that `SignedIn` received from
+  the fake WorkOS's `user_01TEST` equals `auth.FromContext`'s `Subject` on
+  an `app.Spec` route called with an `authtest` token whose `sub` is
+  `user_01TEST`.
+- W17. Two `Begin` calls in one cookie jar:
+  - The first flow's return fails the `state` compare:
+    `Failed(expired, "")`, the cookie kept and no WorkOS request.
+  - The second's then succeeds.
+- W18. The callback's deadlines:
+  - In package `auth`: `WebCallback` with a budget of 10 s derives 5 s, 8 s
+    and 9 s; a budget of exactly 8 s builds and derives 5 s, 6 s and 7 s;
+    and a budget of 7 s panics.
+  - In package `app`: `router.go` passes `WebCallback` the same field that
+    `Handler()` gives `TimeoutMW`.
+  - A `SignedIn` that waits on its context: `303` via
+    `Failed(unavailable, data)` within the deadline plus 100 ms.
+  - A `SignedIn` that panics: `303` via `Failed(unavailable, data)`, the
+    cookie cleared, and the panic logged as the fixed phrase.
+  - A `SignedIn` that returns an error: `Failed(unavailable, data)`, with
+    `SignedIn` called once and one WorkOS request.
+  - A `Failed` that panics with a marker in its value: `303` to `/`, the
+    cookie cleared, and the fixed phrase logged without the marker.
+  - A `Failed` that waits on its context: `303` to its path within its
+    deadline plus 100 ms, on the replaced deadlines.
+  - In package `auth`, the callback built with a 10 s budget, the auth
+    override set to 200, 300 and 400 ms, and wrapped in `pkghttp.TimeoutMW`
+    of 500 ms: a `SignedIn` that ignores its context gives `504`, the
+    cookie kept and `SignedIn` called once; a `Failed` that ignores its
+    context gives `504`, the cookie kept and `Failed` called once.
+- W19. The exchange limit, against a fake WorkOS that hangs:
+  - 4 concurrent returns make 4 WorkOS requests, and a fifth is
+    `Failed(unavailable, data)` at once.
+  - After the four reach their deadline, a sixth makes a request.
+  - 60 returns in one test-clock minute make 60 requests and the 61st none.
+    After the clock moves 60 s past the first start, the 61st makes one.
+- W20. Page forms:
+  - A 64 KiB form reaches the controller in `r.PostForm`.
+  - 64 KiB plus one byte gives `413` with detail `request body too large`.
+  - `application/x-www-form-urlencoded; charset=UTF-8` is accepted.
+  - A JSON or multipart body gives `415` with the fixed detail, whatever
+    the request's media type.
+  - A malformed form gives `400` with detail `malformed form body`.
+  - A non-empty body with no `Content-Type`, and one with `Content-Type:
+    ;;`, give `415` with the fixed detail.
+  - An empty body with `Content-Type: application/json` reaches the
+    controller.
+  - A `Content-Length` of 64 KiB plus one with no body sent gives `413`.
+  - A page `GET` whose handler calls `r.FormValue`, sent a 1 MiB multipart
+    body, reads at most 64 KiB plus one byte.
+  - No form value appears in a log line or a detail.
+- W21. Two seals of the same contents differ, and each holds a 12-byte
+  nonce.
+- W22. The logged path, with a page at `/invite/{code}` and a marker as `{code}`
+  and in a query value. No log line and no problem `instance` holds the
+  marker in any of these:
+  - a matching `GET`, a `HEAD` and a `PUT` (each shows `/invite/{code}`)
+  - a template failure, a page that passes a plain error to
+    `this.Problem`, and a page handler that panics with the marker in its
+    value (the `500` has no `instance`, and `Recover`'s line holds the
+    fixed phrase and the stack, not the value)
+  - a `POST` of 64 KiB plus one byte (the `413`, which has no `instance`)
+  - `/invite/<marker>/`, which matches no route and shows `/invite/…`
+
+  Also:
+  - An unmatched `/nope/<marker>` shows its raw path, so a 404 keeps its
+    address. A page at `/` masks nothing.
+  - The plain error passed to `this.Problem` carries the marker, and
+    `Problem`'s line holds the error's type only.
+  - The callback's request line reads `/auth/web/callback`, and its `504`
+    has no `instance`.
+  - On a non-page route with a query, `Controller`'s lines keep
+    `RequestURI` and the request log keeps `r.URL.Path`.
+- W23. `Begin` checks the request's origin. With `Sec-Fetch-Site` of
+  `cross-site`, `same-site` or `none`, and with no such header, it returns
+  `ErrCrossSite`, with no cookie and no redirect.
+- W24. End to end, a page whose handler calls a test domain service that
+  refuses on `pagectx.Guard` gets `ErrFromPage`. So do a `SignedIn` and a
+  `Failed` whose domain service does the same, driven through the real
+  callback by a client that disconnects mid-exchange: the mark still
+  holds. (That `Complete` refuses a marked context is W29; that `Chat`,
+  `Decide` and weather do is their own designs' L22, J12 and F10.) `pagectx.Guard` returns
+  `ErrFromPage` on a marked context, a child and a grandchild, and nil on
+  an unmarked one.
+- W25. An `app.WebSignIn` value with an exported field of a registered
+  service type: `SignedIn` reaches that service, so the field was injected.
+- W26. With web sign-in on and the connector registered, the five page
+  headers, the `302` and the `303` each carry `Referrer-Policy:
+  no-referrer`.
+- W27. Two concurrent returns with the same cookie and code, against a fake
+  whose codes are single-use: `SignedIn` runs once. The other return gives
+  `Failed(expired, data)`. Both clear the cookie.
+
+- W29. `Complete` (package `llm`), on a context marked by `pagectx.Mark`,
+  on a child of one and on a `context.WithoutCancel` child, returns
+  `ErrFromPage`, `errors.Is(err, pagectx.ErrFromPage)` holds, and the fake
+  provider gets no request. On an unmarked context it calls the provider
+  as today.
+- W28 (J10 in the combined design). `PostBytes` (package `http`):
+  - exactly `maxBytes` is returned; one byte more, and a `Content-Length`
+    over it, give `ErrTooLarge`
+  - a `302` comes back as its status and headers, unfollowed; a
+    `Retry-After` header comes back in `respHeader`
+  - a refused connection gives `ErrNotSent`; a server that reads the
+    request and closes without answering gives an error that is not
+    `ErrNotSent`
+  - a 100 ms context deadline ends the call within 200 ms with
+    `context.DeadlineExceeded`; with the 10 s default replaced by 100 ms,
+    a 300 ms deadline and a server answering at 200 ms succeeds, and no
+    deadline is cut at 100 ms
+
+**Logs**
+
+- G1 (this part). With a recording logger, markers are placed in:
+  - the API key and the cookie
+  - the code, `error_description` and `data`
+  - the fake WorkOS answer's `access_token`, `refresh_token` and
+    `user.email`
+  - a `SignedIn` error, a `SignedIn` panic value, a `Failed` panic value
+    and a page handler's panic value
+  - a page path's capability, and a template's error text
+
+  The runs that carry them: a successful web sign-in, every web sign-in
+  and page failure row under "Failure and rollback" that the fakes can
+  produce, including a WorkOS `400`, and the page failures in W22, each
+  echoing the markers. No marker appears in any log line, response or
+  returned error, except the W22 case of an unmatched `/nope/<marker>`,
+  which keeps its address by the owner's 404 ruling.
+
+**Compatibility**
+
+- C1. Every existing test passes. An app with no pages and no web sign-in
+  behaves as before.
+
+**Evidence a reviewer sees.**
+- The test output naming every W, G and C test.
+- Recruiter's CI on each bump.
+
+## Approaches
+
+Each element below lists what was considered, with its strongest pros and
+cons, and why the pick won. Numbers are the combined design's.
+**1. How a browser signs in**
+
+| Option | Pros | Cons |
+|---|---|---|
+| **One-time server-side flow with a sealed cookie (picked, owner)** | No session to store or expire. The WorkOS key never leaves the server. Pages stay plain HTML with no script. | Each sign-in only tells the app who arrived; there is no "stay signed in" on the web until the Expo app. |
+| Browser-side PKCE with a bearer token | One token shape for the web and the Expo app. | Needs JavaScript on pages and a second token audience in `pkg/auth`: part 2's work, early. |
+| Full browser sessions | Familiar "remember me". | Sign-out, refresh and a cookie on every request: far more than an invite page needs. |
+
+**2. Starting a sign-in**
+
+| Option | Pros | Cons |
+|---|---|---|
+| **A link on the app's own page, checked by `Sec-Fetch-Site` (picked, owner)** | Another site cannot start a sign-in with data it chose. The policy's `form-action` needs no exception. | Browsers from before 2023, a typed address or a bookmark cannot start one; the page shows its link again. |
+| Any start; each app confirms on screen after the return | Works from any link. | Every app rebuilds the guard, and a forgotten one acts for an attacker. |
+
+**3. The two WorkOS requests**
+
+| Option | Pros | Cons |
+|---|---|---|
+| **x/oauth2 for the authorize URL and PKCE, `PostBytes` for the exchange (picked)** | Both are already in `go.mod`. x/oauth2's verifier and S256 challenge are tested code, and the exchange stays bounded and redirect-free. | The framework tracks WorkOS's JSON exchange body itself; W2 pins it. |
+| `net/url` by hand for the authorize URL | No import in `pkg/auth`. | A hand-written S256 derivation beside a dependency that has one. |
+| workos-go v10 | A maintained request shape. | `go-querystring` in every app's build, recruiter's included, for two calls. |
+
+**14. Keeping page capabilities out of logs**
+
+| Option | Pros | Cons |
+|---|---|---|
+| **A logged path computed before the chain and kept in `pkg/pagectx` (picked, owner on 404s)**: the route template for page and callback paths, a masked prefix for misses under a templated page, otherwise each site as today | No invite code in logs or problems, 404s keep their address, and no import cycle. | A page at `/{slug}` masks every miss; capability pages need a fixed first segment. |
+| Log `(unmatched)` for every miss | No code ever logged. | 404s lose their address. The owner kept it. |
+| Log raw paths | No change. | Invite codes in logs. |
+
+**15. Pages and AI spend**
+
+| Option | Pros | Cons |
+|---|---|---|
+| **A field check at startup plus a marked page context that `Complete`, `Chat` and `Decide` refuse (picked)** | Closes both direct fields and calls through domain services. | Work a page starts from `context.Background` escapes the mark; a written rule covers it. |
+| The field check alone | Simpler. | A domain service a page calls can still spend. |
+
+## Delivery
+
+Two PRs, in this order. After each merges, it is tagged with the next
+minor version and recruiter is bumped to the tag (evidence, not a gate, as
+in the connector design).
+
+- **§1 `PostBytes` and `pkg/pagectx`.** Needs the connector design's §2
+  (`GetBytes` and its no-redirect client). The weather, planning loop and
+  decisions designs need this part.
+  - `pkghttp.PostBytes` and `pkg/pagectx`.
+  - `Complete`'s page guard in `pkg/llm`.
+  - Tests W28, W29, `pagectx.Guard`'s cases in W24, and C1.
+- **§2 Web sign-in and pages.** Needs the connector design's §3
+  (`apierror.TooLarge`, the entry-kind parsing and the mount function) and
+  §1. It needs none of the AI or weather designs: thetraveler's invite
+  page spends on none of them.
+  - `pkg/auth` web sign-in and the callback.
+  - `app.Page`, `app.WebSignIn`, the form parsing, the page mark and the
+    route order in `router.go`.
+  - `Handler()`'s logged path and public-route check, and the `TimeoutMW`
+    field passed to `WebCallback`.
+  - The logged path in `pagectx`, read by the request log, `Controller`'s
+    log lines, `Problem` and `apierror.Write`.
+  - `Controller.RenderPage` and `NewPage`.
+  - The rewritten rules, the docs and `app/page/CLAUDE.md`.
+  - Tests W1–W27, G1, and C1.
+
+## Decisions
+- An invite link opens a web page, and joining needs no Claude **(owner)**.
+- Sign-up and sign-in are with Google **(owner)**.
+- Web sign-in is a one-time server-side flow, built in the framework now
+  **(owner)**.
+- Sign-in starts only from a link on the app's own page; `Begin` refuses
+  any other start **(owner)**.
+- Page routes and `/auth/web/callback` are public, as the connector
+  design's non-goal foresaw ("a design adds them when an app needs one")
+  **(owner)**.
+- The public check wraps the auth slot in `Handler()`, by router match with
+  the method; `Middleware()` is unchanged **(owner)**.
+- `app.WebSignIn(value)` registers the app's result, with injected fields;
+  it lives in `app/page/` **(owner)**.
+- A page's own screens are HTML; errors from the router and the chain stay
+  problem+json on every path. The rules that say otherwise are rewritten
+  together in this repo; recruiter's stay **(owner)**.
+- Pages never hold `llm.Service`, `llm.ChatService` or `decide.Service`;
+  `router.go` refuses such fields by type name, without importing them
+  **(owner)**.
+- Page controllers may have only `GET` and `POST` **(owner)**.
+- `RenderPage` is a `Controller` method **(owner)**.
+- Page routes and the callback are mounted after every other route
+  **(owner)**.
+- Page `POST` bodies: 64 KiB, form-encoded only, parsed by `router.go`
+  **(owner)**.
+- 404s keep their address in logs **(owner)**.
+- Callback bounds: `code` 1-512 bytes, `state` exactly 43 characters, cookie
+  4 KiB; exchanges 4 in flight and 60 a minute per instance **(owner)**.
+- Callback order: `state` first; a missing or repeated `code` or `state` is
+  `expired`; a WorkOS `4xx` is `expired`; a `5xx`, a bad reply or an empty
+  user id is `unavailable` **(owner)**.
+- Only `user.id` is read from WorkOS's answer; `SignedIn` errors are logged
+  as a fixed phrase **(owner)**.
+- "Told once" means at most once; `SignedIn` must be safe to repeat
+  **(owner)**.
+- The same-person row is tested with `authtest`; the live check is
+  thetraveler's acceptance **(owner)**.
+- Cookie sealing: fresh 12-byte nonce, the cookie name as associated data,
+  no salt, no grace period on rotation **(owner)**.
+- The cookie's contents use a fixed binary layout **(owner)**.
+- Local development: Chrome or Firefox on `http://localhost`; the log
+  names why a cookie failed **(owner)**.
+- The Google OAuth client is published In production with only basic
+  scopes **(owner)**.
+- An empty or zero declared config value means its default **(owner)**.
+- Every bound is tested at the limit and one past it **(owner)**.
+- G1 covers failure paths **(owner)**.
+- Switching off, one line per resource **(owner)**.
+- The flow cookie is sealed with AES-256-GCM, lives 10 minutes, and is
+  `SameSite=Lax` **(designer's call)**.
+- Step 3.1 clears the cookie, step 3.2 keeps it, and every later outcome
+  clears it **(designer's call)**.
+- PKCE together with the API key on the exchange **(designer's call)**.
+- Every callback outcome goes to the app as a redirect path; the framework
+  renders no page **(designer's call)**.
+- The callback's deadlines: 5 s, budget − 2 s and budget − 1 s (8 s and 9
+  s under `TimeoutMW`'s 10 s), with an override only package `auth`'s
+  tests set **(designer's call)**.
+- The return-path rule, raw and percent-decoded **(designer's call)**.
+- The page security headers, rendering into a buffer first, a 1 MiB page
+  bound, and template failures logged by name only **(designer's call)**.
+- Fixed problem details for the page form checks **(designer's call)**.
+- A page capability holds 128 random bits. The logged path is computed
+  before the chain and kept in `pkg/pagectx`, and masks misses only under a
+  templated route. Off page paths each site logs as today. A problem omits
+  `instance` on a page or callback path, and `Problem` logs a page's plain
+  error by type only **(designer's call)**.
+- The public check skips whichever layer fills the auth slot
+  **(designer's call)**.
+- The callback's request is marked as a page's is, so `SignedIn` and
+  `Failed` cannot spend **(designer's call)**.
+- The callback's deadlines derive from the `TimeoutMW` duration passed to
+  `WebCallback` **(designer's call)**.
+- PKCE and the authorize URL come from x/oauth2; the exchange stays on
+  `PostBytes` **(designer's call)**.
+- Page handlers and `SignedIn` do HTTP work only; a page's `*Page` is a
+  package-level variable **(designer's call)**.
+- A marked page context makes `Complete`, `Chat` and `Decide` return
+  `ErrFromPage` **(designer's call)**.
+- The two WorkOS requests are built in the framework, without workos-go;
+  the authorize request always names Google **(designer's call)**.
+- `pkghttp.PostBytes` and `pkg/pagectx` ship first, with this design,
+  since the sign-in exchange is their first user **(designer's call)**.
+- The exchange limiter is a sliding 60 s window under a mutex
+  **(designer's call)**.
+- `Recover` logs a page's panic value only when it is a `runtime.Error`
+  **(designer's call)**.
+- `SignedIn`'s and `Failed`'s contexts derive from
+  `context.WithoutCancel(r.Context())` plus their deadlines
+  **(designer's call)**.
+- `PostBytes` ends at `ctx`'s deadline, after 10 s only without one,
+  returns the response headers, and tells `ErrNotSent` and `ErrTooLarge`
+  apart from a failure after the write **(designer's call)**.
+- One `ErrFromPage` lives in `pkg/pagectx` with `Guard`, which `Complete`,
+  `Decide`, `FindPlace`, `Days` and `Chat` call first; each spending
+  package aliases the sentinel **(designer's call)**.
+- `Complete` gains the page guard in §1, so "a page never spends on AI"
+  holds for today's paid call too **(designer's call)**.
+- Every page request's body is capped at 64 KiB, `GET` included
+  **(designer's call)**.
+- §2 ships alone; W13 checks the field matcher's three names as text, and
+  each end-to-end `ChatService` and `decide.Service` refusal is added by
+  whichever PR merges second, §2 or the one that adds the type
+  **(designer's call)**.
+- `NewApp` takes page and sign-in entries out before `newRouter`; the
+  mount order is metadata, connector, pages, callback
+  **(designer's call)**.
+- `RenderPage`'s status is 200-599 without 204 and 304, else a panic;
+  duplicate page templates and a page equal to an API route stop startup;
+  a page checks its own inputs **(designer's call)**.
+- `FailReason`'s values are constants; `pkghttp.Header` aliases
+  `http.Header` **(designer's call)**.
+
+## Left to the builder
+
+- File names and unexported names in `pkg/auth`, `pkg/pagectx` and
+  `pkg/http`.
+- How `app.Page` and `app.WebSignIn` entries are represented inside
+  `router.go`.
+- Log field names beyond those listed under "Security".
+- The wording of the new `CLAUDE.md` files and doc sections.
+## Design review
+
+Panel: BLD, GOAL, QLT, SCL, INF, SEC, FUN. Why: full design; it adds no screen, because pages are each app's.
+
+Rounds 1-5 are the combined design's. Each line kept here concerns this part; a line that concerns several parts is kept in each.
+
+Round 1:
+- GOAL-1 Goal 7 is only checked by marker tests on paths the design chose: owner: G1 runs every failure row the fakes can produce
+- GOAL-2 First success row is not checkable by the finished PR: owner: W16 proves the same subject with authtest; the live check is thetraveler's acceptance
+- GOAL-3 Why now rests on one unbuilt consumer; the cheapest alternative is not weighed: defended: the owner's standing rule puts reusable API clients in the framework, and the owner chose Jev
+- GOAL-5 Goal 2 conflicts with the connector design's owner-ruled non-goal: revised Why
+- GOAL-6 Delivery ships PostBytes and docs that no goal states; goal-to-part mapping inconsistent: revised Delivery
+- GOAL-7 'Told once' has no measure: owner: at most once; SignedIn must be safe to repeat
+- SCL-4 Public page routes accept anonymous POST bodies with no size bound: owner: 64 KiB, form-encoded only, parsed by router.go
+- INF-1 Secrets are said to come from the host environment through env: tags; app.go does the opposite: revised Infrastructure and dependencies
+- INF-4 The callback's cost bound is false: any browser can mint a valid cookie: revised API contract
+- INF-6 No way stated to switch off the paid resources: owner: one switch-off line per resource
+- INF-7 workos-go is added for two calls PostBytes and the standard library cover: revised Infrastructure and dependencies
+- BLD-2 How the callback route is registered and how auth gets the WebSignInResult: owner: app.WebSignIn entry with injected fields; WebCallback mounted by router.go
+- BLD-3 How the sign-in middleware asks the router whether a path is a page: owner: Handler() wraps the middleware with a router match, method included
+- FUN-1 W7 replay test passes only when the browser honours the cookie clearing: revised How we'll know it works
+- FUN-2 'Newest Begin wins' and the web-sign-in-off callback have no test: revised API contract
+- FUN-3 Callback with missing or odd parameters, and malformed WorkOS answers, are undefined: owner: state first; listed reasons per case
+- FUN-4 Callback runs inside the 10 s buffered timeout chain: revised How we'll know it works
+- FUN-5 'Pages answer errors with HTML' has no test and the chain contradicts it: owner: page screens are HTML; chain errors stay problem+json
+- FUN-11 G1 covers no failure path; the 512-byte provider-message log is unchecked: revised Security
+- FUN-12 Local development and the __Host- Secure cookie: owner: Chrome or Firefox on http://localhost; the log names why a cookie failed
+- QLT-1 How pkg/auth's middleware asks the router which paths are pages: owner: Handler() wraps the middleware with a router match, method included
+- QLT-2 How auth.Service receives the app's WebSignInResult through the resolver: owner: app.WebSignIn entry in app/page/, fields injected by router.go
+- QLT-3 No stated home for mounting /auth/web/callback: owner: the connector design's mount function, from the app.WebSignIn entry
+- QLT-4 HTML error pages bypass the problem+json rule: owner: page screens are HTML; chain errors stay problem+json; CLAUDE.md says API clients
+- QLT-5 How a page POST reads its form body: owner: router.go parses forms of up to 64 KiB; the controller reads r.PostForm
+- QLT-6 app.Page as a new entry kind beside the existing path pair: defended: one parser serves pages and path pairs, and public-ness stays on the route
+- SEC-1 Return-path filter passes a tab-prefixed path, an open redirect: revised API contract
+- SEC-2 A forged callback fails at the cookie is false: the attacker mints a valid cookie: revised Security
+- SEC-3 Replay is claimed from a stateless cookie; the error path skips the state check: revised Security
+- SEC-5 Anonymous pages may call paid Chat or Decide: owner: pages never hold Chat or Decide; router.go refuses such fields
+- SEC-6 No bounds for callback parameters, the cookie, or page POST bodies: owner: the listed bounds
+- SEC-7 Cookie sealing leaves nonce, associated data and key versioning unstated: owner: fresh 12-byte nonce, cookie name as associated data, no grace period
+- SEC-12 Public-page matching by method and path form is not stated: owner: router match with the method; the listed forms get 401
+
+Round 2:
+- GOAL-10 auth_web_provider 'authkit' is unjustified and is the switch for the non-goal: revised Infrastructure and dependencies
+- SCL-10 Place counters and the exchange limiter have no stated lock, release or window: revised API contract
+- QLT-10 Reusing the path-pair parser makes a page's PUT, DELETE and SOCKET public: owner: such a page controller stops startup
+- QLT-11 RenderPage has no logger: owner: RenderPage is a Controller method
+- QLT-13 The rules that pages override change in one file; other copies still forbid them: owner: rewritten together in this repo; recruiter's stay
+- INF-10 The Google OAuth client has no price or limits: owner: published In production with only basic scopes
+- FUN-13 No test shows a place or exchange slot is freed after a failure: revised API contract
+- FUN-14 Config defaults are unreachable for declared keys: owner: empty or zero means the default; llm_zdr is read as text
+- FUN-19 Every limit is tested one past only: revised How we'll know it works
+- SEC-14 A cross-site link can start a sign-in the IdP finishes silently: owner: sign-in starts only from a link on the app's own page
+- SEC-15 CSP form-action 'self' blocks a sign-in form's redirect: owner: sign-in starts from a link, not a form
+- SEC-17 What is kept and logged from the exchange response and SignedIn errors: owner: only user.id is read; SignedIn errors are logged as a fixed phrase
+- SEC-18 An invite code in a page path is logged and has no guess limit: revised Security
+- BLD-9 How router.go recognises the llm and decide field types: owner: by package path and type name as text, with no import
+- BLD-10 RenderPage must log a template failure but takes no logger: owner: RenderPage is a Controller method
+- BLD-11 A page controller's PUT, DELETE and SOCKET methods: owner: they stop startup
+- BLD-14 The flow cookie's plaintext encoding is open: owner: a fixed binary layout
+- BLD-15 'Matches a route already registered' is order-dependent for pages: owner: pages are mounted after every other route
+
+Round 3:
+- GOAL-13 Goal 8 and the capability anti-goal fail through the request log, Problem's log and every problem's instance: revised Goals, non-goals, anti-goals
+- GOAL-15 The anonymous-spending anti-goal is reachable through a domain service: revised Fit with existing features
+- SCL-15 Page request rate, the per-request public check and page size are unstated: revised Scaling
+- QLT-16 The request log cannot see a page's route template: revised Fit with existing features
+- QLT-17 this.Problem and apierror.Write still carry the page path: revised API contract
+- QLT-18 Pages under the SetAuthMiddleware hook: the outcome is unstated: revised Fit with existing features
+- QLT-20 app/page has no handlers-only rule, and a page's *Page has no legal home: revised Fit with existing features
+- SEC-20 Step 4's cookie sentence contradicts step 3.2: revised API contract
+- SEC-21 Page-form 400 and 415 details are unstated: revised API contract
+- BLD-20 Flow step 4 contradicts step 3.2 on the cookie: revised API contract
+- BLD-22 Revision 3's choices are missing from Decisions: revised Decisions
+- FUN-20 Seven web sign-in behaviours have no test, and W4's at-limit case cannot fail: revised How we'll know it works
+
+Round 4:
+- GOAL-17 The callback's Failed runs for any anonymous request outside the page mark: revised Goals, non-goals, anti-goals
+- QLT-21 apierror.Write cannot call pkghttp.LogPath without an import cycle: revised Fit with existing features
+- QLT-22 'The raw path, as today' fails for Controller's lines, which log RequestURI: revised Fit with existing features
+- QLT-23 W18's deadline test needs two packages' unexported fields: revised How we'll know it works
+- QLT-24 x/oauth2, already a dependency, builds PKCE and the authorize URL: revised Approaches
+- INF-17 The Google OAuth client secret and the live-check keys have no holder or rotation: revised Infrastructure and dependencies
+- SEC-23 A panic in Failed has no log rule for its value: revised API contract
+- FUN-27 W1 and W2 pass with any code_challenge: revised How we'll know it works
+- BLD-23 LogPath cannot be built as stated: revised Fit with existing features
+- BLD-24 Is the callback's context marked?: revised API contract
+- BLD-27 W18's order test reads two packages' unexported fields: revised How we'll know it works
+
+Round 5:
+- GOAL-18 Goal 8 fails through Recover: a page's panic value, carrying its capability, reaches a framework log line: revised Goals, non-goals, anti-goals
+- GOAL-19 Goal 8 and the success row promise 'never', yet the design logs a capability on one path, and W22 and G1 disagree: revised Goals, non-goals, anti-goals
+- BLD-29 PostBytes has a fixed 10 s timeout, but decide_timeout_seconds is a setting that may be larger; which one bounds one attempt?: revised API contract
+- BLD-30 The Go surface leaves exported identifiers unnamed: FailReason, StopReason and Kind constants, and pkg/http's Header: revised API contract
+- QLT-26 Pages are said to be mounted last, but the connector design mounts metadata and connector after newRouter; how Handler() gets the page list is unstated: revised Fit with existing features
+- QLT-29 BEST_PRACTICES §1's layout and 'app/controller/ holds HTTP handlers only' rule are not in the list of rewritten rules: revised Fit with existing features
+- QLT-30 PostBytes's `Header` is not a type in pkg/http: revised API contract
+- QLT-31 Libraries still says web sign-in builds its WorkOS requests with net/url, against flow step 1 and Approaches 3: revised Infrastructure and dependencies
+- INF-23 Libraries says web sign-in uses net/url and PostBytes; Fit and Approaches 3 use x/oauth2, which Libraries omits; Eino has no versions: revised Infrastructure and dependencies
+- INF-24 Config keys do not say web sign-in also needs the connector's required auth_provider, auth_issuer and auth_resource: revised Infrastructure and dependencies
+- SEC-26 Recover logs a page handler's panic value verbatim, so a panic built from `{code}` puts the capability in a framework log line: revised Security
+- SEC-28 Page path variables and query values have no stated length or format bound at the edge: revised API contract
+- FUN-39 W18 leaves out Failed's own deadline and 504, the budget's 8 s edge, and a marker in a Failed panic under goal 8: revised How we'll know it works
+- FUN-40 RenderPage's status argument is untested, and a status outside 100-599 has no outcome: revised API contract
+- FUN-41 Callback methods other than GET, and a form POST with no or odd Content-Type, have no test: revised How we'll know it works
+- FUN-46 Registration mistakes omit two page routes with the same path and method, and a page path equal to an app.Spec route: revised API contract
+
+Round 6:
+- GOAL-20 §2's W13 and W24 need llm.ChatService, pkg/decide, Chat and Decide, which §2 neither ships nor names as a need: revised Delivery
+- GOAL-21 pagectx.Guard, added in revision 6, has no caller: Chat, Decide and weather each check pagectx.IsPage: revised Fit with existing features
+- BLD-31 W18's end-to-end 504 case panics at mount, and package app cannot set an unexported field of package auth: revised How we'll know it works
+- SEC-29 A page GET's body has no bound, and r.FormValue on a GET parses a multipart body: an anonymous request can hold ~42 MiB: revised API contract
+
+Round 7:
+- QLT-32 Flow step still says the deadline override is set by tests in package `auth` and `app`: revised Web sign-in flow
+- QLT-33 Failure row and G1 still require `Chat` and `Decide`, which §2 no longer ships: revised Failure and rollback
+- QLT-34 Decisions says `Chat` calls `Guard` first; the planning loop design's loop step 1 still checks `pagectx.IsPage`: defended: the planning loop design's revision 6 calls pagectx.Guard first, in its loop step 1
+- SEC-30 The page mark does not stop Complete: a domain service a page or SignedIn calls can still make paid llm.Service calls: revised Fit with existing features
+
+Round 8:
+- QLT-35 Two Decisions lines still name only `Chat` and `Decide` after revision 8 added `Complete`: revised Decisions
+
+Round 9:
+
+Quorum: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear on revision 9
