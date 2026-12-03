@@ -1,7 +1,7 @@
 # Claude connector, hosted sign-in and deploy readiness — Design
 
 - Size: full
-- Status: approved 2026-11-24
+- Status: in review
 - From: https://claude.ai/code/session_012U8BKMDCPmZpReTXvAzVWm
 
 ## What we're building
@@ -72,10 +72,10 @@ thetraveler's acceptance, which deploys anyway (owner).
 
 1. `pkg/auth` verifies a bearer token's signature, issuer, audience, expiry
    and subject, and puts the caller in the request context. Done: A1, A3–A10,
-   A13.
+   A13, A17.
 2. Default deny. Once `auth.NewService` is registered, every path needs a
    valid token except `/health` and the two metadata paths. Done: A2, A11,
-   A12, A14.
+   A12, A14, A16.
 3. Claude can find the sign-in server from a `401`. Done: A2, A11.
 4. Sign-in degrades safely. Held keys keep verifying while the key set is
    unreachable. With no key held, protected paths answer `503` and recover
@@ -302,6 +302,8 @@ raised in `router.go` as the router's are (app/CLAUDE.md):
   `app.MCP requires auth.NewService in the service list`
 - `auth.NewService` with a `SetAuthMiddleware` hook set (raised in
   `NewApp`): `auth.NewService and SetAuthMiddleware are both set; use one`
+- with `auth.NewService` registered, an app route that matches `/health` or
+  a metadata path: the **Public-path guard** below
 - a second `app.MCP` entry
 - a path not starting with `/`
 - a connector path equal to `/health` or a metadata path, or matching a
@@ -317,6 +319,29 @@ raised in `router.go` as the router's are (app/CLAUDE.md):
 - a nil handler
 - more than 64 tools
 - `In` or `Out` that is not a struct
+
+**Public-path guard** (in `app/router.go`, the function that mounts the
+metadata routes)
+- Is: a startup panic, `app: route <path template> matches sign-in public
+  path <path>`, with `<no path>` for a route that has no path template.
+- Inputs: the router once every app route is on it, and the public paths:
+  `/health` and `MetadataPaths()`.
+- Does: with `auth.Service` registered, before the metadata routes are
+  added, walks the router once per public path with a `GET` for that path.
+  A route whose matcher matches, or matches the path with another method
+  (the router's `405`), panics. The framework's own `/health` route is
+  exempt; `newRouter` gives it a route name the walk recognises.
+- Fails: the panic stops startup, as every registration mistake does.
+- Bounds: one walk per public path, at most three, at startup only.
+- Applies: only with `auth.Service` registered. Without it no path skips
+  the token check, so apps without sign-in see no change (goal 8, C1).
+- Tests: A16.
+- Sources: the middleware lets a public path through by `r.URL.Path` alone
+  (pkg/auth/middleware.go:24-34). `newRouter` adds `/health` after every
+  app route (app/router.go:83), and the metadata routes are added after
+  them (app/router.go:157-173), so an earlier route such as `/{slug}` or a
+  catch-all answers those paths first. §2's final review reproduced
+  `POST /health` reaching a `/{slug}` handler with no token.
 
 **Routes**
 
@@ -592,7 +617,7 @@ and set in its `local.yml`.
 | Key | Required | Default | Meaning |
 |---|---|---|---|
 | `auth_provider` | yes | none | `workos`. Empty or unknown panics, as `llm_provider` errors (pkg/llm/service.go:68-79). |
-| `auth_issuer` | yes | none | The AuthKit domain, with no trailing slash. The token's `iss` must equal it. |
+| `auth_issuer` | yes | none | The AuthKit domain as an absolute URL, with no trailing slash. The token's `iss` must equal it. Not an absolute URL: startup panics with `auth: auth_issuer must be an absolute URL` (A17). |
 | `auth_resource` | yes | none | The app's public connector URL as an absolute URL, exactly as entered in Claude. The token's `aud` must contain it. |
 | `auth_jwks_url` | no | `<auth_issuer>/oauth2/jwks` | The key set. The test seam. |
 | `postgres_sslmode` | outside production, no; in production, yes | absent | Read by `pkg/postgres`. In production it must be `require`, `verify-ca` or `verify-full` (owner). |
@@ -830,6 +855,15 @@ account.
 - A15. No `auth.Service` and no connector: routes answer with no token,
   `FromContext` returns `false`, and the recording logger holds the startup
   line once.
+- A16. With `auth.Service`, each of these app routes panics at startup with
+  the **Public-path guard** message: `/{slug}` with `POST` (on `/health`),
+  `/{a}/{b}` with `GET` (on `/.well-known/oauth-protected-resource`), and
+  `PathPrefix("/")` inside an `app.Spec` mount. This repo's route shapes
+  start: path pairs, an `app.Spec` mount under `/v1`, and `/v1/socket`, and
+  `GET /health` still answers `200`. Without `auth.Service`, `/{slug}`
+  starts.
+- A17. Outside production, an `auth_issuer` of `auth.example` (no scheme):
+  startup panics with `auth: auth_issuer must be an absolute URL`.
 
 **Key set** (package `auth`, test clock, `authtest` server)
 
@@ -1150,12 +1184,16 @@ evidence only).
     function, and the connector registration panics.
   - `apierror.TooLarge`.
   - The named panic in `injectFields`.
+  - The **Public-path guard**, and the `auth_issuer` absolute-URL check in
+    `pkg/auth`.
   - The SDK.
   - The docs, `app/CLAUDE.md`, `app/tool/CLAUDE.md` and the golden flow.
-  - Tests M1–M16, R1, L2 and B1.
+  - Tests M1–M16, R1, L2, B1, A16 and A17.
 
 §2 does not need §1. §3 needs §2 for `Handler()`, `auth.FromContext` and
-the sign-in requirement. thetraveler requires v0.6.0.
+the sign-in requirement. thetraveler requires v0.6.0. v0.5.0 has no
+**Public-path guard**: an app that registers sign-in on it keeps its routes
+off `/health` and the metadata paths.
 
 ## Decisions
 
@@ -1249,8 +1287,22 @@ the sign-in requirement. thetraveler requires v0.6.0.
   and is tested through an unexported `open` variable **(designer's call)**.
 - Redaction skips an empty password, and otherwise hides every occurrence
   of the password **(owner)**.
-- `auth_issuer` has no trailing slash, and `auth_resource` is an absolute
-  URL **(designer's call)**.
+- `auth_issuer` is an absolute URL with no trailing slash, and
+  `auth_resource` is an absolute URL **(designer's call)**. Why: `iss` must
+  equal `auth_issuer` exactly, so an issuer with no scheme turns every token
+  into a `401` before any key fetch, and nothing is logged; a startup panic
+  names the key instead (A17). Over: accepting any string, which hides the
+  typo until the first sign-in fails. Accepts: one more startup panic, for a
+  value that could never verify a token.
+- An app route that matches a sign-in public path panics at startup, and the
+  check ships in §3 **(designer's call)**. Why: the middleware exempts those
+  paths by path alone, so such a route runs with no verified caller, the
+  first anti-goal (**Public-path guard**); §3 already checks the connector
+  path against the router with the same matcher. Over: a fourth PR after §2
+  tagged v0.5.0, which ships a guard no app needs yet, since no app
+  registers sign-in before thetraveler and thetraveler requires v0.6.0.
+  Accepts: v0.5.0 lacks the guard, and an app with sign-in and a root
+  catch-all moves the catch-all under a prefix.
 - The connector is stateless with JSON responses, tools only, and one
   endpoint per app **(designer's call)**.
 - Protocol errors keep the SDK's bodies. Only the framework's own `401`,
