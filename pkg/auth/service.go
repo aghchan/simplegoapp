@@ -2,7 +2,26 @@
 // server and publishes the protected-resource metadata clients use to find it.
 package auth
 
-import "github.com/aghchan/simplegoapp/pkg/logger"
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	pkghttp "github.com/aghchan/simplegoapp/pkg/http"
+	"github.com/aghchan/simplegoapp/pkg/logger"
+)
+
+// ErrInvalidToken is returned for every token that fails verification.
+var ErrInvalidToken = errors.New("auth: invalid token")
+
+// ErrUnavailable is returned when the key set cannot be had to decide.
+var ErrUnavailable = errors.New("auth: sign-in service unavailable")
+
+// Identity is the verified caller.
+type Identity struct {
+	Subject string // the token's sub
+}
 
 // ResourceMetadata is the protected-resource metadata document (RFC 9728).
 type ResourceMetadata struct {
@@ -12,6 +31,11 @@ type ResourceMetadata struct {
 }
 
 type Service interface {
+	// Verify checks a bearer token and returns who it names. It returns
+	// ErrInvalidToken or ErrUnavailable on failure.
+	Verify(ctx context.Context, token string) (Identity, error)
+	// Middleware guards every route except the public ones.
+	Middleware() pkghttp.Middleware
 	ResourceMetadata() ResourceMetadata
 	// MetadataPaths are the public paths serving the metadata document.
 	MetadataPaths() []string
@@ -20,11 +44,23 @@ type Service interface {
 type service struct {
 	settings
 	logger logger.Logger
+
+	now     func() time.Time
+	timeout time.Duration
+
+	keysMu      sync.RWMutex
+	keys        map[string]any // kid -> *rsa.PublicKey or *ecdsa.PublicKey
+	lastSuccess time.Time
 }
 
 // NewService reads config and panics on a misconfiguration. It fetches nothing.
 func NewService(config map[string]interface{}, logger logger.Logger) Service {
-	return &service{settings: readConfig(config), logger: logger}
+	return &service{
+		settings: readConfig(config),
+		logger:   logger,
+		now:      time.Now,
+		timeout:  5 * time.Second,
+	}
 }
 
 func (this *service) ResourceMetadata() ResourceMetadata {
