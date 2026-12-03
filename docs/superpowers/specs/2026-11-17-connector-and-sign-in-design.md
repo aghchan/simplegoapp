@@ -145,6 +145,10 @@ app, which goal 8 rules out. An app with no sign-in and no connector logs
 
 ## Fit with existing features
 
+Code citations in this design are to main at 03de316, the commit it was
+first written against, unless marked `PR #26`: §2's branch at 64427ab,
+which is not yet on main.
+
 **Not duplicates.** `pkg/gmail/authorize.go` obtains Google tokens for
 this app's outbound calls; `pkg/auth` verifies tokens presented to this
 app. `SetAuthMiddleware` (pkg/http/middleware.go:210) is the existing seam.
@@ -154,7 +158,7 @@ An app uses it or `pkg/auth`, never both (below).
 
 | Thing | Change | What existing callers see |
 |---|---|---|
-| `app.NewApp` (app/app.go:33) | Signature unchanged. 1) It calls a new function in `router.go` that takes the `app.MCP` entry out of the routes slice and passes the rest to `newRouter` unchanged. 2) After `resolve`, it looks up `auth.Service` as it looks up `postgres.Service` (app/app.go:86), but optionally. 3) It calls `router.go` again, to the function that mounts the metadata routes and the connector. The connector (when an `app.MCP` entry exists) goes on the router `newRouter` returns. With `auth.Service` registered, the metadata routes go on the **Public-path dispatch**'s own router, and the function returns the dispatch, which `Handler()` serves in the router's place. 4) It panics when `auth.Service` is registered while `pkghttp.HasAuthMiddleware()` is true. | No change without the new entry and service. |
+| `app.NewApp` (app/app.go:33) | Signature unchanged. 1) It calls a new function in `router.go` that takes the `app.MCP` entry out of the routes slice and passes the rest to `newRouter` unchanged. 2) After `resolve`, it looks up `auth.Service` as it looks up `postgres.Service` (app/app.go:86), but optionally. 3) It calls `router.go`'s mount function, which mounts the connector and builds the **Public-path dispatch** (both in "API contract"). 4) It panics when `auth.Service` is registered while `pkghttp.HasAuthMiddleware()` is true. | No change without the new entry and service. |
 | `app` package logger | `NewApp` gets its logger from an unexported package variable, `newLogger = logger.NewService` (owner). Only `app`'s own tests replace it. | No change: the same logger is built. |
 | `App.Run` chain (app/app.go:110-118) | Built by the new `Handler()`. The auth slot (line 117) holds `pkghttp.Auth()` when no `auth.Service` is registered, and the service's middleware when one is. Only one of them can be set. With `auth.Service` registered, the chain ends in the **Public-path dispatch** instead of the router. | Same chain for today's apps. |
 | `app` interface (app/app.go:18) | Gains `Handler() http.Handler`, the chain `Run` serves. `Run` calls it. | Additive. Tests use it with `httptest`. |
@@ -183,7 +187,7 @@ allowed there. Its other keys already match `config.yml`'s.
   so preflights need no token.
 - `RequestLogger` logs method, path, status, duration and request id only
   (pkg/http/middleware.go:99-116).
-- `/health` (app/router.go:83) stays public.
+- `/health` (`PR #26` app/router.go:83) stays public.
 
 **New**
 
@@ -226,7 +230,11 @@ the seven modules listed under "Infrastructure and dependencies", because
 None to `api/v1/openapi.yml`. The connector endpoint and the metadata
 document are out of contract, as `/health` and websockets are
 (api/CLAUDE.md:21): their shape is fixed by the MCP specification and RFC
-9728, not by this app's contract.
+9728, not by this app's contract. Sources: MCP 2025-11-25 authorization,
+https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization,
+and RFC 9728, https://datatracker.ietf.org/doc/rfc9728, as go-sdk v1.8.0
+cites them (auth/authorization_code.go:464, auth/auth.go:96), read
+2026-12-03. Neither site is reachable from this environment.
 
 **Go surface**
 
@@ -278,11 +286,8 @@ func NewHandler(logger logger.Logger, info Info, tools []Tool) http.Handler
   "<value>"`. `main.go` reads `host, port := app.ListenAddr("localhost",
   8080)` and passes `host` and `port` as `NewApp`'s first two arguments
   (owner).
-- `PublicPaths()` returns `/health` followed by `MetadataPaths()`.
-  `Middleware()` leaves exactly those paths public, comparing
-  `r.URL.Path` with each as an exact string. It takes no list. With the
-  service registered, a request on one of them never reaches an app route:
-  see the **Public-path dispatch** below.
+- `Middleware()` leaves exactly the paths **`PublicPaths()`** returns
+  public. It takes no list.
 - A tool set is a pointer to a struct. `NewApp` injects its fields with
   `injectFields`, as it does a controller's. Every field must be exported
   and have a provider.
@@ -322,38 +327,54 @@ raised in `router.go` as the router's are (app/CLAUDE.md):
 - more than 64 tools
 - `In` or `Out` that is not a struct
 
+**`PublicPaths()`** (in `pkg/auth`, a method of `auth.Service`)
+- Is: `PublicPaths() []string`, the paths sign-in leaves public.
+- Inputs: None, because the list is built in `NewService` from the checked
+  `auth_resource`.
+- Does: returns `/health` followed by `MetadataPaths()`. A request is on a
+  public path when its `r.URL.Path` equals one of them, by the matching
+  rule in "Security". `Middleware()` and the **Public-path dispatch** both
+  use this list and this test, so a path is public to one exactly when it
+  is public to the other.
+- Fails: None, because `NewService` panics on bad config before the list
+  exists.
+- Bounds: two or three paths: `/health`, and the one or two metadata paths
+  in "Routes".
+- Applies: with `auth.Service` registered.
+- Tests: A11 (the middleware), A16 (the dispatch).
+- Sources: the middleware builds this same set today (`PR #26`
+  pkg/auth/middleware.go:23-27).
+
 **Public-path dispatch** (in `app/router.go`, built by the function that
 mounts the metadata routes; served by `Handler()`)
 - Is: with `auth.Service` registered, the handler at the inner end of
-  `Handler()`'s chain, in the router's place. A request whose `r.URL.Path`
-  is one of `PublicPaths()` goes to a framework-only router. Every other
+  `Handler()`'s chain, in the router's place. A request on a public path
+  (**`PublicPaths()`**) goes to a framework-only router. Every other
   request goes to the router `newRouter` returns.
-- Inputs: the request; `PublicPaths()`, read once at startup; the router
-  `newRouter` returns.
+- Inputs: the request; **`PublicPaths()`**, read once at startup; the
+  router `newRouter` returns.
 - Does: the framework-only router is a new `mux.Router` with
   `SkipClean(true)`, so it sees the exact path the middleware compared. It
   holds `GET /health` (the `HealthController`) and `GET` on each metadata
   path, with the same not-found and method-not-allowed handlers as
-  `newRouter`'s (app/router.go:87-92). On a public path, `GET` gets the
+  `newRouter`'s (`PR #26` app/router.go:87-92). On a public path, `GET` gets the
   framework's answer and any other method gets the `405` problem. The app's
   routes, subrouters, connector and any handler the app sets on its router
   are never consulted for a public path, so no matcher they use (path
   template, `PathPrefix`, `Host`, `Headers`, `Queries`, `Schemes`,
-  `MatcherFunc`) can change the answer. The middleware and the dispatch read
-  the same list and compare the same way, so a path is public to one
-  exactly when it is public to the other. While sign-in is registered, an
+  `MatcherFunc`) can change the answer. While sign-in is registered, an
   app route on a public path is never reached; `app/CLAUDE.md` says so.
 - Fails: adds no startup panic and no per-request error of its own.
 - Bounds: one map lookup per request.
 - Applies: only with `auth.Service` registered. Without it, `Handler()`
   serves the router as today, `/health` stays the last route
-  (app/router.go:83), and an app route that answers `/health` keeps doing
+  (`PR #26` app/router.go:83), and an app route that answers `/health` keeps doing
   so (goal 8, C1).
 - Tests: A16 in §2; A18 in §3, for the connector.
 - Sources: the middleware lets a public path through by `r.URL.Path` alone
-  (pkg/auth/middleware.go:24-34). `newRouter` adds `/health` after every
-  app route (app/router.go:83), and the metadata routes are added after
-  them (app/router.go:157-173), so an earlier route such as `/{slug}` or a
+  (`PR #26` pkg/auth/middleware.go:24-34). `newRouter` adds `/health` after
+  every app route (`PR #26` app/router.go:83), and the metadata routes are
+  added after them (`PR #26` app/router.go:157-173), so an earlier route such as `/{slug}` or a
   catch-all answers those paths first. §2's final review reproduced
   `POST /health` reaching a `/{slug}` handler with no token (PR #26's
   description, https://github.com/aghchan/simplegoapp/pull/26, read
@@ -371,7 +392,8 @@ mounts the metadata routes; served by `Handler()`)
 | `GET /.well-known/oauth-protected-resource` | `auth.Service` is registered | anonymous |
 | `GET /.well-known/oauth-protected-resource<P>` | same, and `P`, the path of `auth_resource`, is neither empty nor `/` | anonymous |
 
-Another method on these paths gets the `405` problem (app/router.go:90):
+Another method on these paths gets the `405` problem (`PR #26`
+app/router.go:90):
 on the two metadata paths from the **Public-path dispatch**, and on
 `<path>` from the router. On `<path>` that happens after the token check,
 so without a token the answer is `401`.
@@ -440,7 +462,9 @@ of its body is read. Every connector request takes one, `initialize`,
 | Handler still running at 10 s | `504` problem, code `timeout` (pkg/http/apierror/apierror.go:30) |
 
 The SDK's plain-text rows were observed with go-sdk v1.8.0 in a throwaway
-test. They are the transport's answers, not this app's contract.
+test. They come from its stateless handler, mcp/streamable.go: the body at
+:413, `Accept` at :396, `Content-Type` at :389 and the protocol version at
+:355. They are the transport's answers, not this app's contract.
 
 **Sign-in.** When `auth.Service` is registered, these checks run in order
 on every path except `/health` and the metadata paths. The first that
@@ -897,7 +921,7 @@ account.
 
   Controls, with a valid token: routes `/healthz`, `/health/{x}` and
   `/.well-known/other` each get their own handler's answer, so the dispatch
-  is exact; this repo's route shapes (main.go:47-55) answer as in A12.
+  is exact; this repo's route shapes (main.go:46-54) answer as in A12.
   Without `auth.Service`, `POST /health` reaches a `/{slug}` `POST`
   handler and `GET /health` gets `200`, as today (C1).
 - A17. Outside production, an `auth_issuer` of `auth.example` (no scheme):
@@ -1340,9 +1364,9 @@ the sign-in requirement. thetraveler requires v0.6.0.
   anti-goal; a startup check of the app's routes cannot see routes
   conditioned on host, headers, queries or a custom matcher
   (**Public-path dispatch**). Over: a startup panic found by walking the
-  router (revision 8), which misses those routes. Accepts: while sign-in
-  is registered, an app route on `/health` or a metadata path is never
-  reached, with no startup error to say so.
+  router (revision 8), which misses those routes. Accepts: the unreached
+  app route the **Public-path dispatch** names, with no startup error to
+  say so.
 - The **Public-path dispatch** and the `auth_issuer` absolute-URL check
   ship in §2, before v0.5.0 is tagged **(designer's call)**. Why: v0.5.0 is
   the first version an app can register sign-in with, and a tag is
