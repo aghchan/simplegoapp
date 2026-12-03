@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"strings"
 )
 
 var sslModes = map[string]bool{
@@ -53,4 +54,14 @@ func dsn(config map[string]interface{}) (string, error) {
 	}
 
 	return out, nil
+}
+
+func redact(text, dsn, password string) string {
+	pairs := []string{dsn, "xxxxx"}
+	if password != "" {
+		escaped := strings.TrimPrefix(url.UserPassword("", password).String(), ":")
+		pairs = append(pairs, escaped, "xxxxx", password, "xxxxx")
+	}
+
+	return strings.NewReplacer(pairs...).Replace(text)
 }

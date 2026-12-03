@@ -1,8 +1,6 @@
 package postgres
 
 import (
-	"fmt"
-
 	"github.com/aghchan/simplegoapp/pkg/logger"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -32,14 +30,7 @@ func NewService(
 ) Service {
 	service := &service{
 		logger: logger,
-		db: connect(
-			logger,
-			config["postgres_user"].(string),
-			config["postgres_password"].(string),
-			config["postgres_host"].(string),
-			config["postgres_port"].(string),
-			config["postgres_database"].(string),
-		),
+		db:     connect(logger, config),
 	}
 
 	return service
@@ -117,23 +108,21 @@ func (this service) RunMigrations(models []interface{}) {
 	}
 }
 
-func connect(
-	logger logger.Logger,
-	user, password, host, port, database string,
-) *gorm.DB {
-	dsn := fmt.Sprintf(
-		"postgres://%s:%s@%s:%s/%s",
-		user,
-		password,
-		host,
-		port,
-		database,
-	)
-	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+var open = func(dsn string) (*gorm.DB, error) {
+	return gorm.Open(postgres.Open(dsn), &gorm.Config{})
+}
+
+func connect(logger logger.Logger, config map[string]interface{}) *gorm.DB {
+	dsn, err := dsn(config)
+	if err != nil {
+		panic(err)
+	}
+
+	db, err := open(dsn)
 	if err != nil {
 		logger.Fatal(
 			"connecting to postgres",
-			"error", err,
+			"error", redact(err.Error(), dsn, config["postgres_password"].(string)),
 		)
 	}
 
