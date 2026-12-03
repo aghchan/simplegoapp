@@ -99,7 +99,7 @@ fallback for them.
 | New `cmd/release/*_test.go` | **release tests** below | `ci`'s `go test ./... -count=1 -race` (ci.yml:21) runs them, with the fixture builds counted in **release tests** Bounds. |
 | New `cmd/release/CLAUDE.md` | **cmd/release/CLAUDE.md** below | — |
 | `CLAUDE.md` | **CLAUDE.md "Releases"** and **CLAUDE.md cmd/release line** below | A reader of the rules finds the one exemption from them. |
-| `ci.yml` | One line: a top-level `permissions: contents: read` (Decisions). It declares none today (ci.yml:1-8), so its push and pull_request jobs ran with `Actions: write` and `Contents: write` (log lines 23 and 28 of jobs 144068629245, a push on main, and 144110208760, a pull request, `gh api repos/aghchan/simplegoapp/actions/jobs/<id>/logs`, 2026-12-03). No job needs more. `verify` checks out, installs Go, builds, vets, checks gofmt, runs staticcheck, regenerates and diffs the API, and tests (ci.yml:12-21; Makefile:6-7). `plugin` checks out, installs Node and validates the plugins (:25-30). No step pushes, comments or writes a check, and checkout and setup-go use the token only to read. The Go cache is `cache-mode`'s, not the token's: `permissions` has no cache scope (github/docs data/reusables/actions/github-token-available-permissions.md lines 4-22). Its paths-ignore (ci.yml:5, :7) covers only Base to Base files, so it runs on the new files. Step 13 reads its push runs, and R27 pins its name, push trigger and permissions. | ci's jobs run as before, with a token that reads only. |
+| `ci.yml` | **ci.yml** below. | ci's jobs run as before, with a token that reads only. |
 | `basetobase-*.yml` | Unchanged. Their concurrency groups (basetobase-agent.yml:30, basetobase-ci.yml:20, basetobase-trail-names.yml:21) differ from `release`. Agent runs can write main's Actions cache; release.yml reads no cache ("Security"). | Unchanged. |
 | Existing tags | Read, never changed. v0.1.0–v0.2.7 are lightweight. v0.3.0 and v0.3.1 are annotated by the owner. All are on main's history (`git cat-file`, `git merge-base --is-ancestor`, 2026-12-03). Steps 9–12 read both kinds, peeled to their commit. | Unchanged. |
 | recruiter `CLAUDE.md:28` | **recruiter CLAUDE.md:28** below. | recruiter sessions dispatch the workflow instead of pushing a tag. |
@@ -182,12 +182,12 @@ and pkg/linear's client (pkg/linear/service.go:144); Decisions says why
 
   The workflow sets `permissions` to `contents: write` and `actions: read`,
   the top-level `cache-mode` to `none`, and `concurrency` to the group
-  `release` with `cancel-in-progress: false`. The job's `if:` lets it run
-  only when both actors are the repository owner ("Security", Callers).
+  `release` with `cancel-in-progress: false`. The job's `if`, in the YAML
+  above, runs the job only for the owner ("Security", Callers).
 - Fails:
   - A run whose actor or triggering actor is not the owner ends `skipped`
     before any runner starts: no token, no checkout, no program and no
-    annotation ("Security", Callers).
+    annotation ("Security", Callers; Tests says why it has no test).
   - The program's exit 1 fails the run (L3).
   - A dispatch while one run holds the group and another is pending
     cancels the pending run (Scaling's Concurrency bullet) (L4).
@@ -211,6 +211,11 @@ and pkg/linear's client (pkg/linear/service.go:144); Decisions says why
   - L1 and L2 run it.
   - L3 shows a refusal failing the run.
   - L4 shows a pending run cancelled.
+  - The skipped path has no committed test, because GitHub evaluates the
+    job's `if` before the job is routed to a runner, so no program code
+    runs; R15 pins the expression, and no live check dispatches as a
+    non-owner (the only non-owner caller is the Dispatch App, which this
+    design never drives).
 
   The checkout, setup-go, the run and the cancelling are GitHub's
   behaviour, which no committed test can run. So they have live checks.
@@ -219,6 +224,39 @@ and pkg/linear's client (pkg/linear/service.go:144); Decisions says why
   (`contents: write`), :38 (checkout) and :74 (push); the `concurrency`
   and `workflow_dispatch` pages cited above. How each action's SHA was
   found is in "Infrastructure and dependencies".
+
+**ci.yml** (in `.github/workflows/ci.yml`)
+- Is: two lines added at the top level, which declare no `permissions`
+  today (ci.yml:1-8):
+  ```yaml
+  permissions:
+    contents: read
+  ```
+- Inputs: None, because it is a config key that reads nothing.
+- Does: gives both jobs a token that reads contents and nothing else, since
+  unspecified permissions are none ("Security", Token). No job needs more.
+  `verify` checks out, installs Go, builds, vets, checks gofmt, runs
+  staticcheck, regenerates and diffs the API, and tests (ci.yml:12-21;
+  Makefile:6-7). `plugin` checks out, installs Node and validates the
+  plugins (:25-30). No step pushes, comments or writes a check, and checkout
+  and setup-go use the token only to read. The Go cache is `cache-mode`'s,
+  not the token's: `permissions` has no cache scope (github/docs
+  data/reusables/actions/github-token-available-permissions.md lines 4-22).
+  Its paths-ignore (ci.yml:5, :7) covers only Base to Base files, so it
+  runs on the new files. Step 13 reads its push runs. Decisions has the
+  reason for the change.
+- Fails: a step added later that needs a write permission fails at that
+  step; nothing today needs one (Does). A change to the key fails R27.
+- Bounds: two lines. No run time or size changes.
+- Applies: every ci run, push and pull_request.
+- Tests: R27 pins the workflow's name, its push trigger and the
+  top-level `permissions`, with no job setting its own.
+- Sources, all read 2026-12-03: ci.yml:1-30, which has no `permissions`
+  key; the job logs of jobs 144068629245 (a push on main) and 144110208760
+  (a pull request), `gh api repos/aghchan/simplegoapp/actions/jobs/<id>/logs`,
+  whose "GITHUB_TOKEN Permissions" group lists `Actions: write` at line 23
+  and `Contents: write` at line 28 of each. So without the key its push and
+  pull_request jobs ran with those two.
 
 **release program** (in `cmd/release`, package `main`)
 - Is: a Go program, run as `go run ./cmd/release`.
@@ -355,8 +393,8 @@ and pkg/linear's client (pkg/linear/service.go:144); Decisions says why
   8. **On main.** If `IsAncestor(<commit>, origin/main)` is false: "commit
      <commit> is not on main's history".
   9. **New version.** `Tags()` lists every `v*` tag with its commit,
-     lightweight and annotated alike, in one call. It is the only git call
-     of steps 9–11, and steps 10 and 11 filter its result. If the list
+     lightweight and annotated alike (the `Tags` row of the table in
+     cmd/release/CLAUDE.md). Steps 10 and 11 filter its result. If the list
      holds `<version>`: "<version> already exists at <its commit>", the
      tag peeled to its commit.
   10. **Untagged commit.** If a release-shaped tag in that list is at
@@ -431,8 +469,8 @@ and pkg/linear's client (pkg/linear/service.go:144); Decisions says why
       - `RemoteTag` fails: failure, `could not verify origin's <version>;
         run the released test in CLAUDE.md "Releases"`.
 
-  Any other error from **Git** in steps 7–12 and 15, an exit its table
-  gives no meaning, is a failure: "git failed at <step>; origin unchanged;
+  Any other error from **Git** in steps 7–12 and 15, an exit the table in
+  cmd/release/CLAUDE.md gives no meaning, is a failure: "git failed at <step>; origin unchanged;
   see the log", naming the step in lower case (for step 15, "git failed at
   tag; origin unchanged; see the log"). git's own error is above it in the
   log. A `Tags` failure is step 9's ("git failed at new version"); steps
@@ -468,8 +506,7 @@ and pkg/linear's client (pkg/linear/service.go:144); Decisions says why
     on the same body), so 100 runs are about 1.4 MB (100 × 13,635 =
     1,363,500 bytes). The 4 MiB cap, 4,194,304 bytes, holds a full page of
     100 runs at up to 41,943 bytes a run, about 42 KB, three times today's.
-  - One git call for steps 9–11, whatever the number of tags.
-  - The subject is at most 200 runes.
+  - The tag message's subject is capped by step 15.
   - Deadlines and `waitDelay`, the fields of `config`, with the values in
     `defaults` (Decisions gives each reason):
     - `runDeadline`, 3 minutes, for `run`'s context;
@@ -490,37 +527,14 @@ and pkg/linear's client (pkg/linear/service.go:144); Decisions says why
     measured setup ("Scaling", Cost), so 45 + 180 + 30 + 4 = 259 s, under the job's 300 s with 41 s to
     spare, and the program prints its line before the cap. Only setup is
     measured; the git calls, the REST read and the push are not. One
-    stalled git call ends within `gitDeadline` + `waitDelay`, 62 s, and the
-    run's 3 minutes bound several.
+    stalled git call ends within `gitDeadline` + `waitDelay` = 60 + 2 =
+    62 s. Two stalls take 124 s, inside `runDeadline`'s 180 s. A third
+    would start at 124 s and `runDeadline` would end it at 180 s, so the
+    cap allows two full stalls.
 - Applies: every run, dry or not.
-- Tests:
-
-  | Step | Test |
-  |---|---|
-  | 1 | R18 |
-  | 2 | R18 |
-  | 3 | R3 |
-  | 4 | R4 |
-  | 5 | R5 |
-  | 6 | R16; a stall R26 |
-  | 7 | R6; a git failure R24, by a wrapper and by a damaged HEAD |
-  | 8 | R7; a git failure R24 |
-  | 9 | R8; a `Tags` failure R24 |
-  | 10 | R9 |
-  | 11 | R10 |
-  | 12 | R11; a git failure R24 |
-  | 13 | R1 (the request), R12 and R27 (the workflow it reads); a stall R26 |
-  | 14 | R1 and R14 |
-  | 15 | R2; git failures R22 and R24 |
-  | 16 | R2; its failure R13 and R19; a git failure R24; a stall R26 |
-  | 17 | R2, R13, R17, R19, R20, R21; a stall R26 |
-  | the order | R1 and R2 (the `ok:` lines); a row with a second fault in R3, R4, R5, R7, R8, R10 and R18; the request count of every row |
-  | `main` | R25 |
-  | `run`'s deadlines | R26; `defaults` R15 |
-  | `escape` | R5's escaping rows |
-  | `successors` | R10's two direct rows |
-
-  Every test asserts its outcome line exactly.
+- Tests: the step → test table is in cmd/release/CLAUDE.md ("Steps and
+  tests"), stated nowhere else in this design. Every test asserts its outcome
+  line exactly.
 - Sources: the run list takes `head_sha` and `event`, and its response
   requires `total_count` and `workflow_runs`; a run has a nullable
   `conclusion` and a `run_attempt`, "higher if the workflow was re-run"
@@ -547,30 +561,20 @@ and pkg/linear's client (pkg/linear/service.go:144); Decisions says why
   `Wait` open past it. R26 passes a file as `log`, as `main` does, so it
   tests the path `main` runs. Tests pass the clone's
   directory, so none changes the process's working directory, and tests
-  may run in parallel. Its methods and the git each runs:
-
-  | Method | git |
-  |---|---|
-  | `Fetch(ctx)` | `fetch --force origin +refs/heads/main:refs/remotes/origin/main +refs/tags/*:refs/tags/*` |
-  | `ObjectType(ctx, sha) (typ string, found bool, err error)` | `cat-file --batch-check`, the SHA on stdin: `<sha> <type> <size>` gives the type, found; `<sha> missing` is not found and no error; any non-zero exit, unparseable output, or git failing to start is an error |
-  | `IsAncestor(ctx, a, b)` | `merge-base --is-ancestor <a> <b>`: exit 0 is true, 1 is false |
-  | `Tags(ctx)` | `for-each-ref --format=%(refname:strip=2) %(objectname) %(*objectname) refs/tags/v*`, once per run, for steps 9–11: each line is a tag's name, its object and its peeled object; a tag's commit is the third field, or the second for a lightweight tag, whose third is empty |
-  | `Subject(ctx, commit)` | `log -1 --format=%s <commit>` |
-  | `Tag(ctx, version, commit, message)` | `tag -a --cleanup=verbatim -F - <version> <commit>`, the message on stdin, with `GIT_COMMITTER_NAME=github-actions[bot]` and `GIT_COMMITTER_EMAIL=41898282+github-actions[bot]@users.noreply.github.com` in its environment |
-  | `TagObject(ctx, name)` | `rev-parse --verify refs/tags/<name>`: the tag object's SHA |
-  | `Push(ctx, version)` | `push origin refs/tags/<version>` |
-  | `RemoteTag(ctx, version) (object, commit string, err error)` | `ls-remote --tags origin refs/tags/<version> refs/tags/<version>^{}`: the object is the tag line's SHA; the commit is the `^{}` line's SHA, or the tag line's for a lightweight tag; no line means origin lacks it, and both are empty |
+  may run in parallel. Its methods and the git each runs, with what each
+  exit means, are the table in cmd/release/CLAUDE.md ("Git calls"), stated
+  nowhere else in this design.
 
 - Inputs: values that passed their shape checks, so no argument starts
   with `-`. The tag message and `ObjectType`'s SHA go on stdin.
 - Does: one git process per call.
-- Fails: a non-zero exit that its row does not give a meaning, a failure to
+- Fails: a non-zero exit that its row of the table in cmd/release/CLAUDE.md
+  does not give a meaning, a failure to
   start, or a deadline returns an error, which `steps` turns into its
   step's failure (R22, R24, R26).
 - Bounds: one process per call, each within `gitDeadline` + `waitDelay`
-  (**release program** Bounds, Deadlines). `Tags()` is one call, whatever
-  the tag count. A real run starts 10 git processes, the table's nine
-  methods with `IsAncestor` twice: `Fetch`, `ObjectType`, `IsAncestor`,
+  (**release program** Bounds, Deadlines). A real run starts 10 git processes,
+  the nine methods of the table in cmd/release/CLAUDE.md with `IsAncestor` twice: `Fetch`, `ObjectType`, `IsAncestor`,
   `Tags` and `IsAncestor` for steps 6, 7, 8, 9–11 and 12 (5, which is a
   whole dry run), plus `Subject`, `Tag` and `TagObject` (step 15), `Push`
   (step 16) and `RemoteTag` (step 17), 5 more; 5 + 5 = 10. Three of them
@@ -607,9 +611,10 @@ and pkg/linear's client (pkg/linear/service.go:144); Decisions says why
     object and then its commit, for both kinds on one commit (git 2.43.0,
     run locally 2026-12-03). A nested tag, a tag of v0.3.1's tag object,
     printed v0.3.1's tag object as its third field: before git 2.44.0 the
-    `*` fields dereference once (git/git v2.43.0 ref-filter.c:2516-2521,
-    "This derefs tag only once"), and from 2.44.0 they peel fully (v2.44.0
-    ref-filter.c:2513-2518), read 2026-12-03 from raw.githubusercontent.com.
+    `*` fields dereference once (https://raw.githubusercontent.com/git/git/v2.43.0/ref-filter.c lines
+    2516-2521, "This derefs tag only once"), and from 2.44.0 they peel fully
+    (https://raw.githubusercontent.com/git/git/v2.44.0/ref-filter.c lines
+    2513-2518), both read 2026-12-03.
     The runner's 2.56.1 peels fully, and no fixture holds a nested tag. A push of an existing tag without
     `--force` was rejected, "the tag already exists in the remote" (git
     2.43.0, run locally 2026-12-03).
@@ -730,7 +735,7 @@ runs)
     server closed a connection the client had used before, and once on a
     fresh server (go 1.24.7, run locally 2026-12-03). Each row closes its
     server, and `Close` also drops the default transport's idle
-    connections (go 1.25.0 src/net/http/httptest/server.go:240-241), so no
+    connections (Sources has the line), so no
     row reuses another's. R26's two blocking handlers, one that never
     answers and one that stalls after its headers, each block on a channel
     that the row closes before it calls `Close`, because `Close` "blocks
@@ -820,8 +825,8 @@ runs)
   failing against the program.
 - Sources, all read 2026-12-03: plugins/standard/standard_test.go:36-57
   (a test that runs a script with `os/exec`); ci.yml:21 (the test
-  command); go 1.25.0 src/net/http/httptest/server.go:240-241 (`Close`
-  drops idle connections); `go doc` for `os/exec.Cmd` and
+  command); https://raw.githubusercontent.com/golang/go/go1.25.0/src/net/http/httptest/server.go
+  lines 240-241 (`Close` drops idle connections); `go doc` for `os/exec.Cmd` and
   `httptest.Server.Close` (go 1.25.0); gh-docs variables, for `CI`.
 
 **CLAUDE.md "Releases"** (in `CLAUDE.md`, after "Commands", CLAUDE.md:10-15)
@@ -968,11 +973,44 @@ reads a run title.
 
   The git each `Git` method runs and what its exits mean. Code comments say only why.
 
-  Git table: copied verbatim from the **Git** method table of this design.
+  | Method | git |
+  |---|---|
+  | `Fetch(ctx)` | `fetch --force origin +refs/heads/main:refs/remotes/origin/main +refs/tags/*:refs/tags/*` |
+  | `ObjectType(ctx, sha) (typ string, found bool, err error)` | `cat-file --batch-check`, the SHA on stdin: `<sha> <type> <size>` gives the type, found; `<sha> missing` is not found and no error; any non-zero exit, unparseable output, or git failing to start is an error |
+  | `IsAncestor(ctx, a, b)` | `merge-base --is-ancestor <a> <b>`: exit 0 is true, 1 is false |
+  | `Tags(ctx)` | `for-each-ref --format=%(refname:strip=2) %(objectname) %(*objectname) refs/tags/v*`, once per run: one listing serves steps 9–11, so a run's git calls do not grow with the tag count. Each line is a tag's name, its object and its peeled object; a tag's commit is the third field, or the second for a lightweight tag, whose third is empty |
+  | `Subject(ctx, commit)` | `log -1 --format=%s <commit>` |
+  | `Tag(ctx, version, commit, message)` | `tag -a --cleanup=verbatim -F - <version> <commit>`, the message on stdin, with `GIT_COMMITTER_NAME=github-actions[bot]` and `GIT_COMMITTER_EMAIL=41898282+github-actions[bot]@users.noreply.github.com` in its environment |
+  | `TagObject(ctx, name)` | `rev-parse --verify refs/tags/<name>`: the tag object's SHA |
+  | `Push(ctx, version)` | `push origin refs/tags/<version>` |
+  | `RemoteTag(ctx, version) (object, commit string, err error)` | `ls-remote --tags origin refs/tags/<version> refs/tags/<version>^{}`: the object is the tag line's SHA; the commit is the `^{}` line's SHA, or the tag line's for a lightweight tag; no line means origin lacks it, and both are empty |
 
   ## Steps and tests
 
-  Step → test table: copied verbatim from the Tests table of **release program** in this design.
+  | Step | Test |
+  |---|---|
+  | 1 | R18 |
+  | 2 | R18 |
+  | 3 | R3 |
+  | 4 | R4 |
+  | 5 | R5 |
+  | 6 | R16; a stall R26 |
+  | 7 | R6; a git failure R24, by a wrapper and by a damaged HEAD |
+  | 8 | R7; a git failure R24 |
+  | 9 | R8; a `Tags` failure R24 |
+  | 10 | R9 |
+  | 11 | R10 |
+  | 12 | R11; a git failure R24 |
+  | 13 | R1 (the request), R12 and R27 (the workflow it reads); a stall R26 |
+  | 14 | R1 and R14 |
+  | 15 | R2; git failures R22 and R24 |
+  | 16 | R2; its failure R13 and R19; a git failure R24; a stall R26 |
+  | 17 | R2, R13, R17, R19, R20, R21; a stall R26 |
+  | the order | R1 and R2 (the `ok:` lines); a row with a second fault in R3, R4, R5, R7, R8, R10 and R18; the request count of every row |
+  | `main` | R25 |
+  | `run`'s deadlines | R26; `defaults` R15 |
+  | `escape` | R5's escaping rows |
+  | `successors` | R10's two direct rows |
 
   ## Adding a step
 
@@ -985,9 +1023,9 @@ reads a run title.
 - Inputs: None, because it is guidance for whoever edits the directory.
 - Does: holds what an editor of the program needs, as CLAUDE.md:35-36 asks
   of every directory that embodies a pattern. The git commands and exit
-  meanings and the step → test table live in this design and in this
-  file, where a later editor updates them; the code carries only short
-  why comments (Decisions).
+  meanings and the step → test table are written once, in this file's text
+  above, where a later editor updates them; this design points here, and
+  the code carries only short why comments (Decisions).
 - Fails: None, because nothing runs it. A breach of its rules fails R15
   (`env`, `run-name`, the cache settings, the deadlines and `waitDelay`),
   R3 or R5 (`escape`), R19 (`--force`), R26 (the `*os.File` wrap) or R27
@@ -1129,8 +1167,8 @@ None, because no table changes. A tag is a git ref on origin.
   (2026-08-15 to 2026-12-03, 3.6 months), 4.2 a month. The history is a
   burst in four days and nothing since, so this is an assumption,
   not a forecast. That gives about 60 within a year (12 + 4 × 12). Steps
-  9–11 share one tag listing, so a run's git calls do not grow with the
-  tag count.
+  9–11 read it through one listing (the `Tags` row of the table in
+  cmd/release/CLAUDE.md).
 - **Concurrency.**
   - **release.yml**'s `concurrency` lets one run hold the group. One more
     run waits as pending. Each holds the group for at most the job's
@@ -1171,9 +1209,9 @@ None, because no table changes. A tag is a git ref on origin.
 | `actions/checkout` | Pinned in **release.yml**: the commit of v6.1.0, which `v6` also points at (`git ls-remote https://github.com/actions/checkout 'refs/tags/v6*'`, 2026-12-03; this session's proxy refuses `gh api` for that repository). Pinned by SHA because the job holds `contents: write` and writes permanent refs. The repo has no dependabot.yml (.github/ holds only workflows/, 2026-12-03), so bumps are by hand (**cmd/release/CLAUDE.md**). | $0 |
 | `actions/setup-go` | Pinned in **release.yml**: the commit of v6.5.0, which `v6` also points at (the same read on https://github.com/actions/setup-go). Pinned and bumped as checkout. Its cache is off ("Security"). | $0 |
 | Actions cache | Not used, by the no-cache rule ("Security", Go cache). So the repository's 10 GB cache allowance (gh-docs:billing/concepts/product-billing/github-actions line 51) and its usage, which this session cannot read (`actions/cache/usage` → 403, 2026-12-03), do not bear on a release. The cost is a cold build ("Scaling", Cost). | $0 |
-| Go | go.mod:3's `go 1.25.0`, installed by setup-go from `go-version-file`. setup-go tries three sources in order: the runner's tool cache, the version manifest on the `main` branch of github.com/actions/go-versions, then a download from go.dev/dl (setup-go README.md:76-79 at the pinned commit 924ae3a, read 2026-12-03 from raw.githubusercontent.com). So a run needs github.com or go.dev reachable from the runner. If setup-go cannot install Go, the run ends before the program with no outcome line, and CLAUDE.md "Releases"'s no-outcome rule applies. | $0 |
-| `git` | The image's, and the only tool the program takes from it: Git 2.56.1 on `ubuntu-latest`, Ubuntu 26.04 image 20261122.9.1 (https://github.com/actions/runner-images/blob/main/README.md and https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2604-Readme.md, read 2026-12-03 from raw.githubusercontent.com). The git commands it runs are the **Git** table's. `ci` runs R1–R27 on the same label (ci.yml:10); why the label floats is in Decisions. | $0 |
-| Caller tools: `gh`, `git`, `go` | The session's image supplies them, or the owner's machine; this design installs none. Tested here: gh 2.89.0, git 2.43.0, and go 1.24.7, which ran go.mod's go 1.25.0 inside this module (`go version`, 2026-12-03). Minimums, from what CLAUDE.md "Releases" and L2 run, all read 2026-12-03 from raw.githubusercontent.com: gh 2.21.0, the first that builds nested fields from `inputs[version]=…` (cli/cli v2.21.0 pkg/cmd/api/api.go:100; v2.20.0's `parseFields`, api.go:470-490, keeps each key flat), and which has `--jq` (:231) and `-F`'s typed values for `return_run_details=true` (:88); git 2.0.0, whose manual has `ls-remote --tags <repository> <refs>...` (git/git v2.0.0 Documentation/git-ls-remote.txt:12-13 and :55-58), `fetch --no-tags` (fetch-options.txt:67) and `cat-file -p` (git-cat-file.txt:44); go 1.21, the first that runs the toolchain a go.mod names (golang/website _content/doc/toolchain.md:8 and :24-25), which `go get` needs for recruiter's `go 1.25.0` (recruiter go.mod:3), and which has `go list -m -json`'s `Origin` (added in go1.19, golang/go go1.19 src/cmd/go/internal/modinfo/info.go:33). L3, L1 and L2 run the commands verbatim. | $0 |
+| Go | go.mod:3's `go 1.25.0`, installed by setup-go from `go-version-file`. setup-go tries three sources in order: the runner's tool cache, the version manifest on the `main` branch of github.com/actions/go-versions, then a download from go.dev/dl (setup-go README.md lines 76-79 at the pinned commit 924ae3a, https://raw.githubusercontent.com/actions/setup-go/924ae3a1cded613372ab5595356fb5720e22ba16/README.md, read 2026-12-03). So a run needs github.com or go.dev reachable from the runner. If setup-go cannot install Go, the run ends before the program with no outcome line, and CLAUDE.md "Releases"'s no-outcome rule applies. | $0 |
+| `git` | The image's, and the only tool the program takes from it: Git 2.56.1 on `ubuntu-latest`, Ubuntu 26.04 image 20261122.9.1 (https://github.com/actions/runner-images/blob/main/README.md and https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2604-Readme.md, read 2026-12-03 from raw.githubusercontent.com). The git commands it runs are the table in cmd/release/CLAUDE.md. `ci` runs R1–R27 on the same label (ci.yml:10); why the label floats is in Decisions. | $0 |
+| Caller tools: `gh`, `git`, `go` | The session's image supplies them, or the owner's machine; this design installs none. Tested here: gh 2.89.0, git 2.43.0, and go 1.24.7, which ran go.mod's go 1.25.0 inside this module (`go version`, 2026-12-03). Minimums, from what CLAUDE.md "Releases" and L2 run, each read 2026-12-03: gh 2.21.0, the first that builds nested fields from `inputs[version]=…` (https://raw.githubusercontent.com/cli/cli/v2.21.0/pkg/cmd/api/api.go line 100; https://raw.githubusercontent.com/cli/cli/v2.20.0/pkg/cmd/api/api.go, `parseFields`, lines 470-490, keeps each key flat), and which has `--jq` (v2.21.0 api.go line 231) and `-F`'s typed values for `return_run_details=true` (line 88); git 2.0.0, whose manual has `ls-remote --tags <repository> <refs>...` (https://raw.githubusercontent.com/git/git/v2.0.0/Documentation/git-ls-remote.txt lines 12-13 and 55-58), `fetch --no-tags` (https://raw.githubusercontent.com/git/git/v2.0.0/Documentation/fetch-options.txt line 67) and `cat-file -p` (https://raw.githubusercontent.com/git/git/v2.0.0/Documentation/git-cat-file.txt line 44); go 1.21, the first that runs the toolchain a go.mod names (https://raw.githubusercontent.com/golang/website/master/_content/doc/toolchain.md lines 8 and 24-25), which `go get` needs for recruiter's `go 1.25.0` (recruiter go.mod:3), and which has `go list -m -json`'s `Origin` (added in go1.19, https://raw.githubusercontent.com/golang/go/go1.19/src/cmd/go/internal/modinfo/info.go line 33). L3, L1 and L2 run the commands verbatim. | $0 |
 | proxy.golang.org | The Go module mirror: "The Go team is providing the following services run by Google" (https://proxy.golang.org/, read 2026-12-03). No account. L2's resolution check reads it: `go env GOPROXY` here is `https://proxy.golang.org,direct`, and `curl https://proxy.golang.org/github.com/aghchan/simplegoapp/@v/list` returned 200 with the tags counted in "Scaling", Tags (2026-12-03). Its lag is in "How we'll know it works", L2. | $0 |
 | sum.golang.org | The Go checksum database, from the same holder and page, which `go` checks each fetched module against. No account. `curl https://sum.golang.org/lookup/github.com/aghchan/simplegoapp@v0.3.1` returned 200 (2026-12-03). | $0 |
 | `gopkg.in/yaml.v3` | v3.0.1, already a dependency (go.mod:19), for R15, R25 and R27 | $0 |
@@ -1193,7 +1231,7 @@ shape is in the element that owns it.
   go.mod` and `cache: false` (Does 2). setup-go's own `cache` default is
   `true` (setup-go action.yml:17 at v6.5.0), so the no-cache rule needs
   the key ("Security", Go cache);
-- **ci.yml**: a top-level `permissions: contents: read` (Fit);
+- **ci.yml**: a top-level `permissions: contents: read` (**ci.yml**);
 - **release program**: `runDeadline`, `gitDeadline`, `httpTimeout`,
   `verifyDeadline` and `waitDelay`, fields of `config` valued in
   `defaults` (Bounds); the eight runner variables (Inputs).
@@ -1289,10 +1327,8 @@ costs nothing.
   (gh-docs:actions/reference/workflows-and-actions/workflow-syntax#permissions).
   No secret is added.
 - **Other workflows.** Each one's trigger and token, read 2026-12-03:
-  - ci.yml: `push` to main and `pull_request` (ci.yml:2-7). It declares no
-    `permissions`, so its jobs get the repository's default token, which
-    held `Contents: write` and `Actions: write` (Fit); §1 sets
-    `contents: read`.
+  - ci.yml: `push` to main and `pull_request` (ci.yml:2-7); its token is
+    in **ci.yml**.
   - basetobase-agent.yml: `workflow_dispatch` (:6-7); `contents: read` and
     `id-token: write` (:25-27).
   - basetobase-ci.yml: `push` to main, `pull_request` and
@@ -1497,7 +1533,7 @@ The tests:
 - **R2.** The same with `DRY_RUN=false` → exit 0 and the release line.
   `out` is exactly R1's lines, then `ok: tag` and `ok: push`.
   Origin's `v0.4.0` is a tag object (`git cat-file -t`) that peels to C.
-  Its tagger is the identity of the **Git** table's Tag row, name and
+  Its tagger is the identity of the Tag row of the table in cmd/release/CLAUDE.md, name and
   email, and its message is step 15's bytes, filled in for C and the test's
   variables, ending in one `\n`; its first line is
   `v0.4.0: subject-canary-9f3`. Variants of C's subject, each in its own
@@ -1733,9 +1769,7 @@ The tests:
   - its inputs are `version`, `commit` and `dry_run`, with the types and
     `required` flags of **release.yml**, and `dry_run` defaults to `true`;
   - `permissions` is exactly `contents: write` and `actions: read`;
-  - the `release` job's `if` is exactly `github.actor ==
-    github.repository_owner && github.triggering_actor ==
-    github.repository_owner`;
+  - the `release` job's `if` equals the `if` in **release.yml**;
   - `run-name` references no input other than `inputs.dry_run`;
   - every setting of the no-cache rule ("Security", Go cache), a job's
     `cache-mode` included;
@@ -1835,7 +1869,7 @@ The tests:
   - every command passes `sh -n`.
 - **R24.** Git failing at a step. One table-driven test, one row per git
   call with no test of its own: a **Git** wrapper returns an error that the
-  **Git** table gives no meaning, from that call. Rows 7 `ObjectType`, 8
+  table in cmd/release/CLAUDE.md gives no meaning, from that call. Rows 7 `ObjectType`, 8
   `IsAncestor`, 9 `Tags` and 12 `IsAncestor` → "git failed at <step>;
   origin unchanged; see the log", with the step's lower-case name
   (`known commit`, `on main`, `new version`, `newer commit`). Steps 10 and
@@ -1989,8 +2023,13 @@ at L3 the same way. The owner is never asked to hold tags.
   and its annotation reads "would tag <next> at <merge>".
 - **L4.** Three dry runs of `<next>` at `<merge>`, dispatched within 10
   seconds → the second ends `cancelled`, the first and third succeed, and
-  origin has no `<next>`. If the first ends before the third is
-  dispatched, none is cancelled and the check is repeated once. If the
+  origin has no `<next>`. The 10 seconds: three dispatch calls take about
+  3 × 0.7 s = 2.1 s, taking the slowest REST read of "Scaling", Cost, 0.68 s,
+  for a dispatch, which is not measured; and a run spends at least 19 s in
+  setup before the program starts (**release.yml** Bounds, the fastest
+  setup-go), so the first is still running when the third is dispatched.
+  10 s is a chosen margin below that 19 s, not a measure. If the first ends
+  before the third is dispatched, none is cancelled and the check is repeated once. If the
   repeat also cancels nothing, L4 is recorded as inconclusive, not failed.
 - **L2.** The real run: annotation "tagged <next> at <merge>".
   `git ls-remote --tags origin <next> '<next>^{}'` prints the tag and its
@@ -2233,8 +2272,8 @@ commits their merged designs name.
   **(designer's call)**. Why: a commit has one push run per
   push of it as main's head (**release program** Bounds), so more than 100
   means that assumption broke; and the cap is sized to hold a full page of
-  100 runs with room, about 42 KB a run (4 MiB / 100; the measured run and
-  the working are in **release program** Bounds). Over:
+  100 runs with room (the size and the working are in **release program**
+  Bounds). Over:
   paging with `page=2` and an unbounded read (`io.ReadAll`, as
   pkg/http.GET does), which handle any count and size but add a loop for a
   case that should not occur and let one response fill the runner's
@@ -2264,7 +2303,8 @@ commits their merged designs name.
   call with a `release failed` line instead of a silent kill, and the four
   keep the invariant with room to spare (Bounds). Each is a chosen cap, not
   a measure: the git cap, for a 1.14 MiB pack (**release.yml** Bounds),
-  leaves the run room for three stalls; the HTTP cap covers one REST read
+  leaves the run room for two full stalls (the working is in
+  **release program** Bounds); the HTTP cap covers one REST read
   of at most 4 MiB, and `verifyDeadline` step 17's one `ls-remote`.
   `waitDelay` gives a killed git's children 2 s to close its pipes, then
   closes them (**Git** Sources has the measure).
@@ -2340,9 +2380,9 @@ commits their merged designs name.
   plugins/standard/standard_test.go:82 and :99 use, with every R id in
   cmd/release/CLAUDE.md replaced by a test name. Accepts: test names carry
   ids that this design defines, which cmd/release/CLAUDE.md points at.
-- The **Git** table's commands and exit meanings and the step → test
-  table live in this design and in cmd/release/CLAUDE.md, and the code
-  carries only short why comments **(designer's call)**. Why:
+- The Git method table (commands and exit meanings) and the step → test
+  table ship in cmd/release/CLAUDE.md, and this design states them once,
+  there; the code carries only short why comments **(designer's call)**. Why:
   CLAUDE.md:28-29 gives comment policy to `~/.claude/go-style-CLAUDE.md`,
   a file on the owner's machine and not in this container (`ls ~/.claude`,
   2026-12-03), so tables in comments cannot be checked against it; this
@@ -2350,7 +2390,8 @@ commits their merged designs name.
   tables as `Git`'s method comments and `steps`'s comment (revision 5).
   Accepts: cmd/release/CLAUDE.md is where a later editor updates those
   tables.
-- One tag listing, `Tags`, answers steps 9–11 **(designer's call)**. Why:
+- One tag listing, `Tags`, answers steps 9–11 (the `Tags` row of the table
+  in cmd/release/CLAUDE.md) **(designer's call)**. Why:
   one snapshot answers all three checks, so no tag pushed between calls
   can make them disagree, and one parse is tested once. Over: three
   methods with git's own peel per call (revision 6). Accepts: the listing
@@ -2366,9 +2407,9 @@ commits their merged designs name.
   (gh-docs:actions/concepts/security/github_token).
 - ci.yml gets a top-level `permissions: contents: read` **(designer's
   call)**. Why: ci's jobs run unmerged code and fetched tools with a token
-  that can write tags, and they need none of that write (Fit, ci.yml row).
-  Over: correcting the text and leaving ci's write token. Accepts: one
-  line in ci.yml and its pin (R27).
+  that can write tags, and they need none of that write (**ci.yml**).
+  Over: correcting the text and leaving ci's write token. Accepts: two
+  lines in ci.yml and their pin (R27).
 - The release job uses no Actions cache **(designer's call)**. Why: main's cache can be written by pull-request code, and this
   job holds `contents: write` ("Security", Go cache has the evidence). Over:
   trusting main's cache and setting agent jobs to `cache-mode: read`, which
@@ -2651,3 +2692,6 @@ Pre-check: 11 found, 11 fixed
 - FUN-45 R25 asserts the refusal is the last stdout line, so a second annotation line passes; Goal 6 says exactly one: revised How we'll know it works
 - FUN-46 R23 calls a message function whose name and signature are not fixed, and two Releases bullets stay unpinned: revised Fit with existing features
 - FUN-47 R2's subject rows do not fix the order of trim, UTF-8 repair and the 200-rune cut: revised How we'll know it works
+
+Round 7:
+Pre-check: 9 found, 9 fixed
