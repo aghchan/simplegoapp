@@ -75,7 +75,7 @@ thetraveler's acceptance, which deploys anyway (owner).
    A13, A17.
 2. Default deny. Once `auth.NewService` is registered, every path needs a
    valid token except `/health` and the two metadata paths. Done: A2, A11,
-   A12, A14, A16.
+   A12, A14, A16, A18.
 3. Claude can find the sign-in server from a `401`. Done: A2, A11.
 4. Sign-in degrades safely. Held keys keep verifying while the key set is
    unreachable. With no key held, protected paths answer `503` and recover
@@ -154,11 +154,11 @@ An app uses it or `pkg/auth`, never both (below).
 
 | Thing | Change | What existing callers see |
 |---|---|---|
-| `app.NewApp` (app/app.go:33) | Signature unchanged. 1) It calls a new function in `router.go` that takes the `app.MCP` entry out of the routes slice and passes the rest to `newRouter` unchanged. 2) After `resolve`, it looks up `auth.Service` as it looks up `postgres.Service` (app/app.go:86), but optionally. 3) It calls `router.go` again to mount the metadata routes (when `auth.Service` is registered) and the connector (when an `app.MCP` entry exists) on the router `newRouter` returns. 4) It panics when `auth.Service` is registered while `pkghttp.HasAuthMiddleware()` is true. | No change without the new entry and service. |
+| `app.NewApp` (app/app.go:33) | Signature unchanged. 1) It calls a new function in `router.go` that takes the `app.MCP` entry out of the routes slice and passes the rest to `newRouter` unchanged. 2) After `resolve`, it looks up `auth.Service` as it looks up `postgres.Service` (app/app.go:86), but optionally. 3) It calls `router.go` again, to the function that mounts the metadata routes and the connector. The connector (when an `app.MCP` entry exists) goes on the router `newRouter` returns. With `auth.Service` registered, the metadata routes go on the **Public-path dispatch**'s own router, and the function returns the dispatch, which `Handler()` serves in the router's place. 4) It panics when `auth.Service` is registered while `pkghttp.HasAuthMiddleware()` is true. | No change without the new entry and service. |
 | `app` package logger | `NewApp` gets its logger from an unexported package variable, `newLogger = logger.NewService` (owner). Only `app`'s own tests replace it. | No change: the same logger is built. |
-| `App.Run` chain (app/app.go:110-118) | Built by the new `Handler()`. The auth slot (line 117) holds `pkghttp.Auth()` when no `auth.Service` is registered, and the service's middleware when one is. Only one of them can be set. | Same chain for today's apps. |
+| `App.Run` chain (app/app.go:110-118) | Built by the new `Handler()`. The auth slot (line 117) holds `pkghttp.Auth()` when no `auth.Service` is registered, and the service's middleware when one is. Only one of them can be set. With `auth.Service` registered, the chain ends in the **Public-path dispatch** instead of the router. | Same chain for today's apps. |
 | `app` interface (app/app.go:18) | Gains `Handler() http.Handler`, the chain `Run` serves. `Run` calls it. | Additive. Tests use it with `httptest`. |
-| `router.go` (app/router.go) | All parsing of the routes slice stays here. It gains the `app.MCP` entry kind, the function that takes it out of the slice, and the function that mounts the metadata routes and the connector, with every connector registration panic and the **Public-path guard**. `newRouter` names its `/health` route for the guard; its signature is unchanged. `app/CLAUDE.md` "Router rules" lists the third entry kind. | Unchanged for `app.Spec` and path pairs. `router_test.go` calls `newRouter` as before. |
+| `router.go` (app/router.go) | All parsing of the routes slice stays here. It gains the `app.MCP` entry kind, the function that takes it out of the slice, and the function that mounts the metadata routes and the connector, with every connector registration panic. That function builds the **Public-path dispatch**. `newRouter` is unchanged. `app/CLAUDE.md` "Router rules" lists the third entry kind. | Unchanged for `app.Spec` and path pairs. `router_test.go` calls `newRouter` as before. |
 | `injectFields` (app/router.go:42) | Before injecting a field, it panics with `field <Name> of <Type> is unexported; injected fields must be exported` when the field cannot be set. Tool sets use it too. | Today an unexported field panics inside reflect; now the panic names it. Existing messages are unchanged (router_test.go:47-57). |
 | Config flattening (app/app.go:58-74) | For a field with an `env:` tag, `os.LookupEnv` is read first. Set and not empty: its value replaces the YAML value in the struct and in the flat map. Otherwise: the YAML value is exported as today (app/app.go:68). `env:` is for string fields only. A tagged field of another type panics with `config: <Section>.<Field> has an env tag but is not a string`; today it panics on the type assertion at app/app.go:68. The config file stays required (app/app.go:50-53). | Changes only when a tagged variable is already set at startup: today YAML overwrites it; after, it wins (owner). `main.go:23` (`TWILIO_PHONE_NUMBER`) is this repo's one tag today. |
 | `pkg/postgres` `connect` (pkg/postgres/service.go:120) | The DSN is built by a new unexported function, `dsn(config map[string]interface{}) (string, error)`, which `connect` calls; `connect` panics with its error before opening anything. `dsn` escapes the user and password with `url.UserPassword` (owner), so a credential containing `@`, `/`, `:`, `?` or `#` round-trips, and a DSN whose credentials need no escaping is byte-identical to today. When the connection fails, `connect` replaces the raw password, its escaped form and the whole DSN with `xxxxx` in the error's text before logging it, and in any panic text it raises (owner). An empty password skips the raw and escaped replacements, and the whole-DSN replacement always applies. A non-empty password is replaced wherever it appears, so a short development password such as `password` also hides that word in the error text (owner). `connect` opens the driver through an unexported variable, `open`, which tests replace. `dsn` reads `postgres_sslmode` with a checked type assertion. Absent or empty: the DSN is byte-identical to today. One of `disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full`: the DSN ends `?sslmode=<value>`. Anything else: `postgres: postgres_sslmode must be one of disable, allow, prefer, require, verify-ca, verify-full`. With `ENV=PRODUCTION` (owner): anything but `require`, `verify-ca` or `verify-full` gives `postgres: in production postgres_sslmode must be require, verify-ca or verify-full`; an empty `postgres_user` gives `postgres: in production postgres_user must be set`, and likewise for `postgres_password`. | Outside production, no change unless a credential was stored percent-encoded, which must now be stored raw (owner). In production, an app must set a TLS mode, a user and a password (owner). |
@@ -241,6 +241,7 @@ type Service interface {
     Middleware() pkghttp.Middleware
     ResourceMetadata() ResourceMetadata
     MetadataPaths() []string
+    PublicPaths() []string
 }
 type Identity struct {
     Subject string // the token's sub
@@ -277,8 +278,11 @@ func NewHandler(logger logger.Logger, info Info, tools []Tool) http.Handler
   "<value>"`. `main.go` reads `host, port := app.ListenAddr("localhost",
   8080)` and passes `host` and `port` as `NewApp`'s first two arguments
   (owner).
-- `Middleware()` leaves exactly `/health` and the paths `MetadataPaths()`
-  returns public. It takes no list.
+- `PublicPaths()` returns `/health` followed by `MetadataPaths()`.
+  `Middleware()` leaves exactly those paths public, comparing
+  `r.URL.Path` with each as an exact string. It takes no list. With the
+  service registered, a request on one of them never reaches an app route:
+  see the **Public-path dispatch** below.
 - A tool set is a pointer to a struct. `NewApp` injects its fields with
   `injectFields`, as it does a controller's. Every field must be exported
   and have a provider.
@@ -302,8 +306,6 @@ raised in `router.go` as the router's are (app/CLAUDE.md):
   `app.MCP requires auth.NewService in the service list`
 - `auth.NewService` with a `SetAuthMiddleware` hook set (raised in
   `NewApp`): `auth.NewService and SetAuthMiddleware are both set; use one`
-- with `auth.NewService` registered, an app route that matches `/health` or
-  a metadata path: the **Public-path guard** below
 - a second `app.MCP` entry
 - a path not starting with `/`
 - a connector path equal to `/health` or a metadata path, or matching a
@@ -320,22 +322,34 @@ raised in `router.go` as the router's are (app/CLAUDE.md):
 - more than 64 tools
 - `In` or `Out` that is not a struct
 
-**Public-path guard** (in `app/router.go`, the function that mounts the
-metadata routes)
-- Is: a startup panic, `app: route <path template> matches sign-in public
-  path <path>`, with `<no path>` for a route that has no path template.
-- Inputs: the router once every app route is on it, and the public paths:
-  `/health` and `MetadataPaths()`.
-- Does: with `auth.Service` registered, before the metadata routes are
-  added, walks the router once per public path with a `GET` for that path.
-  A route whose matcher matches, or matches the path with another method
-  (the router's `405`), panics. The framework's own `/health` route is
-  exempt; `newRouter` gives it a route name the walk recognises.
-- Fails: the panic stops startup, as every registration mistake does.
-- Bounds: one walk per public path, at most three, at startup only.
-- Applies: only with `auth.Service` registered. Without it no path skips
-  the token check, so apps without sign-in see no change (goal 8, C1).
-- Tests: A16.
+**Public-path dispatch** (in `app/router.go`, built by the function that
+mounts the metadata routes; served by `Handler()`)
+- Is: with `auth.Service` registered, the handler at the inner end of
+  `Handler()`'s chain, in the router's place. A request whose `r.URL.Path`
+  is one of `PublicPaths()` goes to a framework-only router. Every other
+  request goes to the router `newRouter` returns.
+- Inputs: the request; `PublicPaths()`, read once at startup; the router
+  `newRouter` returns.
+- Does: the framework-only router is a new `mux.Router` with
+  `SkipClean(true)`, so it sees the exact path the middleware compared. It
+  holds `GET /health` (the `HealthController`) and `GET` on each metadata
+  path, with the same not-found and method-not-allowed handlers as
+  `newRouter`'s (app/router.go:87-92). On a public path, `GET` gets the
+  framework's answer and any other method gets the `405` problem. The app's
+  routes, subrouters, connector and any handler the app sets on its router
+  are never consulted for a public path, so no matcher they use (path
+  template, `PathPrefix`, `Host`, `Headers`, `Queries`, `Schemes`,
+  `MatcherFunc`) can change the answer. The middleware and the dispatch read
+  the same list and compare the same way, so a path is public to one
+  exactly when it is public to the other. While sign-in is registered, an
+  app route on a public path is never reached; `app/CLAUDE.md` says so.
+- Fails: adds no startup panic and no per-request error of its own.
+- Bounds: one map lookup per request.
+- Applies: only with `auth.Service` registered. Without it, `Handler()`
+  serves the router as today, `/health` stays the last route
+  (app/router.go:83), and an app route that answers `/health` keeps doing
+  so (goal 8, C1).
+- Tests: A16 in §2; A18 in §3, for the connector.
 - Sources: the middleware lets a public path through by `r.URL.Path` alone
   (pkg/auth/middleware.go:24-34). `newRouter` adds `/health` after every
   app route (app/router.go:83), and the metadata routes are added after
@@ -343,7 +357,11 @@ metadata routes)
   catch-all answers those paths first. §2's final review reproduced
   `POST /health` reaching a `/{slug}` handler with no token (PR #26's
   description, https://github.com/aghchan/simplegoapp/pull/26, read
-  2026-12-03).
+  2026-12-03). A startup walk of the router cannot find every such route:
+  in gorilla/mux v1.8.1, `Route.Match` returns false with no match error
+  when a `Host`, `Headers`, `Queries`, `Schemes` or `MatcherFunc` matcher
+  fails (route.go:41-68), so a probe request sees only the routes whose
+  conditions it happens to meet.
 
 **Routes**
 
@@ -353,9 +371,10 @@ metadata routes)
 | `GET /.well-known/oauth-protected-resource` | `auth.Service` is registered | anonymous |
 | `GET /.well-known/oauth-protected-resource<P>` | same, and `P`, the path of `auth_resource`, is neither empty nor `/` | anonymous |
 
-Another method on these paths gets the router's `405` problem
-(app/router.go:90). On `<path>` that happens after the token check, so
-without a token the answer is `401`.
+Another method on these paths gets the `405` problem (app/router.go:90):
+on the two metadata paths from the **Public-path dispatch**, and on
+`<path>` from the router. On `<path>` that happens after the token check,
+so without a token the answer is `401`.
 
 **Metadata document.** `200`, `Content-Type: application/json`, body
 `{"resource":"<auth_resource>","authorization_servers":["<auth_issuer>"],"bearer_methods_supported":["header"]}`.
@@ -857,22 +876,34 @@ account.
 - A15. No `auth.Service` and no connector: routes answer with no token,
   `FromContext` returns `false`, and the recording logger holds the startup
   line once.
-- A16. With `auth.Service`, each of these app routes panics at startup with
-  the **Public-path guard** message:
-  - `/{slug}` with `POST`, on `/health`: the path matches with another
-    method;
-  - `/{a}/{b}` with `GET`, on `/.well-known/oauth-protected-resource`: a
-    direct match;
-  - `PathPrefix("/")` inside an `app.Spec` mount;
-  - a route with no path template that matches every request (a
-    `MatcherFunc` inside an `app.Spec` mount): the message names
-    `<no path>`.
+- A16. With `auth.Service` registered and `auth_resource` set to
+  `https://a.example/v1/mcp` (three public paths), each app registration
+  below starts. For each, with no token and again with a valid token:
+  `GET /health` gets the `HealthController`'s `200`, `GET` on each metadata
+  path gets the document, `POST` on each public path gets the `405`
+  problem, and the app's handler never runs (its call counter stays at 0).
+  One app per registration:
+  - `/{slug}` path pairs with `POST`, and with `SOCKET` (no method matcher);
+  - a `/{a}/{b}` `GET` path pair;
+  - a `/health` `GET` path pair;
+  - in `app.Spec` mounts: `PathPrefix("/")`; `/{slug}` on
+    `PathPrefix("/").Subrouter()`;
+    `/.well-known/oauth-protected-resource/{rest:.*}`; `/health` with
+    `Host("a.example")`, with `Queries("x", "1")` and with
+    `Headers("X-A", "1")`, each requested with that host, query or header;
+    `/{slug}` on `Host("a.example").Subrouter()`, requested with that host;
+    a `MatcherFunc` route that matches every request; and a mount that sets
+    the router's `MethodNotAllowedHandler` to one that writes `418`.
 
-  This repo's route shapes start: an `app.Spec` mount under `/v1`, `/hello`
-  and `/v1/socket` (main.go:47-55), and `GET /health` still answers `200`.
-  Without `auth.Service`, `/{slug}` starts.
+  Controls, with a valid token: routes `/healthz`, `/health/{x}` and
+  `/.well-known/other` each get their own handler's answer, so the dispatch
+  is exact; this repo's route shapes (main.go:47-55) answer as in A12.
+  Without `auth.Service`, `POST /health` reaches a `/{slug}` `POST`
+  handler and `GET /health` gets `200`, as today (C1).
 - A17. Outside production, an `auth_issuer` of `auth.example` (no scheme):
   startup panics with `auth: auth_issuer must be an absolute URL`.
+- A18. With `auth.Service` and an `app.MCP` entry at `/{x}`, A16's
+  requests get A16's answers and the connector's handler never runs.
 
 **Key set** (package `auth`, test clock, `authtest` server)
 
@@ -997,7 +1028,7 @@ the SDK's client)
     handler's output or `connector busy`, and the number of handler runs
     equals the number of outputs.
 - M14. These registration mistakes in "API contract" panic with their
-  messages (A16 covers the **Public-path guard**):
+  messages:
   - `app.MCP` without `auth.NewService`
   - a connector path of `/health`, a metadata path, or a path an `app.Spec`
     route already serves
@@ -1182,23 +1213,23 @@ evidence only).
 - **§2 Sign-in**, tagged v0.5.0.
   - `pkg/auth` and `pkg/auth/authtest`.
   - `Handler()`, the `newLogger` variable, and in `router.go` the function
-    that mounts the metadata routes.
+    that mounts the metadata routes and builds the **Public-path
+    dispatch**.
+  - `auth.Service.PublicPaths()` and the `auth_issuer` absolute-URL check.
   - `pkghttp.HasAuthMiddleware`, `pkghttp.GetBytes` and
     `apierror.Unavailable`.
   - jwt and jwkset.
   - The sign-in docs and the ownership rule.
-  - Tests A1–A15, K1–K10, G1, L1 and C1.
+  - Tests A1–A17, K1–K10, G1, L1 and C1.
 - **§3 Connector**, tagged v0.6.0.
   - `pkg/mcp`, and in `router.go` the `app.MCP` entry kind, the function
     that takes it out of the slice, the connector added to the mount
     function, and the connector registration panics.
   - `apierror.TooLarge`.
   - The named panic in `injectFields`.
-  - The **Public-path guard**, and the `auth_issuer` absolute-URL check in
-    `pkg/auth`.
   - The SDK.
   - The docs, `app/CLAUDE.md`, `app/tool/CLAUDE.md` and the golden flow.
-  - Tests M1–M16, R1, L2, B1, A16 and A17.
+  - Tests M1–M16, R1, L2, B1 and A18.
 
 §2 does not need §1. §3 needs §2 for `Handler()`, `auth.FromContext` and
 the sign-in requirement. thetraveler requires v0.6.0.
@@ -1302,15 +1333,23 @@ the sign-in requirement. thetraveler requires v0.6.0.
   names the key instead (A17). Over: accepting any string, which hides the
   typo until the first sign-in fails. Accepts: one more startup panic, for a
   value that could never verify a token.
-- An app route that matches a sign-in public path panics at startup, and the
-  check ships in §3 **(designer's call)**. Why: the middleware exempts those
-  paths by path alone, so such a route runs with no verified caller, the
-  first anti-goal (**Public-path guard**); §3 already checks the connector
-  path against the router with the same matcher. Over: a fourth PR after §2
-  tagged v0.5.0, which ships a guard no app needs yet, since no app
-  registers sign-in before thetraveler and thetraveler requires v0.6.0.
-  Accepts: v0.5.0 lacks the guard, and an app with sign-in and a root
-  catch-all moves the catch-all under a prefix.
+- With sign-in registered, a request on a public path is dispatched to a
+  framework-only router, so no app route can answer it **(designer's
+  call)**. Why: the middleware exempts those paths by path alone, so an app
+  route that answered one would run with no verified caller, the first
+  anti-goal; a startup check of the app's routes cannot see routes
+  conditioned on host, headers, queries or a custom matcher
+  (**Public-path dispatch**). Over: a startup panic found by walking the
+  router (revision 8), which misses those routes. Accepts: while sign-in
+  is registered, an app route on `/health` or a metadata path is never
+  reached, with no startup error to say so.
+- The **Public-path dispatch** and the `auth_issuer` absolute-URL check
+  ship in §2, before v0.5.0 is tagged **(designer's call)**. Why: v0.5.0 is
+  the first version an app can register sign-in with, and a tag is
+  permanent, so shipping them later leaves a released version in which an
+  app route can answer a public path with no token. Over: shipping them in
+  §3, which revision 8 chose because no app registers sign-in before
+  thetraveler. Accepts: §2's PR waits for this revision to merge.
 - The connector is stateless with JSON responses, tools only, and one
   endpoint per app **(designer's call)**.
 - Protocol errors keep the SDK's bodies. Only the framework's own `401`,
@@ -1476,3 +1515,13 @@ Quorum: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear on revision 7
 
 Round 8:
 Pre-check: 8 found, 8 fixed
+- BLD-17 Public-path guard: the probe request is not stated, and a path-and-method probe misses routes with Host, header or query matchers
+- BLD-18 'Absolute URL' for auth_issuer is not defined, and the order of the issuer checks is open
+- GOAL-18 Public-path guard walks with a bare GET, so host-, query- and header-scoped routes still serve /health with no token
+- GOAL-19 v0.5.0 ships the bypass the guard closes, against PR #26's note to the owner; folding a5c477e into §2 unweighed
+- QLT-12 Public-path guard probes with a bare GET, so conditional routes on a public path pass unseen
+- QLT-13 Guard re-derives the public path list in app instead of reading it from auth.Service
+- QLT-14 Connector clash check and public-path guard use different matching rules; Decisions says they share one
+- SEC-15 Guard walks with a bare GET; routes with Host, Queries or Headers matchers pass it and serve /health with no token
+- SEC-16 v0.5.0 is tagged with the known public-path bypass; the decision weighs a later fourth PR, not the guard before the tag
+- FUN-33 Public-path guard walks one bare GET, so Host, header and query routes slip past it
