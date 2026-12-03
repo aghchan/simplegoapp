@@ -12,12 +12,24 @@ config and panics on a misconfiguration; startup fetches nothing.
 ## Config
 
 None of these is a secret, so they are committed in `config.yml` and
-overridden in `local.yml`.
+overridden in `local.yml`. An app declares them in its config struct under
+these `config:` names:
+
+```go
+type Config struct {
+    Auth struct {
+        Provider string `yaml:"provider" config:"auth_provider"`
+        Issuer   string `yaml:"issuer"   config:"auth_issuer"`
+        Resource string `yaml:"resource" config:"auth_resource"`
+        JWKSURL  string `yaml:"jwks_url" config:"auth_jwks_url"`
+    } `yaml:"auth"`
+}
+```
 
 | key | required | default | meaning |
 |---|---|---|---|
 | `auth_provider` | yes | none | `workos`; empty or unknown panics |
-| `auth_issuer` | yes | none | the authorization server's issuer URL, no trailing `/` |
+| `auth_issuer` | yes | none | the authorization server's absolute issuer URL, no trailing `/` |
 | `auth_resource` | yes | none | this API's absolute URL: the token audience and the metadata `resource` |
 | `auth_jwks_url` | no | `<auth_issuer>/oauth2/jwks` | where the signing key set is fetched |
 

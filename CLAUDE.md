@@ -34,7 +34,8 @@ receivers and comment policy included.
   struct, DB models all declared there.
 - Sign-in is `auth.NewService` in the service slice. Every route except
   `/health` and the metadata paths then needs a bearer token; handlers read the
-  caller with `auth.FromContext`. **Ownership rule:** sign-up is open, so a
+  caller with `auth.FromContext` (`ok == false` means no verified caller:
+  refuse). **Ownership rule:** sign-up is open, so a
   valid token only says who the caller is, and every record a handler reads or
   writes is checked against `Identity.Subject`. See pkg/auth/CLAUDE.md.
 - Every directory embodying a distinct pattern carries a CLAUDE.md with the

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	nethttp "net/http"
+	"net/url"
 	"reflect"
 
 	"github.com/aghchan/simplegoapp/pkg/auth"
@@ -18,6 +19,10 @@ const (
 )
 
 type Router = mux.Router
+
+// healthRouteName marks the framework's own /health route, the one route
+// allowed to match a sign-in public path.
+const healthRouteName = "framework-health"
 
 type specRoute struct {
 	controller interface{}
@@ -136,6 +141,9 @@ func newRouter(
 					path,
 					controller.Method(m).Interface().(func(http.ResponseWriter, *http.Request)),
 				)
+			if _, isHealth := ctrl.(*HealthController); isHealth && path == "/health" {
+				route.Name(healthRouteName)
+			}
 			log.Info("route: ", "path", path, "method", name)
 
 			if !isSocket {
@@ -159,6 +167,8 @@ func mount(router *mux.Router, signIn auth.Service) {
 		return
 	}
 
+	rejectPublicPathClashes(router, signIn)
+
 	body, err := json.Marshal(signIn.ResourceMetadata())
 	if err != nil {
 		panic("marshaling resource metadata: " + err.Error())
@@ -169,6 +179,34 @@ func mount(router *mux.Router, signIn auth.Service) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Write(body)
 		}).Methods(nethttp.MethodGet)
+	}
+}
+
+// rejectPublicPathClashes panics when an app route matches /health or a
+// metadata path, whatever the method: the sign-in middleware lets those paths
+// through without a token, so such a route would run with no verified caller.
+func rejectPublicPathClashes(router *mux.Router, signIn auth.Service) {
+	publicPaths := append([]string{"/health"}, signIn.MetadataPaths()...)
+
+	for _, path := range publicPaths {
+		req := &nethttp.Request{Method: nethttp.MethodGet, URL: &url.URL{Path: path}}
+
+		router.Walk(func(route *mux.Route, _ *mux.Router, _ []*mux.Route) error {
+			if route.GetName() == healthRouteName {
+				return nil
+			}
+
+			var m mux.RouteMatch
+			if !route.Match(req, &m) && m.MatchErr != mux.ErrMethodMismatch {
+				return nil
+			}
+
+			template, err := route.GetPathTemplate()
+			if err != nil {
+				template = "<no path>"
+			}
+			panic(fmt.Sprintf("app: route %s matches sign-in public path %s", template, path))
+		})
 	}
 }
 

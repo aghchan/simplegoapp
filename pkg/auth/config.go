@@ -37,6 +37,9 @@ func readConfig(config map[string]interface{}) settings {
 	if strings.HasSuffix(issuer, "/") {
 		panic("auth: auth_issuer must not end in /")
 	}
+	if iu, err := url.Parse(issuer); err != nil || iu.Scheme == "" || iu.Host == "" {
+		panic("auth: auth_issuer must be an absolute URL")
+	}
 
 	if resource == "" {
 		panic("auth: auth_resource must be set")

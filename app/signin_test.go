@@ -89,6 +89,18 @@ func newSignInApp(t *testing.T, resource string, signIn bool) (nethttp.Handler, 
 
 func buildApp(t *testing.T, iss *authtest.Issuer, resource string, signIn bool) (nethttp.Handler, *recordingLogger) {
 	t.Helper()
+	sc := &specCtrl{}
+	routes := []interface{}{
+		"/pair", &pairController{},
+		Spec(sc, func(router *Router) {
+			router.HandleFunc("/v1/things", sc.list).Methods(nethttp.MethodGet)
+		}),
+	}
+	return buildAppWithRoutes(t, iss, resource, signIn, routes)
+}
+
+func buildAppWithRoutes(t *testing.T, iss *authtest.Issuer, resource string, signIn bool, routes []interface{}) (nethttp.Handler, *recordingLogger) {
+	t.Helper()
 	t.Setenv("ENV", "")
 	t.Chdir(t.TempDir())
 
@@ -105,14 +117,6 @@ func buildApp(t *testing.T, iss *authtest.Issuer, resource string, signIn bool) 
 	services := []interface{}{func() postgres.Service { return fakePostgres{} }}
 	if signIn {
 		services = append(services, auth.NewService)
-	}
-
-	sc := &specCtrl{}
-	routes := []interface{}{
-		"/pair", &pairController{},
-		Spec(sc, func(router *Router) {
-			router.HandleFunc("/v1/things", sc.list).Methods(nethttp.MethodGet)
-		}),
 	}
 
 	return NewApp("localhost", 8080, routes, services, nil, &signInConfig{}).Handler(), rec
@@ -246,6 +250,9 @@ func TestA12DefaultDeny(t *testing.T) {
 
 		w := do(h, c.method, c.path, token)
 		expectStatus(t, w, c.with, c.method+" "+c.path+" with a token")
+		if c.with == 200 && w.Header().Get("X-Identity-Subject") != "user-1" {
+			t.Errorf("%s %s: X-Identity-Subject = %q, want user-1", c.method, c.path, w.Header().Get("X-Identity-Subject"))
+		}
 		if c.code != "" && problemCode(t, w) != c.code {
 			t.Errorf("%s %s: code = %q, want %q", c.method, c.path, problemCode(t, w), c.code)
 		}
@@ -364,6 +371,13 @@ func TestL1NoTokenInLogsOrBodies(t *testing.T) {
 	expectStatus(t, w, 503, "issuer down")
 	collect(downToken, w)
 
+	if len(rec.lines()) == 0 {
+		t.Error("the first app's logger captured nothing, so the log check proves nothing")
+	}
+	if rec2.count("fetching key set") == 0 {
+		t.Error("the 503 path never logged a key-set fetch failure, so it was not exercised")
+	}
+
 	logs := append(rec.lines(), rec2.lines()...)
 	for _, text := range append(logs, bodies...) {
 		for _, secret := range append([]string{markerClaim, markerToken, markerHeader}, secrets...) {
@@ -372,4 +386,71 @@ func TestL1NoTokenInLogsOrBodies(t *testing.T) {
 			}
 		}
 	}
+}
+
+type slugController struct{}
+
+func (slugController) POST(w pkghttp.ResponseWriter, r *pkghttp.Request) { reportIdentity(w, r) }
+
+type pairsController struct{}
+
+func (pairsController) GET(w pkghttp.ResponseWriter, r *pkghttp.Request) { reportIdentity(w, r) }
+
+type socketController struct{}
+
+func (socketController) SOCKET(w pkghttp.ResponseWriter, r *pkghttp.Request) { reportIdentity(w, r) }
+
+func catchAllRoute() interface{} {
+	sc := &specCtrl{}
+	return Spec(sc, func(router *Router) {
+		router.PathPrefix("/").HandlerFunc(sc.list)
+	})
+}
+
+func TestA16PublicPathClashPanics(t *testing.T) {
+	cases := []struct {
+		name   string
+		routes []interface{}
+		want   string
+	}{
+		{"slug with POST", []interface{}{"/{slug}", &slugController{}}, "app: route /{slug} matches sign-in public path /health"},
+		{"two segments", []interface{}{"/{a}/{b}", &pairsController{}}, "app: route /{a}/{b} matches sign-in public path " + wellKnown},
+		{"catch-all prefix", []interface{}{catchAllRoute()}, "app: route / matches sign-in public path /health"},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			iss := authtest.NewIssuer(t)
+			defer func() {
+				if got := recover(); got != c.want {
+					t.Fatalf("panic = %v, want %q", got, c.want)
+				}
+			}()
+			buildAppWithRoutes(t, iss, "https://a.example", true, c.routes)
+			t.Fatal("expected a panic")
+		})
+	}
+}
+
+func TestA16OwnRouteShapesDoNotPanic(t *testing.T) {
+	sc := &specCtrl{}
+	routes := []interface{}{
+		"/pair", &pairController{},
+		"/orders", &pairController{},
+		Spec(sc, func(router *Router) {
+			v1 := router.PathPrefix("/v1").Subrouter()
+			v1.HandleFunc("/things", sc.list).Methods(nethttp.MethodGet)
+		}),
+		"/v1/socket", &socketController{},
+	}
+
+	iss := authtest.NewIssuer(t)
+	h, _ := buildAppWithRoutes(t, iss, "https://a.example/v1/mcp", true, routes)
+	expectStatus(t, do(h, "GET", "/health", nil), 200, "/health")
+}
+
+func TestC1SlugRouteWithoutSignInDoesNotPanic(t *testing.T) {
+	iss := authtest.NewIssuer(t)
+	h, _ := buildAppWithRoutes(t, iss, "https://a.example", false, []interface{}{"/{slug}", &slugController{}})
+	expectStatus(t, do(h, "POST", "/health", nil), 200, "POST /health")
 }

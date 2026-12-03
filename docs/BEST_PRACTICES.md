@@ -278,9 +278,25 @@ set in `local.yml`: `auth_provider` (`workos`), `auth_issuer`,
 `auth_resource` (this API's absolute URL, the token audience) and the
 optional `auth_jwks_url` (default `<auth_issuer>/oauth2/jwks`). In production
 (`ENV=PRODUCTION`) the URLs must start with `https://` or startup panics.
+An app declares the keys in its config struct under these `config:` names:
+
+```go
+type Config struct {
+    Auth struct {
+        Provider string `yaml:"provider" config:"auth_provider"`
+        Issuer   string `yaml:"issuer"   config:"auth_issuer"`
+        Resource string `yaml:"resource" config:"auth_resource"`
+        JWKSURL  string `yaml:"jwks_url" config:"auth_jwks_url"`
+    } `yaml:"auth"`
+}
+```
+
 
 Handlers read the caller with `auth.FromContext(r.Context())`, which returns
-the verified `auth.Identity{Subject}`. Never combine sign-in with
+the verified `auth.Identity{Subject}`; `ok == false` means no verified caller,
+so the handler refuses. A route that matches `/health` or a metadata path
+(`/{slug}`, `PathPrefix("/")`) panics at startup, since those paths skip the
+token check. Never combine sign-in with
 `pkghttp.SetAuthMiddleware`: `NewApp` panics when both are set.
 
 WorkOS settings: enable Client ID Metadata Document, add a Resource Indicator
