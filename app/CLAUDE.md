@@ -2,7 +2,8 @@
 
 ## Expected flow
 
-Startup: main.go passes constructors → resolver.go topo-sorts (Kahn) and calls
+Startup: main.go gets host and port from `app.ListenAddr` (reads `HOST` and
+`PORT`), then passes constructors → resolver.go topo-sorts (Kahn) and calls
 each once → router.go injects singletons into controller fields by type →
 Run() wraps the router in the middleware chain.
 
