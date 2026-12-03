@@ -16,7 +16,11 @@ import (
 	pkghttp "github.com/aghchan/simplegoapp/pkg/http"
 )
 
-const maxKeySetBytes = 65536
+const (
+	maxKeySetBytes = 65536
+	fetchSpacing   = 10 * time.Second // between fetch starts, failed or not
+	refreshAfter   = time.Hour        // since the last success
+)
 
 // parseKeySet returns the usable keys of a JWKS body by kid. Entries are
 // parsed one by one, so a bad key never fails the set; an error means the body
@@ -94,16 +98,55 @@ func (this *service) fetch() {
 	this.setKeys(keys)
 }
 
-// key returns the verification key for kid. Task 5 replaces this body with the
-// full fetch policy.
+// start begins a fetch unless one is running, which it returns instead, or one
+// started under fetchSpacing ago, when it returns nil. The returned channel
+// closes once the fetch has ended and any new keys are held.
+func (this *service) start() <-chan struct{} {
+	this.fetchMu.Lock()
+	defer this.fetchMu.Unlock()
+	if this.running != nil {
+		return this.running
+	}
+	now := this.now()
+	if !this.lastStart.IsZero() && now.Sub(this.lastStart) < fetchSpacing {
+		return nil
+	}
+	this.lastStart = now
+	done := make(chan struct{})
+	this.running = done
+	go func() {
+		this.fetch()
+		this.fetchMu.Lock()
+		defer this.fetchMu.Unlock()
+		this.running = nil
+		close(done)
+	}()
+	return done
+}
+
+// key returns the verification key for kid. A held key is returned at once,
+// starting a background refresh once the last success is refreshAfter old.
+// Otherwise it starts or joins a fetch, waits at most this.timeout for it,
+// and judges on the keys held then.
 func (this *service) key(ctx context.Context, kid string) (any, error) {
-	if key, held, _, _ := this.lookup(kid); held {
+	key, held, _, lastSuccess := this.lookup(kid)
+	if held {
+		if this.now().Sub(lastSuccess) >= refreshAfter {
+			this.start()
+		}
 		return key, nil
 	}
-	if _, _, count, _ := this.lookup(kid); count > 0 {
-		return nil, ErrInvalidToken
+
+	if done := this.start(); done != nil {
+		timer := time.NewTimer(this.timeout)
+		defer timer.Stop()
+		select {
+		case <-done:
+		case <-timer.C:
+		case <-ctx.Done():
+		}
 	}
-	this.fetch()
+
 	key, held, count, _ := this.lookup(kid)
 	switch {
 	case held:

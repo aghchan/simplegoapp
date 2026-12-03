@@ -51,6 +51,10 @@ type service struct {
 	keysMu      sync.RWMutex
 	keys        map[string]any // kid -> *rsa.PublicKey or *ecdsa.PublicKey
 	lastSuccess time.Time
+
+	fetchMu   sync.Mutex
+	running   chan struct{} // non-nil while a fetch runs; closed when it ends
+	lastStart time.Time
 }
 
 // NewService reads config and panics on a misconfiguration. It fetches nothing.
