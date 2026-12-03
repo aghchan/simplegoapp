@@ -281,6 +281,11 @@ func TestK6RefusedSetsKeepHeldKeys(t *testing.T) {
 	s, clock := newKService(t, iss, 5*time.Second)
 	wantCode(t, s, validToken(iss, clock, "RS256"), 200)
 
+	// The refused bodies built from KeySet() hold rsa-2, which is not held, so
+	// accepting one by mistake would make the rsa-2 token verify.
+	if kid := iss.Rotate("RS256"); kid != "rsa-2" {
+		t.Fatalf("rotated to %s, want rsa-2", kid)
+	}
 	for _, refused := range []struct {
 		name   string
 		handle http.HandlerFunc
@@ -294,18 +299,17 @@ func TestK6RefusedSetsKeepHeldKeys(t *testing.T) {
 		before := iss.Fetches()
 		iss.Handle(refused.handle)
 		clock.Advance(10 * time.Second)
-		if got := code(s, kidToken(iss, clock, "new-1")); got != 401 {
-			t.Fatalf("%s: new-1 status %d, want 401", refused.name, got)
+		if got := code(s, validToken(iss, clock, "RS256")); got != 401 {
+			t.Fatalf("%s: rsa-2 status %d, want 401", refused.name, got)
 		}
-		if got := code(s, validToken(iss, clock, "RS256")); got != 200 {
-			t.Fatalf("%s: held kid status %d, want 200", refused.name, got)
+		if got := code(s, validToken(iss, clock, "ES256")); got != 200 {
+			t.Fatalf("%s: held ec-1 status %d, want 200", refused.name, got)
 		}
 		if got := iss.Fetches(); got != before+1 {
 			t.Fatalf("%s: fetches = %d, want %d", refused.name, got, before+1)
 		}
 	}
 
-	iss.Rotate("RS256")
 	iss.Handle(respond(200, padded(iss.KeySet(), maxKeySetBytes)))
 	clock.Advance(10 * time.Second)
 	wantCode(t, s, validToken(iss, clock, "RS256"), 200)
