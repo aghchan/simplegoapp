@@ -102,8 +102,8 @@ func TestConnectRedactsPassword(t *testing.T) {
 			t.Fatalf("logged %q contains %q", got, s)
 		}
 	}
-	if !strings.Contains(got, "xxxxx") {
-		t.Fatalf("logged %q lacks xxxxx", got)
+	if want := "failed: raw xxxxx escaped xxxxx dsn xxxxx"; got != want {
+		t.Fatalf("logged %q, want %q", got, want)
 	}
 }
 

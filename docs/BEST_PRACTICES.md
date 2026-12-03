@@ -158,9 +158,10 @@ depend on it.
 **Registering a new service** is one line in `main.go`:
 
 ```go
+host, port := app.ListenAddr("localhost", 8080)
 app := app.NewApp(
-    "localhost",
-    8080,
+    host,
+    port,
     routes,
     []interface{}{
         postgres.NewService,
@@ -184,8 +185,8 @@ type config struct {
         PhoneNumber string `yaml:"phone_number" config:"twilio_number" env:"TWILIO_PHONE_NUMBER"`
     } `yaml:"twilio"`
     Postgres struct {
-        User     string `yaml:"user" config:"postgres_user"`
-        Password string `yaml:"password" config:"postgres_password"`
+        User     string `yaml:"user" config:"postgres_user" env:"POSTGRES_USER"`
+        Password string `yaml:"password" config:"postgres_password" env:"POSTGRES_PASSWORD"`
         ...
     } `yaml:"postgres"`
 }
@@ -210,7 +211,8 @@ which is never deployed, and panics with `loading config file`.
 
 **Listen address**: `main.go` calls `app.ListenAddr("localhost", 8080)`, which
 reads `HOST` and `PORT` (a set, non-empty variable replaces its default; `PORT`
-must be a number from 1 to 65535).
+must be decimal digits only, from 1 to 65535, so `+80` is refused). A bad
+`PORT` panics at startup with the value it was given.
 
 **Consuming config in a service**: take `config map[string]interface{}` as a
 constructor parameter and pull namespaced keys out with a type assertion:
@@ -517,5 +519,7 @@ checklist for the kind of change:
 
 1. Add the field to the config struct in `main.go` with `yaml:` and `config:`
    tags (and `env:` if an SDK needs an env var).
-2. Add the value to `config.yml` (and `local.yml` for local dev).
+2. Add the value to `config.yml` (and `local.yml` for local dev). A secret
+   stays empty in `config.yml` and gets an `env:` tag; `local.yml` holds the
+   development value and the host's environment holds production's.
 3. Read it in the service constructor via `config["<key>"].(string)`.
