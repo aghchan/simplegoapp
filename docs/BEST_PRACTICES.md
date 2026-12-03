@@ -158,9 +158,10 @@ depend on it.
 **Registering a new service** is one line in `main.go`:
 
 ```go
+host, port := app.ListenAddr("localhost", 8080)
 app := app.NewApp(
-    "localhost",
-    8080,
+    host,
+    port,
     routes,
     []interface{}{
         postgres.NewService,
@@ -184,8 +185,8 @@ type config struct {
         PhoneNumber string `yaml:"phone_number" config:"twilio_number" env:"TWILIO_PHONE_NUMBER"`
     } `yaml:"twilio"`
     Postgres struct {
-        User     string `yaml:"user" config:"postgres_user"`
-        Password string `yaml:"password" config:"postgres_password"`
+        User     string `yaml:"user" config:"postgres_user" env:"POSTGRES_USER"`
+        Password string `yaml:"password" config:"postgres_password" env:"POSTGRES_PASSWORD"`
         ...
     } `yaml:"postgres"`
 }
@@ -195,9 +196,23 @@ type config struct {
   when `ENV=PRODUCTION`, otherwise `local.yml`.
 - `config:` — the flat key under which the value is exposed to services. The
   whole struct is flattened into a single `map[string]interface{}`.
-- `env:` (optional) — additionally exports the value as an OS environment
-  variable, for third-party SDKs that read from the environment (e.g. the
-  Twilio client).
+- `env:` (optional) — string fields only; any other type panics at startup
+  (`config: <Section>.<Field> has an env tag but is not a string`). A set,
+  non-empty variable wins over the YAML value, in the struct and in the flat
+  map. Otherwise the YAML value is exported as that variable, for third-party
+  SDKs that read from the environment (e.g. the Twilio client).
+
+**Secrets** use `env:`: the committed `config.yml` leaves them empty,
+`local.yml` (git-ignored) holds the development value, and the host's
+environment holds production's.
+
+**Every host sets `ENV=PRODUCTION`.** Without it the app reads `local.yml`,
+which is never deployed, and panics with `loading config file`.
+
+**Listen address**: `main.go` calls `app.ListenAddr("localhost", 8080)`, which
+reads `HOST` and `PORT` (a set, non-empty variable replaces its default; `PORT`
+must be decimal digits only, from 1 to 65535, so `+80` is refused). A bad
+`PORT` panics at startup with the value it was given.
 
 **Consuming config in a service**: take `config map[string]interface{}` as a
 constructor parameter and pull namespaced keys out with a type assertion:
@@ -416,6 +431,13 @@ integrating a third-party HTTP API:
   [pkg/postgres/CLAUDE.md](../pkg/postgres/CLAUDE.md) for each method's sharp
   edges.
 
+- Connection config: with `ENV=PRODUCTION`, `postgres_sslmode` must be
+  `require`, `verify-ca` or `verify-full`, and `postgres_user` and
+  `postgres_password` must be non-empty; startup panics otherwise. Outside
+  production `postgres_sslmode` is optional (`disable`, `allow`, `prefer`,
+  `require`, `verify-ca`, `verify-full`). Credentials are stored raw in config,
+  never percent-encoded: the DSN escapes them.
+
 ### Mongo (optional)
 
 `pkg/mongo` follows the same shape with a `context.Context` first parameter on
@@ -497,5 +519,7 @@ checklist for the kind of change:
 
 1. Add the field to the config struct in `main.go` with `yaml:` and `config:`
    tags (and `env:` if an SDK needs an env var).
-2. Add the value to `config.yml` (and `local.yml` for local dev).
+2. Add the value to `config.yml` (and `local.yml` for local dev). A secret
+   stays empty in `config.yml` and gets an `env:` tag; `local.yml` holds the
+   development value and the host's environment holds production's.
 3. Read it in the service constructor via `config["<key>"].(string)`.

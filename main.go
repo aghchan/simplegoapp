@@ -23,7 +23,7 @@ type config struct {
 		PhoneNumber string `yaml:"phone_number" config:"twilio_number" env:"TWILIO_PHONE_NUMBER"`
 	} `yaml:"twilio"`
 	Ticketmaster struct {
-		APIKey  string `yaml:"api_key" config:"ticketmaster_api_key"`
+		APIKey  string `yaml:"api_key" config:"ticketmaster_api_key" env:"TICKETMASTER_API_KEY"`
 		BaseUrl string `yaml:"base_url" config:"ticketmaster_base_url"`
 	} `yaml:"ticketmaster"`
 	Mongo struct {
@@ -32,11 +32,12 @@ type config struct {
 		Database string `yaml:"database" config:"mongo_database"`
 	} `yaml:"mongo"`
 	Postgres struct {
-		User     string `yaml:"user" config:"postgres_user"`
-		Password string `yaml:"password" config:"postgres_password"`
-		Host     string `yaml:"host" config:"postgres_host"`
-		Port     string `yaml:"port" config:"postgres_port"`
-		Database string `yaml:"database" config:"postgres_database"`
+		User     string `yaml:"user" config:"postgres_user" env:"POSTGRES_USER"`
+		Password string `yaml:"password" config:"postgres_password" env:"POSTGRES_PASSWORD"`
+		Host     string `yaml:"host" config:"postgres_host" env:"POSTGRES_HOST"`
+		Port     string `yaml:"port" config:"postgres_port" env:"POSTGRES_PORT"`
+		Database string `yaml:"database" config:"postgres_database" env:"POSTGRES_DATABASE"`
+		SSLMode  string `yaml:"sslmode" config:"postgres_sslmode" env:"POSTGRES_SSLMODE"`
 	} `yaml:"postgres"`
 }
 
@@ -58,9 +59,10 @@ func main() {
 		&SampleModel{},
 	}
 
+	host, port := app.ListenAddr("localhost", 8080)
 	app := app.NewApp(
-		"localhost",
-		8080,
+		host,
+		port,
 		routes,
 		[]interface{}{
 			postgres.NewService,

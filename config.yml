@@ -5,7 +5,7 @@ twilio:
     phone_number: 1234
 ticketmaster:
     base_url: https://app.ticketmaster.com
-    api_key: OSrIAJMbQfu3K3tfo6TB4e1xtW3coOY2
+    api_key: ""
 mongo:
     host: localhost
     port: 27017
@@ -14,5 +14,6 @@ postgres:
     host: localhost
     port: 5433
     database: postgres
-    user: postgres
-    password: password
+    user: ""
+    password: ""
+    sslmode: require
