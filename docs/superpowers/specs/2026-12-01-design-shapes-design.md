@@ -678,7 +678,9 @@ Pre-check: 7 found, 7 fixed
 - FUN-11 The finding count for the PR is undefined for a skipped pre-check, and Sign-off has no 'none' case: revised Fit with existing features
 
 Round 3:
-Pre-check: 12 found, 11 fixed
+Pre-check: 12 found, 11 fixed. The one left asked to align the trial
+checklist used before the standard holds the shapes; that checklist is
+not part of this design, so it stays as it is.
 - BLD-12 The pre-check's `Changed` for a revision's first run is not stated: revised Fit with existing features
 
 Round 4:
