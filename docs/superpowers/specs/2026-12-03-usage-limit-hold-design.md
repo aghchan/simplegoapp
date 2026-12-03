@@ -2669,243 +2669,199 @@ Panel: GOAL, BLD, QLT, SCL, INF, SEC, FUN, UX, DSN. Why: a full design whose §2
 
 Round 1:
 Pre-check: 25 found, 25 fixed (13 on §1, then 12 once §2 was added)
-Sweep: GOAL-1..7, BLD-1..6, QLT-1..8, SCL-1..3, INF-1..5, SEC-1..3,
-FUN-1..8, UX-1..8, DSN-1..4 (52 challenges; flaws: UX-1, SCL-2, QLT-2,
-SEC-1, FUN-1, FUN-2, FUN-3, FUN-4, FUN-6)
+- GOAL-1 §2's Re-run releases a held agent early, which a non-goal and a Decision rule out: revised Goals, non-goals, anti-goals
+- GOAL-2 Anti-goal 'Throwing away a verdict claude finished' contradicts goal 3 and the re-run Decision: revised Goals, non-goals, anti-goals
+- GOAL-3 Goal 3's 'with the PR as GitHub has it now' has no test that the fresh description is used: revised How we'll know it works
+- GOAL-4 Success line 'no commit on the PR exists only to restart its patrol' cannot be checked against the PR: revised Why
+- GOAL-5 The cheapest alternative, letting the account serve refusals from usage credits, is not weighed: owner: build the hold on the same account, not served from usage credits
+- GOAL-6 The Limit log line event serves no goal, and its Decision's job-log claim is already met elsewhere: defended: the log event is the only trace of a refusal claude survives on credits; its purpose is in Decisions
+- GOAL-7 Re-run stop reason is a new string no goal asks for and the design does not justify: revised Fit with existing features
+- BLD-1 Re-run route cannot build a PullRequestRef from what the repo's single-PR read returns: revised API contract
+- BLD-2 U2 relies on ActionButton tests that do not exist: revised API contract
+- BLD-3 No test file is named for R1-R4, P1, U1, U2, E1: revised How we'll know it works
+- BLD-4 onUsageLimit leaves run-level state and effects that retryAgents handles open: revised Fit with existing features
+- BLD-5 `usageLimit` validation edge cases and check order are open: revised API contract
+- BLD-6 Forwarder's merge of a second, different resetsAt is unstated: revised Fit with existing features
+- QLT-1 Re-run route has no single-PR read and no stated place to build the PullRequestRef: revised Re-run route
+- QLT-2 `re-run on <sha7>` claim is false: retarget and racing starts also leave two open runs on one head: revised Re-run button
+- QLT-3 mapMessage cannot call `usageLimitOf(line: string)`, and the "one parse per line" bound is false: revised Limit log line
+- QLT-4 The step-actions wrapper that must hold the new button renders only for failed agents or a bypass: revised Re-run button
+- QLT-5 Helper scope omits the rest of what retryAgents resets, and the attempt number is ambiguous: revised Rebuild helper
+- QLT-6 New `fresh` option beside `retarget`, which already skips the duplicate check: revised Session restore
+- QLT-7 Widening `retries` leaves StepDetail's retries-keyed buttons unstated: revised Fit with existing features
+- QLT-8 Hold state placed on the socket-visible AgentSnapshot, which no dashboard code reads: defended: `holdUntil` and `usageHolds` stay on `AgentSnapshot` beside the agent's other clocks (Decisions)
+- SCL-1 10x and the synchronized release are not worked; herd cost has no numbers: defended: every held agent is released at its own time with no stagger; at most 14 jobs, the load of pushing every open PR at once (Decisions)
+- SCL-2 usageLimitOf adds a second full JSON.parse of every stdout line; Bounds claims one: revised Usage-limit signal
+- SCL-3 Re-run cost per click is understated and concurrent starts are guarded only per page: revised Scaling
+- INF-1 No unit price or monthly total for the extra Actions jobs: revised Infrastructure and dependencies
+- INF-2 Cloudflare Workers/Durable Object limits and prices unstated: revised Infrastructure and dependencies
+- INF-3 Re-run route is a pay-per-use start with no volume cap: revised API contract
+- INF-4 No way to switch the automatic retry off without a deploy: owner: no switch to turn the hold off; it ends by itself within `MAX_HOLD_MS`
+- INF-5 Dependency on Claude Code's undocumented-in-pin stream shape, with free-text-free fallback unpriced: revised Infrastructure and dependencies
+- SEC-1 Forging rests on a false boundary: PR code shares the runner with claude and the forwarder, so it can forge a limit: owner: holds are counted per run, outside the retry count
+- SEC-2 POST /api/runs/:id/rerun is a costly route with no server-side rate limit: revised API contract
+- SEC-3 Re-run route's :id path input has no stated format or size bound: defended: `:id` is unchecked, as on every `/runs/:id` route (Security)
+- FUN-1 formatUtcMinute 'Fails: None' is false: a finite resetsAt can make it throw and crash the forwarder: revised Fit with existing features
+- FUN-2 Rollback claim contradicts deadlinesOf and the stored alarm; no test runs the rollback: revised Failure and rollback
+- FUN-3 The Success criterion (released agent's verdict sets the check) has no end-to-end test: revised How we'll know it works
+- FUN-4 No test of multiple agents with a hold: alarm minimum, partial release, sibling verdict, concurrent or repeated reports: revised How we'll know it works
+- FUN-5 A verdict claude already wrote is discarded when claude exits non-zero on a limit; anti-goal says 'throwing away a verdict': owner: a verdict claude already wrote stands
+- FUN-6 Re-run route tests miss most 409 reasons, a run with no PR, a stopped run id, and concurrent or repeated calls: revised How we'll know it works
+- FUN-7 `/agent/failure` validation edges unspecified: `{}`, null, arrays, negative, zero, huge; no test of 410: revised API contract
+- FUN-8 'attempt <retries + 1>' in the hold's log lines is ambiguous, and no test asserts the text: revised Failure and rollback
+- UX-1 onDone(body) cannot work: post() returns void and the design does not change it: revised Re-run button
+- UX-2 Re-run stops a live run and discards held or running work with no confirmation or undo: revised Re-run button
+- UX-3 409 errors reach the person as bare internal tokens with no next action: revised Re-run route
+- UX-4 Decision 'owner cannot release early... waits out the hold or pushes' contradicts section 2's Re-run: revised Decisions
+- UX-5 Focus after click, refusal and navigation is not stated: revised Re-run button
+- UX-6 Where the button is reachable and the in-between states are not stated: revised Re-run button
+- UX-7 Re-run patrol sits beside 'Retry the failed patroller': two buttons for 'run again': revised Re-run button
+- UX-8 Wait time shown only as 'UTC' with no reason given: defended: times stay in UTC, since the same text goes to the GitHub check, where the viewer's zone is unknown (Decisions)
+- DSN-1 Re-run's place in the actions row and the row's render condition are not settled: revised Re-run button
+- DSN-2 'Re-run patrol' sits beside 'Retry the failed patroller' with nothing telling them apart: revised Re-run button
+- DSN-3 The held agent's card is unspecified: identical to an ordinary queued card, cause only in 13px muted text: defended: a held card keeps the queued tone, since a hold is waiting, not failing, and its summary says until when (Decisions)
+- DSN-4 One-click Re-run is offered on a running or held run with no confirmation: revised Re-run button
+Owner rulings in round 1 also added a new ask: resume the refused session.
 Pre-check r2: 10 found, 10 fixed
-Owner rulings: GOAL-5 (build, own account); FUN-5 (keep the verdict);
-SEC-1 (holds per run, outside retries); INF-4 (no switch); a new ask:
-resume the session.
-Answers in revision 2: every challenge revised, except these, defended:
-- DSN-3: queued tone kept (Decisions, held card).
-- UX-8: UTC kept (Decisions, times in UTC).
-- SEC-3: `:id` unchecked, as every `/runs/:id` route (Security, Re-run).
-- SCL-1: no stagger (Decisions).
-- GOAL-6: the log event kept, now with its purpose (Decisions).
 
 Round 2:
-Pre-check: 10 found, 10 fixed (recorded above as Pre-check r2)
+- GOAL-8 Anti-goal says a re-run discards verdicts 'after a confirmation', but a run whose verdicts are all in gets none: revised Goals, non-goals, anti-goals
+- GOAL-9 Goal 1's resume is unproven for a session that ran tools, the case 'Wasted work' cites, and is left to the builder: revised Left to the builder
+- GOAL-10 A Resume store entry outlives a lost release, so an owner retry resumes the session, which a non-goal forbids: revised Goals, non-goals, anti-goals
+- BLD-7 A resumed claude that fails for another reason has no defined outcome: revised Fit with existing features
+- BLD-8 GET /agent/session needs a RunDO method that the design does not name: revised API contract
+- BLD-9 onUsageLimit drops jobUrl, so the cap-exceeded failure loses its job link: revised Fit with existing features
+- QLT-9 The Resume store entry outlives a failed release, so an owner retry can resume, contradicting 'owner retries have no resume': revised Brief resume
+- QLT-10 Two new session routes and two client methods beside the transcript route and `transcript()`: defended: two session routes beside the transcript's, since the session GET answers only the released job and the transcript PUT a stopped run (Decisions)
+- QLT-11 The resumed session's own prompt names the old job's verdict path; the design does not show the new job's path is the same: revised Session restore
+- QLT-12 The route's own GitHub reads are outside `fromGitHub`; the design does not say what maps their failures to 502: revised Re-run route
+- SCL-4 Session store is costed as R2 / a bucket; TRANSCRIPTS is a KV namespace: revised Infrastructure and dependencies
+- SCL-5 25 MiB session bodies are buffered whole in the Worker; typical size and concurrency not stated: revised Session routes
+- INF-6 Session objects go in a KV namespace, not an R2 bucket: revised Infrastructure and dependencies
+- INF-7 RERUN_GAP_MS has no stated place or default, and the gap sees open runs only: revised Re-run route
+- SEC-4 Session file is uploaded without the OAuth-token redaction the transcript gets, so the token can land in storage: revised Security
+- SEC-5 Session store misnamed (KV, not R2), readable through the owner's transcript route, and kept 30 days after its one restore: revised Security
+- FUN-9 A retried brief request loses the resume, so the job silently starts fresh and re-spends the turns: revised API contract
+- FUN-10 A Resume store entry survives a failed release and resumes the owner's retry, against the non-goal: revised API contract
+- FUN-11 A claude that refuses `--resume` turns the hold into a plain failure; the fallback covers only download and path errors: revised API contract
+- FUN-12 No test that a resumed job refused again saves its session and resumes a second time; the resumed run's session id is unobserved: revised How we'll know it works
+- FUN-13 R5 is sequential; the gap is check-then-act and two overlapping re-runs have no stated or tested outcome: revised How we'll know it works
+- FUN-14 Re-run confirmation rule omits `dispatched` and `stalled` agents; U3 tests only a queued one: revised Elements of §2
+- UX-9 Where the 409 reason-to-sentence mapping lives is not stated: revised Re-run button
+- UX-10 Confirm trigger omits in-flight statuses and contradicts the anti-goal: revised Re-run button
+- UX-11 A fixed 2-minute 'busy' refusal lands the person on a page whose button is guaranteed to refuse: revised Re-run route
+- UX-12 A native window.confirm, with no precedent in the dashboard: revised Re-run button
+- DSN-5 Native window.confirm is a new pattern; nothing in the dashboard uses a confirmation: revised Re-run button
+- DSN-6 Confirmation set 'queued, running or held' omits dispatched and stalled agents: revised Re-run button
+- DSN-7 Anti-goal promises a confirmation before verdicts are discarded; the button asks only while agents work: revised Goals, non-goals, anti-goals
+- DSN-8 The `duplicate` refusal shows a bare word where every other refusal reads as a sentence: revised Re-run button
 Pre-check r3: 9 found, 9 fixed
-Re-check: GOAL-1..3, -5..7, BLD-1..6, QLT-1..7, SCL-1, SCL-2, INF-3..5,
-SEC-1..3, FUN-1..8, UX-1..4, UX-7, UX-8, DSN-1..3 resolved.
-Open or new: GOAL-4, GOAL-8..10, BLD-7..9, QLT-8..12, SCL-3..5,
-INF-1, INF-2, INF-6, INF-7, SEC-4, SEC-5, FUN-9..14, UX-5, UX-6,
-UX-9..12, DSN-4..8 (flaws: GOAL-8, GOAL-10, QLT-9, SCL-3, SCL-4,
-INF-6, SEC-4, SEC-5, FUN-9..13, UX-10, DSN-6..8).
-Answers in revision 3: all revised, except QLT-8 and QLT-10 (defended
-in Decisions) and INF-1, INF-2 (the Cloudflare plan and Actions
-billing, asked of the owner).
 
 Round 3:
+- GOAL-11 Success line is met by a release whose resume failed and started fresh, so it does not check goal 1: revised Why
+- GOAL-12 Re-run route accepts two open runs on one head (R4, R7), which an anti-goal forbids: revised Goals, non-goals, anti-goals
+- BLD-10 Session PUT streams a length-unknown transform into KV with no stated way to give KV a length: revised API contract
+- BLD-11 pullRefOf's return value and error signal are unnamed, though the route also needs its GitHub client: revised API contract
+- QLT-13 New `capped` stream beside `readBody`, and its fit with KV's put is not checked: revised Session routes
+- QLT-14 Session save, restore and archive checks are added to run.ts with no stated home: revised Session save
+- SCL-6 KV put of a byte-counted stream: length source not stated: revised Session routes
+- INF-8 KV put is given a stream of unknown length: revised Session routes
+- SEC-6 Restore's `tar -tzf` listing cannot detect symlinks or hardlinks, so 'cannot write outside its session's folder' is unmet: revised Security
+- FUN-15 Resume-refused fallback keys on 'no assistant line', which API errors defeat; cancel, stop and the deadline are unguarded; the clock is unbounded: revised Elements of §2
+- FUN-16 PUT /agent/session streams a counting transform into KV; the design does not say how KV gets a length: revised API contract
+- FUN-17 M12 asserts the Resume store entry is gone after `never dispatched`, but the stated removal points do not include onTick's failure path: revised API contract
+- UX-13 What the inline confirm shows and focuses after a refusal is not stated: revised Re-run button
+- UX-14 Confirm text: frozen at the click or live, and not tied to its button for assistive tech: revised Re-run button
+- DSN-9 Inline confirm layout in the flex actions row is not drawn: hint squeezed beside buttons, retry and bypass still shown: revised Re-run button
+- DSN-10 Focus goes to the confirming button; nothing ties the hint text to it for assistive technology: revised Re-run button
+- DSN-11 Confirm text 'the <n> patrollers' reads '1 patrollers' for one agent: revised Re-run button
 Pre-check r4: 8 found, 8 fixed
-Re-check: GOAL-4, GOAL-8..10, BLD-7..9, QLT-8..12, SCL-3..5, INF-6,
-INF-7, SEC-4, SEC-5, FUN-9..14, UX-5, UX-6, UX-9..12, DSN-4..8
-resolved.
-Open or new: GOAL-11, GOAL-12, BLD-10, BLD-11, QLT-13, QLT-14, SCL-6,
-INF-1, INF-2, INF-8, SEC-6, FUN-15..17, UX-13, UX-14, DSN-9..11
-(flaws: GOAL-11, GOAL-12, SEC-6, FUN-15, DSN-11).
-Answers in revision 4: all revised.
-- SCL-6, INF-8, QLT-13, BLD-10 and FUN-16 share one answer: the PUT
-  takes a `Content-Length` and a `FixedLengthStream` (Session routes;
-  Decisions).
-- INF-1 and INF-2 are answered from GitHub's and Cloudflare's published
-  limits, which the hold fits whatever the plan (Infrastructure, Cost).
-- SEC-6: the `tar` archive becomes a bundle the forwarder writes and
-  reads itself (Session save and restore; Decisions).
-- FUN-15 is answered from a new 2.1.292 observation of a refused resume
-  (Session restore, Sources).
 
 Round 4:
+- GOAL-13 Step 8 retries a crash or API error that comes before a resumed run's first answer, which a non-goal rules out: revised Session restore
+- BLD-12 Step 8's `answered` flag rests on an unobserved claim about what a resumed claude prints: revised Session restore
+- QLT-15 Token redaction is a private closure in run.ts; `saveSession` has no stated access to it, implying a duplicate: revised Session save
+- QLT-16 SESSION_DIR and SESSION_MAX_BYTES are read by Dispatch and the forwarder; no shared home is named: revised Session routes
+- INF-9 KV storage not counted: 14 x 25 MiB of sessions beside 30-day transcripts: revised Infrastructure and dependencies
+- FUN-18 Bundle reads every file under `<id>/` as UTF-8 text; behaviour for a non-UTF-8 file is open and untested: revised Session restore
+- FUN-19 The store step maps every KV rejection to 400 and no test injects a KV failure; save and restore have no time bound: revised Session routes
+- FUN-20 Step 8's 'unwanted' guard races the events flush, so F11's 410 case is not deterministic as specified: revised Session restore
+- UX-15 The re-run stops its own run, so the busy button can vanish before the 202 and focus is lost: revised Re-run button
+- UX-16 The confirm text calls held agents 'still working'; a re-run during a hold is refused by the same limit: revised Re-run button
+- DSN-12 Cancel and Escape while the confirming button is busy are not specified: revised Re-run button
+- DSN-13 The full-width hint needs a rule the design does not name; `.hint` has no flex-basis: revised Re-run button
 Pre-check r5: 6 found, 6 fixed
-Re-check: GOAL-11, GOAL-12, BLD-10, BLD-11, QLT-13, QLT-14, SCL-6,
-INF-1, INF-2, INF-8, SEC-6, FUN-15..17, UX-13, UX-14, DSN-9..11
-resolved. SCL and SEC clear.
-Open or new: GOAL-13, BLD-12, QLT-15, QLT-16, INF-9, FUN-18..20,
-UX-15, UX-16, DSN-12, DSN-13 (flaws: GOAL-13, QLT-15, FUN-20, UX-16).
-Answers in revision 5: all revised.
-- GOAL-13, BLD-12, FUN-18 and FUN-20: the fallback narrows to the two
-  refusals 2.1.292 was seen to print, after a batcher flush, from a new
-  observation of a resumed run against a 400 and a 500 (Session
-  restore, step 8 and Sources; Decisions).
-- UX-15, UX-16, DSN-12 and DSN-13: the confirm row freezes its question,
-  spans the row and names it to the button (Re-run button).
-- FUN-19: only a length mismatch is a 400, KV's own errors are 500, and
-  the time past the job timeout is bounded and stated (Session routes;
-  Failure and rollback).
-- INF-9: KV storage counted (Infrastructure, Cost).
 
 Round 5:
-Re-check: GOAL-13, BLD-12, QLT-15, QLT-16, INF-9, FUN-18..20, UX-15,
-UX-16, DSN-12, DSN-13 resolved. SEC and FUN clear.
-Open or new: GOAL-14, BLD-13, QLT-17, SCL-7, INF-10, UX-17, DSN-14
-(flaws: GOAL-14, SCL-7, UX-17, DSN-14).
+- GOAL-14 Delivery says §2 does not depend on §1, but §2's re-run question reads §1's holdUntil and formatUtcMinute: revised Delivery
+- BLD-13 SESSION_DIR is exported as a regex 'with no `..`' that a regex constant cannot express: revised Session id
+- QLT-17 `initSeen`, `answered` and `apiRetried` are detected inline in run.ts, beside stream.ts readers that already classify the same lines: revised Resume signal
+- SCL-7 Storage bound of 14 x 25 MiB counts open agents, but session keys outlive them for a day: revised Session drop
+- INF-10 Claude cost omits the refused-resume fallback's full fresh review: revised Infrastructure and dependencies
+- UX-17 A refusal on a run that stopped meanwhile is never shown, so the person's click ends with no answer: revised Re-run button
+- DSN-14 Hold sentence prints 'UTC UTC': `<time>` already ends in UTC and the template adds it again: revised Re-run button
 Pre-check r6: 4 found, 4 fixed
-Answers in revision 6: all revised.
-- GOAL-14: §2 lands after §1 (Delivery).
-- BLD-13: `SESSION_DIR` drops the dot, from a new 2.1.292 observation,
-  so `.` and `..` cannot match (Session id; Session save, Sources).
-- QLT-17: the line shapes move to stream.ts (Resume signal).
-- SCL-7: a session is deleted with its Resume store entry (Session
-  drop; Infrastructure, Cost; Decisions).
-- INF-10: a refused resume is costed, and costs what no session would
-  (Infrastructure, Cost).
-- UX-17 and DSN-14: the refusal stays on a stopped run, and the hold
-  sentence prints one `UTC` (Re-run button).
 
 Round 6:
-Re-check: GOAL-14, BLD-13, QLT-17, SCL-7, INF-10, DSN-14 resolved.
-GOAL, INF, SCL and SEC clear.
-Open or new: UX-17 (reopened), DSN-15, BLD-14, BLD-15, QLT-18, QLT-19,
-FUN-21, FUN-22 (flaws: UX-17, DSN-15, BLD-15, QLT-18, FUN-21).
+- BLD-14 saveSession returns a dir the route may reject, and a 400 would drop the whole failure report: revised Session save
+- BLD-15 Hold fields and a Decision still say the dashboard does not read holdUntil, which §2's question now reads: revised Hold fields
+- QLT-18 `saveSession` sends `dir` unchecked; a name outside the narrowed SESSION_DIR turns the whole hold report into a 400: revised Session save
+- QLT-19 RunDO gains its first KV use and a third hand-written session key: revised Session id
+- FUN-21 Session drop at the first events report can delete the bundle the same job just saved, after a fast second refusal: revised Session save
+- FUN-22 A `dir` that fails SESSION_DIR 400s the whole usage-limit report; the forwarder does not check it before sending: revised Session save
+- DSN-15 Alert on a stopped run has no row to live in: step 1's row condition ignores rerunTouched: revised Re-run button
 Pre-check r7: 3 found, 3 fixed
-Answers in revision 7: all revised.
-- UX-17 and DSN-15: the actions row renders for `rerunTouched`; the
-  flag's owner and lifetime, step 4's exception and where the reason
-  shows are stated (Re-run button).
-- BLD-14, QLT-18 and FUN-22: the forwarder checks `dir` and `id` before
-  bundling, and a mismatch holds without a session (Session save,
-  step 2; F8).
-- FUN-21: the save runs after the events drain, so a job's own first
-  events cannot delete its new bundle (Session save, step 7; D7, F14).
-- QLT-19: one `sessionKey`, and why RunDO deletes (Session id; Session
-  drop).
-- BLD-15: the dashboard's reading of `holdUntil` is stated (Hold
-  fields; Decisions; Re-run button).
-- SEC, unraised: `SESSION_ID` takes the UUID shape, so an id cannot
-  start with `-` after `--resume` (Session id).
 
 Round 7:
-Re-check: UX-17, DSN-15, BLD-14, BLD-15, QLT-18, QLT-19, FUN-21,
-FUN-22 resolved. GOAL, DSN, INF, SCL and SEC clear.
-Open or new: UX-18, BLD-16, QLT-20, FUN-23, FUN-24 (flaws: UX-18,
-QLT-20, FUN-23).
+- BLD-16 Session save's place in finish() does not say whether it is cancellable or skipped when the agent is unwanted: revised Session save
+- QLT-20 `sessionKey` is placed in shared/src/stream.ts, but only Dispatch reads it; the design keeps its own TTL out of shared for exactly that reason: revised Session routes
+- FUN-23 SESSION_ID was tightened to a strict UUID so an id cannot act as a flag, but no test fails if it is not: revised How we'll know it works
+- FUN-24 Session save after the drain has no stated guard for a 410 or a drain that times out, and the timeout outcome is untested: revised Session save
+- UX-18 On a swept run's stop, the cards carry no stop reason; the claimed place for it is wrong: revised Re-run button
 Pre-check r8: 1 found, 1 fixed
-Answers in revision 8: all revised.
-- BLD-16 and FUN-24: the save is cancellable, and skipped when the
-  agent is unwanted or the drain gave up, which also removes the late
-  drop's race (Session save, step 7; Forwarder limit report, step 3;
-  F14).
-- QLT-20: `sessionKey` moves to dispatch/src/runs/index.ts (Session
-  routes).
-- FUN-23: one table of ids tests `SESSION_ID`'s shape (S4, A1, F10).
-- UX-18: a swept run's stop reason is in the sweep step's radio log
-  (Re-run button, step 5; U3).
 
 Round 8:
-Re-check: UX-18, BLD-16, QLT-20, FUN-23, FUN-24 resolved.
 Quorum: GOAL, BLD, QLT, SCL, INF, SEC, FUN, UX, DSN clear on revision 8.
 
 Sign-off, 2026-12-03: the owner asked for two changes, written into
-Decisions as **(owner)**, so revision 9 goes back to the panel:
-- the held agent's summary says when it paused and how long it waits
-  (onUsageLimit, step 5);
-- GitHub's own "Re-run" on the check goes through the dashboard's
-  re-run, one **rerunPr** behind both (rerunPr; GitHub re-run).
+Decisions as **(owner)**, so revision 9 goes back to the panel: the
+held agent's summary says when it paused and how long it waits
+(onUsageLimit, step 5); GitHub's own "Re-run" on the check goes
+through the dashboard's re-run, one **rerunPr** behind both (rerunPr;
+GitHub re-run).
 
 Round 9:
-Re-check: SEC and BLD clear.
-Open or new: GOAL-15, UX-19, UX-20, DSN-16, INF-11, QLT-21, SCL-8,
-SCL-9, FUN-25 (unspecified: GOAL-15, UX-19, UX-20).
-- GOAL-15: the anti-goal, non-goal and a Decision promise a
-  confirmation that GitHub's door lacks.
-- UX-19: GitHub's "Re-run" stops a live patrol with no confirmation.
-- UX-20: a refused GitHub click shows nothing, and the suite stays
-  `queued`.
-- DSN-16: the held summary at 200 px, and the pause time first.
-- INF-11: `RERUN_PRS_MAX` has no home.
-- QLT-21: `toTrigger` needs `CHECK_NAME` across modules;
-  `RERUN_PRS_MAX`'s home; `app.id` is a number.
-- SCL-8: one click may send two deliveries, and the gap is not atomic.
-- SCL-9: `listOpenPulls` read once per PR in one delivery.
-- FUN-25: no test of a two-PR delivery or of overlapping deliveries.
-Owner, 2026-12-03: GOAL-15 and UX-19, "Finished only": GitHub's
-"Re-run" acts only when every patroller has finished. UX-20, "Note on
-the check": a refused click is noted on the check.
+- GOAL-15 Anti-goal, non-goal and Decision say a re-run comes after a confirmation, but GitHub's door has none: owner: "Finished only": GitHub's "Re-run" acts only when every patroller has finished
+- QLT-21 toTrigger needs CHECK_NAME from run/machine.ts, which imports from webhook.ts; and RERUN_PRS_MAX has no home: revised GitHub re-run
+- SCL-8 One owner action may send a check_run and a check_suite delivery; the gap is not atomic: revised Re-run claim
+- SCL-9 rerunPr calls listOpenPulls once per PR inside the delivery's loop: revised GitHub re-run
+- INF-11 RERUN_PRS_MAX has no stated place it is set: revised GitHub re-run
+- FUN-25 W2 and W3 never send a delivery with two PRs or two overlapping deliveries; the design states outcomes for both: revised Re-run claim
+- UX-19 GitHub's Re-run stops live runs and discards verdicts with no confirmation or undo, unlike the dashboard's: owner: "Finished only": GitHub's "Re-run" acts only when every patroller has finished
+- UX-20 Refusals and ignored clicks on GitHub show the person nothing and give no next action: owner: "Note on the check": a refused GitHub click is noted on the check
+- DSN-16 Held summary is a 3-part, ~85-character string in a 200px card, with the pause time first and the retry time second: defended: the owner chose the text and its order; how the card reads is stated in onUsageLimit, step 5
+Owner, 2026-12-03: GOAL-15 and UX-19, "Finished only"; UX-20, "Note on the check".
 Pre-check r10: 4 found, 4 fixed
-Answers in revision 10:
-- GOAL-15 and UX-19 revised to the owner's ruling (Goals; Re-run claim,
-  step 1; Decisions).
-- UX-20 revised to the owner's ruling (Re-run claim, step 4; GitHub
-  re-run, step 5; W2; M15).
-- DSN-16 defended, since the owner chose the text and its order, and
-  revised with how the card reads (onUsageLimit, step 5).
-- INF-11 and QLT-21 revised (GitHub re-run, Is; Decisions; W1).
-- SCL-8 and FUN-25 revised by an atomic claim (rerunPr, step 2; Re-run
-  claim; R7, W4, D8).
-- SCL-9 revised (GitHub re-run, step 4 and Bounds; W5).
 
 Round 10:
-Re-check: GOAL-15, UX-19, UX-20, DSN-16, INF-11, QLT-21, SCL-8, SCL-9,
-FUN-25 resolved. SEC, INF, SCL and DSN clear.
-Open or new: GOAL-16, UX-21, UX-22, QLT-22, QLT-23, BLD-17, BLD-18,
-FUN-26, FUN-27 (flaws: FUN-27; unspecified: GOAL-16, UX-21, QLT-23,
-BLD-17, BLD-18, FUN-26).
-- GOAL-16: "or work in progress" in the anti-goal reads as covering
-  §1's hold that fails and drops its saved session.
-- UX-21: the refusal note stays on a concluded check, where it is no
-  longer true.
-- UX-22: the claim is kept after a refused or failed try, so the owner
-  who fixes the cause waits 2 min, told a re-run was asked.
-- QLT-22: the route posts the note from a `runId` returned for it, and
-  `door` is a caller's name where two rules are meant.
-- QLT-23: how one `listOpenPulls` answer is kept for a delivery.
-- BLD-17: `RERUN_GAP_MS` in pr.ts, which machine.ts would then import.
-- BLD-18: R7's wording depends on an interleaving it does not hold.
-- FUN-26: no test of a second try after a failure, of the speaking
-  run's choice, or of a PR with no run.
-- FUN-27: the atomicity argument skips `step`'s awaits before `load`,
-  and D8 does not run with a check write owed.
+- GOAL-16 Anti-goal now forbids automatically throwing away work in progress, but §1 deletes a held agent's saved session on its own: revised Goals, non-goals, anti-goals
+- BLD-17 RERUN_GAP_MS lives in pr.ts, but machine.ts's rerunRefusalOf now reads it and pr.ts imports machine.ts: revised Re-run claim
+- BLD-18 R7's expected wording depends on an interleaving the rewritten test no longer controls: revised How we'll know it works
+- QLT-22 The refusal note is posted by the route from a `runId` that `rerunPr` returns for that use, and the door policy is passed as a name: defended: the door's name stays, since its two rules always go together; rerunPr now posts the note (Decisions)
+- QLT-23 How one `listOpenPulls` answer is kept for a delivery's `rerunPr` calls is not stated: revised GitHub re-run
+- FUN-26 Claim after a GitHub failure, speaking-run choice and no-run claim have no test: revised How we'll know it works
+- FUN-27 Atomicity argument ignores the awaits before step's load, and D8 does not exercise them: defended: each call's `load` to `put` holds no other await and the input gate defers the other call's events, so one caller is admitted (Re-run claim, step 3)
+- UX-21 The refusal note stays in the check's text after the check concludes, where its sentence is no longer true: revised Re-run claim
+- UX-22 The claim is kept when the re-run then fails or is refused, so fixing the cause still meets 'a re-run was asked': revised rerunPr
 Pre-check r11: 5 found, 5 fixed
-Answers in revision 11 (none needed the owner: each has one answer
-that fits the owner's rulings and the design as built):
-- GOAL-16 revised: the anti-goal names "a review still running", and
-  says a failed hold drops its session by design (Goals).
-- UX-21 revised: the line shows on an in-progress check only (Re-run
-  claim, step 5; Decisions; M15).
-- UX-22 revised: the claim is released when no run started, and an
-  overlapping request is refused `starting`, "another re-run of this PR
-  is starting; reload in a few seconds" (rerunPr, step 2; Re-run claim,
-  step 4; Decisions; R9, M16).
-- QLT-22 revised and defended: **rerunPr** posts the note (step 6); the
-  door's name stays, since its two rules always go together
-  (Decisions).
-- QLT-23 revised: `listingOnce` (GitHub re-run, step 4).
-- BLD-17 revised: `RERUN_GAP_MS` in machine.ts (Re-run claim, Inputs).
-- BLD-18 revised: R7 and W4 hold `listOpenPulls` until one request has
-  answered.
-- FUN-26 revised: R9, W6, S6; `speakingRun` moves to shared/
-  (Decisions).
-- FUN-27 defended and revised: each call's `load` to `put` holds no
-  other await, and the input gate defers the other call's events, so
-  the awaits before `load` let a second call in but not between; the
-  one shared wait admits one caller (Re-run claim, step 3); D8 gains
-  the owed-check case and a note beside a claim.
 
 Round 11:
-Re-check: GOAL-16, UX-21, UX-22, QLT-22, QLT-23, BLD-17, BLD-18,
-FUN-26, FUN-27 resolved. GOAL, BLD, QLT, INF, SEC and DSN clear.
-Open or new: UX-23, SCL-10, FUN-28, FUN-29 (unspecified: all four).
-- UX-23: a GitHub click refused `starting` shows nothing when the
-  re-run it gave way to then starts nothing.
-- SCL-10: the gap's read returns every run of the PR, with no bound or
-  stated size.
-- FUN-28: W2's note cases do not say which check state they meet, and
-  no route test covers a swept run's refusal.
-- FUN-29: a failing release and a failing note have no test seam and
-  no log text.
+- SCL-10 The gap read returns every run of the PR, with no bound, no ordering and no stated row count: defended: a few dozen indexed rows at most, the read merges and title edits already make (Scaling; Decisions)
+- FUN-28 W2's refusal-note bullets do not say which check state they hit; M15's swept case is untested end to end: revised How we'll know it works
+- FUN-29 A failing release and a failing note are specified but nothing says how a test makes them fail: revised rerunPr
+- UX-23 A GitHub click refused `starting` shows nothing, and stays that way if the re-run it deferred to fails: defended: an accepted residual beside the draft case, since a repost for `starting` could land the replaced run's check last (Decisions)
 Pre-check r12: 2 found, 2 fixed
-Answers in revision 12 (none needed the owner):
-- UX-23 defended: an accepted residual beside the draft case, since a
-  repost for `starting` could land the replaced run's check last
-  (Decisions, the note); W4 gains the case.
-- SCL-10 defended with figures: a few dozen indexed rows at most here,
-  the read merges and title edits already make; a bounded statement
-  would write the speaking rule a third time (Scaling; Decisions).
-- FUN-28 revised: W2 names each note case's check state and adds a
-  swept run's refusal, reposted without the line.
-- FUN-29 revised: the log lines are stated (rerunPr, steps 2 and 6),
-  `failingRuns` is the seam (R9), and W2 adds a failing note.
 
 Round 12:
-Re-check: UX-23, SCL-10, FUN-28, FUN-29 resolved.
+
 Quorum: GOAL, BLD, QLT, SCL, INF, SEC, FUN, UX, DSN clear on revision 12.
