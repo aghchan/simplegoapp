@@ -19,7 +19,7 @@ as `docs/superpowers/plans/YYYY-MM-DD-<feature-name>.md` (superpowers 7.0.2
 `skills/writing-plans/SKILL.md:16`, read 2026-12-03), on the branch the code
 PR is cut from. Granite Chief makes work the goal did not ask for, and work
 outside the named parts, a hazard (.basetobase/patrol/granite-chief.md:3,
-:17). On PR #26 (connector design §2) its run on head 8e6fb10 raised one
+:17). On PR #26 (connector design §2; https://github.com/aghchan/simplegoapp/pull/26, `gh api repos/aghchan/simplegoapp/pulls/26`, read 2026-12-03) its run on head 8e6fb10 raised one
 hazard, GOAL-1 "Defend: plan file docs/superpowers/plans/2026-12-03-sign-in.md
 is outside design §2's Delivery list", despite the PR's justification, so the
 plan left the PR in 64427ab (Base to Base check runs on 8e6fb10 and 64427ab,
@@ -27,12 +27,16 @@ plan left the PR in 64427ab (Base to Base check runs on 8e6fb10 and 64427ab,
 
 No plan has ever passed this check:
 - `2026-12-03-deploy-readiness.md` shipped in PR #25, whose diff includes
-  `.basetobase/ci/local.yml` (connector design :1134). `unpatrolledGlobs`
+  `.basetobase/ci/local.yml` (`gh api repos/aghchan/simplegoapp/pulls/25/files`, read 2026-12-03). `unpatrolledGlobs`
   covers it (basetobase/config/basetobase.json:27), so its check was neutral,
   "Not patrolled until M5" (check runs on 15841e9, read 2026-12-03).
-- The other four reached main before Granite Chief's template or with it:
-  PR #9 added both the template (74e0436) and system-design-flow.md, merged
-  in 2560575 on 2026-10-27, and the patrol reads templates from main
+- The other four reached main before Granite Chief's template or with it.
+  Three were added on 2026-08-15, 2026-10-20 and 2026-10-21 (86eb71f,
+  ccfc6e3, 503c3e1), before the template's commit 74e0436 on 2026-10-27
+  (`git log --diff-filter=A` on each file, read 2026-12-03). PR #9 added
+  both the template and system-design-flow.md (ad37391), merged in 2560575
+  on 2026-10-27 (`gh api repos/aghchan/simplegoapp/pulls/9`, read
+  2026-12-03), and the patrol reads templates from main
   (.github/workflows/basetobase-agent.yml:53).
 
 **Why now.** PR #26 is open, and the code PRs of connector §3 and the
@@ -99,12 +103,15 @@ blocks, and T3 pins it in both files.
 
 Unchanged:
 - **Mainline** (.basetobase/patrol/mainline.md) judges behaviour (:2). It did
-  not raise the plan on 8e6fb10 (that run's check summary).
+  not raise the plan on 8e6fb10 (the Base to Base check run's summary,
+  `gh api repos/aghchan/simplegoapp/commits/8e6fb10/check-runs`, read
+  2026-12-03).
 - **writing-plans.** It already writes a `**Spec:**` line, though in no fixed
   form (see "Decisions").
-- **Dispatch, the forwarder, the dashboard and `NO_DESIGN_TITLE`**
-  (basetobase/shared/src/design.ts:3). The bypass still waives only
-  `No approved design`.
+- **`NO_DESIGN_TITLE`** (basetobase/shared/src/design.ts:3), which the
+  bypass matches (basetobase/dispatch/src/run/machine.ts:708): the bypass
+  still waives only `No approved design`. No other basetobase code
+  changes; the table above lists every file.
 
 ## API contract
 
@@ -151,7 +158,7 @@ header repeats the PR's own `Design:` line.
   A push starts a run that has the new rule.
 - **Rollback.** Revert in a new PR that raises `plugin.json` again
   (plugins/CLAUDE.md:12). Plans merged under the rule stay on main, as the
-  five before it did.
+  plans "Why" lists did.
 
 ## How we'll know it works
 
@@ -218,10 +225,10 @@ header repeats the PR's own `Design:` line.
 - rules.md requires the form; writing-plans stays as it is **(designer's call)**. Why: writing-plans belongs to the external superpowers plugin, and its header asks only for a path, with no format and no part (writing-plans SKILL.md:67-68), while rules.md:1 makes the standard win where the two differ. Over: patching writing-plans, which this repo does not publish. Accepts: the form depends on authors reading rules.md, which the hook injects at session start (plugins/CLAUDE.md:6).
 - One plan per PR, and only on a PR with exactly one `Design:` line **(designer's call)**. Why: the ruling names one plan and "the PR's `Design:` line", and the four PRs with a `Design:` line (#5, #9, #25, #26) each had exactly one (`gh api repos/aghchan/simplegoapp/pulls?state=all`, read 2026-12-03). Over: one plan per `Design:` line, which serves a PR delivering parts of several designs (rules.md:12) but makes the patrol match several plans for a case that has not come up. Accepts: such a PR's plans stay out of it, as PR #26's did.
 - A plan on main is never edited, renamed or deleted, and a later PR adds a new plan instead **(designer's call)**. Why: a merged plan records how its PR was built, as rules.md:14 protects a design. `--no-renames` (granite-chief.md:4) shows a rename as a delete plus an add, so the base-presence test catches all three. Over: allowing an edit of a plan that names the same part, which lets a follow-up PR refresh its plan but rewrites a merged PR's record. Accepts: a follow-up PR for a part writes a second dated plan.
-- Only Granite Chief changes **(designer's call)**. Why: it alone holds a PR to its parts (granite-chief.md:17); Mainline judges behaviour (mainline.md:2) and let the plan through on 8e6fb10; each patroller keeps to its lens (_verdict.md:2); and only these two roles run (basetobase.json:31). Over: a plan line in every template, including the Corduroy template staged-review §2 will add, which puts goal fit in lenses that leave it to Granite Chief. Accepts: that Corduroy template reviews the markdown of every PR that is not docs-only (staged-review-design.md:301-303), so it may raise hygiene hazards on a plan's text, and its own PR settles that.
+- Only Granite Chief changes **(designer's call)**. Why: it alone holds a PR to its parts (granite-chief.md:17); Mainline judges behaviour (mainline.md:2) and let the plan through on 8e6fb10; each patroller keeps to its lens (_verdict.md:2); and only these two roles run (basetobase.json:110). Over: a plan line in every template, including the Corduroy template staged-review §2 will add, which puts goal fit in lenses that leave it to Granite Chief. Accepts: that Corduroy template reviews the markdown of every PR that is not docs-only (staged-review-design.md:301-303), so it may raise hygiene hazards on a plan's text, and its own PR settles that.
 - The rule is stated twice, to authors in rules.md and to the patrol in granite-chief.md, and both CI suites pin the shared form **(designer's call)**. Why: rules.md is the single source of session rules (plugins/CLAUDE.md:6), and the patrol reads only its own template and _verdict.md (run.ts:360-361). One suite is not enough: ci.yml skips a PR whose every file matches `.basetobase/**` (ci.yml:7), and basetobase-ci runs only for its own paths (basetobase-ci.yml:9). Over: the patrol reading rules.md with `git show`, which ties a checker's prompt to wording written for authors. Accepts: two wordings of one rule, held together only by T3.
 - The hazard has the fixed title `Plan file: <path>` **(designer's call)**. Why: P2-P7 match on it, and the author sees which rule fired. Over: a free title like other GOAL hazards, which the fixtures could not match mechanically. Accepts: one more fixed title in the template, not tied to code as `NO_DESIGN_TITLE` is.
-- The behaviour is tested by hand, on fixtures, before the PR, not on live fixture PRs **(designer's call)**. Why: §1's PR is not patrolled (basetobase.json:27), the agent reads templates from main (basetobase-agent.yml:53), and e2e fakes verdicts (e2e/github.ts:173-174), so nothing live can run the new rule before merge. Over: live fixture PRs after merge, which use the real path but start two agents each and leave closed PRs. Accepts: the runs use the forwarder's prompt but not its job, and the first live check is the first code PR with a plan after merge.
+- The behaviour is tested by hand, on fixtures, before the PR, not on live fixture PRs **(designer's call)**. Why: §1's PR is not patrolled (Delivery), the agent reads templates from main (basetobase-agent.yml:53), and e2e fakes verdicts (e2e/github.ts:173-174), so nothing live can run the new rule before merge. Over: live fixture PRs after merge, which use the real path but start two agents each and leave closed PRs. Accepts: the runs use the forwarder's prompt but not its job, and the first live check is the first code PR with a plan after merge.
 - The release step is a patch tag and a recruiter bump, cut only while main holds no merged and untagged connector §2 code; otherwise this change rides v0.5.0 **(designer's call)**. Why: recruiter pins a tag (design-shapes-design.md:605-609), and PR #26 holds v0.5.0 until its revision lands (PR #26 description, read 2026-12-03), so a patch tag cut after PR #26 merges would release the route-clash gap it holds back. Over: always tagging, which could release the gap. Accepts: recruiter may see this change only at v0.5.0.
 
 ## Left to the builder
