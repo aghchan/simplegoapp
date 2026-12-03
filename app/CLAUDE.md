@@ -19,9 +19,7 @@ each once → router.go injects singletons into controller fields by type →
 - postgres.NewService is mandatory (migrations run at startup).
 - `auth.NewService` is optional. When registered, every route except `/health`
   and the metadata paths needs a token, and `NewApp` panics if a
-  `SetAuthMiddleware` hook is also set, or if an app route matches `/health`
-  or a metadata path (`mount` panics: `app: route <template> matches sign-in
-  public path <path>`). When not registered, it logs
+  `SetAuthMiddleware` hook is also set. When not registered, it logs
   `auth: not registered, every route is public`.
 
 ## Router rules (router.go)

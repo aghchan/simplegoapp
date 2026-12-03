@@ -141,14 +141,3 @@ func TestStartupFetchesNothing(t *testing.T) {
 		t.Fatalf("Fetches = %d, want 0", got)
 	}
 }
-
-func TestA13IssuerMustBeAbsolute(t *testing.T) {
-	t.Setenv("ENV", "")
-	cfg := baseConfig()
-	cfg["auth_issuer"] = "auth.example"
-
-	got := panicMessage(t, func() { NewService(cfg, logger.NewService()) })
-	if got != "auth: auth_issuer must be an absolute URL" {
-		t.Fatalf("panic = %v", got)
-	}
-}

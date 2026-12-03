@@ -291,12 +291,9 @@ type Config struct {
 }
 ```
 
-
 Handlers read the caller with `auth.FromContext(r.Context())`, which returns
 the verified `auth.Identity{Subject}`; `ok == false` means no verified caller,
-so the handler refuses. A route that matches `/health` or a metadata path
-(`/{slug}`, `PathPrefix("/")`) panics at startup, since those paths skip the
-token check. Never combine sign-in with
+so the handler refuses. Never combine sign-in with
 `pkghttp.SetAuthMiddleware`: `NewApp` panics when both are set.
 
 WorkOS settings: enable Client ID Metadata Document, add a Resource Indicator

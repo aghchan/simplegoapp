@@ -29,7 +29,7 @@ type Config struct {
 | key | required | default | meaning |
 |---|---|---|---|
 | `auth_provider` | yes | none | `workos`; empty or unknown panics |
-| `auth_issuer` | yes | none | the authorization server's absolute issuer URL, no trailing `/` |
+| `auth_issuer` | yes | none | the authorization server's issuer URL, no trailing `/` |
 | `auth_resource` | yes | none | this API's absolute URL: the token audience and the metadata `resource` |
 | `auth_jwks_url` | no | `<auth_issuer>/oauth2/jwks` | where the signing key set is fetched |
 
