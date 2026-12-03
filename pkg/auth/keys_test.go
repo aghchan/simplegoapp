@@ -120,16 +120,40 @@ func TestK6KeyRules(t *testing.T) {
 		})
 	}
 
-	t.Run("private material is never held", func(t *testing.T) {
-		// jwkset drops "d" on parse, so only the public half can be held.
-		withD := marshalKey(t, rsaKey(t, 2048), "has-d", "", "")
-		withD.D = "AQ"
-		keys, err := parseKeySet(setBody(t, withD))
+	t.Run("private keys are skipped", func(t *testing.T) {
+		// jwkset parses a full private JWK into *rsa.PrivateKey or
+		// *ecdsa.PrivateKey; parseKeySet must hold neither.
+		rsaPriv, err := rsa.GenerateKey(rand.Reader, 2048)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, ok := keys["has-d"].(*rsa.PublicKey); !ok {
-			t.Fatalf("has-d is %T, want *rsa.PublicKey", keys["has-d"])
+		ecPriv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts := func(kid string) jwkset.JWKOptions {
+			return jwkset.JWKOptions{
+				Metadata: jwkset.JWKMetadataOptions{KID: kid},
+				Marshal:  jwkset.JWKMarshalOptions{Private: true},
+			}
+		}
+		var entries []any
+		for kid, key := range map[string]any{"priv-rsa": rsaPriv, "priv-ec": ecPriv} {
+			jwk, err := jwkset.NewJWKFromKey(key, opts(kid))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m := jwk.Marshal(); m.D == "" {
+				t.Fatalf("%s: test entry carries no d", kid)
+			}
+			entries = append(entries, jwk.Marshal())
+		}
+		keys, err := parseKeySet(setBody(t, append(entries, held[0])...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := kids(keys); !reflect.DeepEqual(got, []string{"rsa-sig"}) {
+			t.Fatalf("kids = %v, want only rsa-sig", got)
 		}
 	})
 

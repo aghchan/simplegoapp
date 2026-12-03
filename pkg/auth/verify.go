@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/rsa"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -45,7 +46,7 @@ func (this *service) Verify(ctx context.Context, token string) (Identity, error)
 		return Identity{}, ErrInvalidToken
 	}
 	alg, _ := tok.Header["alg"].(string)
-	if alg != "RS256" && alg != "ES256" {
+	if !slices.Contains(algorithms, alg) {
 		return Identity{}, ErrInvalidToken
 	}
 	kid, _ := tok.Header["kid"].(string)

@@ -198,7 +198,11 @@ func TestA8Algorithms(t *testing.T) {
 		}
 		return signed
 	}
-	pkix, err := x509.MarshalPKIXPublicKey(&rsaPriv.PublicKey)
+	issuerKeys, err := parseKeySet(iss.KeySet())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkix, err := x509.MarshalPKIXPublicKey(issuerKeys["rsa-1"])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,6 +235,7 @@ func TestA8Algorithms(t *testing.T) {
 
 	// Keys are held after one valid token.
 	wantOK(t, serve(s, bearer(iss.Token("RS256", c))), "user-1")
+	wantInvalid(t, serve(s, bearer(bad["HS256"])))
 	wantInvalid(t, serve(s, bearer(iss.TokenWithKID("ES256", "rsa-1", c))))
 	wantInvalid(t, serve(s, bearer(iss.TokenWithKID("RS256", "ec-1", c))))
 	wantInvalid(t, serve(s, bearer(authtest.NewIssuer(t).Token("RS256", c))))
@@ -282,10 +287,17 @@ func TestA11PublicPathsIgnoreAuthorization(t *testing.T) {
 	}
 }
 
-func TestA12Unavailable(t *testing.T) {
+func TestVerifyUnavailableWithNoKeys(t *testing.T) {
 	iss := authtest.NewIssuer(t)
 	iss.Down()
 	s := newTestService(t, iss)
 	rec := serve(s, bearer(iss.Token("RS256", iss.Claims("user-1", testResource, time.Now()))))
 	wantProblem(t, rec, 503, "unavailable", "sign-in service unavailable", "")
+	var warned bool
+	for _, e := range s.logger.(*recordingLogger).Entries() {
+		warned = warned || strings.HasPrefix(e, "fetching key set")
+	}
+	if !warned {
+		t.Fatalf("no fetching key set warning in %v", s.logger.(*recordingLogger).Entries())
+	}
 }
