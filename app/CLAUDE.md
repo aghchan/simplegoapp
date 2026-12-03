@@ -5,7 +5,8 @@
 Startup: main.go gets host and port from `app.ListenAddr` (reads `HOST` and
 `PORT`), then passes constructors → resolver.go topo-sorts (Kahn) and calls
 each once → router.go injects singletons into controller fields by type →
-Run() wraps the router in the middleware chain.
+`mount` adds the sign-in metadata routes when `auth.NewService` is registered →
+`Handler()` wraps the router in the middleware chain, and `Run()` serves it.
 
 ## Resolver rules (resolver.go)
 
@@ -16,6 +17,10 @@ Run() wraps the router in the middleware chain.
   constructor never runs (use to swap fakes in after defaults).
 - Init order is registration order among independents — fully deterministic.
 - postgres.NewService is mandatory (migrations run at startup).
+- `auth.NewService` is optional. When registered, every route except `/health`
+  and the metadata paths needs a token, and `NewApp` panics if a
+  `SetAuthMiddleware` hook is also set. When not registered, it logs
+  `auth: not registered, every route is public`.
 
 ## Router rules (router.go)
 
@@ -27,6 +32,14 @@ Run() wraps the router in the middleware chain.
   the mount closure — injection targets the Spec argument.
 - All registration mistakes panic at startup with named messages; keep it
   that way when editing.
-- Middleware chain order in app.go Run() is load-bearing (logging outside
+- Middleware chain order in app.go Handler() is load-bearing (logging outside
   recovery; CORS outside timeout) — do not reorder without reading the
   rationale in docs/superpowers/specs/2026-07-14-api-standard-design.md §5.
+  Its auth slot holds the sign-in service's middleware, or `pkghttp.Auth()`
+  when none is registered.
+
+## Tests
+
+End-to-end tests use `NewApp` with a fake `postgres.Service` and a `local.yml`
+written after `t.Chdir`. They swap `newLogger` for a recording logger and call
+`Handler()`; tokens come from `authtest`.
