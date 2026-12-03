@@ -209,6 +209,9 @@ var authMiddleware Middleware
 // the hook is read once at startup and is not synchronized.
 func SetAuthMiddleware(mw Middleware) { authMiddleware = mw }
 
+// HasAuthMiddleware reports whether a hook is installed.
+func HasAuthMiddleware() bool { return authMiddleware != nil }
+
 func Auth() Middleware {
 	return func(next http.Handler) http.Handler {
 		if authMiddleware == nil {

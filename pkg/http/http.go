@@ -2,6 +2,7 @@ package http
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,7 +28,17 @@ var (
 	}
 
 	httpClient = &http.Client{Timeout: 10 * time.Second}
-	upgrader   = websocket.Upgrader{
+	// noRedirectClient shares httpClient's timeout and transport but hands a
+	// 3xx back to the caller instead of following it.
+	noRedirectClient = &http.Client{
+		Timeout:   httpClient.Timeout,
+		Transport: httpClient.Transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	errBodyTooLarge = errors.New("http: response body too large")
+	upgrader        = websocket.Upgrader{
 		CheckOrigin: func(r *http.Request) bool {
 			return true
 		},
@@ -109,6 +120,36 @@ func POST(url string, body, response interface{}) error {
 	}
 
 	return nil
+}
+
+// GetBytes fetches url without following redirects and reads at most maxBytes
+// of the body. Every status returns with a nil error; a Content-Length or
+// body over maxBytes returns errBodyTooLarge.
+func GetBytes(ctx context.Context, url string, maxBytes int64) (status int, body []byte, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return 0, nil, err
+	}
+
+	resp, err := noRedirectClient.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.ContentLength > maxBytes {
+		return resp.StatusCode, nil, errBodyTooLarge
+	}
+
+	body, err = io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return resp.StatusCode, nil, err
+	}
+	if int64(len(body)) > maxBytes {
+		return resp.StatusCode, nil, errBodyTooLarge
+	}
+
+	return resp.StatusCode, body, nil
 }
 
 type Controller struct {

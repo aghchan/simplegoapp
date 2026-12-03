@@ -11,7 +11,16 @@ keep their status; unknown errors are logged with request ID and masked as
 ## Pitfalls
 
 - `RegisterCodec` at startup only — the registry is unsynchronized.
-- `SetAuthMiddleware` before NewApp only — read once, unsynchronized.
+- `SetAuthMiddleware` before NewApp only — read once, unsynchronized. Never
+  together with `auth.NewService` (`NewApp` panics). `HasAuthMiddleware`
+  reports a non-nil hook, and `SetAuthMiddleware(nil)` clears it; a test that
+  sets a hook clears it.
+- `GetBytes(ctx, url, maxBytes)` is for fetches whose size and target must not
+  move. It never follows a redirect (a `3xx` comes back as its status),
+  refuses a `Content-Length` over `maxBytes` before reading, stops reading past
+  it, and honours `ctx`'s deadline under the shared 10 s timeout. Every status
+  returns with a nil error, so check it. `GET` and `POST` still follow
+  redirects.
 - Add q-value-aware Accept negotiation BEFORE registering a second codec
   (known deferred item; first-match today).
 - Spec mounts must pass `ErrorHandlerFunc: pkghttp.SpecErrorHandler` or
