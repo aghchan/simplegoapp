@@ -6,6 +6,22 @@ Inject `postgres.Service`; never expose or import gorm outside this package
 (add methods to the interface instead). Models declared in main.go are
 AutoMigrated at startup (failure is fatal).
 
+## Config
+
+`NewService` reads six flat keys: `postgres_user`, `postgres_password`,
+`postgres_host`, `postgres_port`, `postgres_database` (all strings, required)
+and `postgres_sslmode` (optional). `dsn` builds the connection string from them.
+
+- `postgres_sslmode` is one of `disable`, `allow`, `prefer`, `require`,
+  `verify-ca`, `verify-full` (exact case); anything else panics at startup.
+  Absent or empty adds nothing to the DSN.
+- With `ENV=PRODUCTION`: sslmode must be `require`, `verify-ca` or
+  `verify-full`, and `postgres_user` and `postgres_password` must not be empty.
+  Startup panics otherwise.
+- Credentials are stored raw in config, never percent-encoded; `dsn` escapes
+  them. On a failed connection the password (raw and escaped) and the whole DSN
+  are replaced with `xxxxx` before the error is logged.
+
 ## Contracts
 
 - `Find(model, conds...)` — variadic gorm condition forms (SQL+args, struct,

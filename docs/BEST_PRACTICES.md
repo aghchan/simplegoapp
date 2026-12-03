@@ -429,6 +429,13 @@ integrating a third-party HTTP API:
   [pkg/postgres/CLAUDE.md](../pkg/postgres/CLAUDE.md) for each method's sharp
   edges.
 
+- Connection config: with `ENV=PRODUCTION`, `postgres_sslmode` must be
+  `require`, `verify-ca` or `verify-full`, and `postgres_user` and
+  `postgres_password` must be non-empty; startup panics otherwise. Outside
+  production `postgres_sslmode` is optional (`disable`, `allow`, `prefer`,
+  `require`, `verify-ca`, `verify-full`). Credentials are stored raw in config,
+  never percent-encoded: the DSN escapes them.
+
 ### Mongo (optional)
 
 `pkg/mongo` follows the same shape with a `context.Context` first parameter on
