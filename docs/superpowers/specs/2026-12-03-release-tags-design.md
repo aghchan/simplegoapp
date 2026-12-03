@@ -70,10 +70,8 @@ fallback for them.
      R13, R16, R17, R19–R22,
      R24–R26. A workflow run that ends before the program prints its line
      (a cancel, the job's timeout, a lost runner) is covered by CLAUDE.md
-     "Releases"'s no-outcome rule. A skipped run, whose caller is not the
-     owner (**release.yml** Fails), is its own case: "Releases" step 3
-     stops and reports it to the owner, and the no-outcome rule does not
-     apply to it.
+     "Releases"'s no-outcome rule. The no-outcome rule does not cover a
+     skipped run (**release.yml** Fails).
 - Non-goals:
   - GitHub Releases, release notes and changelogs.
   - Pre-release versions (`-rc.1`).
@@ -285,29 +283,19 @@ sign-off, "Owner questions")
     carries only git's stderr ("Security", Inputs at the edge).
   - `config` holds the four deadlines and `waitDelay` (Bounds); `defaults`
     holds their values.
-  - `readInputs(getenv func(string) string) inputs` returns the raw
-    strings, empty for an unset variable. It checks nothing; the steps do.
-  - `run(cfg config, in inputs, dir string, out, log io.Writer) outcome`
-    makes a context that ends `cfg.runDeadline` from now, builds the real
-    **Git** with `newGit(dir, cfg.gitDeadline, cfg.waitDelay, log)` and the
-    real **RunsReader** with
-    `newRunsReader(&http.Client{Timeout: cfg.httpTimeout}, apiURL, repo, token)`
-    from the inputs, and calls `steps` with `out`. Because `run` builds
-    both, no `main` can drop a timeout. Tests pass two buffers, so each
-    in-process test reads only its own output.
-  - `steps(ctx, cfg config, in inputs, git Git, gh RunsReader, out io.Writer) outcome`
-    does the steps below in order. Each step returns a refusal, a failure
-    or nothing, so `steps` returns exactly one outcome by construction.
-  - The package's other files hold the steps, the parsed version and three
-    functions that tests call directly, whose names and signatures are
-    fixed:
-    - `escape(s string, title bool) string`, below;
-    - `successors(latest string) []string`, which takes a release-shaped
-      tag name and returns its next patch, next minor and next major as
-      step 11 defines them, in that order, and none when none exist;
-    - `pushFailedMessage(version string) string`, which returns step 17's
-      no-tag message for a version, the one place the program builds it
-      (R23).
+  - The package's other files hold the steps and the parsed version.
+  - `readInputs`, `run`, `steps`, `escape`, `successors` and
+    `pushFailedMessage` have fixed names and signatures, and tests call
+    them directly. The table below gives each one's fields.
+
+  | Function | Is | Inputs | Does | Fails | Bounds | Applies | Tests | Sources |
+  |---|---|---|---|---|---|---|---|---|
+  | `readInputs` | `readInputs(getenv func(string) string) inputs` | the names in Inputs below, through `getenv` | returns the raw strings, empty when unset | None, because it checks nothing; the steps do | None, because it makes one `getenv` call per name | `main`, and each test row with a map | R25; **release tests** Does 2 | None, because it reads our own environment |
+  | `run` | `run(cfg config, in inputs, dir string, out, log io.Writer) outcome` | `defaults` or a test's `cfg`, the inputs, the clone's `dir`, two writers | makes a context ending `cfg.runDeadline` from now, builds the real **Git** (`newGit(dir, cfg.gitDeadline, cfg.waitDelay, log)`) and **RunsReader** (`newRunsReader(&http.Client{Timeout: cfg.httpTimeout}, apiURL, repo, token)`), calls `steps` | None of its own: it returns `steps`' outcome | the deadlines in Bounds below; `run` builds both types, so no `main` can drop a timeout | every run | R26; R1, R2, R12 and R25 read the buffers passed to it | None, because it composes types defined here |
+  | `steps` | `steps(ctx, cfg config, in inputs, git Git, gh RunsReader, out io.Writer) outcome` | a context, `cfg`, the inputs, a **Git**, a **RunsReader**, `out` | does the steps below in order; each returns a refusal, a failure or nothing, so exactly one outcome | each refusal and failure in Does | the context it is given; step 17 takes a fresh `cfg.verifyDeadline` | every run; tests call it with a wrapped **Git** or a fake **RunsReader** | cmd/release/CLAUDE.md "Steps and tests" | None, because it is this design's own flow |
+  | `escape` | `escape(s string, title bool) string` | text, and `title` for a title | writes the escapes in the bullet below, "Every outcome line goes through one function" | None, because it is a pure string function | None, because each byte grows to at most three | every outcome line and every input value in a message | R3 and R5 through the lines; R5's two direct rows | the runner's rules, cited in that bullet |
+  | `successors` | `successors(latest string) []string` | a release-shaped tag name | returns the next patch, next minor and next major as step 11 defines them, in that order | None, because a name with no successor gives an empty list | three results, none past `math.MaxUint64` (step 11) | step 11 | R10's two direct rows | None, because it implements step 11 |
+  | `pushFailedMessage` | `pushFailedMessage(version string) string` | a version that passed step 3 | returns step 17's no-tag message, the one place the program builds it | None, because it only formats a string | None, because a version is already shape-checked | step 17's no-tag case | R23 calls it | None, because it implements step 17 |
 
   The four outcomes, each one annotation line on stdout:
 
@@ -904,8 +892,8 @@ reads a run title.
   after step 5, sorts step 4's run and any run with no outcome into three
   cases by the tag on origin, the one record the Dispatch App cannot
   write ("Security", Callers), and sends a session back to step 0 at most
-  twice a release. Step 3 stops on a skipped run, which only a caller
-  other than the owner gets (**release.yml** Fails).
+  twice a release. A skipped run is step 3's case, not the rule's
+  (**release.yml** Fails).
 - Fails:
   - A command that does not work as written: the live checks run each
     verbatim (Live checks says which check runs which step). R23 ties its
@@ -1287,8 +1275,8 @@ costs nothing.
     data/reusables/actions/jobs/section-using-conditions-to-control-job-execution.md
     lines 1 and 10). GitHub fetches the job's token "before each job
     begins" (gh-docs:actions/concepts/security/github_token line 19). So a
-    non-owner run ends `skipped`, with no annotation, no token minted and
-    nothing checked out, installed or built. Expressions compare strings
+    non-owner run ends `skipped` (**release.yml** Fails), with no token
+    minted and nothing checked out, installed or built. Expressions compare strings
     ignoring case (gh-docs:actions/reference/workflows-and-actions/expressions
     line 84), so step 1 stays the exact, case-sensitive check (R18), and
     R15 pins the expression.
@@ -1468,12 +1456,11 @@ costs nothing.
   public on this public repository. No token is printed: the program sends
   `GITHUB_TOKEN` only in its request's `Authorization` header. R1, R2, R12
   and R25 assert that no output holds the token or an actor login.
-- **Rate limit.** None of ours. Anyone with write access can dispatch, and
-  so can an App token with `actions: write` alone, as the Dispatch App
-  holds (Callers), as often as GitHub's API limits allow. A refused
-  dispatch now costs a run whose job is skipped: no runner, no token, no
-  checkout or build. It still takes its place in group `release` and can
-  cancel a pending run (Concurrency group).
+- **Rate limit.** None of ours. Dispatch is open to the callers in
+  Callers, as often as GitHub's API limits allow. A refused dispatch costs
+  a run whose job is skipped (**release.yml** Fails). It still takes its
+  place in group `release` and can cancel a pending run (Concurrency
+  group).
 
 ## Failure and rollback
 
@@ -2022,7 +2009,7 @@ when L2 passes; then §2 lands (Success, in "Why").
 
 Each check runs CLAUDE.md "Releases" verbatim, and this is the one place
 that says which step. L3 runs steps 0–3 (a dry run that is refused), then
-its second dispatch in step 4's command shape (refused at step 3; behind it, step 7 refuses a commit not in the clone (a fork PR's head) and step 8 one in the clone but not on main (a same-repo branch head, which checkout's `fetch-depth: 0` brings in, release.yml Does 1)). L1 runs steps 2–3 (the dry run). L4
+its second dispatch in step 4's command shape (refused at step 3, L3). L1 runs steps 2–3 (the dry run). L4
 runs step 1 once, then step 2's command three times in a row, then step 3
 for each returned `workflow_run_id`; "the second" run is the one whose id
 came back second. L4 skips step 0 on purpose: step 0 waits until every
@@ -2268,9 +2255,8 @@ commits their merged designs name.
   and step 1 stays in the program as the exact, case-sensitive check
   **(designer's call)**. Why: a non-owner dispatch then gets no write
   token and no build ("Security", Callers). Over: the check in the
-  program only (revision 6). Accepts: a skipped run shows no reason, as
-  it has no annotation; CLAUDE.md "Releases" step 3 takes `skipped` as a
-  caller other than the owner and stops.
+  program only (revision 6). Accepts: a skipped run shows no reason
+  (**release.yml** Fails).
 - Step 3 refuses a major above 1 **(designer's call)**. Why: go.mod:1 has
   no `/v2`, so a v2 tag is not a usable version of this module, and a
   pushed tag is permanent ("Failure and rollback"). Over: allowing v2 with
@@ -2529,8 +2515,8 @@ commits their merged designs name.
   rule for dependent checks. Accepts: two faults take two dispatches.
 - The procedure lives in `CLAUDE.md` "Releases" **(designer's call)**. Why:
   every session in this repo reads CLAUDE.md, while BEST_PRACTICES.md is
-  app conventions (its §1–§9). Over: a BEST_PRACTICES §10, which is read on
-  demand. Accepts: CLAUDE.md grows by about 55 lines.
+  app conventions (its §1–§9, docs/BEST_PRACTICES.md:15 and :482, read
+  2026-12-03). Over: a BEST_PRACTICES §10, which is read on demand. Accepts: the growth of CLAUDE.md that the "Releases" element's Bounds gives.
 - recruiter's change is its own part, §2, in recruiter **(designer's
   call)**. Why: it lives in another repository and points at §1's text.
   Over: leaving recruiter's step 2 as is, which keeps sending sessions to a
@@ -2576,19 +2562,26 @@ commits their merged designs name.
   No: the change leaves §1; Decisions' check-then-write list names ci's
   push and same-repository pull_request jobs as tag writers whose window
   is accepted, as trail-names' is; Security, Other workflows states their
-  token, `contents: write` and `actions: write` (**ci.yml** Sources); and
-  R27 drops its permissions clause.
+  token, `contents: write` and `actions: write` (**ci.yml** Sources);
+  the cmd/release/CLAUDE.md invariant on step 13 would drop "read-only"
+  and say R27 fails if ci.yml's name or push trigger change; Callers would
+  say ci's workflow token still holds `actions: write` and that step 1
+  and the job's `if:` refuse a dispatch made with it, in place of "no
+  workflow's token here holds `actions: write`"; the Go cache paragraph
+  would drop "once ci.yml reads only" and say ci's restore of main's cache
+  reaches a token that can write tags; the Fit row for `ci.yml` would say
+  it is unchanged, with a token that can write; and R27 drops its
+  permissions clause.
 
 ## Left to the builder
 
 - The file split inside `cmd/release` and its helpers' names, as long
-  as `main.go`, `config`, `defaults`, `readInputs`, `run`, `steps`, **Git**
-  and **RunsReader** keep their roles, the constructors keep their
-  parameters, and `escape`, `successors` and `pushFailedMessage` keep
-  their names and signatures (**release program** Is).
+  as `main.go`, `config`, `defaults`, **Git** and **RunsReader** keep
+  their roles, the constructors keep their parameters, and the functions
+  in the **release program** Is table keep their names and signatures.
 - How the fixture helpers are built. The test servers (one per row) and
   the output buffers are fixed (**release tests** Inputs, **release
-  program** Is).
+  program** Is table).
 
 ## Design review
 
@@ -2771,3 +2764,6 @@ Pre-check: 9 found, 9 fixed
 - FUN-49 R12, R16, R18, R21, R22 and R24 assert no `out`, so a stray or missing `ok:` line passes in every failure and step-13 refusal row: revised How we'll know it works
 - FUN-50 The rule that `log` carries only git's stderr is tested by no hostile value, so a raw value written to `log` passes: revised How we'll know it works
 - FUN-51 R23 pins the `--jq` filters and several bullets but not the poll interval and cap, or the proxy-refusal fallback, which Scaling and Failure and rollback rely on: revised How we'll know it works
+
+Round 8:
+Pre-check: 6 found, 6 fixed
