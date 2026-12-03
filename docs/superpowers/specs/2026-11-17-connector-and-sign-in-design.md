@@ -916,8 +916,11 @@ account.
     `Host("a.example")`, with `Queries("x", "1")` and with
     `Headers("X-A", "1")`, each requested with that host, query or header;
     `/{slug}` on `Host("a.example").Subrouter()`, requested with that host;
-    a `MatcherFunc` route that matches every request; and a mount that sets
-    the router's `MethodNotAllowedHandler` to one that writes `418`.
+    a `MatcherFunc` route that matches every request; a mount that sets
+    the router's `MethodNotAllowedHandler` to one that writes `418`; and
+    `/health` with `Methods("HEAD", "OPTIONS")`, also requested with
+    `HEAD` and with an `OPTIONS` that is not a preflight, each of which
+    gets the `405` problem.
 
   Controls, with a valid token: routes `/healthz`, `/health/{x}` and
   `/.well-known/other` each get their own handler's answer, so the dispatch
@@ -961,8 +964,9 @@ account.
   `-race`. Every held-`kid` verification succeeds.
 - K8. A token with a wrong `iss` and an unknown `kid`: `401` and no fetch.
 - K9. A failed refresh past the hour:
-  - The server goes down at 61 min, and 100 valid requests follow over
-    60 s. All get `200` from the held keys, and at most 6 fetches start.
+  - The server goes down at 61 min, and 100 valid requests follow, spread
+    from 61 min up to but not including 62 min. All get `200` from the
+    held keys, and at most 6 fetches start, one per 10 s.
   - The server comes back. The next fetch succeeds, and no fetch starts
     for the next 59 min.
 - K10. Waiting on a running fetch (owner), with the wait set to 200 ms:
@@ -1057,6 +1061,7 @@ the SDK's client)
   - a connector path of `/health`, a metadata path, or a path an `app.Spec`
     route already serves
   - an unexported tool-set field
+  - 65 tools, while the same app with 64 starts
 - M15. End to end in `app/` with a tool set defined in the test. No token:
   A2's response on the connector path. A valid token: the handler returns
   the caller's subject. An `OPTIONS` preflight with
@@ -1317,37 +1322,141 @@ the sign-in requirement. thetraveler requires v0.6.0.
   be stored decoded, which is goal 8's third exception **(owner)**.
 - The new `413` and no-identity `500` bodies read `request body too large`
   and `internal server error` **(owner)**.
-- WorkOS AuthKit is the hosted service **(designer's call)**.
+- WorkOS AuthKit is the hosted service **(designer's call)**. Why: its
+  guide covers MCP directly, it supports Client ID Metadata Documents,
+  it puts the connector URL in `aud`, it publishes a key set, and
+  1,000,000 users are free (Approaches, "The hosted service"). Over:
+  Clerk, which has the best Expo components but verifies its connector
+  tokens differently from its session tokens. Accepts: whether WorkOS
+  asks for a card stays open until sign-up, and a card means switching
+  provider before any code (Infrastructure, "A card at sign-up").
 - One provider, named by a required `auth_provider`
-  **(designer's call)**.
+  **(designer's call)**. Why: refusing agent tokens is WorkOS's rule
+  (Security, "Claim checks"; A9), so the config says whose rules apply,
+  and an empty or unknown name panics as `llm_provider` does
+  (pkg/llm/service.go:68-79). Over: WorkOS's rules built in with no key,
+  which would apply them silently to any issuer a later app sets.
+  Accepts: one more required key in every app's config, and a second
+  issuer, as Expo sign-in may need, is new config keys (Non-goals).
 - Default deny. An unknown path gets `401` without a token
-  **(designer's call)**.
+  **(designer's call)**. Why: a request reaches the router only after
+  the auth slot (app/app.go:110-118), so protecting every path but a
+  fixed list means a route an app forgets about is still protected
+  (first anti-goal; goal 2; A12). Over: protecting only the routes an
+  app marks, which turns a forgotten mark into an open route. Accepts: a
+  mistyped path gets `401`, not `404`, until the caller signs in (A12).
 - The first anti-goal applies once sign-in or a connector exists
-  **(designer's call)**.
+  **(designer's call)**. Why: requiring every app to declare "no
+  sign-in" would change every existing app, which goal 8 rules out
+  (Goals, the paragraph after the anti-goals). Over: making every app
+  register sign-in or declare it has none, which breaks every existing
+  consumer on upgrade (Fit, "Consumers"). Accepts: an app with neither
+  still serves every route anonymously, with one startup log line to
+  say so (A15).
 - `pkg/auth` and `SetAuthMiddleware` cannot both be set
-  **(designer's call)**.
+  **(designer's call)**. Why: both would fill the one auth slot in
+  `Run`'s chain (app/app.go:117), so allowing both means one silently
+  replacing the other, or an order between them to remember (Fit,
+  "Changed"; review QLT-5). Over: chaining the hook after `pkg/auth`'s
+  middleware, which leaves two auth seams and a rule for their order.
+  Accepts: an app with a hook must drop it to register sign-in, and
+  finds out from a startup panic (A14).
 - The order of the sign-in checks. A request without a token never gets
-  `503` **(designer's call)**.
-- The `Bearer` scheme in any case, with exactly one `Authorization` header
-  **(designer's call)**.
-- `Identity` carries only `Subject` **(designer's call)**.
-- `env:` is for string fields only **(designer's call)**.
+  `503` **(designer's call)**. Why: Claude finds the sign-in server from
+  a `401` (goal 3), so a request with no token or a malformed one gets
+  that `401` even while the key set is down, and the checks that need no
+  key run first, so a bad token starts no fetch (API contract,
+  "Sign-in"; A8, K1, K8). Over: verifying the signature before any claim
+  check, which lets a token with a wrong `iss` and an unknown `kid`
+  start a fetch. Accepts: the claims are checked twice, before and after
+  the signature (step 4).
+- The `Bearer` scheme in any case, with exactly one `Authorization`
+  header **(designer's call)**. Why: `bearer <token>` carries the same
+  credential, so refusing it fails only a valid caller, and with two
+  headers the app cannot tell which one a proxy in front of it read
+  (A3). Over: taking the first of several headers, which lets a proxy
+  and the app each check a different token. Accepts: a client that
+  repeats the header gets `401`, even when both copies hold the same
+  valid token (A3).
+- `Identity` carries only `Subject` **(designer's call)**. Why: the
+  ownership rule needs only the caller's subject (Security, "Ownership
+  rule"), users and roles are each app's, keyed on it (Non-goals), and
+  scopes and raw claims served no goal (review GOAL-5). Over: exposing
+  the token's scopes and claims, which ties app code to WorkOS's claim
+  names, so switching provider would break it. Accepts: an app that
+  needs a user's email or role keeps it in its own tables.
+- `env:` is for string fields only **(designer's call)**. Why: a
+  variable's value is a string, and every field tagged today or by this
+  design is one (main.go:23, 26, 35-39), so no parse rule is needed; a
+  field of another type gets a panic naming it instead of failing the
+  type assertion at app/app.go:68 (Fit, "Config flattening"). Over:
+  parsing numbers and booleans from the variable, which adds parse rules
+  and errors that no tagged field needs. Accepts: a numeric setting read
+  from the environment is declared as a string and converted by the app.
 - `postgres_sslmode` is checked against libpq's six values
-  **(designer's call)**.
-- `app.ListenAddr` reads `HOST` and `PORT` **(designer's call)**.
+  **(designer's call)**. Why: the value is appended to the DSN as
+  `?sslmode=<value>`, so a fixed set catches a typo at startup and stops
+  a value such as `require&x=y` from adding a parameter (Security,
+  "Input at the edge"; D3). Over: passing the value to the driver
+  unchecked, which lets such a value add a DSN parameter. Accepts: a
+  mode libpq adds later is refused until the list grows.
+- `app.ListenAddr` reads `HOST` and `PORT` **(designer's call)**. Why:
+  the Base to Base design §13 asks an app to read its listen address
+  from them (Why, success table; D1). Over: address keys in config with
+  `env:` tags, which `NewApp` reads only after it has taken the address
+  as arguments (app/app.go:33-57), so its signature would change for
+  every app. Accepts: the framework claims the names `HOST` and `PORT`,
+  and a malformed `PORT` stops startup (D1).
 - All parsing of the routes slice stays in `router.go`
-  **(designer's call)**.
+  **(designer's call)**. Why: `app/CLAUDE.md` gives the routes slice and
+  its named panics to `router.go` (app/CLAUDE.md:19-28), so the
+  `app.MCP` entry kind sits beside the other two (review QLT-7). Over:
+  handling the entry in `NewApp`, which splits one pattern across two
+  files. Accepts: `router.go` gains two functions that `NewApp` calls
+  (Fit, `app.NewApp` row).
 - The key set is fetched through a new `pkghttp.GetBytes` on the shared
-  client's transport, with redirects refused **(designer's call)**.
-- Reader places: 64 per instance and 8 per subject. The per-subject half
-  keeps the owner's slot ruling true, that one account cannot lock the
-  owner out; a reader pool without it would reopen that lockout
-  **(designer's call)**.
+  client's transport, with redirects refused **(designer's call)**. Why:
+  outbound HTTP belongs in `pkg/http` (review QLT-6), but its `GET`
+  follows redirects and reads with no cap (pkg/http/http.go:29, 65-71);
+  refusing redirects keeps the `https://` floor on `auth_jwks_url` true
+  for the bytes read (Security, "Input at the edge"; review SEC-10), and
+  the cap holds the 64 KiB bound (Scaling). Over: adding the cap and the
+  refusal to `GET`, which changes it for every existing caller. Accepts:
+  a third request helper in `pkg/http`, and an issuer that serves its
+  key set through a redirect cannot be used (K6, G1).
+- Reader places: 64 per instance and 8 per subject **(designer's call)**.
+  Why: the per-subject half keeps the owner's slot ruling true, that one
+  account cannot lock the owner out (review GOAL-15), and the instance
+  cap holds bodies being read to 16 MiB at any request rate (Scaling,
+  "Memory"; review SCL-10). Over: a reader pool without the per-subject
+  half, which would reopen that lockout. Accepts: one subject's ninth
+  request gets `503` while places are free, and several accounts
+  together can still fill all 64 (M16; Scaling, "Concurrency").
 - `.basetobase/ci/local.yml` sets `sslmode: disable` **(designer's call)**.
+  Why: the file must track every key in `config.yml`
+  (.basetobase/CLAUDE.md:14), CI's Postgres has no TLS, and CI does not
+  run with `ENV=PRODUCTION`, so `disable` is allowed there (Fit, the
+  paragraph after "Changed"; D4). Over: leaving the key out, which gives
+  the same DSN but breaks that tracking rule (review QLT-9). Accepts: CI
+  never makes a TLS connection; D3 checks only the DSN string.
 - The DSN is built by an unexported `dsn` that tests call directly
-  **(designer's call)**.
+  **(designer's call)**. Why: the suite runs with no database ("How
+  we'll know it works") and `connect` opens one
+  (pkg/postgres/service.go:132), so the TLS, production and escaping
+  rules are tested on the string `dsn` returns (D3; review BLD-9,
+  FUN-21). Over: testing through `connect` against a real Postgres,
+  which needs one with TLS and one without in CI. Accepts: D3 proves the
+  string, not that a server accepts its TLS mode; that is first seen in
+  thetraveler's deploy (Infrastructure, "Hosting").
 - Redaction covers the raw password, its escaped form and the whole DSN,
-  and is tested through an unexported `open` variable **(designer's call)**.
+  and is tested through an unexported `open` variable
+  **(designer's call)**. Why: a driver error can quote the password in
+  any of those three forms (review SEC-14), and only a stub whose error
+  quotes all three lets D3's control show the test can fail (review
+  FUN-31). Over: replacing the raw password only, which leaves its
+  escaped form and the DSN in the logged line. Accepts: a package
+  variable kept for tests alone, and a logged error that also hides the
+  host and database wherever it quotes the whole DSN (D3).
 - Redaction skips an empty password, and otherwise hides every occurrence
   of the password **(owner)**.
 - `auth_issuer` is an absolute URL with no trailing slash, and
@@ -1375,27 +1484,102 @@ the sign-in requirement. thetraveler requires v0.6.0.
   §3, which revision 8 chose because no app registers sign-in before
   thetraveler. Accepts: §2's PR waits for this revision to merge.
 - The connector is stateless with JSON responses, tools only, and one
-  endpoint per app **(designer's call)**.
+  endpoint per app **(designer's call)**. Why: tools over request and
+  response cover the need (Non-goals); one JSON body works behind
+  `TimeoutMW`, which buffers every response (Fit, "Unchanged and relied
+  on"); with no session state, instances scale side by side (Scaling,
+  "Concurrency"); and `auth_resource` names one connector URL, which
+  every token's `aud` must contain (Infrastructure, "Config keys").
+  Over: the SDK's sessions with streamed responses, which tie each
+  client to one instance (go-sdk v1.8.0 keeps them in a per-process map,
+  mcp/streamable.go:54), and which `TimeoutMW` would hold back until
+  the end. Accepts: no progress, streaming or server-to-client requests,
+  and a second `app.MCP` entry is a startup panic (API contract,
+  "Registration mistakes").
 - Protocol errors keep the SDK's bodies. Only the framework's own `401`,
   `405`, `413`, `500` (no identity), `503` and `504` are problems
-  **(designer's call)**.
+  **(designer's call)**. Why: those answers are the transport's, fixed by
+  the MCP specification and the SDK, not by this app's contract (API
+  contract, the note under the connector's response table). Over:
+  rewriting every SDK error as a problem, as the root `CLAUDE.md` asks
+  of errors to clients (CLAUDE.md:31-32), which means intercepting the
+  SDK's responses and tracking its texts across versions. Accepts: the
+  connector's `400` and `415` bodies are plain text, an exception to
+  that rule.
 - Argument errors are tool errors and an unknown tool is a protocol
   error, as the MCP specification's tool error handling says
-  **(designer's call)**.
+  **(designer's call)**. Why: the MCP 2025-11-25 tools specification
+  requires it, and this design is tested against that requirement (Why,
+  success table; review FUN-12; M3, M6). Over: a JSON-RPC error for bad
+  arguments too, which breaks that requirement. Accepts: a schema
+  failure answers `200`, so a count of HTTP errors misses it.
 - The other bounds: 256 KiB body and result, 64 tools, 1 KiB `Errorf`,
   8 KiB token, 64 KiB key set, 30 s skew and a 5 s fetch deadline
-  **(designer's call)**.
+  **(designer's call)**. Why: each caps what a caller, the issuer or a
+  tool set can make an instance hold or wait for, sized so that running
+  calls and bodies being read hold about 48 MiB, under the assumed
+  512 MiB (Scaling, "Memory"), and so that a key fetch gives up inside a
+  request's 10 s (Scaling, "Key set"); the 30 s skew absorbs clock drift
+  between AuthKit and the host. Over: no caps beyond the 15 s read
+  timeout and the 10 s cut, which lets memory and key-set downloads grow
+  with what callers and the issuer send (review SCL-2, SCL-3). Accepts:
+  a larger body, result or token is refused, an app serves at most 64
+  tools, and a token still works up to 30 s past `exp` (M8, A3, A4).
 - A tool's error is masked unless built with `mcp.Errorf`. Logged errors
   are cut at 512 bytes, and a panic's value is logged only for a
-  `runtime.Error` **(designer's call)**.
-- The SDK's DNS-rebinding check is off **(designer's call)**.
+  `runtime.Error` **(designer's call)**. Why: an error or panic value
+  from app code can quote a tool argument, which goal 9 keeps out of
+  error bodies and log lines; masking keeps it from the caller, the cut
+  bounds what a log line holds, and a `runtime.Error`'s text is the
+  runtime's own (Security, "Logs and errors"; review SEC-5; L2, M4, M5).
+  Over: returning and logging every error whole, which lets whatever a
+  database or service error quotes reach Claude and the logs. Accepts:
+  Claude sees `internal error` for any failure not wrapped in
+  `mcp.Errorf`, and the log loses a panic's value and anything past
+  512 bytes.
+- The SDK's DNS-rebinding check is off **(designer's call)**. Why: it
+  answered `403` to a non-loopback `Host` on a loopback address, which
+  breaks a tunnel or same-machine proxy, and the attack it stops needs a
+  server that answers without credentials, while every connector needs
+  a bearer token (Security, "DNS-rebinding check off"; M12, M14). Over:
+  keeping it on, which refuses every request through such a tunnel or
+  proxy (M12's control). Accepts: sign-in is the connector's only
+  defence against a rebinding page, so this holds only while no
+  connector can run without it (M14).
 - The key set's fetch policy is our own code, with jwkset parsing
-  **(designer's call)**.
-- `injectFields` names an unexported field **(designer's call)**.
+  **(designer's call)**. Why: it gives one limit across every kind of
+  fetch, one fetch at a time and a byte cap, under the owner's 10 s and
+  waiting rulings, on a test clock so K1–K10 run in milliseconds
+  (Approaches, "The key set"; review GOAL-10). Over: keyfunc v3.9.2,
+  which has no byte cap and no single limit across every kind of fetch,
+  and whose timers run on the real clock, so K1, K3, K4 and K9 would
+  wait up to an hour. Accepts: hand-written fetch and cache code on the
+  sign-in path, checked only by K1–K10.
+- `injectFields` names an unexported field **(designer's call)**. Why:
+  tool sets are injected by it as controllers are (API contract, "Go
+  surface"), and today an unexported field panics inside reflect at
+  app/router.go:72, while every other registration mistake panics with a
+  named message (app/CLAUDE.md:27-28; Fit, `injectFields` row). Over:
+  leaving reflect's panic, which does not say which field of which type.
+  Accepts: one more check on every injected field at startup, for a
+  mistake reflect already stops.
 - Tool sets live in `app/tool/<name>/`, created first by thetraveler
-  **(designer's call)**.
+  **(designer's call)**. Why: a tool set plays a controller's part for
+  the connector, injecting `domain/` services by field, but must not
+  import `api/`, `pkg/http` or `apierror`, so it sits beside
+  `app/controller/` in a directory with its own guide (Fit, "New"); this
+  repo's app serves no tools (owner), so thetraveler adds the first.
+  Over: tool sets under `app/controller/`, which puts two sets of import
+  rules in one directory. Accepts: this repo's `app/tool/` holds only its
+  guide, so the pattern has no example outside the tests.
 - Each part is tagged and recruiter is bumped, following recruiter's
-  upstream flow **(designer's call)**.
+  upstream flow **(designer's call)**. Why: recruiter takes the framework
+  by tag, and its flow tags every framework change and counts it done
+  only when the consumer bump lands (recruiter CLAUDE.md, "Where code
+  lives"; C2). Over: one tag after §3, which leaves recruiter on v0.3.1
+  until all three parts merge and finds any break across three PRs at
+  once. Accepts: three permanent tags and three recruiter bumps for one
+  design, each bump's CI result reported (C2).
 
 ## Left to the builder
 
