@@ -158,7 +158,7 @@ An app uses it or `pkg/auth`, never both (below).
 | `app` package logger | `NewApp` gets its logger from an unexported package variable, `newLogger = logger.NewService` (owner). Only `app`'s own tests replace it. | No change: the same logger is built. |
 | `App.Run` chain (app/app.go:110-118) | Built by the new `Handler()`. The auth slot (line 117) holds `pkghttp.Auth()` when no `auth.Service` is registered, and the service's middleware when one is. Only one of them can be set. | Same chain for today's apps. |
 | `app` interface (app/app.go:18) | Gains `Handler() http.Handler`, the chain `Run` serves. `Run` calls it. | Additive. Tests use it with `httptest`. |
-| `router.go` (app/router.go) | All parsing of the routes slice stays here. It gains the `app.MCP` entry kind, the function that takes it out of the slice, and the function that mounts the metadata routes and the connector, with every connector registration panic. `newRouter`'s signature is unchanged. `app/CLAUDE.md` "Router rules" lists the third entry kind. | Unchanged for `app.Spec` and path pairs. `router_test.go` calls `newRouter` as before. |
+| `router.go` (app/router.go) | All parsing of the routes slice stays here. It gains the `app.MCP` entry kind, the function that takes it out of the slice, and the function that mounts the metadata routes and the connector, with every connector registration panic and the **Public-path guard**. `newRouter` names its `/health` route for the guard; its signature is unchanged. `app/CLAUDE.md` "Router rules" lists the third entry kind. | Unchanged for `app.Spec` and path pairs. `router_test.go` calls `newRouter` as before. |
 | `injectFields` (app/router.go:42) | Before injecting a field, it panics with `field <Name> of <Type> is unexported; injected fields must be exported` when the field cannot be set. Tool sets use it too. | Today an unexported field panics inside reflect; now the panic names it. Existing messages are unchanged (router_test.go:47-57). |
 | Config flattening (app/app.go:58-74) | For a field with an `env:` tag, `os.LookupEnv` is read first. Set and not empty: its value replaces the YAML value in the struct and in the flat map. Otherwise: the YAML value is exported as today (app/app.go:68). `env:` is for string fields only. A tagged field of another type panics with `config: <Section>.<Field> has an env tag but is not a string`; today it panics on the type assertion at app/app.go:68. The config file stays required (app/app.go:50-53). | Changes only when a tagged variable is already set at startup: today YAML overwrites it; after, it wins (owner). `main.go:23` (`TWILIO_PHONE_NUMBER`) is this repo's one tag today. |
 | `pkg/postgres` `connect` (pkg/postgres/service.go:120) | The DSN is built by a new unexported function, `dsn(config map[string]interface{}) (string, error)`, which `connect` calls; `connect` panics with its error before opening anything. `dsn` escapes the user and password with `url.UserPassword` (owner), so a credential containing `@`, `/`, `:`, `?` or `#` round-trips, and a DSN whose credentials need no escaping is byte-identical to today. When the connection fails, `connect` replaces the raw password, its escaped form and the whole DSN with `xxxxx` in the error's text before logging it, and in any panic text it raises (owner). An empty password skips the raw and escaped replacements, and the whole-DSN replacement always applies. A non-empty password is replaced wherever it appears, so a short development password such as `password` also hides that word in the error text (owner). `connect` opens the driver through an unexported variable, `open`, which tests replace. `dsn` reads `postgres_sslmode` with a checked type assertion. Absent or empty: the DSN is byte-identical to today. One of `disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full`: the DSN ends `?sslmode=<value>`. Anything else: `postgres: postgres_sslmode must be one of disable, allow, prefer, require, verify-ca, verify-full`. With `ENV=PRODUCTION` (owner): anything but `require`, `verify-ca` or `verify-full` gives `postgres: in production postgres_sslmode must be require, verify-ca or verify-full`; an empty `postgres_user` gives `postgres: in production postgres_user must be set`, and likewise for `postgres_password`. | Outside production, no change unless a credential was stored percent-encoded, which must now be stored raw (owner). In production, an app must set a TLS mode, a user and a password (owner). |
@@ -183,7 +183,7 @@ allowed there. Its other keys already match `config.yml`'s.
   so preflights need no token.
 - `RequestLogger` logs method, path, status, duration and request id only
   (pkg/http/middleware.go:99-116).
-- `/health` (app/router.go:81) stays public.
+- `/health` (app/router.go:83) stays public.
 
 **New**
 
@@ -341,7 +341,9 @@ metadata routes)
   app route (app/router.go:83), and the metadata routes are added after
   them (app/router.go:157-173), so an earlier route such as `/{slug}` or a
   catch-all answers those paths first. §2's final review reproduced
-  `POST /health` reaching a `/{slug}` handler with no token.
+  `POST /health` reaching a `/{slug}` handler with no token (PR #26's
+  description, https://github.com/aghchan/simplegoapp/pull/26, read
+  2026-12-03).
 
 **Routes**
 
@@ -352,7 +354,7 @@ metadata routes)
 | `GET /.well-known/oauth-protected-resource<P>` | same, and `P`, the path of `auth_resource`, is neither empty nor `/` | anonymous |
 
 Another method on these paths gets the router's `405` problem
-(app/router.go:88). On `<path>` that happens after the token check, so
+(app/router.go:90). On `<path>` that happens after the token check, so
 without a token the answer is `401`.
 
 **Metadata document.** `200`, `Content-Type: application/json`, body
@@ -856,12 +858,19 @@ account.
   `FromContext` returns `false`, and the recording logger holds the startup
   line once.
 - A16. With `auth.Service`, each of these app routes panics at startup with
-  the **Public-path guard** message: `/{slug}` with `POST` (on `/health`),
-  `/{a}/{b}` with `GET` (on `/.well-known/oauth-protected-resource`), and
-  `PathPrefix("/")` inside an `app.Spec` mount. This repo's route shapes
-  start: path pairs, an `app.Spec` mount under `/v1`, and `/v1/socket`, and
-  `GET /health` still answers `200`. Without `auth.Service`, `/{slug}`
-  starts.
+  the **Public-path guard** message:
+  - `/{slug}` with `POST`, on `/health`: the path matches with another
+    method;
+  - `/{a}/{b}` with `GET`, on `/.well-known/oauth-protected-resource`: a
+    direct match;
+  - `PathPrefix("/")` inside an `app.Spec` mount;
+  - a route with no path template that matches every request (a
+    `MatcherFunc` inside an `app.Spec` mount): the message names
+    `<no path>`.
+
+  This repo's route shapes start: an `app.Spec` mount under `/v1`, `/hello`
+  and `/v1/socket` (main.go:47-55), and `GET /health` still answers `200`.
+  Without `auth.Service`, `/{slug}` starts.
 - A17. Outside production, an `auth_issuer` of `auth.example` (no scheme):
   startup panics with `auth: auth_issuer must be an absolute URL`.
 
@@ -987,7 +996,8 @@ the SDK's client)
   - Fifty concurrent calls, five from each of ten subjects, each return the
     handler's output or `connector busy`, and the number of handler runs
     equals the number of outputs.
-- M14. Each registration mistake in "API contract" panics with its message:
+- M14. These registration mistakes in "API contract" panic with their
+  messages (A16 covers the **Public-path guard**):
   - `app.MCP` without `auth.NewService`
   - a connector path of `/health`, a metadata path, or a path an `app.Spec`
     route already serves
@@ -1191,9 +1201,7 @@ evidence only).
   - Tests M1–M16, R1, L2, B1, A16 and A17.
 
 §2 does not need §1. §3 needs §2 for `Handler()`, `auth.FromContext` and
-the sign-in requirement. thetraveler requires v0.6.0. v0.5.0 has no
-**Public-path guard**: an app that registers sign-in on it keeps its routes
-off `/health` and the metadata paths.
+the sign-in requirement. thetraveler requires v0.6.0.
 
 ## Decisions
 
@@ -1465,3 +1473,6 @@ Round 6:
 Round 7:
 
 Quorum: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear on revision 7
+
+Round 8:
+Pre-check: 8 found, 8 fixed
