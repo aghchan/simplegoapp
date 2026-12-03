@@ -2,13 +2,11 @@ package app
 
 import (
 	"net/http"
-	"os"
 	"reflect"
 	"strconv"
 	"time"
 
 	"github.com/gorilla/mux"
-	"gopkg.in/yaml.v3"
 
 	pkghttp "github.com/aghchan/simplegoapp/pkg/http"
 	"github.com/aghchan/simplegoapp/pkg/logger"
@@ -41,36 +39,7 @@ func NewApp(
 
 	configs := make(map[string]interface{})
 	if len(config) > 0 {
-		configFile := "config.yml"
-		if os.Getenv("ENV") != "PRODUCTION" {
-			configFile = "local.yml"
-		}
-
-		f, err := os.ReadFile(configFile)
-		if err != nil {
-			panic("loading config file: " + err.Error())
-		}
-
-		err = yaml.Unmarshal(f, config[0])
-		if err != nil {
-			panic("unmarshaling config file: " + err.Error())
-		}
-
-		cfg := reflect.ValueOf(config[0]).Elem()
-		for i := 0; i < cfg.NumField(); i++ {
-			field := cfg.FieldByIndex([]int{i})
-			for i := 0; i < field.Type().NumField(); i++ {
-				innerField := field.Type().Field(i)
-				value := field.Field(i)
-				key := innerField.Tag.Get("config")
-				env := innerField.Tag.Get("env")
-				if env != "" {
-					os.Setenv(env, value.Interface().(string))
-				}
-
-				configs[key] = value.Interface()
-			}
-		}
+		configs = loadConfig(config[0])
 	}
 
 	builtins := map[reflect.Type]reflect.Value{

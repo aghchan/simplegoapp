@@ -195,9 +195,22 @@ type config struct {
   when `ENV=PRODUCTION`, otherwise `local.yml`.
 - `config:` — the flat key under which the value is exposed to services. The
   whole struct is flattened into a single `map[string]interface{}`.
-- `env:` (optional) — additionally exports the value as an OS environment
-  variable, for third-party SDKs that read from the environment (e.g. the
-  Twilio client).
+- `env:` (optional) — string fields only; any other type panics at startup
+  (`config: <Section>.<Field> has an env tag but is not a string`). A set,
+  non-empty variable wins over the YAML value, in the struct and in the flat
+  map. Otherwise the YAML value is exported as that variable, for third-party
+  SDKs that read from the environment (e.g. the Twilio client).
+
+**Secrets** use `env:`: the committed `config.yml` leaves them empty,
+`local.yml` (git-ignored) holds the development value, and the host's
+environment holds production's.
+
+**Every host sets `ENV=PRODUCTION`.** Without it the app reads `local.yml`,
+which is never deployed, and panics with `loading config file`.
+
+**Listen address**: `main.go` calls `app.ListenAddr("localhost", 8080)`, which
+reads `HOST` and `PORT` (a set, non-empty variable replaces its default; `PORT`
+must be a number from 1 to 65535).
 
 **Consuming config in a service**: take `config map[string]interface{}` as a
 constructor parameter and pull namespaced keys out with a type assertion:
