@@ -31,9 +31,10 @@ Claude sessions cannot push tags because their git proxy refuses them
 that origin does not (`git show-ref` and `git ls-remote --tags origin`,
 2026-12-03). So every release waits on the owner.
 
-**Why now.** Three releases are queued (Delivery has the queue).
+**Why now.** Two releases are queued (Delivery has the queue).
 thetraveler requires v0.6.0
-(docs/superpowers/specs/2026-11-17-connector-and-sign-in-design.md:1158).
+(docs/superpowers/specs/2026-11-17-connector-and-sign-in-design.md:1158),
+whose commit the revised connector design will name (Delivery).
 
 **The premise, checked before merge.** A session must reach the dispatch
 path through its proxy. On 2026-12-03 this design's session sent
@@ -253,7 +254,7 @@ and pkg/linear's client (pkg/linear/service.go:144); Decisions says why
   | Refusal, from an input or policy check | `::error title=release refused::<message>` | 1 |
   | Failure, from a git, network or runner error | `::error title=release failed::<message>` | 1 |
   | Dry run | `::notice title=release dry run::would tag <version> at <commit>` | 0 |
-  | Release | `::notice title=released::tagged <version> at <commit>; next: go get github.com/aghchan/simplegoapp@<version> in each consumer` | 0 |
+  | Release | `::notice title=released::tagged <version> at <commit>; next: run the released test, then bump each consumer (CLAUDE.md "Releases")` | 0 |
 
   - Every outcome line goes through one function, `escape`. With `title`
     false, for a message, it writes `%` as `%25`, CR as `%0D` and LF as
@@ -267,14 +268,24 @@ and pkg/linear's client (pkg/linear/service.go:144); Decisions says why
     gh-docs:actions/reference/workflows-and-actions/workflow-commands, which
     does not state the escaping.
   - Every SHA in a message is the full 40 characters.
+  - No message holds a command line. A message that sends the caller on
+    names the released test in CLAUDE.md "Releases", because annotation
+    text is data, not instructions ("Security", Callers).
   - Every `release failed` message names origin's state. Steps 1–15 write
     nothing to origin, so a failure there ends with or holds
     `origin unchanged`. Step 17's messages say what `ls-remote` showed, or
     that it could not be read.
-  - Before the outcome, `steps` writes to `out` the `ok: <check>` progress
-    lines, which name the check, never a value, and on a **RunsReader**
-    error one `ci runs: <reason>` line, a fixed reason from **RunsReader**
-    Fails. git's stderr goes to `log`. The program writes no step summary.
+  - Before the outcome, `steps` writes to `out` one `ok: <name>` line for
+    each step from 1 to 16 that passes, in order, with the step's name
+    below in lower case: `caller`, `runner environment`, `version shape`,
+    `commit shape`, `branch`, `fetch`, `known commit`, `on main`,
+    `new version`, `untagged commit`, `successor`, `newer commit`,
+    `ci green`, `tag` and `push`. Step 14 writes none, because it only
+    picks the outcome; a skipped step 12 writes none; and step 16 writes
+    its line only when the push reports no error. On a **RunsReader**
+    error, `out` gets one `ci runs: <reason>` line, a fixed reason from
+    **RunsReader** Fails. These lines name checks, never values. git's
+    stderr goes to `log`. The program writes no step summary.
     The commit's subject appears only in the tag message.
   - Annotations can be read through REST
     (`check-runs/<job id>/annotations`, read 2026-12-03 for job
@@ -295,7 +306,11 @@ and pkg/linear's client (pkg/linear/service.go:144); Decisions says why
   1. **Caller.** Refused, "release runs only for the repository owner",
      when `GITHUB_REPOSITORY_OWNER` is empty, when `GITHUB_ACTOR` or
      `GITHUB_TRIGGERING_ACTOR` is empty, or when either actor differs from
-     the owner. "Security" says why.
+     the owner. "Security" says why. The comparison is exact and
+     case-sensitive, because GitHub supplies the owner and the actors in
+     a login's canonical case: `gh api repos/AGHCHAN/SimpleGoApp` read
+     back owner `aghchan`, and the runs in "Security", Callers, list
+     `aghchan` as both actors (2026-12-03).
   2. **Runner environment.** Failed, "runner variable <NAME> is empty;
      release.yml or the runner sets it; origin unchanged", naming the first
      empty one of `GITHUB_REPOSITORY`, `GITHUB_TOKEN`, `GITHUB_API_URL`,
@@ -355,8 +370,9 @@ and pkg/linear's client (pkg/linear/service.go:144); Decisions says why
         is not `completed`: "ci on <commit> is <status>; dispatch again
         when it ends";
       - its conclusion is not `success`: "ci on <commit> concluded
-        <conclusion>: <html_url>". A null conclusion is not success and is
-        written `null`.
+        <conclusion>: <html_url>". The conclusion is the Go string
+        **RunsReader** decoded, compared to `success` and written unquoted.
+        A null conclusion is not success and is written `null`.
   14. **Dry run.** If `DRY_RUN` is anything but the exact string `false`,
       return the dry-run outcome.
   15. **Tag.** `Subject(<commit>)` gives the subject. It is trimmed of
@@ -383,8 +399,8 @@ and pkg/linear's client (pkg/linear/service.go:144); Decisions says why
       - this run's tag object, at the commit: the release outcome. If step
         16 reported an error, the message reads `tagged <version> at
         <commit>; push reported an error, but origin has <version> at
-        <commit>; next: go get github.com/aghchan/simplegoapp@<version> in
-        each consumer`.
+        <commit>; next: run the released test, then bump each consumer
+        (CLAUDE.md "Releases")`.
       - another object at the commit: failure, "origin's <version> points
         at <commit> but is not this run's tag; origin keeps it".
       - another commit: failure, "origin's <version> points at <other>, not
@@ -392,8 +408,8 @@ and pkg/linear's client (pkg/linear/service.go:144); Decisions says why
       - no tag: failure, "push of <version> failed; origin had no
         <version> when read". A push ended by its deadline can still land
         after this read ("Failure and rollback").
-      - `RemoteTag` fails: failure, "could not verify origin's <version>;
-        check `git ls-remote --tags origin <version> '<version>^{}'`".
+      - `RemoteTag` fails: failure, `could not verify origin's <version>;
+        run the released test in CLAUDE.md "Releases"`.
 
   Any other error from **Git** in steps 7–12 and 15, an exit its table
   gives no meaning, is a failure: "git failed at <step>; origin unchanged;
@@ -464,7 +480,7 @@ and pkg/linear's client (pkg/linear/service.go:144); Decisions says why
   | 3 | R3 |
   | 4 | R4 |
   | 5 | R5 |
-  | 6 | R16 |
+  | 6 | R16; a stall R26 |
   | 7 | R6; a git failure R24, by a wrapper and by a damaged HEAD |
   | 8 | R7; a git failure R24 |
   | 9 | R8; a git failure R24 |
@@ -475,7 +491,8 @@ and pkg/linear's client (pkg/linear/service.go:144); Decisions says why
   | 14 | R1 and R14 |
   | 15 | R2; git failures R22 and R24 |
   | 16 | R2; its failure R13 and R19; a git failure R24; a stall R26 |
-  | 17 | R2, R13, R17, R19, R20, R21 and R26 |
+  | 17 | R2, R13, R17, R19, R20, R21; a stall R26 |
+  | the order | R1 and R2 (the `ok:` lines); a row with a second fault in R3, R4, R5, R7, R8, R10 and R18; the request count of every row |
   | `main` | R25 |
   | `run`'s deadlines | R26; `defaults` R15 |
   | `escape` | R5's escaping rows |
@@ -540,8 +557,9 @@ and pkg/linear's client (pkg/linear/service.go:144); Decisions says why
   skipped, so a run starts one fewer.
 - Applies: every run. Tests wrap it to inject one failure.
 - Tests: every test that calls `run` or the program runs the real git;
-  R26 stalls it. R16, R20, R21, R22 and R24 call `steps` with a wrapper of
-  the real one around `Push`, `RemoteTag`, `Tag`, `Subject`, `TagObject`,
+  R26 stalls its `Push`, its `Fetch` and step 17's `RemoteTag`. R5's
+  order row, R16, R20, R21, R22 and R24 call `steps` with a wrapper of the
+  real one around `Push`, `RemoteTag`, `Tag`, `Subject`, `TagObject`,
   `Fetch` and the methods of steps 7–12.
 - Sources:
   - `ls-remote` with only `refs/tags/<version>` prints the tag object's
@@ -605,12 +623,16 @@ runs)
   `id`, `status` and `created_at` are pointers, so a missing or null one
   is nil, and whose `conclusion` is a `json.RawMessage`: an absent key
   leaves it empty, and `null` leaves the four bytes `null` (both
-  measured with go 1.24.7, run locally 2026-12-03). `created_at` parses with
-  `time.Parse(time.RFC3339, …)`; run 47054290662 reads
-  `2026-12-03T06:59:31Z`.
+  measured with go 1.24.7, run locally 2026-12-03). Any other conclusion
+  must be a JSON string, which `json.Unmarshal` decodes into a Go string:
+  `"succ\u0065ss"` reads `success`, and a number, object, array
+  or bool does not decode into a string (go 1.25.0, run locally
+  2026-12-03). `created_at` parses with `time.Parse(time.RFC3339, …)`;
+  run 47054290662 reads `2026-12-03T06:59:31Z`.
 - Fails: the first case below that applies returns an error with its
-  fixed reason. Runs are checked in listed order, and each run's fields
-  in the order `id`, `status`, `conclusion`, `created_at`.
+  fixed reason. The run cases apply run by run in listed order, and
+  within a run field by field in the order `id`, `status`, `conclusion`,
+  `created_at`.
 
   | Case | Reason |
   |---|---|
@@ -620,6 +642,7 @@ runs)
   | bytes `json.Unmarshal` refuses: not JSON, data after the value, a `total_count` that is not a number, a `workflow_runs` element that is not an object | `response does not decode` |
   | `workflow_runs` missing or null | `response has no workflow_runs` |
   | a run's `id`, `status` or `created_at` missing or null, or its `conclusion` key absent (a null conclusion is valid) | `run <i> has no <field>`, `<i>` its index from 0 |
+  | a `conclusion` that is neither null nor a JSON string: a number, object, array or bool | `run <i> has a non-string conclusion` |
   | a `created_at` that does not parse | `run <i> has an unparseable created_at` |
   | a `total_count` of at most 100 that differs from the runs listed (Decisions) | `total_count <n> but <m> runs listed` |
 
@@ -676,10 +699,13 @@ runs)
     `v0.3.18446744073709551615` on B (R10); a `pre-receive` hook that
     rejects every tag (R13); a `pre-receive` hook that starts `sleep <s> &`,
     a child holding its output open, then sleeps `<s>` seconds and exits 1,
-    with `<s>` set by R26's row; an unreachable origin (R16); and a
+    with `<s>` set by R26's row; an unreachable origin (R16); a
     `post-receive` hook
     that runs `git update-ref refs/tags/v0.4.0 <B>`, a lightweight rival
-    (R17).
+    (R17); and, for R26, a clone whose `remote.origin.uploadpack` is a
+    script that starts `sleep 30 &` and sleeps 30 s, always (a stalled
+    fetch) or once a flag file exists that origin's `post-receive` hook
+    creates (a stalled step 17), and otherwise runs `git upload-pack`.
   - Hooks are `#!/bin/sh` scripts written with mode 0755; `sh` is on
     `ubuntu-latest`.
 - Does: per test or table row:
@@ -709,15 +735,16 @@ runs)
 - Bounds:
   - No network beyond the loopback server, since origin is a local path.
     Every file stays under the shared directory or `t.TempDir()`.
-  - 33 fixture builds: 10 shared and 23 rows that build their own. The
+  - 40 fixture builds: 10 shared and 30 rows that build their own. The
     shared are the base and the nine read-only variants of Inputs: no
     tags; `v0.3.1` on B; lightweight on A; lightweight on B; `v0.9.0` and
     `v0.10.0`; the four on C (`v0.4.0-rc.1`, `v1.0.0-beta`, `v0.3`,
     `v2.0.0`); lightweight `v0.3.2`; `v1.2.3`; and max-uint. The own are
-    R2 seven, R13, R16 (it changes its clone's origin URL, so no later row
+    R2 twelve, R13, R16 (it changes its clone's origin URL, so no later row
     may share it), R17, R19 two, R20, R21, R22, R24 four, R25 one and R26
-    three. The hook variants and R16's unreachable origin are built by
-    those own rows. A shell script of this shape (a bare
+    five (two of them change their clone's `uploadpack`). The hook and
+    `uploadpack` variants and R16's unreachable origin are built by those
+    own rows. A shell script of this shape (a bare
     origin, commits A, B, S and C, an annotated `v0.3.1`, a clone; no hooks)
     took 0.12 s a build: 20 builds took 2.47 s and 2.26 s in two runs (git
     2.43.0, 2026-12-03). Rerun it:
@@ -725,17 +752,17 @@ runs)
     export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
     time (for i in $(seq 20); do d=$(mktemp -d); git init -q --bare -b main $d/o; git clone -q $d/o $d/s 2>/dev/null; cd $d/s; git checkout -q -b main; git commit -q --allow-empty -m A; git tag -a v0.3.1 -m v0.3.1; git commit -q --allow-empty -m B; git checkout -q -b s; git commit -q --allow-empty -m S; git checkout -q main; git commit -q --allow-empty -m C; git push -q origin main s v0.3.1; git clone -q $d/o $d/c; cd /; rm -rf $d; done)
     ```
-    So 33 take about 4 s run one after another (33 × 0.12 s = 4.0 s), and
-    `t.Parallel()` overlaps the 23.
-  - A fresh build per row would be 151 builds, one for each row that runs
-    the program: R1 1, R2 7, R3 18, R4 6, R5 3, R6 4, R7 1, R8 2, R9 4,
-    R10 20, R11 2, R12 32, R13 1, R14 8, R16 1, R17 1, R18 18, R19 2,
-    R20 1, R21 1, R22 1, R24 10, R25 3 and R26 4. R15, R23 and R27 read
+    So 40 take about 5 s run one after another (40 × 0.12 s = 4.8 s), and
+    `t.Parallel()` overlaps the 30.
+  - A fresh build per row would be 208 builds, one for each row that runs
+    the program: R1 1, R2 12, R3 19, R4 7, R5 10, R6 4, R7 2, R8 3, R9 4,
+    R10 21, R11 2, R12 61, R13 1, R14 8, R16 1, R17 1, R18 27, R19 2,
+    R20 1, R21 1, R22 1, R24 10, R25 3 and R26 6. R15, R23 and R27 read
     files, and two rows each of R5 and R10 call `escape` or `successors`
-    directly. 151 × 0.12 s is about 18 s.
-  - R26 waits on its hooks and timeouts: about 4 s, 22 s, 10 s and 2 s for
-    its four rows, in parallel with the rest, so the package takes at
-    least about 22 s. `ci`'s test
+    directly. 208 × 0.12 s is about 25 s.
+  - R26 waits on its hooks and timeouts: about 4 s, 22 s, 10 s, 2 s, 4 s
+    and 4 s for its six rows, in parallel with the rest, so the package
+    takes at least about 22 s. `ci`'s test
     step took 76 s, 79 s and 101 s (`go test ./... -count=1 -race`, jobs
     144043513435, 144073704913 and 144068629245, step timings,
     2026-12-03).
@@ -795,8 +822,9 @@ reads a run title.
   - not released: no output; go back to step 0;
   - anything else (a lightweight tag, a message naming another run, a tag
     at another commit): stop and report to the owner.
-- After `push of vX.Y.Z failed`, run the released test again before any
-  new dispatch: origin can finish a push after the run read it.
+- After `push of vX.Y.Z failed`, run the released test,
+  `git ls-remote --tags origin vX.Y.Z 'vX.Y.Z^{}'`, again before any new
+  dispatch: origin can finish a push after the run read it.
 - On a 403 or 429 from GitHub's rate limit, stop and report to the owner.
 - If the session's proxy refuses one of these paths, the owner uses the
   Actions tab's "Run workflow" with the same inputs.
@@ -814,8 +842,9 @@ reads a run title.
 - Fails:
   - A command that does not work as written: the live checks run each
     verbatim (Live checks says which check runs which step). R23 ties its
-    input names to **release.yml**, pins its `--jq` filters and the
-    released test before step 5, and parses its commands.
+    input names to **release.yml**, pins its `--jq` filters, the released
+    test before step 5 and the push-failed bullet, and parses its
+    commands.
   - A reader who skips step 1 gets step 13's refusal (R12).
   - A reader who skips step 0 can lose a pending run to a cancel (L4). The
     no-outcome rule covers that run.
@@ -882,24 +911,38 @@ reads a run title.
   - Step 13 reads ci.yml's push runs on main; R27 fails if ci.yml's name or push trigger changes.
   - Bump the pinned action SHAs in release.yml by hand: no Dependabot runs here.
 
+  ## Git calls
+
+  The git each `Git` method runs and what its exits mean. Code comments say only why.
+
+  <the Git table>
+
+  ## Steps and tests
+
+  <the step → test table>
+
   ## Adding a step
 
   - Give it one message and one R test.
-  - Document each new `Git` method's git command and exit meanings on the method.
-  - Add its R24 row with the step's lower-case name.
-  - Add its row to the step → test table in `steps`'s comment.
+  - Add each new `Git` method's git command and exit meanings to "Git calls"; its code comment says only why.
+  - Add its R24 row with the step's lower-case name, which is also its `ok:` line's.
+  - Add its row to "Steps and tests".
   - When the inputs change, change CLAUDE.md "Releases" and R23 with them.
   ```
+  `<the Git table>` is the **Git** method table above, and
+  `<the step → test table>` the one in **release program** Tests, each
+  copied as this design gives it.
 - Inputs: None, because it is guidance for whoever edits the directory.
 - Does: holds what an editor of the program needs, as CLAUDE.md:35-36 asks
-  of every directory that embodies a pattern. The **Git** table and the
-  step → test table above live on in the code, as `Git`'s method comments
-  and `steps`'s comment, so the checklist points at them.
+  of every directory that embodies a pattern. The git commands and exit
+  meanings and the step → test table live in this design and in this
+  file, where a later editor updates them; the code carries only short
+  why comments (Decisions).
 - Fails: None, because nothing runs it. A breach of its rules fails R15
   (`env`, `run-name`, the cache settings, the deadlines and `waitDelay`),
   R3 or R5 (`escape`), R19 (`--force`), R26 (the `*os.File` wrap) or R27
   (ci.yml).
-- Bounds: about 30 lines, one rule per bullet.
+- Bounds: about 80 lines: one rule per bullet, and the two tables.
 - Applies: any change under `cmd/release/` or to `release.yml`.
 - Tests: None committed, because it is prose. R3, R5, R15, R19, R26 and R27
   pin the behaviours its lines protect.
@@ -959,12 +1002,12 @@ None, because no table changes. A tag is a git ref on origin.
 - **Load.**
   - 12 tags were made from 2026-08-15 to 2026-08-18, then none until
     2026-12-03 (`git log` on the tags, 2026-12-03), and 3 releases are
-    queued.
+    expected: the 2 queued and v0.6.0 (Delivery).
   - We plan for 10 runs a month: 3 releases, each with a dry run and a real
     run, plus up to 4 refused tries.
   - The first month adds the live checks' 7 runs (L3 two, L1 and L2 one
-    each, L4 three), so 17, or 20 with L4's repeat. A restart at L1 (Live
-    checks) adds up to 5 more.
+    each, L4 three), so 17, or 20 with L4's repeat. A restart at L3 (Live
+    checks) runs them all again: 7 more, or 10 with L4's repeat.
   - At 10x, 100 to 200 runs a month.
 - **Cost.** At most 5 runner-minutes a run, the job's cap (**release.yml**
   Bounds), at $0 in this public repository ("Infrastructure and
@@ -1027,7 +1070,7 @@ None, because no table changes. A tag is a git ref on origin.
     (**release program** Bounds).
 - **Tags.** 12 on origin today (`gh api repos/aghchan/simplegoapp/tags`,
   2026-12-03; 13 in this clone, with its local `v0.4.0`). We assume 4 a
-  month: the 12 tags and the 3 queued releases are 15 over 110 days
+  month: the 12 tags and the 3 expected releases are 15 over 110 days
   (2026-08-15 to 2026-12-03, 3.6 months), 4.2 a month. The history is a
   burst of 12 in four days and nothing since, so this is an assumption,
   not a forecast. That gives about 60 within a year (12 + 4 × 12). Steps 10
@@ -1059,7 +1102,7 @@ None, because no table changes. A tag is a git ref on origin.
   dispatch while one run holds the group and another is pending cancels
   the pending run, visible as `cancelled`, with no tag (L4); its session
   finds no tag by the no-outcome rule and returns to step 0. Releases are
-  rare (three queued), so step 0 adds no jitter. The rate limits bind far
+  rare (three expected), so step 0 adds no jitter. The rate limits bind far
   later (Hot path).
 
 ## Infrastructure and dependencies
@@ -1070,9 +1113,9 @@ None, because no table changes. A tag is a git ref on origin.
 | `actions/checkout` | Pinned in **release.yml**: the commit of v6.1.0, which `v6` also points at (`git ls-remote https://github.com/actions/checkout 'refs/tags/v6*'`, 2026-12-03; this session's proxy refuses `gh api` for that repository). Pinned by SHA because the job holds `contents: write` and writes permanent refs. The repo has no dependabot.yml (.github/ holds only workflows/, 2026-12-03), so bumps are by hand (**cmd/release/CLAUDE.md**). | $0 |
 | `actions/setup-go` | Pinned in **release.yml**: the commit of v6.5.0, which `v6` also points at (the same read on https://github.com/actions/setup-go). Pinned and bumped as checkout. Its cache is off ("Security"). | $0 |
 | Actions cache | Not used, by the no-cache rule ("Security", Go cache). So the repository's 10 GB cache allowance (gh-docs:billing/concepts/product-billing/github-actions line 51) and its usage, which this session cannot read (`actions/cache/usage` → 403, 2026-12-03), do not bear on a release. The cost is a cold build ("Scaling", Cost). | $0 |
-| Go | go.mod:3's `go 1.25.0`, installed by setup-go from `go-version-file` | $0 |
+| Go | go.mod:3's `go 1.25.0`, installed by setup-go from `go-version-file`. setup-go tries three sources in order: the runner's tool cache, the version manifest on the `main` branch of github.com/actions/go-versions, then a download from go.dev/dl (setup-go README.md:76-79 at the pinned commit 924ae3a, read 2026-12-03 from raw.githubusercontent.com). So a run needs github.com or go.dev reachable from the runner. If setup-go cannot install Go, the run ends before the program with no outcome line, and CLAUDE.md "Releases"'s no-outcome rule applies. | $0 |
 | `git` | The image's, and the only tool the program takes from it: Git 2.56.1 on `ubuntu-latest`, Ubuntu 26.04 image 20261122.9.1 (https://github.com/actions/runner-images/blob/main/README.md and https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2604-Readme.md, read 2026-12-03 from raw.githubusercontent.com). The git commands it runs are the **Git** table's. `ci` runs R1–R27 on the same label (ci.yml:10); why the label floats is in Decisions. | $0 |
-| Caller tools: `gh`, `git`, `go` | The session's image supplies them, or the owner's machine; this design installs none. Tested here: gh 2.89.0, git 2.43.0, and go 1.24.7, which ran go.mod's go 1.25.0 inside this module (`go version`, 2026-12-03). Minimums, from what CLAUDE.md "Releases" and L2 run, all read 2026-12-03 from raw.githubusercontent.com: gh 2.21.0, the first that builds nested fields from `inputs[version]=…` (cli/cli v2.21.0 pkg/cmd/api/api.go:100; v2.20.0's `parseFields`, api.go:470-490, keeps each key flat), and which has `--jq` (:231) and `-F`'s typed values for `return_run_details=true` (:88); git 2.0.0, whose manual has `ls-remote --tags <repository> <refs>...` (git/git v2.0.0 Documentation/git-ls-remote.txt:12-13 and :55-58), `fetch --no-tags` (fetch-options.txt:67) and `cat-file -p` (git-cat-file.txt:44); go 1.21, the first that runs the toolchain a go.mod names (golang/website _content/doc/toolchain.md:8 and :24-25), which `go get` needs for recruiter's `go 1.25.0` (recruiter go.mod:3), and which has `go list -m -json`'s `Origin` (added in go1.19, golang/go src/cmd/go/internal/modinfo/info.go:33). L3, L1 and L2 run the commands verbatim. | $0 |
+| Caller tools: `gh`, `git`, `go` | The session's image supplies them, or the owner's machine; this design installs none. Tested here: gh 2.89.0, git 2.43.0, and go 1.24.7, which ran go.mod's go 1.25.0 inside this module (`go version`, 2026-12-03). Minimums, from what CLAUDE.md "Releases" and L2 run, all read 2026-12-03 from raw.githubusercontent.com: gh 2.21.0, the first that builds nested fields from `inputs[version]=…` (cli/cli v2.21.0 pkg/cmd/api/api.go:100; v2.20.0's `parseFields`, api.go:470-490, keeps each key flat), and which has `--jq` (:231) and `-F`'s typed values for `return_run_details=true` (:88); git 2.0.0, whose manual has `ls-remote --tags <repository> <refs>...` (git/git v2.0.0 Documentation/git-ls-remote.txt:12-13 and :55-58), `fetch --no-tags` (fetch-options.txt:67) and `cat-file -p` (git-cat-file.txt:44); go 1.21, the first that runs the toolchain a go.mod names (golang/website _content/doc/toolchain.md:8 and :24-25), which `go get` needs for recruiter's `go 1.25.0` (recruiter go.mod:3), and which has `go list -m -json`'s `Origin` (added in go1.19, golang/go go1.19 src/cmd/go/internal/modinfo/info.go:33). L3, L1 and L2 run the commands verbatim. | $0 |
 | proxy.golang.org | The Go module mirror: "The Go team is providing the following services run by Google" (https://proxy.golang.org/, read 2026-12-03). No account. L2's resolution check reads it: `go env GOPROXY` here is `https://proxy.golang.org,direct`, and `curl https://proxy.golang.org/github.com/aghchan/simplegoapp/@v/list` returned 200 with the 12 tags (2026-12-03). Its lag is in "How we'll know it works", L2. | $0 |
 | sum.golang.org | The Go checksum database, from the same holder and page, which `go` checks each fetched module against. No account. `curl https://sum.golang.org/lookup/github.com/aghchan/simplegoapp@v0.3.1` returned 200 (2026-12-03). | $0 |
 | `gopkg.in/yaml.v3` | v3.0.1, already a dependency (go.mod:19), for R15, R25 and R27 | $0 |
@@ -1085,8 +1128,12 @@ None, because no table changes. A tag is a git ref on origin.
 The design adds configuration keys. This list is an index: each key's
 shape is in the element that owns it.
 - **release.yml**: the `workflow_dispatch` inputs, `env` (Inputs);
-  `permissions`, `cache-mode`, `concurrency` (Does); `timeout-minutes`
-  (Bounds); `run-name` (Inputs);
+  `permissions`, `cache-mode`, and `concurrency` with `cancel-in-progress`
+  under it (Does); `timeout-minutes` (Bounds); `run-name` (Inputs);
+  checkout's `fetch-depth: 0` (Does 1); setup-go's `go-version-file:
+  go.mod` and `cache: false` (Does 2). setup-go's own `cache` default is
+  `true` (setup-go action.yml:17 at v6.5.0), so the no-cache rule needs
+  the key ("Security", Go cache);
 - **release program**: `runDeadline`, `gitDeadline`, `httpTimeout`,
   `verifyDeadline` and `waitDelay`, fields of `config` valued in
   `defaults` (Bounds); the eight runner variables (Inputs).
@@ -1265,7 +1312,8 @@ costs nothing.
   fails naming what origin holds, and origin keeps the other tag. The
   caller reports it, and the owner decides.
 - **Step 17 cannot read origin** (R21): the run fails with "could not
-  verify", and the caller runs the command it names.
+  verify", and the caller runs CLAUDE.md "Releases"'s released test, as
+  after every step 4 run.
 - **A run ends with no outcome line**: a cancel (a writer, the App or a
   fork's workflow; see "Security"), the job's 5-minute timeout (GitHub
   cancels the job, gh-docs:actions/reference/workflows-and-actions/workflow-syntax
@@ -1302,19 +1350,30 @@ Every test that does not end in a dry run or a release asserts:
 - the exact annotation line;
 - origin's tags (`git ls-remote --tags`).
 
+Every row that runs the program also asserts the server's log: no request
+on a row that ends before step 13, such as R3–R11's refusals, R16, R18 and
+R24's rows of steps 7–12; and exactly one on a row that reaches step 13,
+its passing rows included. So the checks before step 13 spend no REST
+budget, and nothing is retried.
+
 R1, R2, R12 and R25 also read the buffers they pass to `run` as `out` and
-`log` (R25: the process's stdout and stderr). They assert that none holds
-the test's token or either actor login, and that C's canary subject,
+`log` (R25: the process's stdout and stderr). They assert that `out` is not
+empty, so the leak checks cannot pass on silence; that none holds the
+test's token or either actor login; and that C's canary subject,
 `subject-canary-9f3`, is in none of them, so it appears only in the tag
-message. Their token and login appear in no other input, so a match is a
-leak. R2's subject variants check their tag message only.
+message. Their token and logins appear in no other input but R12's served
+bodies and URL, which plant them, so a match is a leak. R2's subject
+variants check their tag message only.
 
 The tests:
 - **R1.** `v0.4.0` at C with `DRY_RUN=true` and a successful run → exit 0,
   the dry-run line with C's full SHA, and no `v0.4.0` on origin. The
   server's log shows one request, the one **RunsReader** defines for C and
   the test's `GITHUB_REPOSITORY`, with `Authorization: Bearer <test token>`.
+  `out` is exactly the `ok:` lines of steps 1 to 13, one each, in order
+  (**release program** Is), so the order of the steps is tested.
 - **R2.** The same with `DRY_RUN=false` → exit 0 and the release line.
+  `out` is exactly R1's lines, then `ok: tag` and `ok: push`.
   Origin's `v0.4.0` is a tag object (`git cat-file -t`) that peels to C.
   Its tagger is the identity of the **Git** table's Tag row, name and
   email, and its message is step 15's bytes, filled in for C and the test's
@@ -1333,12 +1392,18 @@ The tests:
     `62 61 64 ff 73 75 62 6a 65 63 74`) → the first line is `v0.4.0: bad`,
     U+FFFD, `subject` (bytes
     `76 30 2e 34 2e 30 3a 20 62 61 64 ef bf bd 73 75 62 6a 65 63 74`).
+  - only two spaces, only U+00A0 and only a tab, each built as the
+    invalid one is → the first line is `v0.4.0: (no subject)`;
+  - 200 ASCII characters → kept whole; 201 → its first 200.
 
   `git log -1 --format=%s` keeps the padding's leading spaces and U+00A0
   and the 0xFF byte, so the program's trim and `strings.ToValidUTF8` do the
-  work. `git commit` and `git commit-tree` turn a raw 0xFF into U+00FF, so
-  the fixture builds the invalid commit with `git hash-object -t commit -w`
-  (git 2.43.0, run locally 2026-12-03).
+  work. `git commit` and `git commit-tree` turn a raw 0xFF into U+00FF, and
+  `git commit` refuses a subject of only spaces, so the fixture builds
+  those commits with `git hash-object -t commit -w`. `%s` prints nothing
+  for a subject of only spaces or only a tab, and keeps a lone U+00A0, so
+  the U+00A0 row is the one that fails a program that tests for empty
+  before it trims (git 2.43.0, run locally 2026-12-03).
 - **R3.** Version shape. "version is not vMAJOR.MINOR.PATCH" for each of
   `""`, `0.4.0`, `v0.4`, `v0.4.0-rc.1`, `v0.4.0+b`, `v01.4.0`, `v0.04.0`,
   `v0.4.00`, `v00.4.0`, `"v0.4.0 "`, `"v0.4.0\n"`,
@@ -1347,23 +1412,33 @@ The tests:
   message, not the v2 one), and the output does not contain the raw value.
   `v0.0.18446744073709551615` and `v1.18446744073709551615.0` pass as
   shapes and reach step 11's refusal. In the `v1.2.3` variant, `v2.0.0` at
-  C → "v2 and above need a /v2 module path (go.mod:1)".
+  C → "v2 and above need a /v2 module path (go.mod:1)". Order row: `v0.4`
+  with a 7-character commit → the shape message, not step 4's.
 - **R4.** Commit shape. Refused for 7 hex characters, 39 hex characters,
   40 uppercase hex characters, 40 non-hex characters, and C's SHA with a
-  trailing newline or a trailing space.
-- **R5.** `GITHUB_REF=refs/heads/x` → refused, naming the ref. Escaping row:
-  `GITHUB_REF` holding `%0A`, a backtick and `<img>` → the line holds
-  `%250A`, the backtick and `<img>` as text, on one line. A `GITHUB_REF`
-  holding CR → the line holds `%0D`. No outcome's title holds `:` or `,`,
+  trailing newline or a trailing space. Order row: a 7-character commit
+  with `GITHUB_REF=refs/heads/x` → step 4's line, not step 5's.
+- **R5.** `GITHUB_REF=refs/heads/x` → refused, naming the ref. So are
+  `refs/heads/main2`, `refs/heads/main/x`, `refs/heads/Main`,
+  `refs/heads/main ` (a trailing space, which the line keeps),
+  `refs/tags/main` and `refs/pull/1/merge`, so the match is exact: for
+  example "the release runs on main, not refs/heads/main2". Order row:
+  `refs/heads/x` with a **Git** wrapper whose `Fetch` counts its calls and
+  fails as an unreachable origin does → step 5's line and no `Fetch` call.
+  Escaping row: `GITHUB_REF` holding `%0A`, a backtick and `<img>` → the
+  line holds `%250A`, the backtick and `<img>` as text, on one line. A
+  `GITHUB_REF` holding CR → the line holds `%0D`. No outcome's title holds `:` or `,`,
   so two rows call `escape` itself: `escape("a:b,c", true)` →
   `a%3Ab%2Cc`, and `escape("a:b,c", false)` → `a:b,c`. An empty
   `GITHUB_REF` is step 2's check, so its row is in R18.
 - **R6.** "<sha> is not a commit in this repository" for an unknown SHA
   (`<sha> missing`, the real git), v0.3.1's tag-object SHA, C's tree SHA
   and a blob SHA.
-- **R7.** S → "commit <S> is not on main's history".
+- **R7.** S → "commit <S> is not on main's history". Order row: S with a
+  server that serves a `completed`/`failure` run → the same line.
 - **R8.** `v0.3.1` at C → "v0.3.1 already exists at <A>", with v0.3.1
-  annotated and, in its variant, lightweight.
+  annotated and, in its variant, lightweight. Order row: `v0.3.1` at A,
+  which already carries it → the same line, not step 10's.
 - **R9.** `v0.3.2` at A → "commit <A> already carries v0.3.1", with v0.3.1
   annotated and lightweight. In the
   variant with `v0.9.0` and `v0.10.0` on B, `v0.10.1` at B → "commit <B>
@@ -1391,16 +1466,29 @@ The tests:
   - two rows call `successors` itself: for `v1.18446744073709551615.0` it
     returns `v1.18446744073709551615.1`, one item; for
     `v1.18446744073709551615.18446744073709551615` it returns no item,
-    which step 11 writes as "no next version exists after <latest>".
+    which step 11 writes as "no next version exists after <latest>";
+  - order row: with `v0.3.1` on B, `v0.5.0` at A, which is also not newer
+    than B → "v0.5.0 does not follow v0.3.1; the next version is v0.3.2,
+    v0.4.0 or v1.0.0", not step 12's line.
 - **R11.** A fixture with `v0.3.1` on B, and `v0.4.0` at A → "commit <A>
   is not newer than v0.3.1 (<B>)", with v0.3.1 annotated and lightweight,
   so `Tags()` takes a lightweight tag's commit from its second field.
 - **R12.** `ci`. The server answers 200 unless a row names a status. The
   *success body* is `total_count` 1 and one `completed`/`success` run with
-  every field. Each of these is refused with its message:
+  every field. The *canary text* is the test token, the actor login and
+  `subject-canary-9f3`. Each of these is refused with its message, the
+  value written as served:
   - no runs;
-  - newest run `in_progress`;
-  - newest run `completed`/`failure`, naming its `html_url`;
+  - newest run `in_progress`, and one row each for `queued`, `waiting`,
+    `requested` and `pending` → "ci on <C> is <status>; dispatch again
+    when it ends";
+  - newest run `completed`/`failure`, naming its `html_url`, and one row
+    each for the conclusions `cancelled`, `skipped`, `timed_out`,
+    `neutral`, `action_required` and `stale` → "ci on <C> concluded
+    <conclusion>: <html_url>";
+  - newest run `completed` with the conclusion `bad%`, CR, LF,
+    `::warning::x` → one line holding `concluded bad%25%0D%0A::warning::x:`,
+    through `escape`;
   - an older success listed first and a newer failure, and the same pair
     listed in reverse (the newest by `created_at` wins either way);
   - two runs with equal `created_at`, the failure with the larger `id`
@@ -1409,15 +1497,24 @@ The tests:
   - newest run `completed` with a null conclusion;
   - `total_count` 101.
 
-  These pass to the dry-run line: exactly 100 runs listed with
-  `total_count` 100, the newest a success; and the success body padded
-  with spaces to exactly 4 MiB.
+  These pass to the dry-run line:
+  - exactly 100 runs listed with `total_count` 100, the newest a success
+    and the other 99 failures;
+  - the success body padded with spaces to exactly 4 MiB;
+  - an older `completed`/`failure` run and a newer `completed`/`success`
+    run, listed in either order (two rows);
+  - two runs with equal `created_at`, the success with the larger `id`,
+    listed in either order (two rows);
+  - the success body with its conclusion written `"succ\u0065ss"`.
 
-  Each of these writes `ci runs: <reason>` to `out`, with the reason shown,
-  and fails with "could not read ci's runs for <C>; origin unchanged":
-  - the server closing the connection after it logs the request →
-    `request failed`;
-  - a 500 → `status 500`;
+  Each of these writes `ci runs: <reason>` to `out` as its last line,
+  equal to the reason shown, and fails with "could not read ci's runs for
+  <C>; origin unchanged":
+  - the server closing the connection after it logs the request, with
+    `GITHUB_API_URL` holding the test token as userinfo
+    (`http://<token>@127.0.0.1:<port>`) → `request failed`;
+  - a 500 and a 401, each with the canary text as its body → `status 500`
+    and `status 401`;
   - one row each for 403, 404, 429, 201 and 204, each serving the success
     body → `status <code>`. Go's server sends no body with a 204
     (`ResponseWriter.Write` returns `http.ErrBodyNotAllowed`, go 1.24.7,
@@ -1426,22 +1523,38 @@ The tests:
   - the success body padded with spaces to 4 MiB and one byte →
     `response over 4 MiB`, though `json.Unmarshal` accepts the same
     4,194,305 bytes (go 1.24.7, run locally 2026-12-03);
-  - one row each for a body that is not JSON, the success body twice
-    (`{…}{…}`), the success body followed by `x`, `total_count` as the
-    string `"1"`, and `workflow_runs` as `[1]`, an element that is not an
-    object → `response does not decode`;
-  - `{"message":"Not Found"}` and `"workflow_runs": null` → `response has
-    no workflow_runs`;
+  - one row each for the canary text as a body that is not JSON, the
+    success body twice (`{…}{…}`), the success body followed by `x`,
+    `total_count` as a string holding the canary text, and
+    `workflow_runs` as `[1]`, an element that is not an object →
+    `response does not decode`;
+  - `{"message":"Not Found"}`, `{"message":"<token>"}` and
+    `"workflow_runs": null` → `response has no workflow_runs`;
   - one row each for a run with no `id`, no `status`, no `conclusion` key
     and no `created_at` → `run 0 has no id`, `run 0 has no status`,
     `run 0 has no conclusion` and `run 0 has no created_at`;
+  - one row each for a null `id`, `status` and `created_at` → the same
+    reasons as their missing keys;
+  - a valid run 0 and a run 1 with no `created_at` → `run 1 has no
+    created_at`;
+  - one row each for a conclusion of `1` and of `{}` → `run 0 has a
+    non-string conclusion`;
   - `created_at` set to `"yesterday"` → `run 0 has an unparseable
     created_at`;
   - `total_count` 100 with 99 runs listed → `total_count 100 but 99 runs
     listed`.
 
-  On every row the server's log shows exactly one request, so nothing is
-  retried.
+  Order rows, each giving the reason that **RunsReader**'s order puts
+  first, not a later field's reason or step 13's refusal:
+  - a run with no `id` and no `status` → `run 0 has no id`;
+  - a run with no `conclusion` key and an unparseable `created_at` →
+    `run 0 has no conclusion`;
+  - `total_count` 101 with 100 runs, the last with no `id` → `run 99 has
+    no id`;
+  - a `completed`/`failure` run 0 and a run 1 with no `status` → `run 1
+    has no status`;
+  - a newest `completed`/`success` run 0 and a run 1 whose `created_at` is
+    `"yesterday"` → `run 1 has an unparseable created_at`.
 - **R13.** Origin with a `pre-receive` hook that rejects every tag →
   "push of v0.4.0 failed; origin had no v0.4.0 when read", and no tag on
   origin.
@@ -1469,16 +1582,16 @@ The tests:
 
   It asserts no description strings.
 - **R16.** Origin's URL set to a path that does not exist, after the clone
-  → "could not fetch main and tags from origin; origin unchanged", and no
-  request in the server's log. A **Git** wrapper counts exactly one `Fetch`
-  call, so the fetch is not retried.
+  → "could not fetch main and tags from origin; origin unchanged". A
+  **Git** wrapper counts exactly one `Fetch` call, so the fetch is not
+  retried.
 - **R17.** Origin with a `post-receive` hook that runs
   `git update-ref refs/tags/v0.4.0 <B>`, and `v0.4.0` at C with
   `DRY_RUN=false` → "origin's v0.4.0 points at <B>, not <C>". Origin keeps
   a lightweight `v0.4.0` at B, so `RemoteTag`'s lightweight path is the
   one tested.
-- **R18.** Caller and runner environment, with no request in the server's
-  log. "release runs only for the repository owner" when:
+- **R18.** Caller and runner environment. "release runs only for the
+  repository owner" when:
   - `GITHUB_ACTOR` and `GITHUB_TRIGGERING_ACTOR` are `base-to-base[bot]`;
   - only the triggering actor is `base-to-base[bot]` (an App's re-run);
   - `GITHUB_ACTOR` is `base-to-base[bot]` and the triggering actor is the
@@ -1490,7 +1603,14 @@ The tests:
   - all three actor variables are unset;
   - the owner is empty and both actors are set;
   - `GITHUB_ACTOR` is unset;
-  - `GITHUB_TRIGGERING_ACTOR` is unset.
+  - `GITHUB_TRIGGERING_ACTOR` is unset;
+  - the owner and both actors are each one space;
+  - `GITHUB_ACTOR` is a tab, with the owner and the triggering actor the
+    test's login;
+  - `GITHUB_TRIGGERING_ACTOR` is the test's login with a leading space,
+    against the same owner, since the comparison is exact;
+  - order row: `GITHUB_ACTOR` is `base-to-base[bot]` and `GITHUB_TOKEN` is
+    unset → this line, not step 2's.
 
   Step 2 owns the runner-variable rows. Each expects "runner variable
   <NAME> is empty; release.yml or the runner sets it; origin unchanged":
@@ -1501,8 +1621,8 @@ The tests:
   - `GITHUB_RUN_ID` and `GITHUB_TOKEN` both unset → `GITHUB_TOKEN`, the
     earlier in step 2's order;
   - `GITHUB_REF` and `GITHUB_API_URL` both unset → `GITHUB_API_URL`;
-  - `GITHUB_RUN_ID` set to one space → `GITHUB_RUN_ID`, since a value of
-    only whitespace counts as empty.
+  - one row per variable of the same list set to one space, naming it,
+    since a value of only whitespace counts as empty.
 - **R19.** Force regression. While answering step 13's request, the server
   creates an annotated `v0.4.0` at B in origin. `v0.4.0` at C with
   `DRY_RUN=false` → "origin's v0.4.0 points at <B>, not <C>", and origin
@@ -1513,8 +1633,9 @@ The tests:
 - **R20.** A **Git** wrapper whose `Push` pushes, then returns an error →
   exit 0 and the release line with "push reported an error, but origin has
   v0.4.0 at <C>". Origin has `v0.4.0` at C.
-- **R21.** A wrapper whose `RemoteTag` fails after the push → "could not
-  verify origin's v0.4.0; check …". Origin has `v0.4.0` at C.
+- **R21.** A wrapper whose `RemoteTag` fails after the push → `could not
+  verify origin's v0.4.0; run the released test in CLAUDE.md "Releases"`.
+  Origin has `v0.4.0` at C.
 - **R22.** A wrapper whose `Tag` fails → "git failed at tag; origin
   unchanged; see the log", and no tag on origin.
 - **R23.** CLAUDE.md's "Releases" section, parsed with no network. Its
@@ -1531,6 +1652,12 @@ The tests:
     `not released:` and `anything else`;
   - step 4's item names the released test, and the one line that says
     `step 5` is the `released:` case, so no annotation leads to step 5;
+  - one bullet holds the literal `push of vX.Y.Z failed` and the released
+    test, `git ls-remote --tags origin vX.Y.Z 'vX.Y.Z^{}'`;
+  - step 17's no-tag message for `vX.Y.Z` starts with that literal: the
+    program builds the message in one place, which R23, in package
+    `main`, calls with `vX.Y.Z`, so the bullet and the program cannot
+    drift;
   - every command passes `sh -n`.
 - **R24.** Git failing at a step. One table-driven test, one row per git
   call with no test of its own: a **Git** wrapper returns an error that the
@@ -1560,8 +1687,10 @@ The tests:
   release line, and `v0.4.0` on origin.
 - **R26.** Deadlines. Each row calls `run` with `defaults` changed as the
   row says, the real git, the real **RunsReader** and the success body of
-  R12. It passes an `*os.File` under `t.TempDir()` as `log`, as `main`
-  passes `os.Stderr`, times `run`, and expects exit 1:
+  R12. A test sets each field of `config` on its own, and nothing ties one
+  field to another, so a row can set `verifyDeadline` below
+  `gitDeadline`. Each row passes an `*os.File` under `t.TempDir()` as
+  `log`, as `main` passes `os.Stderr`, times `run`, and expects exit 1:
   - `DRY_RUN=false`, the `pre-receive` hook sleeping 30 s and
     `gitDeadline` 2 s → "push of v0.4.0 failed; origin had no v0.4.0 when
     read", and `run` returns within `gitDeadline` + `waitDelay` + 1 s, 5 s.
@@ -1584,6 +1713,23 @@ The tests:
     origin unchanged", and `run` returns within `httpTimeout` + 1 s, 3 s.
     Its handler is released before the server's `Close` (**release
     tests** Inputs).
+  - A stalled fetch: the clone's `uploadpack` script stalls every call
+    and `gitDeadline` is 2 s → "could not fetch main and tags from origin;
+    origin unchanged", and `run` returns within `gitDeadline` +
+    `waitDelay` + 1 s, 5 s.
+  - A stalled step 17: `DRY_RUN=false`, the `uploadpack` script stalling
+    once origin's `post-receive` hook has made its flag, `verifyDeadline`
+    2 s, `waitDelay` 2 s and `gitDeadline` left at 60 s. Step 6's fetch
+    passes, the push lands, and step 17's `ls-remote` stalls →
+    `could not verify origin's v0.4.0; run the released test in CLAUDE.md
+    "Releases"`, `run` returns within `verifyDeadline` + `waitDelay` +
+    1 s, 5 s, and origin has `v0.4.0` at C. With `gitDeadline` at 60 s,
+    only step 17's own deadline ends the call in time.
+
+  With such scripts, a `git fetch` and an `ls-remote` under a 2 s context
+  and a `WaitDelay` of 2 s each returned at 4.0 s, and a push was
+  unaffected, because it runs `receive-pack` (go 1.25.0, git 2.43.0, run
+  locally 2026-12-03).
 - **R27.** `.github/workflows/ci.yml`, parsed with yaml.v3: the file
   exists, its `name` is `ci`, and `on.push.branches` holds `main`, the
   workflow and event step 13's request names (**RunsReader**).
@@ -1599,10 +1745,15 @@ when L2 passes; then §2 lands (Success, in "Why").
 Each check runs CLAUDE.md "Releases" verbatim, and this is the one place
 that says which step. L3 runs steps 0–3 (a dry run that is refused), then
 its second dispatch in step 4's command shape (refused at step 3, with
-step 8's on-main check behind it). L1 runs steps 2–3 (the dry run). L2 runs
-step 4 (the real run).
+step 8's on-main check behind it). L1 runs steps 2–3 (the dry run). L4
+runs step 1 once, then step 2's command three times in a row, then step 3
+for each returned `workflow_run_id`; "the second" run is the one whose id
+came back second. L4 skips step 0 on purpose: step 0 waits until every
+run is `completed`, so it would serialise the three dispatches and leave
+none pending. L2 runs step 4 (the real run).
 
-Just before each dispatch of L3, L1, L4 and L2, the session reads
+Just before each dispatch of L3, L1 and L2, and once before L4's first (a
+read between L4's dispatches would eat its 10 seconds), the session reads
 origin's tags, `git ls-remote --tags origin 'v*'`, and computes every
 expected line below from the latest read (Decisions):
 - `<latest>` is origin's latest release-shaped tag, and `<list>` its
@@ -1616,11 +1767,13 @@ expected line below from the latest read (Decisions):
   never a successor.
 
 If a read shows that origin has gained `<next>`, the session recomputes
-`<latest>`, `<next>` and `<skip>` and restarts at L1. If a dispatch is
+`<latest>`, `<next>` and `<skip>` and restarts at L3 for the new
+`<merge>`: steps 0–3, whose step 1 waits for that commit's `ci`, then
+L3's second dispatch, then L1, L4 and L2. If a dispatch is
 refused, or L2 fails, and a read taken after it shows that `<next>`
 landed after the read before that dispatch, the hand tag explains the
 result: it is not a gate failure, and the session recomputes and restarts
-at L1 the same way. The owner is never asked to hold tags.
+at L3 the same way. The owner is never asked to hold tags.
 
 - **L3.** Two dispatches:
   - First, a dry run of `<skip>` at
@@ -1667,7 +1820,7 @@ at L1 the same way. The owner is never asked to hold tags.
 - `<next>` landed between L2's read and its run: step 9 refuses "<next>
   already exists at <its commit>", or step 17 names a `<next>` on origin
   that is not this run's tag. A read after the run shows it, so
-  this is not a gate failure: the session recomputes and restarts at L1
+  this is not a gate failure: the session recomputes and restarts at L3
   (above).
 - The bot's push is refused: the run reads `release failed` (step 17), and
   the owner decides.
@@ -1686,11 +1839,11 @@ at L1 the same way. The owner is never asked to hold tags.
 - The `go test -v ./cmd/release` output, attached to the §1 PR, showing
   each R id as its own test, each passed and none skipped.
 - On the §1 PR, as a comment: origin's tags as read before each dispatch
-  and the lines computed from them, with any restart at L1 and the read
+  and the lines computed from them, with any restart at L3 and the read
   that caused it; for L1–L4, the run URLs, their conclusions and
   annotations; L3's second run's `name`; L2's `ls-remote` and `go list`
   output; L1's and L2's run times; and, from their job logs' timestamps,
-  the time from the fetch's `ok:` line to the push's (L2) or to the
+  the time from the `ok: fetch` line to `ok: push` (L2) or to the
   dry-run line (L1).
 
 ## Approaches
@@ -1740,18 +1893,20 @@ evidence and not a gate
 (docs/superpowers/specs/2026-11-17-connector-and-sign-in-design.md:1055-1057),
 and is outside this design.
 
-The queue, in order: v0.4.0 at b3b4b7a; v0.5.0 at the merge commit of
-the follow-up PR that closes PR #26's auth gap, not at PR #26's own merge
-commit; and v0.6.0 at connector §3's
-(docs/superpowers/specs/2026-11-17-connector-and-sign-in-design.md:1121-1158).
-PR #26, open and unmerged, says the fix comes "back through a revision of
-the connector design, then a small code PR", and: "`v0.5.0` should be
-tagged only after that PR lands, so no released version has the gap."
-(`gh api repos/aghchan/simplegoapp/pulls/26 --jq .body`, "For the owner",
-read 2026-12-03). v0.4.0 is planned as L2's tag. If it reaches origin
-first (the owner's hand flow stays open), the live checks move to v0.5.0,
-and L2 waits for that follow-up PR to merge. Later releases go through
-the workflow as that follow-up PR and connector §3 merge.
+The queue, in order: v0.4.0 at b3b4b7a; and v0.5.0 at the merge commit
+of the follow-up PR that closes PR #26's auth gap, not at PR #26's own
+merge commit. PR #26, open and unmerged, says the fix comes "back through
+a revision of the connector design, then a small code PR", and: "`v0.5.0`
+should be tagged only after that PR lands, so no released version has the
+gap." (`gh api repos/aghchan/simplegoapp/pulls/26 --jq .body`, "For the
+owner", read 2026-12-03). The queue ends there (Decisions). v0.6.0, which
+thetraveler requires, becomes the next release a merged design names once
+the revised connector design lands and names its commit; the live checks'
+empty-queue rule already covers it. v0.4.0 is planned as L2's tag. If it
+reaches origin first (the owner's hand flow stays open), the live checks
+take v0.5.0 as `<next>`, restarting at L3 if they had begun, and wait for
+that follow-up PR to merge. Later releases go through the workflow at the
+commits their merged designs name.
 
 ## Decisions
 
@@ -1970,12 +2125,22 @@ the workflow as that follow-up PR and connector §3 merge.
   a `ci` run slower than 10 minutes stops step 1 with a report to the
   owner.
 - Test functions are named `TestR<n>_<behaviour>` **(designer's call)**.
-  Why: cmd/release/CLAUDE.md and `steps`'s comment cite R ids, which
-  `go test -run 'TestR19_'` then resolves, and `go test -v` shows each R
-  id. Over: behaviour-only names, as plugins/standard/standard_test.go:82
-  and :99 use, with every R id in the code docs replaced by a test name.
-  Accepts: test names carry ids that this design defines, which
-  cmd/release/CLAUDE.md points at.
+  Why: cmd/release/CLAUDE.md's rules and its step → test table cite R
+  ids, which `go test -run 'TestR19_'` then resolves, and `go test -v`
+  shows each R id. Over: behaviour-only names, as
+  plugins/standard/standard_test.go:82 and :99 use, with every R id in
+  cmd/release/CLAUDE.md replaced by a test name. Accepts: test names carry
+  ids that this design defines, which cmd/release/CLAUDE.md points at.
+- The **Git** table's commands and exit meanings and the step → test
+  table live in this design and in cmd/release/CLAUDE.md, and the code
+  carries only short why comments **(designer's call)**. Why:
+  CLAUDE.md:28-29 gives comment policy to `~/.claude/go-style-CLAUDE.md`,
+  a file on the owner's machine and not in this container (`ls ~/.claude`,
+  2026-12-03), so tables in comments cannot be checked against it; this
+  placement holds under any comment policy narrower than tables in code. Over: the
+  tables as `Git`'s method comments and `steps`'s comment (revision 5).
+  Accepts: cmd/release/CLAUDE.md is where a later editor updates those
+  tables.
 - `GITHUB_TOKEN` with only **release.yml**'s `permissions`
   **(designer's call)**. Why: the push and the run read need nothing more,
   and trail-names already pushes with `contents: write`
@@ -2048,15 +2213,32 @@ the workflow as that follow-up PR and connector §3 merge.
   Over: leaving recruiter's step 2 as is, which keeps sending sessions to a
   tag push they cannot make. Accepts: one commit in a second repository.
 - The live checks take their version, commit and expected lines from
-  origin's tags, read again just before each dispatch, and restart at L1
-  when `<next>` lands **(designer's call)**. Why: the owner can tag by hand
-  at any time, and a design whose Success breaks when the owner acts is
-  wrong. Over: one read before L3 (revision 4), which a hand tag after it
+  origin's tags, read again just before each dispatch (L4: before its
+  first), and restart at L3 when `<next>` lands **(designer's call)**.
+  Why: the owner can tag by hand at any time, and a design whose Success
+  breaks when the owner acts is wrong. Over: one read before L3 (revision 4), which a hand tag after it
   turns into a gate failure; and asking the owner to hold tags from L3 to
   L2, which closes the hand flow while the checks run. Accepts: expected
   lines are computed, not literal; a hand tag of `<next>` during the
-  checks repeats L1, L4 and L2 for the next release; and with the queue
-  empty, the checks wait for a merged design to name a release.
+  checks repeats L3, L1, L4 and L2 for the next release; and with the
+  queue empty, the checks wait for a merged design to name a release.
+- A restart goes back to L3, not L1 **(designer's call)**. Why: step 1's
+  `ci` wait and L3's string-`false` dispatch must run for every `<merge>`
+  the checks judge. L1 runs only steps 2–3, so after a restart it can
+  dispatch before a new merge commit's `ci` ends, and the one check that
+  REST takes the string `false` before any tag exists would not run.
+  Over: restarting at L1 (revision 5). Accepts: two more runs per restart
+  ("Scaling", Load).
+- The queue ends at v0.5.0 **(designer's call)**. Why: nothing on main
+  orders connector §3 after the follow-up PR. The connector design orders
+  only its own three PRs ("Three PRs, in this order",
+  docs/superpowers/specs/2026-11-17-connector-and-sign-in-design.md:1123)
+  and says "§3 needs §2" (:1157), and PR #26's body sends the fix "back
+  through a revision of the connector design, then a small code PR"
+  (Delivery). If §3 merged before that PR, v0.5.0's commit would be newer
+  than §3's merge, and step 12 would refuse a v0.6.0 fixed at §3's merge.
+  Over: naming §3's merge commit now. Accepts: v0.6.0's commit is named
+  later, by the revised connector design.
 
 **Owner questions**
 - Tag ruleset on `refs/tags/v*` restricting updates and deletions, creation
@@ -2068,7 +2250,6 @@ the workflow as that follow-up PR and connector §3 merge.
 
 ## Left to the builder
 
-- The wording of the `ok:` progress lines, which name checks only.
 - The file split inside `cmd/release` and its helpers' names, as long
   as `main.go`, `config`, `defaults`, `readInputs`, `run`, `steps`, **Git**
   and **RunsReader** keep their roles, the constructors keep their
@@ -2210,3 +2391,23 @@ Pre-check: 13 found, 13 fixed
 
 Round 5:
 Pre-check: 7 found, 7 fixed
+- GOAL-12 A restart at L1 skips step 1's ci wait and L3's second dispatch, so a hand tag during the checks still breaks Success: revised How we'll know it works
+- GOAL-13 The queue puts v0.6.0 at connector §3's merge, but nothing orders §3 after the gap-fix PR; otherwise step 12 refuses it: revised Delivery
+- BLD-16 RunsReader keeps `conclusion` as raw JSON, but never says how a string value is read, compared or printed: revised Fit with existing features
+- BLD-17 Live checks map L3, L1 and L2 to Releases steps but not L4, and L4's dispatches would break if step 0 were run first: revised How we'll know it works
+- QLT-13 Design prescribes table comments in Go code, but the comment policy file that owns them is not in this environment: revised Fit with existing features
+- INF-15 The config-key index omits the checkout and setup-go `with:` keys, including `cache: false`, which R15 pins: revised Infrastructure and dependencies
+- INF-16 The `go list -m -json` Origin citation, golang/go info.go:33, names no ref and is line 34 on master: revised Infrastructure and dependencies
+- INF-17 Where setup-go gets Go 1.25.0 is unlisted: tool cache, actions/go-versions manifest, go.dev/dl: revised Infrastructure and dependencies
+- SEC-13 Failure and rollback tells the caller to run the command a 'could not verify' annotation names, text the App may write: revised Failure and rollback
+- FUN-28 R12 refuses only conclusion 'failure' and null, so a program that checks `== failure` passes; other statuses untested too: revised How we'll know it works
+- FUN-29 R12 never shows the accept side of 'newest wins': an older failure with a newer success, or a tied larger-id success: revised How we'll know it works
+- FUN-30 R12's field rows only use run 0 and missing keys; run index, null values and the field and case order are untested: revised How we'll know it works
+- FUN-31 Step order after step 2 is untested: every row has one fault, and refusals before step 13 do not assert zero REST requests: revised How we'll know it works
+- FUN-32 The evidence needs the fetch's and push's `ok:` lines, but their wording is left to the builder and no test requires them: revised Fit with existing features
+- FUN-33 Whitespace-only is tested for GITHUB_RUN_ID alone, though the empty rule covers step 1's three variables and five other runner variables: revised How we'll know it works
+- FUN-34 R5's one wrong-ref row cannot tell an exact match of `refs/heads/main` from a prefix or case-insensitive one: revised How we'll know it works
+- FUN-35 R2's subject variants omit a whitespace-only subject, so trim-after-empty-check passes: revised How we'll know it works
+- FUN-36 R23 does not pin the push-failed re-read bullet that FUN-27's fix added, so the Releases text for it is checked by hand only: revised How we'll know it works
+- FUN-37 No row stalls the fetch or step 17's ls-remote, though the 259 s invariant depends on step 17's own deadline and second waitDelay: revised How we'll know it works
+- FUN-38 R12's leak assertion cannot fail for the rule 'a reason holds no response text', since no served body holds the token, a login or the canary: revised How we'll know it works
