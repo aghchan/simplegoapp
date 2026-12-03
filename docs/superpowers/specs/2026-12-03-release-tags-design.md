@@ -46,10 +46,9 @@ holds `actions: write`; L3 shows that first ("Infrastructure and
 dependencies", the sessions' credential).
 
 **Success.** R1–R27 pass in `ci`, none skipped. Then, after §1 merges, a
-Claude session runs L3, L1 and L2 in that order, with no owner step, and all
-three pass. L3 and L1 are gates: either failing stops the session before L2,
-§1 is not done, and this design reopens. L4 is evidence only and may end
-inconclusive. The owner's click is never a silent fallback for them.
+Claude session runs L3, L1 and L2 with no owner step, and all three pass,
+in the order and under the gate rule of "How we'll know it works", Live
+checks. The owner's click is never a silent fallback for them.
 
 ## Goals, non-goals, anti-goals
 
@@ -93,7 +92,7 @@ inconclusive. The owner's click is never a silent fallback for them.
 |---|---|---|
 | New `.github/workflows/release.yml` | **release.yml** below | Nothing: it runs only on dispatch. |
 | New `internal/release/main.go` and the rest of package `main` | **release program**, **Git** and **RunsReader** below | — |
-| New `internal/release/*_test.go` | **release tests** below | `ci`'s `go test ./... -count=1 -race` (ci.yml:21) runs them, with about 12 s of fixture builds (**release tests** Bounds). |
+| New `internal/release/*_test.go` | **release tests** below | `ci`'s `go test ./... -count=1 -race` (ci.yml:21) runs them, with the fixture builds counted in **release tests** Bounds. |
 | New `internal/release/CLAUDE.md` | **internal/release/CLAUDE.md** below | — |
 | `CLAUDE.md` | **CLAUDE.md "Releases"** below | — |
 | `docs/BEST_PRACTICES.md` §1 | **BEST_PRACTICES.md §1** below | A reader of the layout finds `internal/`. |
@@ -104,8 +103,10 @@ inconclusive. The owner's click is never a silent fallback for them.
 | Plan files with a tag step: docs/superpowers/plans/2026-08-16-pm-agent-part-a-upstream.md:1125 and 2026-12-03-deploy-readiness.md:165 | Not edited. The one unexecuted tag step is deploy-readiness.md:165 (Task 6 Step 3, tag the merge commit v0.4.0). This design's L2 tags v0.4.0, so after L2 no session executes it. The other plan's tag step is executed history. CLAUDE.md "Releases", loaded into every session here, governs any later tag. | — |
 
 There is no duplication. No release tooling exists: no Makefile target
-(Makefile:1-10), no workflow that writes tags (.github/workflows/) and no
-`internal/` directory.
+(Makefile:1-10), no workflow that writes tags and no `internal/`
+directory. `grep -rnE 'git tag|git push' .github/workflows/` (2026-12-03)
+finds one line: basetobase-trail-names.yml:74, `git push --force origin
+"$BRANCH"`, which pushes a branch, not a tag. No `git tag` line exists.
 
 **release.yml** (in `.github/workflows/release.yml`)
 - Is: the file below, in the style of basetobase-agent.yml:1-31.
@@ -169,10 +170,8 @@ There is no duplication. No release tooling exists: no Makefile target
      above, https://github.com/actions/setup-go/blob/v6.5.0/action.yml,
      read 2026-12-03 from raw.githubusercontent.com), so `cache: false`
      skips its restore and save. The workflow's `cache-mode: none` gives
-     the job's token no cache access at all
-     (gh-docs:actions/reference/workflows-and-actions/dependency-caching
-     lines 287-298, and the same directory's workflow-syntax lines
-     421-432). "Security" says why;
+     the job's token no cache access at all ("Security", Go cache, has the
+     working and the lines);
   3. runs the **release program**.
 - Fails:
   - The program's exit 1 fails the run (L3).
@@ -180,7 +179,8 @@ There is no duplication. No release tooling exists: no Makefile target
     cancels the pending run (Scaling's Concurrency bullet) (L4).
   - A run that outlives `timeout-minutes` is cancelled with no outcome
     line ("Failure and rollback"). The program's own deadlines end it
-    first (**release program** Bounds).
+    first (**release program** Bounds). No committed test, because the job
+    timeout is GitHub's behaviour; R26 keeps the program inside it.
 - Bounds: 5 minutes, for a checkout of a 1.14 MiB pack
   (`git count-objects -vH`, 2026-12-03), setup-go, a cold build of one
   package that imports only the standard library, one fetch, one REST read,
@@ -208,9 +208,9 @@ There is no duplication. No release tooling exists: no Makefile target
     environment once with `readInputs(os.Getenv)`. It builds the real
     **Git** with `newGit(dir)` for its working directory and the real
     **RunsReader** with
-    `newRunsReader(&http.Client{Timeout: 30 * time.Second}, apiURL, repo, token)`
-    from those inputs. It calls `run` with a context whose deadline is 4
-    minutes away, prints the outcome's line on stdout and exits with the
+    `newRunsReader(&http.Client{Timeout: httpTimeout}, apiURL, repo, token)`
+    from those inputs. It calls `run` with a context that ends
+    `runDeadline` from now, prints the outcome's line on stdout and exits with the
     outcome's code. stdout is the stream the runner reads workflow commands
     from (gh-docs:actions/reference/workflows-and-actions/workflow-commands
     line 59).
@@ -344,8 +344,8 @@ There is no duplication. No release tooling exists: no Makefile target
       object this run created, for step 17.
   16. **Push.** `Push(<version>)`, never with `--force`. Its error is kept
       for step 17.
-  17. **Verify**, after either push result, on a fresh 30 s context taken
-      from `context.Background()`, so it still reports when step 16 used up
+  17. **Verify**, after either push result, on a fresh `verifyDeadline`
+      context taken from `context.Background()`, so it still reports when step 16 used up
       the run's deadline. `RemoteTag(<version>)` gives origin's ref object
       and its commit:
       - this run's tag object, at the commit: the release outcome. If step
@@ -368,8 +368,11 @@ There is no duplication. No release tooling exists: no Makefile target
   tag; origin unchanged; see the log"). git's own error is above it in the
   log. A stalled call ends at its deadline (Bounds) with an error, which
   gives its step's message as any other error would.
-- Fails: each refusal and failure above. Nothing is retried. Steps 1–15
-  write nothing to origin; step 15 writes only the runner's local tag.
+- Fails: each refusal and failure above. Nothing is retried: R12 asserts
+  exactly one request in the server's log on each failure row, and R16
+  exactly one `Fetch` call. Steps 1–15 write nothing to origin (each
+  refusal and failure test asserts origin's tags, "How we'll know it
+  works"); step 15 writes only the runner's local tag.
 - Bounds:
   - The shapes bound `VERSION` and `COMMIT`. `ParseUint` bounds each part
     to 64 bits, and no successor past `math.MaxUint64` is computed, so no
@@ -388,14 +391,23 @@ There is no duplication. No release tooling exists: no Makefile target
     2026-12-03), so 100 runs are about 1.4 MB.
   - Steps 10 and 11 make one git call each, whatever the number of tags.
   - The subject is at most 200 runes.
-  - Deadlines. `run`'s context ends 4 minutes after `main` makes it. The
-    real **Git** gives each call a 60 s context derived from the one it is
-    given, and the HTTP client has a 30 s timeout. Step 17 has its own 30
-    s from `context.Background()`. So one stalled call ends within 60 s,
-    and the 4 minutes bound several. The job's 5 minutes also hold about
-    46 s of setup ("Scaling", Cost). Only stalls that use the whole 4
-    minutes, then a slow step 17, can reach the job's timeout, and that run
-    ends with no outcome line ("Failure and rollback").
+  - Deadlines. All four are chosen caps. Only the setup and the cold build
+    are measured, at about 46 s ("Scaling", Cost); the git calls, the REST
+    read and the push are not.
+    - `runDeadline`, 4 minutes, set by `main` for `run`: it leaves 254 s of
+      the job's 5 minutes after the measured 46 s.
+    - `gitDeadline`, 60 s a git call, derived from the context the **Git**
+      is given: well inside `runDeadline`, so a stalled call ends before it.
+    - `httpTimeout`, 30 s, the HTTP client's timeout: well inside
+      `runDeadline`, for one read of at most 4 MiB.
+    - `verifyDeadline`, 30 s from `context.Background()`, for step 17: well
+      inside `runDeadline`, and fresh so that step 17 still reports after
+      step 16 used up the run's.
+
+    So one stalled call ends within 60 s, and the 4 minutes bound several.
+    Only stalls that use the whole 4 minutes, then a slow step 17, can reach
+    the job's timeout, and that run ends with no outcome line ("Failure and
+    rollback").
 - Applies: every run, dry or not.
 - Tests:
 
@@ -433,8 +445,8 @@ There is no duplication. No release tooling exists: no Makefile target
 - Is: an interface. Every method takes `ctx` first. The real one, built
   with `newGit(dir string)`, runs `exec.CommandContext(ctx, "git", args...)`
   with `cmd.Dir` set to `dir`, an argument array with no shell, and passes
-  git's stderr to the log. Each call gets a 60 s context derived from the
-  one it is given, and `cmd.WaitDelay` is set so a killed git's children
+  git's stderr to the log. Each call gets a `gitDeadline` context (**release
+  program** Bounds, Deadlines) derived from the one it is given, and `cmd.WaitDelay` is set so a killed git's children
   cannot hold `Wait` open (`go doc os/exec.Cmd`, go 1.25.0, read locally
   2026-12-03). Tests pass the clone's directory, so none changes the
   process's working directory, and tests may run in parallel. Its methods
@@ -460,7 +472,8 @@ There is no duplication. No release tooling exists: no Makefile target
 - Fails: a non-zero exit that its row does not give a meaning, a failure to
   start, or a deadline returns an error, which `run` turns into its step's
   failure (R22, R24, R26).
-- Bounds: one process per call, at most 60 s each. `TagsAt` and `Tags()`
+- Bounds: one process per call, each within `gitDeadline` (**release
+  program** Bounds, Deadlines). `TagsAt` and `Tags()`
   are one call each, whatever the tag count. A real run starts 12 git
   processes; three of them (`Fetch`, `Push`, `RemoteTag`) reach origin. A
   dry run starts 7.
@@ -501,7 +514,7 @@ runs)
   with `Authorization: Bearer <token>` and
   `Accept: application/vnd.github+json`. It uses no `gh` and no `jq`.
 - Inputs: the commit after step 7. `main` passes `GITHUB_API_URL`,
-  `GITHUB_REPOSITORY`, `GITHUB_TOKEN` and a client with a 30 s timeout.
+  `GITHUB_REPOSITORY`, `GITHUB_TOKEN` and a client with `httpTimeout`.
   Tests pass an `httptest` server's URL, and R26 a client with a short
   timeout.
 - Does: sends the request, reads the body through `io.LimitReader` at
@@ -509,8 +522,9 @@ runs)
 - Fails: a request error or timeout, a status other than 200, a body over
   4 MiB or one that does not decode, or a missing or null `workflow_runs`
   returns an error. Step 13 fails with "could not read ci's runs for
-  <commit>; origin unchanged". Nothing is retried.
-- Bounds: one request per run, at most 30 s and 4 MiB.
+  <commit>; origin unchanged". Nothing is retried (R12).
+- Bounds: one request per run, within `httpTimeout` (**release program**
+  Bounds, Deadlines) and 4 MiB.
 - Applies: step 13 only.
 - Tests: R1 checks the request; R12 the errors and the runs; R26 a server
   that never answers; R27 the workflow it names.
@@ -557,7 +571,7 @@ runs)
      push. Tests that share no fixture call `t.Parallel()`;
   2. builds the inputs with `readInputs` from a map of the row's
      variables;
-  3. calls `run` once with a 4-minute context (R26: a short one), the real
+  3. calls `run` once with a `runDeadline` context (R26: a short one), the real
      **Git** or a wrapper that injects one failure or stall, and the real
      **RunsReader**; R25 runs the built program instead;
   4. asserts what "How we'll know it works" lists.
@@ -569,12 +583,18 @@ runs)
 - Bounds:
   - No network beyond the loopback server, since origin is a local path.
     Every file stays under the shared directory or `t.TempDir()`.
-  - 26 fixture builds: 9 shared (the base and eight read-only variants)
-    and 17 rows that build their own (R2 five, R13, R17, R19 two, R20,
+  - 28 fixture builds: 9 shared (the base and eight read-only variants)
+    and 19 rows that build their own (R2 seven, R13, R17, R19 two, R20,
     R21, R22, R24 three, R25 one, R26 one). One build of this shape took
-    0.46 s (the SCL reviewer's local measure, 2026-12-03), so 26 take
-    about 12 s run one after another, and `t.Parallel()` overlaps the 17.
-    A fresh build per row, about 80, would take about 37 s. `ci`'s test
+    0.46 s (the SCL reviewer's local measure, 2026-12-03), so 28 take
+    about 13 s run one after another (28 × 0.46 s = 12.9 s), and
+    `t.Parallel()` overlaps the 19.
+  - A fresh build per row would be 105 builds, one for each row that runs
+    the program: R1 1, R2 7, R3 10, R4 4, R5 3, R6 4, R7 1, R8 1, R9 3,
+    R10 18, R11 1, R12 12, R13 1, R14 5, R16 1, R17 1, R18 12, R19 2,
+    R20 1, R21 1, R22 1, R24 9, R25 3 and R26 3. R15, R23 and R27 read
+    files, and two rows each of R5 and R10 call `escape` or the successor
+    list directly. 105 × 0.46 s is about 48 s. `ci`'s test
     step took 76 s, 79 s and 101 s (`go test ./... -count=1 -race`, jobs
     144043513435, 144073704913 and 144068629245, step timings,
     2026-12-03).
@@ -678,8 +698,8 @@ checks are the program in internal/release.
   - `run` returns exactly one of four outcomes, each with a fixed line and exit code: refused 1, failed 1, dry run 0, released 0.
   - Steps before the push write nothing to origin; every `release failed` line names origin's state.
   - Nothing is retried.
-  - Verify runs after either push result, on its own 30 s context.
-  - Deadlines: 4 minutes for `run`, 60 s per git call, 30 s for HTTP. Keep release.yml's `timeout-minutes` above them.
+  - Verify runs after either push result, on its own context.
+  - Deadlines are the constants `runDeadline`, `gitDeadline`, `httpTimeout` and `verifyDeadline` in main.go. Keep release.yml's `timeout-minutes` above `runDeadline` plus setup.
   - Never turn the Actions cache on: release.yml keeps `cache-mode: none` and setup-go's `cache: false`.
   - Inputs reach the program through `env` only, never `${{ }}` in `run:`.
   - Print an input only after its shape check; every outcome line goes through `escape`.
@@ -919,7 +939,8 @@ file, which costs nothing.
     job's `contents: write` token, past every check.
   - The guard: setup-go's `cache: false` skips its restore, and the
     workflow's `cache-mode: none` gives the job's token no restore and no
-    save, enforced with scoped cache tokens (same page, lines 287-298).
+    save, enforced with scoped cache tokens (same page, lines 287-298, and
+    the same directory's workflow-syntax lines 421-432).
     `cache-mode` is documented for github.com (github/docs
     data/features/actions-cache-mode.yml lines 4-6, `fpt: '*'`). R15
     asserts both, and internal/release/CLAUDE.md forbids turning the cache
@@ -968,7 +989,8 @@ file, which costs nothing.
 - **The dispatch is refused** by GitHub or a session's proxy: no run, no
   tag. The proxy let a dispatch through on 2026-12-03 ("Why"). For a later
   release, CLAUDE.md "Releases" gives the owner's click as the fallback.
-  For L3, L1 and L2, a refusal reopens this design ("Why").
+  For L3, L1 and L2, a refusal reopens this design ("How we'll know it
+  works", Live checks).
 - **GitHub's API or `ci`'s state** is unreadable: step 13 fails, "could not
   read ci's runs", and tags nothing (fails closed).
 - **A call stalls**: its deadline ends it (**release program** Bounds), and
@@ -1020,17 +1042,32 @@ Every test that does not end in a dry run or a release asserts:
 The tests:
 - **R1.** `v0.4.0` at C with `DRY_RUN=true` and a successful run → exit 0,
   the dry-run line with C's full SHA, and no `v0.4.0` on origin. The
-  server's log shows one request for
-  `/repos/<repo>/actions/workflows/ci.yml/runs?head_sha=<C>&event=push&per_page=100`
-  with `Authorization: Bearer <test token>`.
+  server's log shows one request, the one **RunsReader** defines for C and
+  the test's `GITHUB_REPOSITORY`, with `Authorization: Bearer <test token>`.
 - **R2.** The same with `DRY_RUN=false` → exit 0 and the release line.
   Origin's `v0.4.0` is a tag object (`git cat-file -t`) that peels to C.
-  Its tagger is `github-actions[bot]` with step 15's email, and its message
-  is step 15's bytes, filled in for C and the test's variables, ending in
-  one `\n`. Variants of C's subject: empty → `(no subject)`; 300 ASCII
-  characters → its first 200; one that starts with `#` and holds a
-  backtick and a `|` → kept as written; 250 two-byte runes (`é`) → its
-  first 200 runes, valid UTF-8.
+  Its tagger is the identity of the **Git** table's Tag row, name and
+  email, and its message is step 15's bytes, filled in for C and the test's
+  variables, ending in one `\n`. Variants of C's subject, each in its own
+  fixture:
+  - empty → `(no subject)`;
+  - 300 ASCII characters → its first 200;
+  - one that starts with `#` and holds a backtick and a `|` → kept as
+    written;
+  - 250 two-byte runes (`é`) → its first 200 runes, valid UTF-8;
+  - padded: two spaces, U+00A0, `fix: y`, U+00A0 (bytes
+    `20 20 c2 a0 66 69 78 3a 20 79 c2 a0`) → the message's first line is
+    `v0.4.0: fix: y` (bytes `76 30 2e 34 2e 30 3a 20 66 69 78 3a 20 79`);
+  - invalid UTF-8: `bad`, the raw byte 0xFF, `subject` (bytes
+    `62 61 64 ff 73 75 62 6a 65 63 74`) → the first line is `v0.4.0: bad`,
+    U+FFFD, `subject` (bytes
+    `76 30 2e 34 2e 30 3a 20 62 61 64 ef bf bd 73 75 62 6a 65 63 74`).
+
+  `git log -1 --format=%s` keeps the padding's leading spaces and U+00A0
+  and the 0xFF byte, so the program's trim and `strings.ToValidUTF8` do the
+  work. `git commit` and `git commit-tree` turn a raw 0xFF into U+00FF, so
+  the fixture builds the invalid commit with `git hash-object -t commit -w`
+  (git 2.43.0, run locally 2026-12-03).
 - **R3.** Version shape. "version is not vMAJOR.MINOR.PATCH" for each of
   `""`, `0.4.0`, `v0.4`, `v0.4.0-rc.1`, `v0.4.0+b`, `v01.4.0`, `"v0.4.0 "`,
   `"v0.4.0\n::warning::x"` and `v0.3.18446744073709551618`, and the output
@@ -1086,9 +1123,12 @@ The tests:
   - `total_count` 101.
 
   Each of these fails with "could not read ci's runs for <C>; origin
-  unchanged": the server closed, a 500, a body that is not JSON,
-  `{"message":"Not Found"}`, `"workflow_runs": null`, and a body of 4 MiB
-  and one byte.
+  unchanged": the server closing the connection after it logs the request,
+  a 500, a body that is not JSON, `{"message":"Not Found"}`,
+  `"workflow_runs": null`, and a body of 4 MiB and one byte.
+
+  On every row of both lists the server's log shows exactly one request, so
+  nothing is retried.
 - **R13.** Origin with a `pre-receive` hook that rejects every tag →
   "push of v0.4.0 failed; origin has no v0.4.0", and no tag on origin.
 - **R14.** `DRY_RUN` set to `true`, `""`, `False`, `0` or `no` → the
@@ -1110,7 +1150,8 @@ The tests:
   It asserts no description strings.
 - **R16.** Origin's URL set to a path that does not exist, after the clone
   → "could not fetch main and tags from origin; origin unchanged", and no
-  request in the server's log.
+  request in the server's log. A **Git** wrapper counts exactly one `Fetch`
+  call, so the fetch is not retried.
 - **R17.** Origin with a `post-receive` hook that runs
   `git update-ref refs/tags/v0.4.0 <B>`, and `v0.4.0` at C with
   `DRY_RUN=false` → "origin's v0.4.0 points at <B>, not <C>". Origin keeps
@@ -1187,7 +1228,7 @@ be dispatched. They run in the order L3, L1, L4, L2. L3 and L1 are gates:
 either failing stops the session before L2, §1 is not done, and the design
 reopens. L4 runs before L2 because its dry runs need `v0.4.0` absent; it is
 evidence only, and the session goes on to L2 whatever it shows. §1 is done
-when L2 passes ("Why").
+when L2 passes (Success, in "Why").
 - **L3.** The first dispatch, through CLAUDE.md "Releases" steps 0–3: a dry
   run of `v0.6.0` at b3b4b7abc2dd5490598676573e04ce6ea8958859 is refused
   with "v0.6.0 does not follow v0.3.1; the next version is v0.3.2, v0.4.0
@@ -1237,16 +1278,29 @@ when L2 passes ("Why").
    with its checks in a tested Go program. A session needs only REST
    dispatch.
 2. **The session makes the tag through REST** (`POST git/tags` and
-   `POST git/refs`). No new file. But every session repeats the checks by
+   `POST git/refs`: the first makes a tag object and does not create the
+   ref, the second makes the ref (operations `git/create-tag` and
+   `git/create-ref` in
+   https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json,
+   and https://raw.githubusercontent.com/github/docs/main/content/rest/git/tags.md
+   and refs.md, line 19 of each, read 2026-12-03). No new file. But every session repeats the checks by
    hand, nothing is tested, and whether the proxy allows those writes is
    unverified. A GET of `git/refs/tags/v0.3.1` worked on 2026-12-03.
 3. **Tag on every push to main**, taking the version from a file. 9 of
    main's last 12 first-parent commits touch only
    `docs/superpowers/specs/` (`git diff-tree`, 2026-12-03). Every merge
    would need a skip rule, and the version bump would move into each PR.
-4. **release-please or goreleaser.** Release PRs, changelogs and archives
-   that a module consumer never reads, plus a third-party action holding
-   `contents: write`.
+4. **release-please or goreleaser.** release-please keeps a Release PR and
+   a changelog, then tags and makes a GitHub Release
+   (https://raw.githubusercontent.com/googleapis/release-please/main/README.md
+   lines 8-13 and 29-33). A module consumer takes a tag and needs neither.
+   Each has a third-party action that holds `contents: write`:
+   release-please-action's example asks for it with `issues: write` and
+   `pull-requests: write`
+   (https://raw.githubusercontent.com/googleapis/release-please-action/main/README.md
+   lines 17-20), and goreleaser-action's asks for `contents: write`
+   (https://raw.githubusercontent.com/goreleaser/goreleaser-action/master/README.md
+   lines 50-51). All read 2026-12-03.
 
 ## Delivery
 
@@ -1292,8 +1346,11 @@ merge.
   so parsing is required anyway, and comparing parsed triples is a few
   lines; the standard library alone keeps third-party code out of a job
   that holds `contents: write`. Over: golang.org/x/mod/semver (go.mod:122,
-  indirect today), which compares parts of any length but still needs the
-  parse for the successors. Accepts: the overflow rows the parse needs (R3,
+  indirect today), which compares digit strings of any length (`compareInt`,
+  semver.go:322-337), also accepts `vMAJOR` and `vMAJOR.MINOR` (:20-22) and
+  prerelease and build suffixes (:9-17), and has no successor function, so
+  the parse is still needed (https://raw.githubusercontent.com/golang/mod/v0.37.0/semver/semver.go,
+  the version in go.mod:122, read 2026-12-03). Accepts: the overflow rows the parse needs (R3,
   R10).
 - The program lives in `internal/release` **(designer's call)**. Why: it is
   this repo's own tooling, not part of the framework's API. `go test ./...`
@@ -1358,7 +1415,7 @@ merge.
   then cover. Over: a bounded retry of the fetch and the REST read, which
   rides out a blip. Accepts: a release fails on a network blip, and the
   caller dispatches again.
-- `timeout-minutes: 5`, with the program's 4-minute deadline inside it
+- `timeout-minutes: 5`, with the program's `runDeadline` inside it
   **(designer's call)**. Why: the measured parts of a run are about 46 s
   ("Scaling", Cost), and a deadline under the job's cap ends a stalled call
   with a `release failed` line instead of a silent kill. Over: GitHub's
@@ -1539,3 +1596,6 @@ Pre-check: 11 found, 11 fixed
 - FUN-16 Goal 6 requires a `release failed` outcome to say what origin holds, but the git-error messages say nothing about origin, and R22 and R24 assert only the test's view of origin: revised Fit with existing features
 - FUN-17 Step 14 calls `Subject` and `Tag`, but only `Tag` failing is tested; the 200-character cut is untested for multi-byte text; ObjectType swallows real git errors: revised Fit with existing features
 - FUN-18 L2 includes recruiter's `go get`, but what happens when the tag exists and `go get` fails is not stated: revised How we'll know it works
+
+Round 3:
+Pre-check: 13 found, 13 fixed
