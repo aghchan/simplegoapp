@@ -41,7 +41,7 @@ It reached GitHub, which answered 404, not a proxy refusal. The same session
 read a run's jobs and annotations through REST (run 47064625055, job
 144108347884).
 
-**Success.** R1–R23 pass in `ci`, none skipped. After §1 merges, a Claude
+**Success.** R1–R24 pass in `ci`, none skipped. After §1 merges, a Claude
 session tags v0.4.0 at b3b4b7a through the workflow with no owner step (L2).
 Success is L2 passing. If L1 or L2 cannot run from a session, §1 is not done
 and this design reopens. The owner's click is never a silent fallback for
@@ -60,7 +60,7 @@ them.
   5. The procedure is written here, and recruiter's flow points at it.
      Done: §1, §2, R23.
   6. Every run ends in exactly one outcome, and a `release failed` outcome
-     says what origin holds. Done: R13, R17, R19–R22.
+     says what origin holds. Done: R13, R17, R19–R22, R24.
 - Non-goals:
   - GitHub Releases, release notes and changelogs.
   - Pre-release versions (`-rc.1`).
@@ -92,7 +92,7 @@ them.
 | `ci.yml` | Unchanged. Its paths-ignore (ci.yml:5, :7) covers only Base to Base files, so it runs on the new files. Step 12 reads its push runs. | Unchanged. |
 | `basetobase-*.yml` | Unchanged. Their concurrency groups (basetobase-agent.yml:30, basetobase-ci.yml:20, basetobase-trail-names.yml:21) differ from `release`. | Unchanged. |
 | Existing tags | Read, never changed. v0.1.0–v0.2.7 are lightweight. v0.3.0 and v0.3.1 are annotated by the owner. All are on main's history (`git cat-file`, `git merge-base --is-ancestor`, 2026-12-03). Steps 8–11 read both kinds, peeled to their commit. | Unchanged. |
-| recruiter `CLAUDE.md:28` | Step 2 now points here (§2). | recruiter sessions dispatch the workflow instead of pushing a tag. |
+| recruiter `CLAUDE.md:28` | **recruiter CLAUDE.md:28** below. | recruiter sessions dispatch the workflow instead of pushing a tag. |
 | Plan files: docs/superpowers/plans/2026-08-16-pm-agent-part-a-upstream.md:1125 and 2026-12-03-deploy-readiness.md:165 | Not edited. Plan files are history and are never edited; they keep their manual tag steps. The current procedure is CLAUDE.md "Releases", and deploy-readiness's "tag the merge commit v0.4.0" is done by dispatching the workflow. | — |
 
 There is no duplication. No release tooling exists: no Makefile target
@@ -154,9 +154,9 @@ There is no duplication. No release tooling exists: no Makefile target
   1. checks out main's full history, with the token persisted for
      `git push`, as basetobase-trail-names.yml:38 and :74 rely on;
   2. installs go.mod's Go as ci.yml:13-15 does, with setup-go's cache on,
-     its default (action.yml:15-17 at the pinned commit,
-     https://github.com/actions/setup-go/blob/924ae3a1cded613372ab5595356fb5720e22ba16/action.yml,
-     read 2026-12-03). A run restores only caches made on its own branch
+     its default (action.yml:15-17 at v6.5.0, the commit pinned above,
+     https://github.com/actions/setup-go/blob/v6.5.0/action.yml, read
+     2026-12-03). A run restores only caches made on its own branch
      or on the default branch, and a pull request's caches stay on its
      merge ref
      (gh-docs:actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache),
@@ -164,8 +164,8 @@ There is no duplication. No release tooling exists: no Makefile target
   3. runs the **release program**.
 - Fails:
   - The program's exit 1 fails the run (L3).
-  - A second dispatch while one run is pending cancels the pending run
-    (see "Scaling") (L4).
+  - A dispatch while one run holds the group and another is pending
+    cancels the pending run (Scaling's Concurrency bullet) (L4).
 - Bounds: 5 minutes, for a checkout of a 1.14 MiB pack
   (`git count-objects -vH`, 2026-12-03), setup-go, a build of one package
   that imports only the standard library, one fetch, one REST read and one
@@ -183,8 +183,8 @@ There is no duplication. No release tooling exists: no Makefile target
 
   The checkout, setup-go, the run and the cancelling are GitHub's
   behaviour, which no committed test can run. So they have live checks.
-- Sources: as cited. The action SHAs are in "Infrastructure and
-  dependencies".
+- Sources: as cited. How each action's SHA was found is in "Infrastructure
+  and dependencies".
 
 **release program** (in `internal/release`, package `main`)
 - Is: a Go program, run as `go run ./internal/release`.
@@ -305,7 +305,7 @@ There is no duplication. No release tooling exists: no Makefile target
   Any other error from **Git**, an exit its table gives no meaning, is a
   failure: "git failed at <step>; see the log", naming the step in lower
   case (for step 14, "git failed at tag; see the log"). git's own error is
-  above it in the log.
+  above it in the log. R22 tests step 14 and R24 steps 6–11 and 15.
 - Fails: each refusal and failure above. Nothing is retried. Steps 1–13
   write nothing to origin.
 - Bounds:
@@ -332,18 +332,18 @@ There is no duplication. No release tooling exists: no Makefile target
   | 3 | R4 |
   | 4 | R5 |
   | 5 | R16 |
-  | 6 | R6 |
-  | 7 | R7 |
-  | 8 | R8 |
-  | 9 | R9 |
-  | 10 | R10 |
-  | 11 | R11 |
+  | 6 | R6; a git failure R24 |
+  | 7 | R7; a git failure R24 |
+  | 8 | R8; a git failure R24 |
+  | 9 | R9; a git failure R24 |
+  | 10 | R10; a git failure R24 |
+  | 11 | R11; a git failure R24 |
   | 12 | R1 (the request) and R12 |
   | 13 | R1 and R14 |
   | 14 | R2; a git failure R22 |
-  | 15 | R2; its failure R13 and R19 |
+  | 15 | R2; its failure R13 and R19; a git failure R24 |
   | 16 | R2, R13, R17, R19, R20 and R21 |
-  | `escape` | R5's escaping row |
+  | `escape` | R5's escaping rows |
 
   Every test asserts its outcome line exactly.
 - Sources: the run list takes `head_sha` and `event`, and its response
@@ -376,12 +376,13 @@ There is no duplication. No release tooling exists: no Makefile target
   with `-`. The message goes on stdin, never in an argument.
 - Does: one git process per call.
 - Fails: a non-zero exit that its row does not give a meaning returns an
-  error, which `run` turns into its step's refusal or "git failed at".
+  error, which `run` turns into its step's refusal or "git failed at"
+  (R22, R24).
 - Bounds: one process per call. `TagsAt` and `Tags()` are one call each,
   whatever the tag count.
 - Applies: every run. Tests wrap it to inject one failure.
-- Tests: R1–R22 run the real git. R20, R21 and R22 wrap `Push`,
-  `RemoteTag` and `Tag`.
+- Tests: R1–R22 and R24 run the real git. R20, R21, R22 and R24 wrap
+  `Push`, `RemoteTag`, `Tag` and the methods of steps 6–11.
 - Sources:
   - `ls-remote` with only `refs/tags/<version>` prints the tag object's
     line and no `^{}` line: `git ls-remote --tags origin refs/tags/v0.3.1`
@@ -419,7 +420,7 @@ runs)
   `GITHUB_API_URL` is a runner variable (gh-docs variables, as above).
 
 **release tests** (in `internal/release/*_test.go`)
-- Is: Go tests R1–R23 in package `main`, one test function per R id. They
+- Is: Go tests R1–R24 in package `main`, one test function per R id. They
   run the real `git` with `os/exec`, as
   plugins/standard/standard_test.go:36-57 runs its hook. They serve the
   runs JSON with `net/http/httptest`, and parse YAML with
@@ -568,6 +569,26 @@ after :43-44)
   parent of "internal"" (`go help gopath`, "Internal Directories", go
   1.25.0, read locally 2026-12-03).
 
+**recruiter CLAUDE.md:28** (in aghchan/recruiter, `CLAUDE.md` line 28, step 2
+of its upstream flow)
+- Is: one line replaced, with the wording in Delivery §2. It is today
+  `2. Tag it: \`git tag vX.Y.Z && git push origin vX.Y.Z\`.`
+  (recruiter CLAUDE.md:28).
+- Inputs: None, because it is prose. The reader fills in `vX.Y.Z` and the
+  merge commit.
+- Does: sends a recruiter session to this repo's `CLAUDE.md` "Releases"
+  instead of to a tag push that its proxy refuses.
+- Fails: None that runs, because nothing executes it. If "Releases" is
+  renamed, the line points at nothing. §2 lands after §1, so the target
+  exists when the line does.
+- Bounds: one line, and the only change in its commit.
+- Applies: a recruiter session releasing a simplegoapp change, once §1 has
+  merged.
+- Tests: None committed, because it is prose in another repo. Delivery §1's
+  last step, recruiter's bump to v0.4.0 by this flow, uses it once.
+- Sources: recruiter CLAUDE.md:26-31 (the flow) and Delivery §2 (the new
+  wording).
+
 ## API contract
 
 None, because no HTTP endpoint changes. The workflow's inputs are its
@@ -588,10 +609,20 @@ None, because no table changes. A tag is a git ref on origin.
   - The first month adds the live checks' 6 runs (L3, L1 and L2 one each,
     L4 three), so 16, or 19 with L4's repeat.
   - At 10x, 100 to 190 runs a month.
-- **Cost.** About 1 runner-minute a run (**release.yml** Bounds), at $0 in
-  this public repository ("Infrastructure and dependencies"). So $0 a
-  month, and $0 at 10x.
+- **Cost.** At most 5 runner-minutes a run, the job's cap (**release.yml**
+  Bounds), at $0 in this public repository ("Infrastructure and
+  dependencies"). So $0 a month, and $0 at 10x.
+  - The measured parts of a run are at most 36 s: in `ci`'s slowest verify
+    job, 144068629245, set up job 1 s, checkout 6 s, setup-go 26 s and
+    `go build ./...` 3 s (step timings from `actions/jobs/<id>`, read
+    2026-12-03). The git calls, the REST read and the push are unmeasured,
+    so the cap is the bound.
+  - 5 minutes × 19 runs is 95 minutes a month, and × 190 at 10x is 950.
 - **Hot path.** The caller's polling (CLAUDE.md "Releases").
+  - "Every 10 s" is a choice: 60 reads cover the longest wait and cost far
+    less than the owner's 5,000 an hour. "At most 10 minutes" is the job's
+    5-minute cap (**release.yml** Bounds) plus up to 5 minutes pending
+    behind a run that holds the group (see Concurrency).
   - Each dispatch costs its caller 3 status reads (step 0), 1 dispatch, at
     most 60 run reads (every 10 s for 10 minutes), 1 jobs read and 1
     annotations read: 66 calls. Waiting at step 0 adds at most 3 × 60
@@ -600,8 +631,12 @@ None, because no table changes. A tag is a git ref on origin.
     so at most 1,080 calls an hour, against the owner's 5,000
     (gh-docs:rest/using-the-rest-api/rate-limits-for-the-rest-api).
   - Inside the run: one REST read, one fetch and one push.
-- **Tags.** 12 on origin today (13 in this clone, with its local `v0.4.0`),
-  3–4 a month, so about 60 within a year (12 + 4 × 12). Steps 9 and 10
+- **Tags.** 12 on origin today (`gh api repos/aghchan/simplegoapp/tags`,
+  2026-12-03; 13 in this clone, with its local `v0.4.0`). We assume 4 a
+  month: the 12 tags and the 3 queued releases are 15 over 110 days
+  (2026-08-15 to 2026-12-03, 3.6 months), 4.2 a month. The history is a
+  burst of 12 in four days and nothing since, so this is an assumption,
+  not a forecast. That gives about 60 within a year (12 + 4 × 12). Steps 9 and 10
   list tags in one git call each, so a run's git calls do not grow with the
   tag count.
 - **Concurrency.**
@@ -624,11 +659,11 @@ None, because no table changes. A tag is a git ref on origin.
 
 | Item | Version or source | Cost |
 |---|---|---|
-| GitHub Actions, `ubuntu-latest` | Already used by every workflow here (ci.yml:10) | $0: this repo is public (REST, 2026-12-03), and standard hosted runners are free in public repositories (gh-docs:billing/concepts/product-billing/github-actions, "Included compute usage and storage"). If it went private, minutes would meter against the owner's plan: $12 a month included on GitHub Free and $18 on Pro, at $0.006 a minute for a standard Linux runner (same page). The first month's 19 minutes would cost $0.11, and 190 at 10x $1.14, inside either amount. The workflow is revisited if the visibility changes. |
-| `actions/checkout` | `d23441a48e516b6c34aea4fa41551a30e30af803`, the commit of v6.1.0, which `v6` also points at (`git ls-remote https://github.com/actions/checkout 'refs/tags/v6*'`, 2026-12-03; this session's proxy refuses `gh api` for that repository). Pinned by SHA because the job holds `contents: write` and writes permanent refs. The repo has no dependabot.yml (.github/ holds only workflows/, 2026-12-03), so bumps are by hand (**internal/release/CLAUDE.md**). | $0 |
-| `actions/setup-go` | `924ae3a1cded613372ab5595356fb5720e22ba16`, the commit of v6.5.0, which `v6` also points at (the same read on https://github.com/actions/setup-go). Pinned and bumped as checkout. | $0 |
+| GitHub Actions, `ubuntu-latest` | Already used by every workflow here (ci.yml:10) | $0: this repo is public (REST, 2026-12-03), and standard hosted runners are free in public repositories (gh-docs:billing/concepts/product-billing/github-actions, "Included compute usage and storage"). If it went private, minutes would meter against the owner's plan: $12 a month included on GitHub Free and $18 on Pro, at $0.006 a minute for a standard Linux runner (same page). The first month's 95 minutes would cost $0.57, and 950 at 10x $5.70, inside either amount. The workflow is revisited if the visibility changes. |
+| `actions/checkout` | Pinned in **release.yml**: the commit of v6.1.0, which `v6` also points at (`git ls-remote https://github.com/actions/checkout 'refs/tags/v6*'`, 2026-12-03; this session's proxy refuses `gh api` for that repository). Pinned by SHA because the job holds `contents: write` and writes permanent refs. The repo has no dependabot.yml (.github/ holds only workflows/, 2026-12-03), so bumps are by hand (**internal/release/CLAUDE.md**). | $0 |
+| `actions/setup-go` | Pinned in **release.yml**: the commit of v6.5.0, which `v6` also points at (the same read on https://github.com/actions/setup-go). Pinned and bumped as checkout. | $0 |
 | Go | go.mod:3's `go 1.25.0`, installed by setup-go from `go-version-file` | $0 |
-| `git` | The image's, and the only tool the program takes from it: Git 2.56.1 on `ubuntu-latest`, Ubuntu 26.04 image 20261122.9.1 (https://github.com/actions/runner-images/blob/main/README.md and https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2604-Readme.md, read 2026-12-03 from raw.githubusercontent.com). Features used: refspec fetch, `cat-file -t`, `merge-base --is-ancestor`, `rev-parse --verify` with `^{commit}`, `tag --points-at --list`, `for-each-ref` with `%(*objectname)`, `tag -a --cleanup=verbatim -F -`, `push`, and `ls-remote` with two patterns (**Git**). The R tests run them on the same image in `ci`, so a git change that breaks the program fails `ci` first. | $0 |
+| `git` | The image's, and the only tool the program takes from it: Git 2.56.1 on `ubuntu-latest`, Ubuntu 26.04 image 20261122.9.1 (https://github.com/actions/runner-images/blob/main/README.md and https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2604-Readme.md, read 2026-12-03 from raw.githubusercontent.com). The git commands it runs are the **Git** table's. The R tests run them on the same image in `ci`, so a git change that breaks the program fails `ci` first. | $0 |
 | `gopkg.in/yaml.v3` | v3.0.1, already a dependency (go.mod:19), for R15 | $0 |
 | `GITHUB_TOKEN` | Minted per job by GitHub, so there is no secret to hold or rotate (gh-docs:actions/concepts/security/github_token) | $0 |
 | GitHub REST API | The program: GET `actions/workflows/ci.yml/runs`, within `GITHUB_TOKEN`'s 1,000 requests per hour per repository. Sessions: GET `actions/workflows/release.yml/runs?status=…`, POST `actions/workflows/release.yml/dispatches`, GET `actions/runs/<id>`, `actions/runs/<id>/jobs` and `check-runs/<job id>/annotations`, within the owner's 5,000 an hour (gh-docs:rest/using-the-rest-api/rate-limits-for-the-rest-api). Call counts are in "Scaling". | $0 |
@@ -672,9 +707,8 @@ file, which costs nothing.
 - **No new power.** Only the owner's own identity gets past step 1, and the
   owner can already push tags. The App and workflow tokens gain nothing,
   because step 1 refuses them. The App picks the dispatched ref
-  (basetobase/dispatch/src/github/client.ts:156-159), but with
-  `contents: read` it cannot create one, so it can only pick refs a writer
-  pushed. A writer's branch can carry any workflow that requests
+  (basetobase/dispatch/src/github/client.ts:156-159), but it cannot
+  create one (Callers), so it can only pick refs a writer pushed. A writer's branch can carry any workflow that requests
   `contents: write`, because permissions are taken from the workflow file
   (gh-docs:actions/reference/workflows-and-actions/workflow-syntax#permissions).
   That is power a writer already has. The checks guard against mistakes,
@@ -747,7 +781,7 @@ file, which costs nothing.
 
 ## How we'll know it works
 
-**Committed tests**: R1–R23 in `internal/release/*_test.go`, run by `ci`
+**Committed tests**: R1–R24 in `internal/release/*_test.go`, run by `ci`
 (ci.yml:21). None skips in `ci` (**release tests** Fails). The fixture and
 its variants are **release tests**' Inputs.
 
@@ -777,7 +811,10 @@ The tests:
   40 uppercase hex characters and 40 non-hex characters.
 - **R5.** `GITHUB_REF=refs/heads/x` → refused, naming the ref. Escaping row:
   `GITHUB_REF` holding `%0A`, a backtick and `<img>` → the line holds
-  `%250A`, the backtick and `<img>` as text, on one line.
+  `%250A`, the backtick and `<img>` as text, on one line. A `GITHUB_REF`
+  holding CR → the line holds `%0D`. No outcome's title holds `:` or `,`,
+  so two rows call `escape` itself: a title `a:b,c` → `a%3Ab%2Cc`, and the
+  same text as a message → unchanged.
 - **R6.** "<sha> is not a commit in this repository" for an unknown SHA,
   v0.3.1's tag-object SHA, C's tree SHA and a blob SHA.
 - **R7.** S → "not on main's history".
@@ -846,6 +883,15 @@ The tests:
   verify origin's v0.4.0; check …". Origin has `v0.4.0` at C.
 - **R22.** A wrapper whose `Tag` fails → "git failed at tag; see the log",
   and no tag on origin.
+- **R24.** Git failing at a step. One table-driven test, one row per step
+  that calls git and has no test of its own: a **Git** wrapper returns an
+  error that the **Git** table gives no meaning, from that step's method
+  (6 `ObjectType`, 7 `IsAncestor`, 8 `TagCommit`, 9 `TagsAt`, 10 `Tags`,
+  11 `IsAncestor`). Each row → "git failed at <step>; see the log", with
+  the step's lower-case name (`known commit`, `on main`, `new version`,
+  `untagged commit`, `successor`, `newer commit`), and no tag on origin.
+  Row 15 wraps `Push` the same way: its error goes to step 16, so the row
+  asserts step 16's message, "push of v0.4.0 failed" (R22 does step 14).
 - **R23.** CLAUDE.md's "Releases" section, parsed with no network: every
   `inputs[<name>]` in its commands is an input of release.yml; the dry-run
   command (step 2) has no `inputs[dry_run]`; the release command (step 4)
@@ -911,7 +957,7 @@ when L2 passes ("Why").
 
 - **§1 Release workflow** (this repo, one PR): `release.yml`, the
   `internal/release` program and its tests, `internal/release/CLAUDE.md`,
-  `CLAUDE.md` "Releases" and the BEST_PRACTICES.md §1 line. Tests R1–R23.
+  `CLAUDE.md` "Releases" and the BEST_PRACTICES.md §1 line. Tests R1–R24.
   After it merges: L3, L1, L4 and L2, then recruiter's bump to v0.4.0 by
   its flow.
 - **§2 recruiter's flow** (aghchan/recruiter, after §1 merges, because it
@@ -956,8 +1002,8 @@ merge.
   (**BEST_PRACTICES.md §1**).
 - Step 1 lets only the repository owner release **(designer's call)**.
   Why: the Dispatch App can dispatch but cannot write contents
-  (basetobase/scripts/src/setup-lib.ts:30-33), so without the check
-  release.yml would give it tag power its access does not ("Security").
+  ("Security", Callers), so without the check release.yml would give it
+  tag power its access does not.
   Over: naming the App as a release caller and having the owner accept it,
   which keeps the App able to release but makes its Worker key a release
   credential. Accepts: no other writer can release; adding one means
@@ -1032,8 +1078,13 @@ merge.
 - One `release` concurrency group with the default queue
   **(designer's call)**. Why: pending order is not guaranteed ("Scaling"),
   and the procedure runs one release at a time. Over: `queue: max`, which
-  lets dispatches wait but could run v0.6.0 before v0.5.0 and then refuse
-  v0.5.0. Accepts: a third dispatch cancels the pending one.
+  lets up to 100 runs wait, first in first out by the time each started
+  waiting, not the time it was dispatched, and "ordering is not guaranteed"
+  (https://raw.githubusercontent.com/github/docs/main/data/reusables/actions/actions-group-concurrency.md
+  lines 15-18 and 26, read 2026-12-03; the `actions-nga` gate there is
+  `fpt: '*'` in data/features/actions-nga.yml). Two dispatches could so run
+  v0.6.0 before v0.5.0, and the run would then refuse v0.5.0. Accepts: a
+  third dispatch cancels the pending one.
 - The program stops at the first refusal **(designer's call)**. Why: later
   checks depend on earlier ones (no ancestry check for an unknown commit),
   and one message per run is what the tests pin. Over: reporting every
@@ -1105,3 +1156,6 @@ Pre-check: 12 found, 12 fixed
 - FUN-7 L2 is irreversible and the sole proof of two unverified facts, with no stated path if either fails; L4's repeat has no stated end: revised How we'll know it works
 - FUN-8 The CLAUDE.md commands that Goals 4 and 5 depend on are checked only once, by hand, and can drift from release.yml: revised How we'll know it works
 - FUN-9 Summary line behaviour for odd commit subjects is open: revised Fit with existing features
+
+Round 2:
+Pre-check: 11 found, 11 fixed
