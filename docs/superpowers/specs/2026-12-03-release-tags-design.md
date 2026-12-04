@@ -80,7 +80,9 @@ fallback for them.
   - Tagging on merge.
   - A tag ruleset: a repository setting, outside this design.
   - Bumping consumers automatically.
-  - thetraveler's flow, since that repo has no commits yet (2026-12-03).
+  - thetraveler's flow, since that repo has no commits yet: `gh api
+    repos/aghchan/thetraveler/commits` returned HTTP 409, "Git Repository is
+    empty" (2026-12-03).
 - Anti-goals:
   - the workflow tagging a commit that is not on main or has no green `ci`
     run, or tagging out of order against the tags origin held at its fetch
@@ -196,7 +198,7 @@ and pkg/linear's client (pkg/linear/service.go:144); Decisions says why
     cancels the pending run (Scaling's Concurrency bullet) (L4).
   - A run that outlives `timeout-minutes` is cancelled with no outcome
     line ("Failure and rollback"). The program's own deadlines end it
-    first (**release program** Bounds). No committed test, because the job
+    first (**release program** config-keys table). No committed test, because the job
     timeout is GitHub's behaviour; R15 and R26 keep the program inside it.
 - Bounds: `timeout-minutes: 5`, for a checkout of a 1.14 MiB pack
   (`git count-objects -vH`, 2026-12-03), setup-go, a cold build of one
@@ -226,7 +228,8 @@ and pkg/linear's client (pkg/linear/service.go:144); Decisions says why
 - Sources, all read 2026-12-03: basetobase-agent.yml:1-31 (the style);
   ci.yml:13-15 (setup-go with `go-version-file`); basetobase-trail-names.yml:17-19
   (`contents: write`), :38 (checkout) and :74 (push); the `concurrency`
-  and `workflow_dispatch` pages cited above. How each action's SHA was
+  page cited in Scaling, Concurrency, and the `workflow_dispatch` page cited
+  in Applies above. How each action's SHA was
   found is in "Infrastructure and dependencies".
 
 **ci.yml** (in `.github/workflows/ci.yml`; pending the owner's ruling at
@@ -281,21 +284,36 @@ sign-off, "Owner questions")
     ActionCommand.cs line 132), all read 2026-12-03 from
     raw.githubusercontent.com. So `log` is a command channel too, and it
     carries only git's stderr ("Security", Inputs at the edge).
-  - `config` holds the four deadlines and `waitDelay` (Bounds); `defaults`
-    holds their values.
+  - `config` holds the four deadlines and `waitDelay`; `defaults` holds
+    their values. Both are in the config-keys table below.
   - The package's other files hold the steps and the parsed version.
-  - `readInputs`, `run`, `steps`, `escape`, `successors` and
-    `pushFailedMessage` have fixed names and signatures, and tests call
-    them directly. The table below gives each one's fields.
+  - `main`, `inputs`, `outcome`, `readInputs`, `run`, `steps`, `escape`,
+    `successors` and `pushFailedMessage` have fixed names and signatures,
+    and tests call them directly. The table below gives each one's fields.
 
-  | Function | Is | Inputs | Does | Fails | Bounds | Applies | Tests | Sources |
+  | Element | Is | Inputs | Does | Fails | Bounds | Applies | Tests | Sources |
   |---|---|---|---|---|---|---|---|---|
+  | `main` | `func main()` in main.go | None, because it takes no arguments; it reads the environment through `readInputs` | calls `readInputs(os.Getenv)`, then `run(defaults, in, dir, os.Stdout, os.Stderr)` with its working directory, prints the outcome's line on stdout and exits with the outcome's code | None, because it returns `run`'s outcome | None, because it makes one `run` call | every run | R25 runs the built program | None, because it is this design's own code |
+  | `inputs` | a struct of raw strings, one per name in Inputs below | None, because `readInputs` fills it | holds each value as read, empty when unset | None, because it is data | None, because it holds twelve strings | every run | R25; **release tests** Does 2 | None, because it is this design's own type |
+  | `outcome` | a struct holding the one annotation line and the exit code of the four outcomes below | None, because `steps` and `run` build it | carries the line and the code to `main` | None, because it is data | None, because it holds one line and one code | every run | every test asserts its outcome line (Tests below) | None, because it is this design's own type |
   | `readInputs` | `readInputs(getenv func(string) string) inputs` | the names in Inputs below, through `getenv` | returns the raw strings, empty when unset | None, because it checks nothing; the steps do | None, because it makes one `getenv` call per name | `main`, and each test row with a map | R25; **release tests** Does 2 | None, because it reads our own environment |
-  | `run` | `run(cfg config, in inputs, dir string, out, log io.Writer) outcome` | `defaults` or a test's `cfg`, the inputs, the clone's `dir`, two writers | makes a context ending `cfg.runDeadline` from now, builds the real **Git** (`newGit(dir, cfg.gitDeadline, cfg.waitDelay, log)`) and **RunsReader** (`newRunsReader(&http.Client{Timeout: cfg.httpTimeout}, apiURL, repo, token)`), calls `steps` | None of its own: it returns `steps`' outcome | the deadlines in Bounds below; `run` builds both types, so no `main` can drop a timeout | every run | R26; R1, R2, R12 and R25 read the buffers passed to it | None, because it composes types defined here |
+  | `run` | `run(cfg config, in inputs, dir string, out, log io.Writer) outcome` | `defaults` or a test's `cfg`, the inputs, the clone's `dir`, two writers | makes a context ending `cfg.runDeadline` from now, builds the real **Git** (`newGit(dir, cfg.gitDeadline, cfg.waitDelay, log)`) and **RunsReader** (`newRunsReader(&http.Client{Timeout: cfg.httpTimeout}, apiURL, repo, token)`), calls `steps` | None, because it returns `steps`' outcome | the deadlines in Bounds below; `run` builds both types, so no `main` can drop a timeout | every run | R26; R1, R2, R12 and R25 read the buffers passed to it | None, because it composes types defined here |
   | `steps` | `steps(ctx, cfg config, in inputs, git Git, gh RunsReader, out io.Writer) outcome` | a context, `cfg`, the inputs, a **Git**, a **RunsReader**, `out` | does the steps below in order; each returns a refusal, a failure or nothing, so exactly one outcome | each refusal and failure in Does | the context it is given; step 17 takes a fresh `cfg.verifyDeadline` | every run; tests call it with a wrapped **Git** or a fake **RunsReader** | cmd/release/CLAUDE.md "Steps and tests" | None, because it is this design's own flow |
   | `escape` | `escape(s string, title bool) string` | text, and `title` for a title | writes the escapes in the bullet below, "Every outcome line goes through one function" | None, because it is a pure string function | None, because each byte grows to at most three | every outcome line and every input value in a message | R3 and R5 through the lines; R5's two direct rows | the runner's rules, cited in that bullet |
   | `successors` | `successors(latest string) []string` | a release-shaped tag name | returns the next patch, next minor and next major as step 11 defines them, in that order | None, because a name with no successor gives an empty list | three results, none past `math.MaxUint64` (step 11) | step 11 | R10's two direct rows | None, because it implements step 11 |
   | `pushFailedMessage` | `pushFailedMessage(version string) string` | a version that passed step 3 | returns step 17's no-tag message, the one place the program builds it | None, because it only formats a string | None, because a version is already shape-checked | step 17's no-tag case | R23 calls it | None, because it implements step 17 |
+
+  The config keys share one table, the template's columns. `config`
+  is the struct of these five fields and `defaults` its value; each
+  deadline's reason is in Decisions:
+
+  | Key | Is | Inputs | Does | Fails | Bounds | Applies | Tests | Sources |
+  |---|---|---|---|---|---|---|---|---|
+  | `runDeadline` | `time.Duration`, 3 minutes in `defaults` | None, because `defaults` or a test sets it | ends `run`'s context | an ended context gives the step's error, which is a failure; not retried | 180 s, inside `timeout-minutes` (cmd/release/CLAUDE.md Invariants) | every run | R15 (the value and the invariant); R26 | None, because it is this design's own value |
+  | `gitDeadline` | `time.Duration`, 60 s in `defaults` | None, because `defaults` or a test sets it | ends one git call, derived from the context the **Git** is given | the call's error, which is the step's failure | 60 s a call | every git call | R26; `defaults` R15 | None, because it is this design's own value |
+  | `httpTimeout` | `time.Duration`, 30 s in `defaults` | None, because `defaults` or a test sets it | the HTTP client's timeout, for the one REST read (**RunsReader** Does) | **RunsReader**'s error, step 13's "could not read" failure | 30 s | the one REST read | R26; `defaults` R15 | None, because it is this design's own value |
+  | `verifyDeadline` | `time.Duration`, 30 s in `defaults` | None, because `defaults` or a test sets it | ends step 17's context, taken from `context.Background()` so that step 17 still reports after step 16 used up the run's | step 17's "could not verify" failure | 30 s | step 17 | R26; `defaults` R15 | None, because it is this design's own value |
+  | `waitDelay` | `time.Duration`, 2 s in `defaults` | None, because `defaults` or a test sets it | each git call's `cmd.WaitDelay`: once a call's context ends, the most `Wait` gives the killed git, and any child holding its pipes, before it closes them (**Git**) | None, because it only bounds the wait | 2 s a call | every git call | R26 fails without it; `defaults` R15 | None, because it is this design's own value |
 
   The four outcomes, each one annotation line on stdout:
 
@@ -492,42 +510,23 @@ sign-off, "Owner questions")
     commit has one push run per push of it as main's head. When
     `total_count` says otherwise, step 13 refuses rather than guess, and
     no second page is read (Decisions).
-  - The REST body is read through `io.LimitReader(body, 4<<20+1)`; more
-    than 4 MiB read is **RunsReader**'s `response over 4 MiB` error, and
-    step 13's "could not read" failure. R1's request, made for
-    b3b4b7a, returns 13,670 bytes holding one run (gh 2.89.0, 2026-12-03):
+  - The REST body's read and its 4 MiB stop are in **RunsReader** Does.
+    R1's request, made for b3b4b7a, returns 13,670 bytes holding one run (gh 2.89.0, 2026-12-03):
     `gh api 'repos/aghchan/simplegoapp/actions/workflows/ci.yml/runs?head_sha=b3b4b7abc2dd5490598676573e04ce6ea8958859&event=push&per_page=100' | wc -c`.
     The run object alone is 13,635 bytes (`jq -c '.workflow_runs[0]' | wc -c`
     on the same body), so 100 runs are about 1.4 MB (100 × 13,635 =
     1,363,500 bytes). The 4 MiB cap, 4,194,304 bytes, holds a full page of
     100 runs at up to 41,943 bytes a run, about 42 KB, three times today's.
   - The tag message's subject is capped by step 15.
-  - Deadlines and `waitDelay`, the fields of `config`, with the values in
-    `defaults` (Decisions gives each reason):
-    - `runDeadline`, 3 minutes, for `run`'s context;
-    - `gitDeadline`, 60 s a git call, derived from the context the **Git**
-      is given;
-    - `httpTimeout`, 30 s, the HTTP client's timeout, for one read of at
-      most 4 MiB;
-    - `verifyDeadline`, 30 s from `context.Background()`, for step 17, fresh
-      so that step 17 still reports after step 16 used up the run's;
-    - `waitDelay`, 2 s, each git call's `cmd.WaitDelay`: once a call's
-      context ends, the most `Wait` gives the killed git, and any child
-      holding its pipes, before it closes them (**Git**).
-
+  - The deadlines and `waitDelay` are in the config-keys table above.
     The invariant: the setup allowance + `runDeadline` + `verifyDeadline`
-    + 2 × `waitDelay` is below `timeout-minutes` (**release.yml** Bounds).
-    The two `waitDelay`s are the call that the run's deadline ends and step
-    17's call that its own deadline ends. The setup allowance is 45 s, the
-    measured setup ("Scaling", Cost), so 45 + 180 + 30 + 4 = 259 s, under the job's 300 s with 41 s to
-    spare, and the program prints its line before the cap. Only setup is
-    measured; the git calls, the REST read and the push are not. One
-    stalled git call ends within `gitDeadline` + `waitDelay` = 60 + 2 =
+    + 2 × `waitDelay` is below `timeout-minutes` (**release.yml**
+    Bounds). Its working, the spare and the allowance are in
+    cmd/release/CLAUDE.md's Invariants, where a later change edits them.
+    One stalled git call ends within `gitDeadline` + `waitDelay` = 60 + 2 =
     62 s. Two stalls take 124 s, inside `runDeadline`'s 180 s. A third
     would start at 124 s and `runDeadline` would end it at 180 s, so the
-    cap allows two full stalls. The invariant and its working ship in
-    cmd/release/CLAUDE.md's Invariants and R15's doc comment, where a later
-    change edits them; this section keeps the reasons (Decisions).
+    cap allows two full stalls.
 - Applies: every run, dry or not.
 - Tests: the step → test table is in cmd/release/CLAUDE.md ("Steps and
   tests"), stated nowhere else in this design. Every test asserts its outcome
@@ -570,7 +569,7 @@ sign-off, "Owner questions")
   start, or a deadline returns an error, which `steps` turns into its
   step's failure (R22, R24, R26).
 - Bounds: one process per call, each within `gitDeadline` + `waitDelay`
-  (**release program** Bounds, Deadlines). A real run starts 10 git processes,
+  (**release program** config-keys table). A real run starts 10 git processes,
   the nine methods of the table in cmd/release/CLAUDE.md with `IsAncestor` twice: `Fetch`, `ObjectType`, `IsAncestor`,
   `Tags` and `IsAncestor` for steps 6, 7, 8, 9–11 and 12 (5, which is a
   whole dry run), plus `Subject`, `Tag` and `TagObject` (step 15), `Push`
@@ -698,7 +697,7 @@ runs)
   `ci runs: <reason>` to `out` and fails with "could not read ci's runs
   for <commit>; origin unchanged". Nothing is retried (R12).
 - Bounds: one request per run, within `httpTimeout` (**release program**
-  Bounds, Deadlines), and at most 4 MiB and one byte read.
+  config-keys table), and at most 4 MiB and one byte read.
 - Applies: step 13 only.
 - Tests: R1 checks the request; R12 the errors and the runs; R26 a server
   that never answers and one that stalls after its headers; R27 the
@@ -995,12 +994,12 @@ reads a run title.
   - Nothing is retried.
   - Verify runs after either push result, on its own context.
   - The deadlines are the fields of `config`, `runDeadline`, `gitDeadline`, `httpTimeout`, `verifyDeadline` and `waitDelay`, valued in `defaults` (main.go); `run` builds the real Git and HTTP client from them.
-  - The program prints its line before the job's timeout: R15's 45 s setup allowance + `runDeadline` + `verifyDeadline` + 2 × `waitDelay` (one for the call `runDeadline` ends, one for step 17's) stays below release.yml's `timeout-minutes`, 259 s against 300 s with today's `defaults`. R15 checks it, and its doc comment says the same.
+  - The program prints its line before the job's timeout: the setup allowance + `runDeadline` + `verifyDeadline` + 2 × `waitDelay` (one for the call `runDeadline` ends, one for step 17's) stays below release.yml's `timeout-minutes`. With today's `defaults` that is 45 + 180 + 30 + 4 = 259 s against 300 s, 41 s to spare. The 45 s allowance is the measured setup, 44.6 s, rounded up (design, "Scaling", Cost). R15 checks the sum, and its doc comment says the same.
   - Git never hands exec an `*os.File`, so `WaitDelay` bounds every call's pipes; R26 fails without it.
   - Never turn the Actions cache on: release.yml keeps the top-level `cache-mode: none` and setup-go's `cache: false`, and no job sets its own `cache-mode`; R15 checks it. The design's "Security", Go cache, gives the reason.
   - Inputs reach the program through `env` only, never `${{ }}` in `run:`; `run-name` uses no input but `inputs.dry_run`.
   - Print an input only after its shape check; every outcome line goes through `escape`.
-  - The runner reads workflow commands on stdout and stderr; write nothing to log but git's stderr; R3's and R5's hostile rows fail if an input reaches log.
+  - The runner reads workflow commands on stdout and stderr; write nothing to log but git's stderr; R3's, R5's and R12's hostile rows fail if an input reaches log.
   - Never add `--force` or a delete path to the push; R19 fails if you do.
   - Step 13 reads ci.yml's push runs on main; R27 fails if ci.yml's name, push trigger or read-only `permissions` change.
   - Bump the pinned action SHAs in release.yml by hand: no Dependabot runs here.
@@ -1067,7 +1066,7 @@ reads a run title.
   design; the code carries only short why comments (Decisions).
 - Fails: None, because nothing runs it. A breach of its rules fails R15
   (`env`, `run-name`, the cache settings, the deadlines, `waitDelay` and
-  the invariant), R3 or R5 (`escape`, and an input written to `log`), R19
+  the invariant), R3, R5 or R12 (`escape`, and an input written to `log`), R19
   (`--force`), R23 (an R test with no doc comment), R26 (the `*os.File`
   wrap) or R27 (ci.yml).
 - Bounds: about 80 lines: one rule per bullet, and the two tables.
@@ -1142,7 +1141,9 @@ None, because no table changes. A tag is a git ref on origin.
     origin holds every queued release, the checks wait for the next release
     a merged design names (Live checks), and a hand tag of that one
     restarts them again. Restarts are a one-off cost of the live checks.
-  - At 10x, 100 to 200 runs a month.
+  - At 10x: a steady month is 10 × 10 = 100 runs, from the 10 a month
+    above; the first month is 20 × 10 = 200, from its 20 runs (17, or 20
+    with L4's repeat), with no restarts.
 - **Cost.** At most 5 runner-minutes a run, the job's cap (**release.yml**
   Bounds), at $0 in this public repository ("Infrastructure and
   dependencies"). So $0 a month, and $0 at 10x.
@@ -1179,8 +1180,8 @@ None, because no table changes. A tag is a git ref on origin.
     50 minutes (5 × 10 runs) per restart (Load). On a private repository,
     at $0.006 a minute ("Infrastructure and dependencies"), that is $0.60
     plus $0.30 per restart; two restarts, for example, make 40 runs, 200
-    minutes and $1.20. At 10x, 5 minutes × 200 runs is 1,000 minutes a
-    month, steady-state runs only, with no restarts (Load).
+    minutes and $1.20. At 10x, Cost uses the first month's 200 runs
+    (Load), the larger figure: 5 minutes × 200 runs is 1,000 minutes.
 - **Hot path.** The caller's polling (CLAUDE.md "Releases").
   - Steps 0, 1 and 3 each read every 30 s for at most 10 minutes (CLAUDE.md
     "Releases"). The first read is immediate, so the reads fall at t = 0,
@@ -1214,7 +1215,7 @@ None, because no table changes. A tag is a git ref on origin.
   - Inside a run: four outbound calls (the fetch, one REST read, the push
     and step 17's `ls-remote`, which runs after a push error too) and 10
     git processes in all (**Git** Bounds). The REST body is at most 4 MiB
-    (**release program** Bounds).
+    (**RunsReader** Does).
 - **Tags.** 12 on origin today (`gh api repos/aghchan/simplegoapp/tags`,
   2026-12-03; 13 in this clone, with its local `v0.4.0`). We assume 4 a
   month: the 12 tags and the 3 expected releases are 15 over 110 days
@@ -1282,9 +1283,9 @@ shape is in the element that owns it.
   under it, and the job's `if:` (Does); `timeout-minutes` (Bounds);
   `run-name` (Inputs);
   checkout's `fetch-depth: 0` (Does 1); setup-go's `go-version-file:
-  go.mod` and `cache: false` (Does 2). setup-go's own `cache` default is
-  `true` (setup-go action.yml:17 at v6.5.0), so the no-cache rule needs
-  the key ("Security", Go cache);
+  go.mod` and `cache: false` (Does 2). setup-go's own `cache` default
+  is on, so the no-cache rule needs the key ("Security", Go cache, which
+  cites it);
 - **ci.yml**: a top-level `permissions: contents: read` (**ci.yml**);
 - **release program**: `runDeadline`, `gitDeadline`, `httpTimeout`,
   `verifyDeadline` and `waitDelay`, fields of `config` valued in
@@ -1462,7 +1463,7 @@ costs nothing.
     `refs/tags/x##[error]y` (git 2.43.0, run locally 2026-12-03), so
     neither `::` nor `##[` can appear. The remaining server text is
     GitHub's `remote:` sideband. cmd/release/CLAUDE.md keeps everything
-    else out of `log`, and R3's and R5's hostile rows fail a raw input
+    else out of `log`, and R3's, R5's and R12's hostile rows fail a raw input
     written there.
 - **Concurrency group.** The group `release` spans the repository, so any
   workflow can join it ("Scaling"), a fork pull request's included.
@@ -1519,8 +1520,14 @@ costs nothing.
 - **A call stalls**: its deadline ends it (**release program** Bounds), and
   its step's failure line says what origin holds. Step 17 still runs (R26).
 - **The push fails** (network, permission, tag already there): step 17
-  reads origin and reports what it holds. A ref update on origin is all or
-  nothing, and the runner's local tag goes with the runner.
+  reads origin and reports what it holds. A ref update on origin is taken as all or
+  nothing, and the runner's local tag goes with the runner. git says each
+  ref "is updated or deleted atomically" (git/git v2.43.0
+  Documentation/git-update-ref.txt lines 145-146,
+  https://raw.githubusercontent.com/git/git/v2.43.0/Documentation/git-update-ref.txt,
+  read 2026-12-03). That is git's own code; GitHub's server is the design's
+  assumption. A partial update would show at L1 or L2 as step 17's
+  "points at <other>" or "not this run's tag" failure.
 - **The push is ended by its deadline**: the deadline kills only the local
   git (**Git** Sources), so origin's side can still update the ref after
   step 17 read nothing. Step 17's line, "origin had no <version> when
@@ -1876,8 +1883,8 @@ The tests:
   - its `env` maps `VERSION`, `COMMIT` and `DRY_RUN` from the inputs and
     `GITHUB_TOKEN` from `github.token`;
   - every `uses:` is pinned to a 40-hex SHA;
-  - `defaults` holds the values of **release program** Bounds, `waitDelay`
-    2 s included, and the invariant in release program Bounds holds against the job's
+  - `defaults` holds the values of the **release program** config-keys table, `waitDelay`
+    2 s included, and the invariant in cmd/release/CLAUDE.md's Invariants holds against the job's
     `timeout-minutes` (strict).
 
   It asserts no description strings. Its doc comment states the invariant
@@ -2427,7 +2434,7 @@ commits their merged designs name.
   reason at all, which leaves R12's rows unable to say why a body failed.
   Accepts: the log does not show which byte of a body failed to decode.
 - `timeout-minutes: 5`, and the four deadlines and `waitDelay` inside it
-  (values and invariant: **release program** Bounds) **(designer's
+  (values: the **release program** config-keys table; invariant: cmd/release/CLAUDE.md's Invariants) **(designer's
   call)**. Why: a deadline under the job's cap ends a stalled
   call with a `release failed` line instead of a silent kill, and the four
   keep the invariant with room to spare (Bounds). Each is a chosen cap, not
@@ -2441,7 +2448,7 @@ commits their merged designs name.
   (gh-docs:actions/reference/workflows-and-actions/workflow-syntax
   line 1242), which lets a hung call hold the group for hours;
   `runDeadline` 4 minutes (revision 3), whose worst case, by the terms of
-  **release program** Bounds, is 45 + 240 + 30 + 4 = 319 s, past the job's
+  cmd/release/CLAUDE.md's Invariants, is 45 + 240 + 30 + 4 = 319 s, past the job's
   300 s; one deadline for every call, which
   lets one stall use the whole run; pkg/http's 10 s (http.go:29) for
   the REST read, which a slow but healthy full page could pass; and a
@@ -2619,9 +2626,14 @@ commits their merged designs name.
   app conventions (its §1–§9, docs/BEST_PRACTICES.md:15 and :482, read
   2026-12-03). Over: a BEST_PRACTICES §10, which is read on demand. Accepts: the growth of CLAUDE.md that the "Releases" element's Bounds gives.
 - recruiter's change is its own part, §2, in recruiter **(designer's
-  call)**. Why: it lives in another repository and points at §1's text.
-  Over: leaving recruiter's step 2 as is, which keeps sending sessions to a
-  tag push they cannot make. Accepts: one commit in a second repository.
+  call)**. Why: it lands only after L2 passes (Delivery), because it points at
+  §1's section and L2 has run it, and it is the one change in its commit in
+  a repository this PR cannot reach, so a failed L2 leaves recruiter
+  untouched. Over: folding it into §1's PR, which would edit recruiter's
+  step 2 before the workflow is proven, and cannot be one PR in two
+  repositories; and leaving step 2 as is, which keeps sending sessions to a
+  tag push they cannot make. Accepts: one commit in a second repository,
+  and recruiter's step 2 keeps its old text until L2 passes.
 - The live checks take their version, commit and expected lines from
   origin's tags, read again just before each dispatch (L4: before its
   first), and restart at L3 when `<next>` lands **(designer's call)**.
@@ -2876,3 +2888,6 @@ Pre-check: 6 found, 6 fixed
 - FUN-50 The `log` assertions in R5 and R25 plant no hostile value, so they cannot fail on a raw value written to `log`: revised How we'll know it works
 - FUN-52 Releases never says what a session does after a `release refused` or `release failed` annotation, and the no-outcome rule loops a deterministic refusal: revised Fit with existing features
 - FUN-53 R25 never asserts that stdout carries the `ok:` lines, so a `main` that discards them passes every committed test: revised How we'll know it works
+
+Round 9:
+Pre-check: 11 found, 11 fixed
