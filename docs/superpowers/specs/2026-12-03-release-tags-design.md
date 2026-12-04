@@ -1,7 +1,7 @@
 # Release tags — Design
 
 - Size: full
-- Status: in review
+- Status: approved 2026-12-04
 - From: https://claude.ai/code/session_012U8BKMDCPmZpReTXvAzVWm
 
 GitHub docs are cited as `gh-docs:<path>`: https://docs.github.com/en/<path>,
@@ -79,7 +79,8 @@ fallback for them.
   - v2 and above, which need a `/v2` module path (go.mod:1). Step 3
     refuses them.
   - Tagging on merge.
-  - A tag ruleset: a repository setting, outside this design.
+  - A tag ruleset in code: it is a repository setting, which the owner
+    approved at sign-off and Delivery creates ("Owner rulings").
   - Bumping consumers automatically.
   - thetraveler's flow, since that repo has no commits yet: `gh api
     repos/aghchan/thetraveler/commits` returned HTTP 409, "Git Repository is
@@ -283,8 +284,8 @@ and pkg/linear's client (pkg/linear/service.go:144); Decisions says why
   in Applies above. How each action's SHA was
   found is in "Infrastructure and dependencies".
 
-**ci.yml** (in `.github/workflows/ci.yml`; pending the owner's ruling at
-sign-off, "Owner questions")
+**ci.yml** (in `.github/workflows/ci.yml`; the owner ruled yes at
+sign-off, "Owner rulings")
 - Is: two lines added at the top level, which declare no `permissions`
   today (ci.yml:1-8):
   ```yaml
@@ -1501,7 +1502,7 @@ None, because no table changes. A tag is a git ref on origin.
 | The sessions' GitHub credential | A GitHub App user access token held through the claude.ai GitHub connection, outside this design: `gh api -i user` shows an `X-Oauth-Client-Id` and empty `X-Oauth-Scopes`, and `gh api rate_limit` gives `core.limit` 15000 (2026-12-03). Its holder and rotation are that connection's. Its requests are attributed to `aghchan`, and it can reach only what both the App and the user may (gh-docs:apps/creating-github-apps/authenticating-with-a-github-app/authenticating-with-a-github-app-on-behalf-of-a-user lines 20 and 32-35), so the user's `admin` does not show that it holds `actions: write`. L3, the first dispatch and a gate, shows it first: a missing permission stops §1 before any tag. | $0 |
 | GitHub REST API | The program: GET `actions/workflows/ci.yml/runs`, within `GITHUB_TOKEN`'s 1,000 requests per hour per repository. Sessions: GET `actions/workflows/release.yml/runs?per_page=10` and `actions/workflows/ci.yml/runs`, POST `actions/workflows/release.yml/dispatches`, GET `actions/runs/<id>`, `actions/runs/<id>/jobs`, `check-runs/<job id>/annotations`, and `pulls/26` and the follow-up PR's `pulls/<follow-up>` ("Held"; `pulls/26` answered through the session's proxy, 2026-12-04), within the per-user limit of the sessions' credential. Call counts and the limit are in "Scaling". | $0 |
 | The session's GitHub proxy | It allows some Actions paths and refuses others: `actions/permissions` answered 403, "not permitted through this proxy" (2026-12-03). Its allow-list is held by the claude.ai session environment, outside this repo. What the dispatch path and the reads showed is in "Why". If a path is refused later, CLAUDE.md "Releases" has the fallback. Its git side refuses tag pushes ("Why") and carries the git-protocol reads that "Releases" and the live checks make, to origin `https://github.com/aghchan/simplegoapp` through the session's `HTTPS_PROXY`: `git ls-remote --tags origin 'v*'` listed origin's tags, and `git fetch --no-tags origin refs/tags/v0.3.1` printed `* tag v0.3.1 -> FETCH_HEAD`, exited 0 and left FETCH_HEAD at v0.3.1's tag object 23e4289… (git 2.43.0, 2026-12-03). L2's `GOPROXY=direct` fallback reads github.com the same way ("If L2 fails"). | $0 |
-| Repository settings | Actions is enabled (`ci` push run 47054290662, 2026-12-03). The workflow token can get `contents: write`: trail-names asks for it (basetobase-trail-names.yml:17-19), and its bot pushed branch `basetobase/trail-names` (PR #15, head 367e260 by `github-actions[bot]`, 2026-11-30). No ruleset exists (`gh api repos/aghchan/simplegoapp/rulesets` → `[]`, 2026-12-03). The fork pull request approval setting cannot be read here (`actions/permissions` and `actions/permissions/fork-pr-contributor-approval` → 403, 2026-12-03); nothing here depends on it ("Security"), and its recommended value is an owner question ("Decisions"). | $0 |
+| Repository settings | Actions is enabled (`ci` push run 47054290662, 2026-12-03). The workflow token can get `contents: write`: trail-names asks for it (basetobase-trail-names.yml:17-19), and its bot pushed branch `basetobase/trail-names` (PR #15, head 367e260 by `github-actions[bot]`, 2026-11-30). No ruleset exists (`gh api repos/aghchan/simplegoapp/rulesets` → `[]`, 2026-12-03). The fork pull request approval setting cannot be read here (`actions/permissions` and `actions/permissions/fork-pr-contributor-approval` → 403, 2026-12-03); nothing here depends on it ("Security"), and the owner chose its value at sign-off and sets it by hand ("Owner rulings"). | $0 |
 
 The design adds configuration keys. This list is an index: each key's
 shape is in the element that owns it.
@@ -1725,8 +1726,8 @@ are in "Failure and rollback".
     lines 61-70; github/docs
     data/reusables/actions/workflows-from-public-fork-setting.md lines 1-7
     and data/reusables/actions/workflow-run-approve-public-fork.md line 8).
-    The recommended value is "Require approval for all external
-    contributors", an optional owner question ("Decisions");
+    The owner chose "Require approval for all external contributors"
+    at sign-off ("Owner rulings");
     basetobase/CLAUDE.md:63 already asks for approval.
   - The design's safety does not depend on it. A fork workflow in group
     `release` can at most cancel a run, and a cancel never leaves a wrong
@@ -1821,8 +1822,8 @@ are in "Failure and rollback".
   2. Revert §1's release parts (Delivery):
      `.github/workflows/release.yml`; `cmd/release/`, the program, its
      tests and its CLAUDE.md; and in CLAUDE.md the "Releases" section and
-     the `cmd/release` line. If §1 carried ci.yml's top-level
-     `permissions` ("Owner questions"), the revert keeps them (Decisions).
+     the `cmd/release` line. §1 carries ci.yml's top-level
+     `permissions` ("Owner rulings"), and the revert keeps them (Decisions).
      R27 leaves with cmd/release, so nothing pins those two lines
      afterwards.
 
@@ -1835,8 +1836,8 @@ are in "Failure and rollback".
   **release program** Sources, read 2026-12-04); `grep -c '^## Releases'
   CLAUDE.md` prints 0; `git ls-tree --name-only origin/main cmd/release` prints
   nothing and `grep -c 'cmd/release' CLAUDE.md` prints 0, as on b3b4b7a
-  (2026-12-04); and, when §1 carried ci.yml's `permissions` ("Owner
-  questions"), `grep -c 'contents: read' .github/workflows/ci.yml`
+  (2026-12-04); and, since §1 carried ci.yml's `permissions` ("Owner
+  rulings"), `grep -c 'contents: read' .github/workflows/ci.yml`
   prints 1.
 
 ## How we'll know it works
@@ -2417,7 +2418,7 @@ The tests:
 - **R27.** `.github/workflows/ci.yml`, parsed with yaml.v3: the file
   exists, its `name` is `ci`, and `on.push.branches` holds `main`, the
   workflow and event step 13's request names (**RunsReader**); and,
-  pending the owner's ruling ("Owner questions"), its top-level
+  by the owner's ruling ("Owner rulings"), its top-level
   `permissions` is exactly `contents: read`, with no job setting its own
   (Decisions).
 
@@ -2594,8 +2595,8 @@ at L3 the same way. The owner is never asked to hold tags.
 - **§1 Release workflow** (this repo, one PR): `release.yml`, the
   `cmd/release` program and its tests, `cmd/release/CLAUDE.md`, in
   `CLAUDE.md` the "Releases" section and the `cmd/release` line, and in
-  `ci.yml` the top-level `permissions: contents: read`, pending the
-  owner's ruling ("Owner questions"). Tests R1–R27. After it merges: L3,
+  `ci.yml` the top-level `permissions: contents: read`, by the
+  owner's ruling ("Owner rulings"). Tests R1–R27. After it merges: L3,
   L1, L4 and L2 ("How we'll know it works").
 - **§2 recruiter's flow** (aghchan/recruiter, after L2 passes, because it
   points at §1's section and L2 has run it): recruiter CLAUDE.md:28 becomes
@@ -2767,7 +2768,7 @@ designs name, under "Releases"' Held list.
   workflow writes. Over: running `Fetch` and steps 9–12 again just before
   step 15, which narrows the window but never closes it. Accepts: a tag
   that the hand flow or trail-names pushes in that window can leave tags
-  out of order; the tag-ruleset owner question does not change that.
+  out of order; the tag ruleset the owner approved does not change that.
 - The `ci` check is the newest `ci` push run on the commit, and the program
   refuses rather than waits **(designer's call)**. Why: other workflows'
   dispatched runs attach to main's head. b3b4b7a carries four failed
@@ -2966,8 +2967,8 @@ designs name, under "Releases"' Held list.
   token, which could start tag-triggered workflows (none exist) but is a
   secret to hold and rotate. Accepts: the tag push starts no workflow
   (gh-docs:actions/concepts/security/github_token).
-- ci.yml gets a top-level `permissions: contents: read` **(designer's
-  call)**. Why: ci's jobs run unmerged code and fetched tools with a token
+- ci.yml gets a top-level `permissions: contents: read` **(owner ruling,
+  sign-off 2026-12-04)**. Why: ci's jobs run unmerged code and fetched tools with a token
   that can write tags, and they need none of that write (**ci.yml**).
   Over: correcting the text and leaving ci's write token. Accepts: two
   lines in ci.yml and their pin (R27).
@@ -3138,29 +3139,22 @@ designs name, under "Releases"' Held list.
   which stops the checks on a question. Accepts: a release that holds
   only fixes still takes a minor when no merged design names a patch.
 
-**Owner questions**
+**Owner rulings** (sign-off, 2026-12-04: the owner approved the design,
+with yes to the three questions below and the designer's calls as a whole)
 - Tag ruleset on `refs/tags/v*` restricting updates and deletions, creation
-  open, so the workflow is unaffected (proposal: yes; a session can create
-  it through `POST repos/aghchan/simplegoapp/rulesets` once the owner
-  agrees).
-- Set fork PR workflow approval to require approval for all external
-  contributors (recommended; nothing here depends on it).
-- At sign-off: does §1 add `permissions: contents: read` to ci.yml, a
-  file earlier revisions left unchanged (Decisions)? Yes: §1 carries the
-  change, and the ci.yml Decision then cites this ruling as its reason.
-  No: the change leaves §1; Decisions' check-then-write list names ci's
-  push and same-repository pull_request jobs as tag writers whose window
-  is accepted, as trail-names' is; Security, Other workflows states their
-  token, `contents: write` and `actions: write` (**ci.yml** Sources);
-  the cmd/release/CLAUDE.md invariant on step 13 would drop "read-only"
-  and say R27 fails if ci.yml's name or push trigger change; Callers would
-  say ci's workflow token still holds `actions: write` and that step 1
-  and the job's `if:` refuse a dispatch made with it, in place of "no
-  workflow's token here holds `actions: write`"; the Go cache paragraph
-  would drop "once ci.yml reads only" and say ci's restore of main's cache
-  reaches a token that can write tags; the Fit row for `ci.yml` would say
-  it is unchanged, with a token that can write; and R27 drops its
-  permissions clause.
+  open, so the workflow is unaffected: yes. Once §1 merges, the builder
+  creates it with `POST repos/aghchan/simplegoapp/rulesets` (target `tag`,
+  `conditions.ref_name.include` `["refs/tags/v*"]`, rules `update` and
+  `deletion`, enforcement `active`); if the session's proxy refuses the
+  call, the builder posts those settings and the owner creates it under
+  Settings, Rules, Rulesets.
+- Fork PR workflow approval set to "Require approval for all external
+  contributors": yes. The session's proxy refuses that setting's API
+  (Fit, Repository settings), so the owner sets it under Settings,
+  Actions, General when §1 merges, and the builder's §1 PR thread asks
+  for it. Nothing here depends on it.
+- §1 adds `permissions: contents: read` to ci.yml: yes. §1 carries the
+  change, and the ci.yml Decision cites this ruling as its reason.
 
 ## Left to the builder
 
@@ -3414,3 +3408,7 @@ Pre-check: 1 found, 1 fixed
 Round cap (owner, 2026-12-04): stopped after round 12. The round-12
 challenges above were revised after the last re-check and were not
 re-checked.
+
+Sign-off, 2026-12-04: the owner approved the design, with yes to the three
+owner questions ("Owner rulings"); GOAL-4, SEC-3 and GOAL-14 are answered
+by those rulings.
