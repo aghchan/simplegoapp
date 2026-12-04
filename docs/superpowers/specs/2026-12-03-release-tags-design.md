@@ -107,7 +107,7 @@ fallback for them.
 | `basetobase-*.yml` | Unchanged. Their concurrency groups (basetobase-agent.yml:30, basetobase-ci.yml:20, basetobase-trail-names.yml:21) differ from `release`. Agent runs can write main's Actions cache; release.yml reads no cache ("Security"). | Unchanged. |
 | Existing tags | Read, never changed. v0.1.0–v0.2.7 are lightweight. v0.3.0 and v0.3.1 are annotated by the owner. All are on main's history (`git cat-file`, `git merge-base --is-ancestor`, 2026-12-03). Steps 9–12 read both kinds, peeled to their commit. | Unchanged. |
 | recruiter `CLAUDE.md:28` | **recruiter CLAUDE.md:28** below. | recruiter sessions dispatch the workflow instead of pushing a tag. |
-| Plan files and merged specs with a tag or bump line (**Tag and bump lines on main**, below the table) | Not edited. One rule: once §1 merges, CLAUDE.md "Releases", loaded into every session here, governs every merged spec's or plan's tag or bump line, its Held list included. A line that names a patch, a fixed minor or a hand tag is overtaken by "Releases"' successor rule (step 11) and the dispatch path. Ten tag steps are unexecuted: three for v0.4.0, one for v0.5.0, one for connector §3 and five for later minors. Delivery's queue says which release L2 makes, so no session executes those steps by hand. | — |
+| Plan files and merged specs with a tag or bump line (**Tag and bump lines on main**, below the table) | Not edited. One rule: once §1 merges, CLAUDE.md "Releases", loaded into every session here, governs every merged spec's or plan's tag or bump line, its Held list included. A line that names a patch, a fixed minor or a hand tag is overtaken by "Releases"' successor rule (step 11) and the dispatch path. Ten tag steps are unexecuted: three for v0.4.0, one for connector §2, one for connector §3 and five for later minors. Delivery's queue says which release L2 makes, so no session executes those steps by hand. | — |
 
 **Tag and bump lines on main**, as of 2026-12-03 (main is b3b4b7a), from
 `git grep -nE -e 'tagged v[0-9]|is tagged (and|with)|tags? the merge|patch tag|git tag v|post-merge tag|recruiter is bumped|recruiter bump' --and --not -e '^- [A-Z]+-[0-9]+ ' b3b4b7a -- docs/`,
@@ -129,8 +129,10 @@ satisfies it:
   Both merges are in b3b4b7a's history and not in v0.3.1's (`git
   merge-base --is-ancestor`, 2026-12-04), so v0.4.0 covers them, and its
   minor step overtakes their patch.
-- v0.5.0, queued, at the commit "Releases"' Held entry names: connector
-  §2, :1138. PR #26 is that §2, open and
+- Connector §2's release, queued, at the follow-up PR's merge commit,
+  whose release ends "Releases"' Held entry: connector §2, :1138
+  ("tagged v0.5.0"). Its number is the one step 11 gives when it is released, so
+  the row's rule overtakes :1138, as it does §3's lines. PR #26 is that §2, open and
   unmerged: `state` open, `merged` false and `merged_at` null in
   `gh api repos/aghchan/simplegoapp/pulls/26`, read 2026-12-04. Other
   sections refer to this read.
@@ -141,14 +143,14 @@ satisfies it:
   whose commit the revised connector design names.
 - Later minors, five tag steps, each numbered by step 11 when it is
   released. Each needs connector §2, so "Releases"' Held entry holds its
-  merge until origin has v0.5.0:
+  merge until origin has connector §2's release:
   2026-11-27-weather-design.md:609-610 (needs connector §2, :612);
   2026-11-27-web-sign-in-and-pages-design.md:1018-1020, two PRs (its §1
   needs connector §2, :1022); 2026-11-27-decisions-design.md:567-568 (its
   §1 needs web sign-in §1, :570); 2026-11-27-planning-loop-design.md:1134-1135
   (its §1 needs connector §3, :1137). pkg/ on main has no auth and no
   weather (`git ls-tree b3b4b7a pkg/`, 2026-12-04).
-- Every connector part, so v0.4.0, v0.5.0 and §3's release above: connector
+- Every connector part, so v0.4.0 and §2's and §3's releases above: connector
   :1055 (C2, a bump after each tag), :1123-1125 and :1274-1275 (each part
   tagged and recruiter bumped, by its upstream flow) and :1194 (the bump
   is evidence, owner).
@@ -336,10 +338,10 @@ sign-off, "Owner questions")
   - `config` holds the four deadlines and `waitDelay`; `defaults` holds
     their values. Both are rows of the table below; the config-keys table
     after it gives each key.
-  - `messages.go` holds the three message functions in the table below.
+  - `messages.go` holds the four message functions in the table below.
     The package's other files hold the steps and the parsed version.
   - `main`, `inputs`, `outcome`, `config`, `defaults`, `readInputs`, `run`, `steps`, `escape`,
-    `successors`, `pushFailedMessage`, `ciWaitMessage` and
+    `successors`, `noFollowMessage`, `pushFailedMessage`, `ciWaitMessage` and
     `couldNotMessage` have fixed names and signatures, and tests call them
     directly. The table below gives each one's fields.
 
@@ -355,6 +357,7 @@ sign-off, "Owner questions")
   | `steps` | `steps(ctx, cfg config, in inputs, git Git, gh RunsReader, out io.Writer) outcome` | a context, `cfg`, the inputs, a **Git**, a **RunsReader**, `out` | does the steps below in order; each returns a refusal, a failure or nothing, so exactly one outcome | each refusal and failure in Does | the context it is given; step 17 takes a fresh `cfg.verifyDeadline` | every run; tests call it with a wrapped **Git** or a fake **RunsReader** | cmd/release/CLAUDE.md "Steps and tests" | None, because it is this design's own flow |
   | `escape` | `escape(s string, title bool) string` | text, and `title` for a title | writes the escapes in the bullet below, "Every outcome line goes through one function" | None, because it is a pure string function | None, because each byte grows to at most three | every outcome line and every input value in a message | R3 and R5 through the lines; R5's two direct rows | the runner's rules, cited in that bullet |
   | `successors` | `successors(latest string) []string` | a release-shaped tag name | returns the next patch, next minor and next major as step 11 defines them, in that order | None, because a name with no successor gives an empty list | three results, none past `math.MaxUint64` (step 11) | step 11 | R10's two direct rows | None, because it implements step 11 |
+  | `noFollowMessage` | `noFollowMessage(version, latest string, next []string) string` in messages.go | a version that passed step 3, the latest release-shaped tag, and `successors(latest)` | returns step 11's refusal after a latest tag, the one place the program builds it: with no item in `next`, "<version> does not follow <latest>; no next version exists after <latest>"; otherwise "<version> does not follow <latest>; the next version is <list>", `<list>` as step 11 writes it | None, because it only formats a string | None, because `next` holds at most three items | step 11's refusal when a release-shaped tag exists | R10's four message rows | None, because it implements step 11 |
   | `pushFailedMessage` | `pushFailedMessage(version string) string` in messages.go | a version that passed step 3 | returns step 17's no-tag message, the one place the program builds it | None, because it only formats a string | None, because a version is already shape-checked | step 17's no-tag case | R23 calls it | None, because it implements step 17 |
   | `ciWaitMessage` | `ciWaitMessage(commit, status string) string` in messages.go | a commit that passed step 4 and the newest run's `status` as **RunsReader** decoded it | returns step 13's wait message, "ci on <commit> is <status>; dispatch again when it ends", the one place the program builds it | None, because it only formats a string | None, because the commit is shape-checked and the outcome line escapes the status | step 13's not-`completed` case | R12's `in_progress` row asserts through it; R23 calls it and pins its text | None, because it implements step 13 |
   | `couldNotMessage` | `couldNotMessage(what string) string` in messages.go | the action that failed: step 6's `fetch main and tags from origin`, or step 13's `read ci's runs for <commit>` | returns `could not <what>; origin unchanged`, the one place the program builds either failure | None, because it only formats a string | None, because `what` is fixed text and a shape-checked commit | steps 6 and 13 | R16 and R12's read-failure rows assert through it; R23 calls it and pins its text | None, because it implements steps 6 and 13 |
@@ -473,7 +476,8 @@ sign-off, "Owner questions")
       patch (patch + 1), the next minor (minor + 1, patch 0) and the next major (major + 1,
       minor and patch 0), keeping only those whose major is 0 or 1 and
       none of whose parts passes 18446744073709551615 (`math.MaxUint64`).
-      The version must be one of them. Otherwise: "<version> does not
+      The version must be one of them. Otherwise, the refusal is
+      `noFollowMessage(<version>, <latest>, successors(<latest>))`: "<version> does not
       follow <latest>; the next version is <list>". The list is `a` for one
       successor, `a or b` for two and `a, b or c` for three, in the order
       above: after v0.3.1 it is "v0.3.2, v0.4.0 or v1.0.0", after v1.2.3
@@ -703,14 +707,16 @@ sign-off, "Owner questions")
 
 **RunsReader** (in `cmd/release`, the interface `steps` uses for `ci`'s
 runs)
-- Is: an interface with `Runs(ctx, commit string) (runs, error)`. The
-  types, which a fake builds from fixed fields:
+- Is: an interface with `Runs(ctx, commit string) (ciRuns, error)`. The
+  types, which a fake builds from fixed fields, are named `ciRuns` and
+  `ciRun`, because the function `run` (**release program**) holds `run`
+  in the same package:
   ```go
-  type runs struct {
-  	totalCount   int   // total_count
-  	workflowRuns []run // workflow_runs, in the order the response lists them
+  type ciRuns struct {
+  	totalCount   int     // total_count
+  	workflowRuns []ciRun // workflow_runs, in the order the response lists them
   }
-  type run struct {
+  type ciRun struct {
   	id         int64     // id
   	status     string    // status
   	conclusion *string   // conclusion; nil when the response has null
@@ -834,9 +840,9 @@ runs)
   - The runner's variables, with `GITHUB_REF=refs/heads/main`, the same
     login in `GITHUB_REPOSITORY_OWNER`, `GITHUB_ACTOR` and
     `GITHUB_TRIGGERING_ACTOR`, and `GITHUB_API_URL` at the server.
-  - Variants, each named by its test: no tags (R10); `v0.3.1` on B (R11);
+  - Variants, each named by its test: no tags (R10, R23); `v0.3.1` on B (R11, R23);
     a lightweight `v0.3.1` on A in place of the annotated one (R8, R9); a
-    lightweight `v0.3.1` on B (R11); an annotated `v0.9.0` and a
+    lightweight `v0.3.1` on B (R11, R23); an annotated `v0.9.0` and a
     lightweight `v0.10.0` on B, with a lightweight `v0.3.0` on A beside the
     annotated `v0.3.1` (R9, R10); `v0.4.0-rc.1`, `v1.0.0-beta`, `v0.3` and `v2.0.0` on C (R9, R10);
     a lightweight `v0.3.2` on B (R10); `v1.2.3` on B (R3, R10);
@@ -906,9 +912,10 @@ runs)
   - A fresh build per row would be 240 builds, one for each row that runs
     the program: R1 1, R2 14, R3 19, R4 9, R5 12, R6 4, R7 2, R8 3, R9 5,
     R10 21, R11 2, R12 86, R13 1, R14 8, R16 1, R17 1, R18 27, R19 2,
-    R20 1, R21 1, R22 1, R24 8, R25 4 and R26 7. R15, R23 and R27 read
-    files, and two rows each of R5 and R10 call `escape` or `successors`
-    directly. 240 × 0.12 s is about 29 s.
+    R20 1, R21 1, R22 1, R24 8, R25 4 and R26 7. R15 and R27 read
+    files; R23 reads files and runs git on shared fixtures, not the
+    program; two rows of R5 call `escape` directly, and six of R10 call
+    `successors` or `noFollowMessage`. 240 × 0.12 s is about 29 s.
   - R26 waits on its hooks and timeouts: about 4 s, 22 s, 10 s, 2 s, 2 s,
     4 s and 4 s for its seven rows, in parallel with the rest, so the package
     takes at least about 22 s. `ci`'s test
@@ -1006,18 +1013,21 @@ holds; report it to the owner. A dispatch of any other version is not a
 release, and this list does not bind it. Each entry says when it ends; a
 PR may drop an entry once it has ended.
 
-- PR #26's auth gap, until origin has v0.5.0, which goes to the merge
-  commit of the follow-up PR that closes the gap. Follow-up PR: none yet;
-  that PR writes its number here in its own diff. First read
-  `git ls-remote --tags origin v0.5.0`: if it prints a line, origin has
-  v0.5.0 and nothing is held. Then read
+- PR #26's auth gap, until origin has a release of the merge commit of
+  the follow-up PR that closes the gap, whatever its number. Follow-up
+  PR: none yet; that PR writes its number here in its own diff. First
+  read `git ls-remote --tags origin 'v*'`. Once this entry names the
+  follow-up PR, compare each tag shaped vX.Y.Z with that PR's merge commit,
+  `gh api 'repos/aghchan/simplegoapp/pulls/<follow-up>' --jq .merge_commit_sha`:
+  a tag's commit is its `^{}` line (an annotated tag, which the workflow
+  writes), or its plain line when it has none (a lightweight tag). If
+  one is at that merge commit, nothing is held. Until this entry names
+  the PR, the read ends nothing. Then read
   `gh api repos/aghchan/simplegoapp/pulls/26 --jq '{merged_at, merge_commit_sha}'`.
   A null `merged_at` holds nothing. Otherwise the commit is held when
   `git merge-base --is-ancestor '<merge_commit_sha>' '<full SHA>'` exits 0
-  and the commit is not the follow-up PR's merge commit, which
-  `gh api 'repos/aghchan/simplegoapp/pulls/<follow-up>' --jq .merge_commit_sha`
-  prints once this entry names that PR. An exit other than 0 or 1: stop
-  and report to the owner.
+  and the commit is not the follow-up PR's merge commit. An exit other
+  than 0 or 1: stop and report to the owner.
 ```
 - Inputs: what the reader puts in place of `vX.Y.Z`, `<full SHA>`,
   `<workflow_run_id>`, `<job id>`, `<merge_commit_sha>` and
@@ -1050,10 +1060,9 @@ PR may drop an entry once it has ended.
   second dispatch, version `v0.4`, is not one: the program refuses it at
   step 3, before any check reads the commit, so a hold has nothing to
   guard there, and Held does not bind it (Live checks).
-  Read on 2026-12-04, origin had no v0.5.0 (`git ls-remote --tags origin
-  v0.5.0` printed nothing) and PR #26 was open and unmerged ("Fit with
-  existing features" has the read), so no commit contains its merge and
-  nothing is held yet.
+  Read on 2026-12-04, PR #26 was open and unmerged ("Fit with existing
+  features" has the read) and the entry names no follow-up PR, so no
+  commit contains its merge and nothing is held yet.
 - Fails:
   - A command that does not work as written: the live checks run each
     verbatim (Live checks says which check runs which step). R23 ties its
@@ -1063,8 +1072,8 @@ PR may drop an entry once it has ended.
     stop on `skipped` or a refusal),
     the cap on returns and its stop, the released test before step 5,
     the push-failed, rate-limit, proxy-fallback and never-move bullets,
-    and "Held"'s heading and rule, and
-    parses its commands. R2, R13, R17 and R19 run the released test against
+    and "Held"'s heading and rule, runs "Held"'s git commands on shared
+    fixtures, and parses its commands. R2, R13, R17 and R19 run the released test against
     the origins they leave.
   - A reader who skips step 1 gets step 13's refusal (R12).
   - A reader who skips step 0 can lose a pending run to a cancel (L4). The
@@ -1116,7 +1125,14 @@ PR may drop an entry once it has ended.
     description above, read 2026-12-04). So the check reads `merged_at`
     first. The follow-up's read needs no `merged_at`: until it merges,
     its test merge commit is on no branch, so it equals no commit on
-    main.
+    main, and step 8 refuses a release of it.
+  - `git ls-remote --tags origin 'v*'` printed v0.3.1's tag line and its
+    `^{}` line at its commit, 05ce205…, and a lightweight tag only its
+    plain line, its commit. On a local fixture of A ← B ← C,
+    `git merge-base --is-ancestor <B> <x>` exited 0 for C and for B, 1
+    for A, and 128 for a SHA no object has (git 2.43.0, against origin
+    and locally, 2026-12-04). The workflow's tags are annotated:
+    **Git**'s `Tag` runs `tag -a`.
 
 **cmd/release/CLAUDE.md** (in `cmd/release/CLAUDE.md`)
 - Is: the file below, in the style of pkg/linear/CLAUDE.md:1-8 (a title,
@@ -1195,6 +1211,7 @@ PR may drop an entry once it has ended.
   | `run`'s deadlines | | R26; `defaults` R15 |
   | `escape` | | R5's escaping rows |
   | `successors` | | R10's two direct rows |
+  | `noFollowMessage` | | R10's four message rows |
 
   ## Adding a step
 
@@ -1335,12 +1352,37 @@ None, because no table changes. A tag is a git ref on origin.
     measure. So a run takes about 45 + 5 = 50 s, about 1
     minute by estimate; L1 and L2 measure it (the evidence, "How we'll
     know it works"). "What breaks first" is derived from this figure.
+  - The release tests also lengthen every `ci` run's `verify` job, the
+    only job that runs `go test` (ci.yml:9-21). The package takes at
+    least about 22 s (R26), and its 43 fixture builds about 5 s
+    (**release tests** Bounds). With about 8 s of git for the 240 rows
+    that run the program, at most ten git calls a run (ten local git
+    commands took 35 ms, above; 240 × 35 ms = 8.4 s), it
+    takes about 35 s if none of it overlapped. It is not measured, since
+    the package does not exist yet. `go test` runs test binaries of
+    different packages in parallel, up to `-p`, whose default "is
+    GOMAXPROCS, normally the number of CPUs available" (`go help build`,
+    go 1.25.0, read locally 2026-12-04). So the step grows by at most the
+    package's time, not by a sum of packages, and by less when it overlaps
+    them: under a minute either way. GitHub "rounds the minutes and
+    partial minutes each job uses up to the nearest whole minute"
+    (https://raw.githubusercontent.com/github/docs/main/content/billing/reference/actions-runner-pricing.md
+    line 14, read 2026-12-04), so a job that grows by under a minute
+    bills at most 1 minute more: at most 1 a `ci` run.
+  - `ci` ran 25 times from 2026-11-04 to 2026-12-04, 10 on push and 15 on
+    pull_request
+    (`gh api 'repos/aghchan/simplegoapp/actions/workflows/ci.yml/runs?created=2026-11-04..2026-12-04&per_page=1' --jq .total_count`,
+    and the same with `&event=push` and `&event=pull_request`, read
+    2026-12-04). So the release tests add at most 25 billed minutes a
+    month, and 250 at 10x.
   - In the first month, 5 minutes × 20 runs is at most 100 minutes, plus
-    50 minutes (5 × 10 runs) per restart (Load). On a private repository,
-    at $0.006 a minute ("Infrastructure and dependencies"), that is $0.60
-    plus $0.30 per restart; two restarts, for example, make 40 runs, 200
-    minutes and $1.20. At 10x, Cost uses the first month's 200 runs
-    (Load), the larger figure: 5 minutes × 200 runs is 1,000 minutes.
+    50 minutes (5 × 10 runs) per restart (Load), and `ci` adds at most 25:
+    125 minutes. On a private repository,
+    at $0.006 a minute ("Infrastructure and dependencies"), that is $0.75
+    plus $0.30 per restart; two restarts, for example, make 40 runs and,
+    with `ci`'s 25, 225 minutes and $1.35. At 10x, Cost uses the first month's 200 runs
+    (Load), the larger figure: 5 minutes × 200 runs is 1,000 minutes, and
+    `ci`'s 250 make 1,250.
 - **Hot path.** The caller's polling (CLAUDE.md "Releases").
   - Steps 0, 1 and 3 each read every 30 s for at most 10 minutes (CLAUDE.md
     "Releases"). The first read is immediate, so the reads fall at t = 0,
@@ -1452,7 +1494,7 @@ None, because no table changes. A tag is a git ref on origin.
 
 | Item | Version or source | Cost |
 |---|---|---|
-| GitHub Actions, `ubuntu-latest` | Already used by every workflow here (ci.yml:10) | $0: this repo is public (REST, 2026-12-03), and standard hosted runners are free in public repositories (gh-docs:billing/concepts/product-billing/github-actions, "Included compute usage and storage"). If it went private, minutes would meter against the owner's plan: $12 a month included on GitHub Free and $18 on Pro, at $0.006 a minute for a standard Linux runner (same page). The first month's minutes and their price on a private repository are in "Scaling", Cost, and 1,000 minutes at 10x would cost $6.00 (1,000 × $0.006), inside either amount; the real cost stays $0 while the repository is public. The workflow is revisited if the visibility changes. |
+| GitHub Actions, `ubuntu-latest` | Already used by every workflow here (ci.yml:10) | $0: this repo is public (REST, 2026-12-03), and standard hosted runners are free in public repositories (gh-docs:billing/concepts/product-billing/github-actions, "Included compute usage and storage"). If it went private, minutes would meter against the owner's plan: $12 a month included on GitHub Free and $18 on Pro, at $0.006 a minute for a standard Linux runner (same page). The first month's minutes and their price on a private repository, release.yml's and those the release tests add to `ci`, are in "Scaling", Cost, and 1,250 minutes at 10x would cost $7.50 (1,250 × $0.006), inside either amount on its own; `ci`'s existing minutes draw on the same amount and are not this design's. The real cost stays $0 while the repository is public. The workflow is revisited if the visibility changes. |
 | `actions/checkout` | Pinned in **release.yml**: the commit of v6.1.0, which `v6` also points at (`git ls-remote https://github.com/actions/checkout 'refs/tags/v6*'`, 2026-12-03; this session's proxy refuses `gh api` for that repository). Pinned by SHA because the job holds `contents: write` and writes permanent refs. The repo has no dependabot.yml (.github/ holds only workflows/, 2026-12-03), so bumps are by hand (**cmd/release/CLAUDE.md**). | $0 |
 | `actions/setup-go` | Pinned in **release.yml**: the commit of v6.5.0, which `v6` also points at (the same read on https://github.com/actions/setup-go). Pinned and bumped as checkout. Its cache is off ("Security"). | $0 |
 | Actions cache | Not used, by the no-cache rule ("Security", Go cache). So the repository's 10 GB cache allowance (gh-docs:billing/concepts/product-billing/github-actions line 51) and its usage, which this session cannot read (`actions/cache/usage` → 403, 2026-12-03), do not bear on a release. The cost is a cold build ("Scaling", Cost). | $0 |
@@ -1797,8 +1839,12 @@ are in "Failure and rollback".
   repos/aghchan/simplegoapp/actions/workflows/release.yml` returns 404, as
   it did before §1 (2026-12-04), or reads `state` `deleted`, a value the
   REST description's `workflow` schema allows (line 171165 of the file in
-  **release program** Sources, read 2026-12-04); and `grep -c '^## Releases'
-  CLAUDE.md` prints 0.
+  **release program** Sources, read 2026-12-04); `grep -c '^## Releases'
+  CLAUDE.md` prints 0; `git ls-tree --name-only origin/main cmd` prints
+  nothing and `grep -c 'cmd/release' CLAUDE.md` prints 0, as on b3b4b7a
+  (2026-12-04); and, when §1 carried ci.yml's `permissions` ("Owner
+  questions"), `grep -c 'contents: read' .github/workflows/ci.yml`
+  prints 1.
 
 ## How we'll know it works
 
@@ -1976,6 +2022,19 @@ The tests:
     returns `v1.18446744073709551615.1`, one item; for
     `v1.18446744073709551615.18446744073709551615` it returns no item,
     which step 11 writes as "no next version exists after <latest>";
+  - four rows call `noFollowMessage(<version>, <latest>,
+    successors(<latest>))` and compare its whole string, for 0, 1, 2 and
+    3 successors: `v1.0.0` after
+    `v1.18446744073709551615.18446744073709551615` → "v1.0.0 does not
+    follow v1.18446744073709551615.18446744073709551615; no next version
+    exists after v1.18446744073709551615.18446744073709551615"; `v1.0.0`
+    after `v1.18446744073709551615.0` → "v1.0.0 does not follow
+    v1.18446744073709551615.0; the next version is
+    v1.18446744073709551615.1"; `v1.4.0` after `v1.2.3` → "v1.4.0 does
+    not follow v1.2.3; the next version is v1.2.4 or v1.3.0"; and
+    `v0.5.0` after `v0.3.1` → "v0.5.0 does not follow v0.3.1; the next
+    version is v0.3.2, v0.4.0 or v1.0.0". The rows above that run the
+    program keep the wiring through `steps`;
   - order row: with `v0.3.1` on B, `v0.5.0` at A, which is also not newer
     than B → "v0.5.0 does not follow v0.3.1; the next version is v0.3.2,
     v0.4.0 or v1.0.0", not step 12's line.
@@ -2201,7 +2260,11 @@ The tests:
 - **R23.** CLAUDE.md's "Releases" section, up to the next `## ` heading
   and so with "Held", parsed with no network. Its items are the lines
   matching `^<n>\. ` and the text up to the next one; its commands are the
-  backtick spans that start with `gh api` or `git`.
+  backtick spans that start with `gh api` or `git`. It finds items,
+  clauses and commands in the text as written. Before it matches any
+  pinned phrase, it collapses each run of whitespace in the section to
+  one space (`strings.Fields`, joined by one space), so a phrase that
+  wraps across lines, as Held's rule does, still matches.
   - every `inputs[<name>]` in its commands is an input of release.yml;
   - step 2's command has no `inputs[dry_run]`, and the `inputs[...]`
     tokens in step 4's own text equal step 2's plus
@@ -2252,6 +2315,21 @@ The tests:
     `Never dispatch a release (a version shaped vX.Y.Z) of a commit this list holds`,
     whose words bind only a release; it does not pin the entries, which
     change;
+  - the Held row runs the entry's git commands, the spans after
+    `### Held` that start `git ls-remote` and `git merge-base`, each with
+    `sh -c` in a shared fixture's clone, as R2 runs the released test.
+    With B's full SHA for `<merge_commit_sha>`, the ancestor command
+    exits 0 for C (held), 1 for A (not held), and 128 for a SHA no
+    object has (the stop). B also stands in for the follow-up's merge
+    commit, which contains PR #26's as B contains itself: it exits 0
+    too, so only its SHA, compared as a string, exempts it, and C's
+    differs. `ls-remote` prints a line whose commit is B, the `^{}` line,
+    against the variant with `v0.3.1` on B, and the plain line against
+    the one with a lightweight `v0.3.1` on B, so the hold ends; against
+    the base, the commit of `v0.3.1`'s `^{}` line is A, another commit,
+    so it does not end; against the no-tags variant it prints nothing.
+    All four fixtures are shared and read-only. A PR that drops the
+    entry drops this row;
   - every command passes `sh -n`;
   - cmd/release/CLAUDE.md's "Steps and tests" rows whose Step is a number
     run 1 to 17 in order, and their Name column, without step 14's
@@ -2541,19 +2619,21 @@ evidence and not a gate
 (docs/superpowers/specs/2026-11-17-connector-and-sign-in-design.md:1055-1057),
 and is outside this design.
 
-The queue, in order: v0.4.0 at b3b4b7a; and v0.5.0, placed as "Releases"'
-Held entry says. PR #26 (open: "Fit with existing features") says the fix comes "back through
+The queue, in order: v0.4.0 at b3b4b7a; and connector §2's release at
+the follow-up PR's merge commit, the release that ends "Releases"' Held
+entry, its number the one step 11 gives when it is released. PR #26 (open: "Fit with existing features") says the fix comes "back through
 a revision of the connector design, then a small code PR", and: "`v0.5.0`
 should be tagged only after that PR lands, so no released version has the
 gap." (`gh api repos/aghchan/simplegoapp/pulls/26 --jq .body`, "For the
-owner", read 2026-12-03). The queue ends there (Decisions). thetraveler
+owner", read 2026-12-03). Held overtakes that line's number (Decisions).
+The queue ends there (Decisions). thetraveler
 requires the first release that contains connector §3. That release
 becomes the next release a merged design names once the revised
 connector design lands and names its commit, and its number is the one
 step 11 gives when it is released (Decisions); the live checks'
 empty-queue rule already covers it. v0.4.0 is planned as L2's tag. If it
 reaches origin first (the owner's hand flow stays open), the live checks
-take v0.5.0 as `<next>`, restarting at L3 if they had begun, and wait for
+take connector §2's release as `<next>`, restarting at L3 if they had begun, and wait for
 its merge commit, the follow-up PR's, which the Held entry does not hold.
 Later releases go through the workflow at the commits their merged
 designs name, under "Releases"' Held list.
@@ -2593,6 +2673,16 @@ designs name, under "Releases"' Held list.
   the parse is still needed (https://raw.githubusercontent.com/golang/mod/v0.37.0/semver/semver.go,
   the version in go.mod:122, read 2026-12-03). Accepts: the overflow rows the parse needs (R3,
   R10).
+- Step 11's refusal after a latest tag is built by one pure function,
+  `noFollowMessage`, whose own rows pin its text for 0, 1, 2 and 3
+  successors **(designer's call)**. Why: the join and the no-successor
+  sentence are string work that a direct call checks exactly, with no
+  fixture, and R10's rows that run the program still check that `steps`
+  uses it. Over: two shared fixture variants, a
+  `v1.18446744073709551615.0` and a
+  `v1.18446744073709551615.18446744073709551615` on B, each with a
+  refused version run through `steps` (242 builds). Accepts: the 0- and
+  1-successor cases are not run through `steps`.
 - The program lives in `cmd/release` **(designer's call)**. Why:
   aghchan/recruiter, the owner's other repo on this framework, keeps its
   one-off operator tools under `cmd/` (recruiter's cmd/ holds agent, import
@@ -2985,31 +3075,41 @@ designs name, under "Releases"' Held list.
   the cap that L2 shares.
 - CLAUDE.md "Releases" holds a "Held" list that binds every release, and
   its first entry, PR #26's, holds a commit by what it contains and ends
-  when origin has v0.5.0 **(designer's call)**. Why:
+  when origin has a release of the follow-up PR's merge commit, whatever
+  its number **(designer's call)**. Why:
   self-served releases are new with this design, so a gap a PR has held
   must bind them, not only L2: weather's, web sign-in's and the
   connector's own tag steps would otherwise release it (Fit with existing
   features). An entry that ended when the follow-up PR merged would leave
-  a window, until v0.5.0 reached origin, in which PR #26's merge or a
-  later commit before the follow-up's could ship as v0.5.0 with the gap.
-  Once origin has v0.5.0, step 12 refuses every commit older than its
-  commit, so no gap commit is left to release. Over: binding L2 only,
+  a window, until that merge's release reached origin, in which PR #26's
+  merge or a later commit before the follow-up's could ship with the gap.
+  Step 12 refuses every commit older than the follow-up's release, so no
+  gap commit is left to release. A release at a commit without PR #26's
+  merge, v0.5.0 included, has no gap, so it ends nothing and holds
+  nothing. The follow-up's release takes the number step 11 gives, as
+  connector §3's does. Over: binding L2 only,
   through Delivery's queue, and leaving the hold to the connector design's
   revision, which lets a self-served release in that window ship the gap;
-  and the timed entry of revision 10, which ended at the follow-up's
-  merge. Accepts: weather's and web sign-in's releases, and the recruiter
-  bumps after them, wait until origin has v0.5.0, and a part that merged
+  the timed entry of revision 10, which ended at the follow-up's
+  merge; revision 11's end on any v0.5.0, which a commit merged before
+  PR #26 could take, leaving the gap to ship as v0.6.0; and keeping
+  v0.5.0 for the follow-up's merge commit, which pushes every release
+  before PR #26's merge to a patch and adds a version rule. Accepts:
+  weather's and web sign-in's releases, and the recruiter
+  bumps after them, wait for the follow-up's release, and a part that merged
   between PR #26's merge and the follow-up's is released at a newer
-  commit, since step 12 refuses its merge; two more reads per Held check,
-  origin's v0.5.0 through git and the follow-up's merge commit through
+  commit, since step 12 refuses its merge; PR #26's "`v0.5.0` should be
+  tagged only after that PR lands" and connector :1138's number are
+  overtaken, under the Fit row's rule; two more reads per Held check,
+  origin's tags through git and the follow-up's merge commit through
   REST; and a longer entry.
-- The queue ends at v0.5.0 **(designer's call)**. Why: nothing on main
+- The queue ends at connector §2's release **(designer's call)**. Why: nothing on main
   orders connector §3 after the follow-up PR. The connector design orders
   only its own three PRs ("Three PRs, in this order",
   docs/superpowers/specs/2026-11-17-connector-and-sign-in-design.md:1123)
   and says "§3 needs §2" (:1157), and PR #26's body sends the fix "back
   through a revision of the connector design, then a small code PR"
-  (Delivery). If §3 merged before that PR, v0.5.0's commit would be newer
+  (Delivery). If §3 merged before that PR, the commit of connector §2's release would be newer
   than §3's merge, and step 12 would refuse a release fixed at §3's merge.
   Over: naming §3's merge commit now. Accepts: §3's commit is named later,
   by the revised connector design.
@@ -3017,7 +3117,7 @@ designs name, under "Releases"' Held list.
   gives when it is released, and thetraveler requires the first release
   that contains it **(designer's call)**. Why: a reserved number would
   hold every other release behind §3. Over: a Held entry that reserves
-  v0.6.0, holding every commit without §3's merge from v0.5.0 until origin
+  v0.6.0 for §3, holding every commit without §3's merge until origin
   has v0.6.0. Accepts: connector :1158 names a number that may be wrong
   until the revised connector design restates it, and that design's
   revision says so.
@@ -3053,6 +3153,9 @@ designs name, under "Releases"' Held list.
   **RunsReader** keep their roles, the constructors keep their
   parameters, and the functions
   in the **release program** Is table keep their names and signatures.
+  No other package-level name may reuse a name an Is table or block
+  fixes: package `main` holds them all, so a type `run` beside the
+  function `run` would not compile.
 - How the fixture helpers are built. The test servers (one per row) and
   the output buffers are fixed (**release tests** Inputs, **release
   program** Is table).
@@ -3276,3 +3379,10 @@ Pre-check: 10 found, 10 fixed
 
 Round 11:
 Pre-check: 9 found, 9 fixed
+- GOAL-21 A pre-merge commit released as v0.5.0 ends the Held entry, so PR #26's gap can then ship as v0.6.0: revised Fit with existing features
+- BLD-20 `run` is declared twice in package main: a function in the release program and a type in RunsReader: revised Fit with existing features
+- INF-20 Private-repo monthly total omits the minutes the new tests add to every ci run: revised Scaling
+- FUN-59 R10 asserts step 11's message only for two- and three-successor lists; the one-successor and no-successor lines are run by no row: revised How we'll know it works
+- FUN-60 Held's decision procedure is run by no test or live check: R23 only pins its heading and rule line: revised How we'll know it works
+- FUN-61 R23's pin of Held's rule line is a string that the design's own CLAUDE.md text breaks across two lines: revised How we'll know it works
+- FUN-62 The post-revert hand check reads neither the kept ci.yml permissions nor the removal of cmd/release and its CLAUDE.md line: revised Failure and rollback
