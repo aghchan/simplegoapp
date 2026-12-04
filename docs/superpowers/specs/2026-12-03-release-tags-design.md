@@ -143,7 +143,7 @@ satisfies it:
   whose commit the revised connector design names.
 - Later minors, five tag steps, each numbered by step 11 when it is
   released. Each needs connector §2, so "Releases"' Held entry holds its
-  merge until origin has connector §2's release:
+  merge until it contains the follow-up PR's merge:
   2026-11-27-weather-design.md:609-610 (needs connector §2, :612);
   2026-11-27-web-sign-in-and-pages-design.md:1018-1020, two PRs (its §1
   needs connector §2, :1022); 2026-11-27-decisions-design.md:567-568 (its
@@ -840,9 +840,9 @@ runs)
   - The runner's variables, with `GITHUB_REF=refs/heads/main`, the same
     login in `GITHUB_REPOSITORY_OWNER`, `GITHUB_ACTOR` and
     `GITHUB_TRIGGERING_ACTOR`, and `GITHUB_API_URL` at the server.
-  - Variants, each named by its test: no tags (R10, R23); `v0.3.1` on B (R11, R23);
+  - Variants, each named by its test: no tags (R10); `v0.3.1` on B (R11);
     a lightweight `v0.3.1` on A in place of the annotated one (R8, R9); a
-    lightweight `v0.3.1` on B (R11, R23); an annotated `v0.9.0` and a
+    lightweight `v0.3.1` on B (R11); an annotated `v0.9.0` and a
     lightweight `v0.10.0` on B, with a lightweight `v0.3.0` on A beside the
     annotated `v0.3.1` (R9, R10); `v0.4.0-rc.1`, `v1.0.0-beta`, `v0.3` and `v2.0.0` on C (R9, R10);
     a lightweight `v0.3.2` on B (R10); `v1.2.3` on B (R3, R10);
@@ -1013,25 +1013,23 @@ holds; report it to the owner. A dispatch of any other version is not a
 release, and this list does not bind it. Each entry says when it ends; a
 PR may drop an entry once it has ended.
 
-- PR #26's auth gap, until origin has a release of the merge commit of
-  the follow-up PR that closes the gap, whatever its number. Follow-up
-  PR: none yet; that PR writes its number here in its own diff. First
-  read `git ls-remote --tags origin 'v*'`. Once this entry names the
-  follow-up PR, compare each tag shaped vX.Y.Z with that PR's merge commit,
-  `gh api 'repos/aghchan/simplegoapp/pulls/<follow-up>' --jq .merge_commit_sha`:
-  a tag's commit is its `^{}` line (an annotated tag, which the workflow
-  writes), or its plain line when it has none (a lightweight tag). If
-  one is at that merge commit, nothing is held. Until this entry names
-  the PR, the read ends nothing. Then read
+- PR #26's auth gap, until origin's latest release-shaped tag contains
+  the merge commit of the follow-up PR that closes the gap. Follow-up
+  PR: none yet; that PR writes its number here in its own diff. Read
   `gh api repos/aghchan/simplegoapp/pulls/26 --jq '{merged_at, merge_commit_sha}'`.
   A null `merged_at` holds nothing. Otherwise the commit is held when
-  `git merge-base --is-ancestor '<merge_commit_sha>' '<full SHA>'` exits 0
-  and the commit is not the follow-up PR's merge commit. An exit other
-  than 0 or 1: stop and report to the owner.
+  `git merge-base --is-ancestor '<merge_commit_sha>' '<full SHA>'` exits 0,
+  unless it has the fix: this entry names the follow-up PR,
+  `gh api 'repos/aghchan/simplegoapp/pulls/<follow-up>' --jq '{merged_at, merge_commit_sha}'`
+  shows a `merged_at`, and
+  `git merge-base --is-ancestor '<follow_up_sha>' '<full SHA>'` exits 0,
+  with that `merge_commit_sha` as `<follow_up_sha>`. An exit other than
+  0 or 1: stop and report to the owner.
 ```
 - Inputs: what the reader puts in place of `vX.Y.Z`, `<full SHA>`,
-  `<workflow_run_id>`, `<job id>`, `<merge_commit_sha>` and
-  `<follow-up>`, the PR number Held's entry names.
+  `<workflow_run_id>`, `<job id>`, `<merge_commit_sha>`, `<follow-up>`,
+  the PR number Held's entry names, and `<follow_up_sha>`, that PR's
+  merge commit.
 - Does: gives a session or the owner the order of a release: check the
   group is idle, wait for `ci`, dry run, read the run, release, confirm
   the tag on origin, bump the consumers. Step 3 gives the action for each
@@ -1122,17 +1120,12 @@ PR may drop an entry once it has ended.
   - "Held"'s read: before a merge, `merge_commit_sha` holds a test merge
     commit that is added to neither branch; after it, the merge, squash or
     rebase commit on the base branch (`pulls/get`, line 96360 of the REST
-    description above, read 2026-12-04). So the check reads `merged_at`
-    first. The follow-up's read needs no `merged_at`: until it merges,
-    its test merge commit is on no branch, so it equals no commit on
-    main, and step 8 refuses a release of it.
-  - `git ls-remote --tags origin 'v*'` printed v0.3.1's tag line and its
-    `^{}` line at its commit, 05ce205…, and a lightweight tag only its
-    plain line, its commit. On a local fixture of A ← B ← C,
+    description above, read 2026-12-04). So both of the check's
+    reads take `merged_at` first: a test merge commit is on no branch,
+    so a commit that contains it proves nothing.
+  - On a local fixture of A ← B ← C,
     `git merge-base --is-ancestor <B> <x>` exited 0 for C and for B, 1
-    for A, and 128 for a SHA no object has (git 2.43.0, against origin
-    and locally, 2026-12-04). The workflow's tags are annotated:
-    **Git**'s `Tag` runs `tag -a`.
+    for A, and 128 for a SHA no object has (git 2.43.0, 2026-12-04).
 
 **cmd/release/CLAUDE.md** (in `cmd/release/CLAUDE.md`)
 - Is: the file below, in the style of pkg/linear/CLAUDE.md:1-8 (a title,
@@ -1402,8 +1395,8 @@ None, because no table changes. A tag is a git ref on origin.
     costs at most 339 calls (3 × 113). Step 3's stop on a refusal ends a
     deterministic refusal after one pass, but the worst case stays three
     passes, because a not-released result and the two transient returns
-    still share the cap. The released test and "Held"'s `ls-remote` are
-    git, not REST.
+    still share the cap. The released test is git, not REST, and "Held"'s
+    `merge-base` checks are local.
   - A polling session sends 2 calls a minute, 120 an hour, at any step.
   - The limits are per user. The sessions' credential and its limit are in
     "Infrastructure and dependencies" (the sessions' credential row). Its
@@ -2315,21 +2308,14 @@ The tests:
     `Never dispatch a release (a version shaped vX.Y.Z) of a commit this list holds`,
     whose words bind only a release; it does not pin the entries, which
     change;
-  - the Held row runs the entry's git commands, the spans after
-    `### Held` that start `git ls-remote` and `git merge-base`, each with
-    `sh -c` in a shared fixture's clone, as R2 runs the released test.
-    With B's full SHA for `<merge_commit_sha>`, the ancestor command
-    exits 0 for C (held), 1 for A (not held), and 128 for a SHA no
-    object has (the stop). B also stands in for the follow-up's merge
-    commit, which contains PR #26's as B contains itself: it exits 0
-    too, so only its SHA, compared as a string, exempts it, and C's
-    differs. `ls-remote` prints a line whose commit is B, the `^{}` line,
-    against the variant with `v0.3.1` on B, and the plain line against
-    the one with a lightweight `v0.3.1` on B, so the hold ends; against
-    the base, the commit of `v0.3.1`'s `^{}` line is A, another commit,
-    so it does not end; against the no-tags variant it prints nothing.
-    All four fixtures are shared and read-only. A PR that drops the
-    entry drops this row;
+  - the Held row runs the entry's git commands, the two spans after
+    `### Held` that start `git merge-base`, each with `sh -c` in the
+    base fixture's clone, as R2 runs the released test. With B's full
+    SHA for `<merge_commit_sha>` and C's for `<follow_up_sha>`: B is held
+    (the first exits 0 and the second 1), C is not (both exit 0, so it
+    has the fix), A is not (the first exits 1), and a SHA no object has
+    makes the first exit 128 (the stop). The base fixture is shared and
+    read-only. A PR that drops the entry drops this row;
   - every command passes `sh -n`;
   - cmd/release/CLAUDE.md's "Steps and tests" rows whose Step is a number
     run 1 to 17 in order, and their Name column, without step 14's
@@ -2481,11 +2467,12 @@ expected line below from the latest read (Decisions):
 - `<skip>` is two minors past `<latest>` (v0.5.0 after v0.3.1), which is
   never a successor.
 
-If a read shows that origin has gained `<next>`, the session recomputes
+If a read shows that origin has gained a release-shaped tag at
+`<merge>`, or that `<latest>` has changed, the session recomputes
 `<latest>`, `<next>` and `<skip>` and restarts at L3 for the new
 `<merge>`: steps 0–3, whose step 1 waits for that commit's `ci`, then
 L3's second dispatch, then L1, L4 and L2. If a dispatch is
-refused, or L2 fails, and a read taken after it shows that `<next>`
+refused, or L2 fails, and a read taken after it shows such a tag that
 landed after the read before that dispatch, the hand tag explains the
 result: it is not a gate failure, and the session recomputes and restarts
 at L3 the same way. The owner is never asked to hold tags.
@@ -2627,7 +2614,12 @@ entry, its number the next minor after origin's latest release when it is releas
 a revision of the connector design, then a small code PR", and: "`v0.5.0`
 should be tagged only after that PR lands, so no released version has the
 gap." (`gh api repos/aghchan/simplegoapp/pulls/26 --jq .body`, "For the
-owner", read 2026-12-03). Held overtakes that line's number (Decisions).
+owner", read 2026-12-03). The numbering Decision overtakes that line's
+number; the Fit row's rule does not reach it, as PR #26's body is no
+spec or plan line. If `ci` concluded failure on the follow-up's merge
+commit, so that step 13 refuses it, the release moves to the first later
+main commit whose `ci` passed, which Held does not hold, as it contains
+the follow-up's merge.
 The queue ends there (Decisions). thetraveler
 requires the first release that contains connector §3. That release
 becomes the next release a merged design names once the revised
@@ -3078,35 +3070,42 @@ designs name, under "Releases"' Held list.
   Accepts: a gate can take up to three dispatches, and its returns use
   the cap that L2 shares.
 - CLAUDE.md "Releases" holds a "Held" list that binds every release, and
-  its first entry, PR #26's, holds a commit by what it contains and ends
-  when origin has a release of the follow-up PR's merge commit, whatever
-  its number **(designer's call)**. Why:
+  its first entry, PR #26's, holds a commit by what it contains, PR
+  #26's merge without the follow-up PR's, and ends when origin's latest
+  release-shaped tag contains the follow-up's merge **(designer's
+  call)**. Why:
   self-served releases are new with this design, so a gap a PR has held
   must bind them, not only L2: weather's, web sign-in's and the
   connector's own tag steps would otherwise release it (Fit with existing
   features). An entry that ended when the follow-up PR merged would leave
   a window, until that merge's release reached origin, in which PR #26's
   merge or a later commit before the follow-up's could ship with the gap.
-  Step 12 refuses every commit older than the follow-up's release, so no
-  gap commit is left to release. A release at a commit without PR #26's
-  merge, v0.5.0 included, has no gap, so it ends nothing and holds
-  nothing. The follow-up's release takes the next minor, as
+  Holding by content on both sides needs no read of origin's tags: a
+  commit with the follow-up's merge has the fix whatever origin's tags
+  say, and one with PR #26's merge but not the fix stays held. So a red
+  `ci` on the follow-up's merge commit holds only that commit, and no
+  hand tag can end the hold early. A release at a commit without PR
+  #26's merge, v0.5.0 included, has no gap and is not held. The follow-up's release takes the next minor, as
   connector §3's does (the numbering Decision). Over: binding L2 only,
   through Delivery's queue, and leaving the hold to the connector design's
   revision, which lets a self-served release in that window ship the gap;
   the timed entry of revision 10, which ended at the follow-up's
   merge; revision 11's end on any v0.5.0, which a commit merged before
-  PR #26 could take, leaving the gap to ship as v0.6.0; and keeping
+  PR #26 could take, leaving the gap to ship as v0.6.0; revision 12's
+  end on a release at the follow-up's merge commit, which held every
+  later commit if `ci` failed there and ended early on a hand tag at that
+  commit that was not the latest; and keeping
   v0.5.0 for the follow-up's merge commit, which pushes every release
   before PR #26's merge to a patch and adds a version rule. Accepts:
   weather's and web sign-in's releases, and the recruiter
-  bumps after them, wait for the follow-up's release, and a part that merged
-  between PR #26's merge and the follow-up's is released at a newer
-  commit, since step 12 refuses its merge; PR #26's "`v0.5.0` should be
-  tagged only after that PR lands" and connector :1138's number are
-  overtaken, under the Fit row's rule; two more reads per Held check,
-  origin's tags through git and the follow-up's merge commit through
-  REST; and a longer entry.
+  bumps after them, wait for the follow-up's merge, and a part that
+  merged between PR #26's merge and the follow-up's is released at a
+  later commit that has the fix; connector :1138's number is overtaken
+  under the Fit row's rule, and PR #26's "`v0.5.0` should be tagged only
+  after that PR lands", no spec or plan line, by the numbering Decision;
+  a revert of the follow-up is not held; two REST reads per Held check,
+  PR #26's and the follow-up's, and two local `merge-base` checks; and a
+  longer entry.
 - The queue ends at connector §2's release **(designer's call)**. Why: nothing on main
   orders connector §3 after the follow-up PR. The connector design orders
   only its own three PRs ("Three PRs, in this order",
@@ -3406,3 +3405,12 @@ Pre-check: 9 found, 9 fixed
 
 Round 12:
 Pre-check: 1 found, 1 fixed
+- GOAL-22 Connector §2's release, which L1 and L2 take as <next> after a hand v0.4.0, has no version: step 11 offers three: revised Delivery
+- GOAL-23 Held exempts only the follow-up's own SHA and ends only on a tag there; a red ci on it holds every later release: revised Fit with existing features
+- BLD-21 Revision 12 drops v0.5.0 from the queue and gives no rule for which version the live checks dispatch for connector §2's release: revised Delivery
+- INF-20 (kept open) 10x private-repo total, with ci's existing minutes, passes GitHub Free's $12; 'inside either amount on its own' leaves the sum out: revised Infrastructure and dependencies
+- FUN-63 The queued connector §2 release has no number the live checks can dispatch, since v0.5.0 was removed: revised Delivery
+- FUN-64 The new post-revert read `git ls-tree --name-only origin/main cmd` fails as soon as any other tool lands under cmd/: revised Failure and rollback
+Round cap (owner, 2026-12-04): stopped after round 12. The round-12
+challenges above were revised after the last re-check and were not
+re-checked.
