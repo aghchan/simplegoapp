@@ -13,7 +13,7 @@ export interface PurgeIOOptions {
 const REQUEST_TIMEOUT_MS = 30_000;
 const PER_PAGE = "100";
 
-type Send = { kind: "response"; status: number; headers: Headers; body: () => Promise<unknown> } | { kind: "network" };
+type Send = { kind: "response"; status: number; headers: Headers; text: string } | { kind: "network" };
 
 export function createPurgeIO(o: PurgeIOOptions): PurgeIO {
   const repo = `repos/${o.repository}`;
@@ -35,7 +35,10 @@ export function createPurgeIO(o: PurgeIOOptions): PurgeIO {
         },
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
-      return { kind: "response", status: res.status, headers: res.headers, body: () => res.json() };
+      // A 200's body is read here, inside the try, so a transport failure or the timeout mid-body is
+      // `network`. Any other answer is judged by its status alone.
+      const text = res.status === 200 ? await res.text() : "";
+      return { kind: "response", status: res.status, headers: res.headers, text };
     } catch {
       return { kind: "network" };
     }
@@ -61,7 +64,7 @@ export function createPurgeIO(o: PurgeIOOptions): PurgeIO {
     if (r.status !== 200) return refused(r);
     let body: unknown;
     try {
-      body = await r.body();
+      body = JSON.parse(r.text);
     } catch {
       return { kind: "malformed" };
     }

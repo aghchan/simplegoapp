@@ -22,6 +22,10 @@ interface Reply {
   status: number;
   body?: unknown;
   headers?: Record<string, string>;
+  // Promise a body, send half of it, then drop the socket.
+  cut?: boolean;
+  // A body sent as is, not JSON-encoded.
+  raw?: string;
 }
 
 let server: Server;
@@ -41,8 +45,14 @@ beforeAll(async () => {
     };
     requests.push(rec);
     const r = reply(rec);
+    if (r.cut) {
+      res.writeHead(200, { "content-type": "application/json", "content-length": "500" });
+      res.write('{"total_count": 1, "actions_caches": [');
+      setTimeout(() => res.socket?.destroy(), 20);
+      return;
+    }
     res.writeHead(r.status, { "content-type": "application/json", ...r.headers });
-    res.end(r.body === undefined ? "" : JSON.stringify(r.body));
+    res.end(r.raw ?? (r.body === undefined ? "" : JSON.stringify(r.body)));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   apiUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -148,6 +158,17 @@ describe("listRuns", () => {
     }
     reply = () => ({ status: 200 });
     expect(await io(tmpdir()).listRuns("a", "b", 1)).toEqual({ kind: "malformed" });
+  });
+
+  it("a complete 200 that is not JSON is malformed", async () => {
+    reply = () => ({ status: 200, raw: "not json {" });
+    expect(await io(tmpdir()).listCaches(1)).toEqual({ kind: "malformed" });
+  });
+
+  it("a 200 cut off mid-body is a network failure, so it is retried", async () => {
+    reply = () => ({ status: 200, cut: true });
+    expect(await io(tmpdir()).listCaches(1)).toEqual({ kind: "network" });
+    expect(await io(tmpdir()).listRuns("a", "b", 1)).toEqual({ kind: "network" });
   });
 });
 
