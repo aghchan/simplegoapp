@@ -1,0 +1,33 @@
+# Purges main's Actions caches written before the agent job's cache mode became none, so no cache the agent job's PR code could have poisoned survives; runs on a push to main that changes the agent workflow or the purge.
+name: basetobase-cache-purge
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/basetobase-agent.yml
+      - .github/workflows/basetobase-cache-purge.yml
+      - basetobase/scripts/src/cache-purge*.ts
+permissions:
+  actions: write
+  contents: read
+cache-mode: none
+jobs:
+  purge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    defaults:
+      run:
+        working-directory: basetobase
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: node scripts/src/cache-purge.ts
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PURGE_SHA: ${{ github.sha }}
