@@ -110,7 +110,7 @@ describe("basetobase-agent.yml", () => {
       "escaped key in the job",
       (t) => {
         const out = insertAfter(t, AGENT, `    "cache${BS}u002dmode": write`);
-        expect(out).toContain(String.fromCharCode(92));
+        expect(out).toContain(`${BS}u002dmode`);
         return out;
       },
     ],
@@ -160,7 +160,7 @@ describe("basetobase-agent.yml", () => {
       "escaped name in the job env",
       (t) => {
         const out = insertAfter(t, JOB_ENV, `      "ACTIONS${BS}u005fCACHE_MODE": none`);
-        expect(out).toContain(String.fromCharCode(92));
+        expect(out).toContain(`${BS}u005fCACHE_MODE`);
         return out;
       },
     ],
