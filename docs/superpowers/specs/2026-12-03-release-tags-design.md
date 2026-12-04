@@ -79,8 +79,10 @@ fallback for them.
   - v2 and above, which need a `/v2` module path (go.mod:1). Step 3
     refuses them.
   - Tagging on merge.
-  - A tag ruleset in code: it is a repository setting, which the owner
-    approved at sign-off and Delivery creates ("Owner rulings").
+  - A tag ruleset. The owner approved one at sign-off, but nothing
+    automated can create it: the session's proxy refuses ruleset writes
+    and no workflow token can hold `administration`. It is dropped rather
+    than left to the owner ("Owner rulings", amendment).
   - Bumping consumers automatically.
   - thetraveler's flow, since that repo has no commits yet: `gh api
     repos/aghchan/thetraveler/commits` returned HTTP 409, "Git Repository is
@@ -1002,8 +1004,9 @@ reads a run title. Before step 0, check "Held" at the end of this section.
   `git ls-remote --tags origin vX.Y.Z 'vX.Y.Z^{}'`, again before any new
   dispatch: origin can finish a push after the run read it.
 - On a 403 or 429 from GitHub's rate limit, stop and report to the owner.
-- If the session's proxy refuses one of these paths, the owner uses the
-  Actions tab's "Run workflow" with the same inputs.
+- If the session's proxy refuses one of these paths, stop and report the
+  refused path to the owner as a failure: this procedure never asks the
+  owner to start a run.
 - Never move or delete a tag. A bad release is fixed by the next patch,
   carrying a `retract` directive for it.
 
@@ -1159,7 +1162,7 @@ PR may drop an entry once it has ended.
   - The runner reads workflow commands on stdout and stderr; write nothing to log but git's stderr; R3's, R5's and R12's hostile rows fail if an input reaches log.
   - Never add `--force` or a delete path to the push; R19 fails if you do.
   - Step 13 reads ci.yml's push runs on main; R27 fails if ci.yml's name, push trigger or read-only `permissions` change.
-  - Bump the pinned action SHAs in release.yml by hand: no Dependabot runs here.
+  - Bump the pinned action SHAs in release.yml in a PR when one needs it, such as a runtime deprecation in a run's log: no Dependabot runs here, and the owner is never asked to.
 
   ## Git calls
 
@@ -1502,7 +1505,7 @@ None, because no table changes. A tag is a git ref on origin.
 | The sessions' GitHub credential | A GitHub App user access token held through the claude.ai GitHub connection, outside this design: `gh api -i user` shows an `X-Oauth-Client-Id` and empty `X-Oauth-Scopes`, and `gh api rate_limit` gives `core.limit` 15000 (2026-12-03). Its holder and rotation are that connection's. Its requests are attributed to `aghchan`, and it can reach only what both the App and the user may (gh-docs:apps/creating-github-apps/authenticating-with-a-github-app/authenticating-with-a-github-app-on-behalf-of-a-user lines 20 and 32-35), so the user's `admin` does not show that it holds `actions: write`. L3, the first dispatch and a gate, shows it first: a missing permission stops §1 before any tag. | $0 |
 | GitHub REST API | The program: GET `actions/workflows/ci.yml/runs`, within `GITHUB_TOKEN`'s 1,000 requests per hour per repository. Sessions: GET `actions/workflows/release.yml/runs?per_page=10` and `actions/workflows/ci.yml/runs`, POST `actions/workflows/release.yml/dispatches`, GET `actions/runs/<id>`, `actions/runs/<id>/jobs`, `check-runs/<job id>/annotations`, and `pulls/26` and the follow-up PR's `pulls/<follow-up>` ("Held"; `pulls/26` answered through the session's proxy, 2026-12-04), within the per-user limit of the sessions' credential. Call counts and the limit are in "Scaling". | $0 |
 | The session's GitHub proxy | It allows some Actions paths and refuses others: `actions/permissions` answered 403, "not permitted through this proxy" (2026-12-03). Its allow-list is held by the claude.ai session environment, outside this repo. What the dispatch path and the reads showed is in "Why". If a path is refused later, CLAUDE.md "Releases" has the fallback. Its git side refuses tag pushes ("Why") and carries the git-protocol reads that "Releases" and the live checks make, to origin `https://github.com/aghchan/simplegoapp` through the session's `HTTPS_PROXY`: `git ls-remote --tags origin 'v*'` listed origin's tags, and `git fetch --no-tags origin refs/tags/v0.3.1` printed `* tag v0.3.1 -> FETCH_HEAD`, exited 0 and left FETCH_HEAD at v0.3.1's tag object 23e4289… (git 2.43.0, 2026-12-03). L2's `GOPROXY=direct` fallback reads github.com the same way ("If L2 fails"). | $0 |
-| Repository settings | Actions is enabled (`ci` push run 47054290662, 2026-12-03). The workflow token can get `contents: write`: trail-names asks for it (basetobase-trail-names.yml:17-19), and its bot pushed branch `basetobase/trail-names` (PR #15, head 367e260 by `github-actions[bot]`, 2026-11-30). No ruleset exists (`gh api repos/aghchan/simplegoapp/rulesets` → `[]`, 2026-12-03). The fork pull request approval setting cannot be read here (`actions/permissions` and `actions/permissions/fork-pr-contributor-approval` → 403, 2026-12-03); nothing here depends on it ("Security"), and the owner chose its value at sign-off and sets it by hand ("Owner rulings"). | $0 |
+| Repository settings | Actions is enabled (`ci` push run 47054290662, 2026-12-03). The workflow token can get `contents: write`: trail-names asks for it (basetobase-trail-names.yml:17-19), and its bot pushed branch `basetobase/trail-names` (PR #15, head 367e260 by `github-actions[bot]`, 2026-11-30). No ruleset exists (`gh api repos/aghchan/simplegoapp/rulesets` → `[]`, 2026-12-03). The fork pull request approval setting cannot be read here (`actions/permissions` and `actions/permissions/fork-pr-contributor-approval` → 403, 2026-12-03); nothing here depends on it ("Security"), and it stays at GitHub's default ("Owner rulings", amendment). No ruleset is created: the session's proxy refuses the write (`POST repos/aghchan/simplegoapp/rulesets` with an empty body → 403 "Write access to this GitHub API path is not permitted through this proxy", 2026-12-04), and no workflow token can hold `administration` (gh-docs:actions/concepts/security/github_token). | $0 |
 
 The design adds configuration keys. This list is an index: each key's
 shape is in the element that owns it.
@@ -1727,8 +1730,10 @@ are in "Failure and rollback".
     data/reusables/actions/workflows-from-public-fork-setting.md lines 1-7
     and data/reusables/actions/workflow-run-approve-public-fork.md line 8).
     The owner chose "Require approval for all external contributors"
-    at sign-off ("Owner rulings");
-    basetobase/CLAUDE.md:63 already asks for approval.
+    at sign-off, but the session's proxy refuses this setting's API and
+    the owner sets nothing by hand, so it stays at the default ("Owner
+    rulings", amendment); basetobase/CLAUDE.md:63 already asks for
+    approval.
   - The design's safety does not depend on it. A fork workflow in group
     `release` can at most cancel a run, and a cancel never leaves a wrong
     tag: before step 16 there is no tag, and after it the tag passed every
@@ -1761,7 +1766,8 @@ are in "Failure and rollback".
 
 - **The dispatch is refused** by GitHub or a session's proxy: no run, no
   tag. What the proxy did on 2026-12-03 is in "Why". For a later
-  release, CLAUDE.md "Releases" gives the owner's click as the fallback.
+  release, CLAUDE.md "Releases" stops and reports the refusal; it never
+  asks the owner to start the run.
   For L3, L1 and L2, a refusal reopens this design ("How we'll know it
   works", Live checks).
 - **GitHub's API or `ci`'s state** is unreadable: step 13 fails, "could not
@@ -2303,8 +2309,8 @@ The tests:
     in package `main`, calls `pushFailedMessage("vX.Y.Z")`, the one place
     the program builds it, so the bullet and the program cannot drift;
   - one bullet holds `403`, `429` and `stop and report to the owner`, one
-    holds `Actions tab` and `Run workflow`, and one holds
-    `Never move or delete a tag`;
+    holds `proxy refuses` and `never asks the owner to start a run`, and
+    one holds `Never move or delete a tag`;
   - the section holds the heading `### Held` and the rule
     `Never dispatch a release (a version shaped vX.Y.Z) of a commit this list holds`,
     whose words bind only a release; it does not pin the entries, which
@@ -2768,7 +2774,8 @@ designs name, under "Releases"' Held list.
   workflow writes. Over: running `Fetch` and steps 9–12 again just before
   step 15, which narrows the window but never closes it. Accepts: a tag
   that the hand flow or trail-names pushes in that window can leave tags
-  out of order; the tag ruleset the owner approved does not change that.
+  out of order; no tag ruleset exists ("Owner rulings"), and one would
+  not change that.
 - The `ci` check is the newest `ci` push run on the commit, and the program
   refuses rather than waits **(designer's call)**. Why: other workflows'
   dispatched runs attach to main's head. b3b4b7a carries four failed
@@ -2987,8 +2994,9 @@ designs name, under "Releases"' Held list.
   **(designer's call)**. Why: the job holds `contents: write` and writes
   permanent refs, and a moved major tag would run new code with that power.
   Over: `@v6` like every other workflow here (ci.yml:12-13), which follows
-  fixes by itself but trusts whatever v6 points at. Accepts: bumps by hand,
-  with no Dependabot, and two pinning styles in the repo.
+  fixes by itself but trusts whatever v6 points at. Accepts: bumps made in
+  a session's PR when one is needed, with no Dependabot, and two pinning
+  styles in the repo.
 - release.yml runs on `ubuntu-latest`, as ci.yml:10 does **(designer's
   call)**. Why: a pinned label still takes GitHub's image updates ("We
   typically deploy weekly updates to the software on the runner images",
@@ -3141,18 +3149,20 @@ designs name, under "Releases"' Held list.
 
 **Owner rulings** (sign-off, 2026-12-04: the owner approved the design,
 with yes to the three questions below and the designer's calls as a whole)
-- Tag ruleset on `refs/tags/v*` restricting updates and deletions, creation
-  open, so the workflow is unaffected: yes. Once §1 merges, the builder
-  creates it with `POST repos/aghchan/simplegoapp/rulesets` (target `tag`,
-  `conditions.ref_name.include` `["refs/tags/v*"]`, rules `update` and
-  `deletion`, enforcement `active`); if the session's proxy refuses the
-  call, the builder posts those settings and the owner creates it under
-  Settings, Rules, Rulesets.
+- Tag ruleset on `refs/tags/v*` restricting updates and deletions: yes at
+  sign-off, then dropped by the owner's amendment below. Nothing automated
+  can create it: the session's proxy refuses `POST
+  repos/aghchan/simplegoapp/rulesets` (Fit, Repository settings), and no
+  workflow token can hold `administration`. The anti-goal "the workflow
+  moving or deleting a tag" rests on the design's own checks: the push
+  has no `--force` and no delete path (R19), and git refuses to update a
+  tag that origin already holds without `--force`.
 - Fork PR workflow approval set to "Require approval for all external
-  contributors": yes. The session's proxy refuses that setting's API
-  (Fit, Repository settings), so the owner sets it under Settings,
-  Actions, General when §1 merges, and the builder's §1 PR thread asks
-  for it. Nothing here depends on it.
+  contributors": yes at sign-off, then dropped by the owner's amendment
+  below. The session's proxy refuses that setting's API (Fit, Repository
+  settings), so it stays at GitHub's default, under which first-time
+  contributors need approval. Nothing here depends on it ("Security",
+  Concurrency group).
 - §1 adds `permissions: contents: read` to ci.yml: yes. §1 carries the
   change, and the ci.yml Decision cites this ruling as its reason.
 
@@ -3412,3 +3422,13 @@ re-checked.
 Sign-off, 2026-12-04: the owner approved the design, with yes to the three
 owner questions ("Owner rulings"); GOAL-4, SEC-3 and GOAL-14 are answered
 by those rulings.
+
+Owner amendment, 2026-12-04: "do not require me to do maintenance by
+hand". Every step that had the owner act by hand is gone. The tag ruleset
+and the fork-approval setting are dropped, since the session's proxy
+refuses both APIs (ruleset write probed 2026-12-04) and no workflow token
+can change repository settings; GOAL-4 and SEC-3 now rest on R19 and
+git's refusal to update an existing tag without `--force` ("Owner
+rulings"). The "Releases" fallback to the owner's Actions-tab click
+becomes a stop and a report, and R23 pins the new bullet. The pinned SHAs
+are bumped in a session's PR.
