@@ -889,3 +889,9 @@ Round 19:
 Scope: the re-check of revision 18's answers to SCL-17 and BLD-31 by the full panel; the pre-check found nothing.
 Pre-check: 0 found
 - SEC-28 A failing probe posts the names of the owner's private repositories on the public §1 PR: revised Infrastructure and dependencies
+
+Round 20:
+Scope: the re-check of revision 19's answer to SEC-28 by the full panel; the pre-check found nothing.
+Pre-check: 0 found
+
+Quorum: GOAL, BLD, QLT, SCL, INF, FUN, SEC clear on revision 19
