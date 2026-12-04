@@ -1,7 +1,7 @@
 # Plan files in code PRs
 
 - Size: full
-- Status: in review
+- Status: approved 2026-12-04
 - From: https://claude.ai/code/session_012U8BKMDCPmZpReTXvAzVWm
 
 ## What we're building
@@ -824,3 +824,5 @@ Pre-check: 6 found, 6 fixed
 - From the cache-mode review's SEC-8, which applies here too: an edited comment counts for nothing: revised Infrastructure and dependencies
 
 Round cap (owner, 2026-12-04): stopped after round 14. The round-14 challenges above were revised after the last re-check and were not re-checked.
+
+Sign-off, 2026-12-04: the owner approved the design, the designer's calls as a whole and the points flagged for sign-off.
