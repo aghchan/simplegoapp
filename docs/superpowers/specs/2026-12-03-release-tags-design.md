@@ -79,10 +79,8 @@ fallback for them.
   - v2 and above, which need a `/v2` module path (go.mod:1). Step 3
     refuses them.
   - Tagging on merge.
-  - A tag ruleset. The owner approved one at sign-off, but nothing
-    automated can create it: the session's proxy refuses ruleset writes
-    and no workflow token can hold `administration`. It is dropped rather
-    than left to the owner ("Owner rulings", amendment).
+  - A tag ruleset: approved at sign-off, then dropped, since nothing
+    automated can create one (Fit, Repository settings; "Owner rulings").
   - Bumping consumers automatically.
   - thetraveler's flow, since that repo has no commits yet: `gh api
     repos/aghchan/thetraveler/commits` returned HTTP 409, "Git Repository is
@@ -1007,6 +1005,13 @@ reads a run title. Before step 0, check "Held" at the end of this section.
 - If the session's proxy refuses one of these paths, stop and report the
   refused path to the owner as a failure: this procedure never asks the
   owner to start a run.
+- If an annotation step 3 read names `actions/checkout` or
+  `actions/setup-go`, such as a runtime deprecation, then once this release
+  has ended, released or stopped, open a PR that changes only release.yml's
+  two pinned `uses:` lines, with
+  `Design: docs/superpowers/specs/2026-12-03-release-tags-design.md §3`,
+  and merge it once its checks pass; a stopped release starts again at
+  step 0 after that merge.
 - Never move or delete a tag. A bad release is fixed by the next patch,
   carrying a `retract` directive for it.
 
@@ -1073,7 +1078,7 @@ PR may drop an entry once it has ended.
     step 4's run, the two returns, the `ci on` return's limit, and the
     stop on `skipped` or a refusal),
     the cap on returns and its stop, the released test before step 5,
-    the push-failed, rate-limit, proxy-fallback and never-move bullets,
+    the push-failed, rate-limit, proxy-refusal, pin-bump and never-move bullets,
     and "Held"'s heading and rule, runs "Held"'s git commands on shared
     fixtures, and parses its commands. R2, R13, R17 and R19 run the released test against
     the origins they leave.
@@ -1162,7 +1167,7 @@ PR may drop an entry once it has ended.
   - The runner reads workflow commands on stdout and stderr; write nothing to log but git's stderr; R3's, R5's and R12's hostile rows fail if an input reaches log.
   - Never add `--force` or a delete path to the push; R19 fails if you do.
   - Step 13 reads ci.yml's push runs on main; R27 fails if ci.yml's name, push trigger or read-only `permissions` change.
-  - Bump the pinned action SHAs in release.yml in a PR when one needs it, such as a runtime deprecation in a run's log: no Dependabot runs here, and the owner is never asked to.
+  - Bump the pinned action SHAs in release.yml only by a pin-bump PR (design, Delivery §3): its two `uses:` lines and their version comments, to the newest tag of the same major. A session opens one when a release's annotations name either action (CLAUDE.md "Releases"); no Dependabot runs here, and the owner is never asked to.
 
   ## Git calls
 
@@ -1492,7 +1497,7 @@ None, because no table changes. A tag is a git ref on origin.
 | Item | Version or source | Cost |
 |---|---|---|
 | GitHub Actions, `ubuntu-latest` | Already used by every workflow here (ci.yml:10) | $0: this repo is public (REST, 2026-12-03), and standard hosted runners are free in public repositories (gh-docs:billing/concepts/product-billing/github-actions, "Included compute usage and storage"). If it went private, minutes would meter against the owner's plan: $12 a month included on GitHub Free and $18 on Pro, at $0.006 a minute for a standard Linux runner (same page). The first month's minutes and their price on a private repository, release.yml's and those the release tests add to `ci`, are in "Scaling", Cost, and 1,250 minutes at 10x would cost $7.50 (1,250 × $0.006), and `ci`'s existing jobs billed 103 minutes in the last 30 days (verify 78, plugin 25, each job rounded up to a whole minute; the jobs of the 25 runs in "Scaling", Cost, `gh api repos/aghchan/simplegoapp/actions/runs/<id>/jobs`, read 2026-12-04). Together that is about 228 minutes ($1.37) a month, and at 10x about 2,280 minutes ($13.68): inside Pro's $18 and past Free's $12, so a private repository on Free would pay about $1.68 a month beyond the included amount at 10x. The real cost stays $0 while the repository is public. The workflow is revisited if the visibility changes. |
-| `actions/checkout` | Pinned in **release.yml**: the commit of v6.1.0, which `v6` also points at (`git ls-remote https://github.com/actions/checkout 'refs/tags/v6*'`, 2026-12-03; this session's proxy refuses `gh api` for that repository). Pinned by SHA because the job holds `contents: write` and writes permanent refs. The repo has no dependabot.yml (.github/ holds only workflows/, 2026-12-03), so bumps are by hand (**cmd/release/CLAUDE.md**). | $0 |
+| `actions/checkout` | Pinned in **release.yml**: the commit of v6.1.0, which `v6` also points at (`git ls-remote https://github.com/actions/checkout 'refs/tags/v6*'`, 2026-12-03; this session's proxy refuses `gh api` for that repository). Pinned by SHA because the job holds `contents: write` and writes permanent refs. The repo has no dependabot.yml (.github/ holds only workflows/, 2026-12-03), so bumps go through Delivery's standing §3, cued by a release's annotations (**cmd/release/CLAUDE.md**, CLAUDE.md "Releases"). | $0 |
 | `actions/setup-go` | Pinned in **release.yml**: the commit of v6.5.0, which `v6` also points at (the same read on https://github.com/actions/setup-go). Pinned and bumped as checkout. Its cache is off ("Security"). | $0 |
 | Actions cache | Not used, by the no-cache rule ("Security", Go cache). So the repository's 10 GB cache allowance (gh-docs:billing/concepts/product-billing/github-actions line 51) and its usage, which this session cannot read (`actions/cache/usage` → 403, 2026-12-03), do not bear on a release. The cost is a cold build ("Scaling", Cost). | $0 |
 | Go | go.mod:3's `go 1.25.0`, installed by setup-go from `go-version-file`. setup-go tries three sources in order: the runner's tool cache, the version manifest on the `main` branch of github.com/actions/go-versions, then a download from go.dev/dl (setup-go README.md lines 76-79 at the pinned commit 924ae3a, https://raw.githubusercontent.com/actions/setup-go/924ae3a1cded613372ab5595356fb5720e22ba16/README.md, read 2026-12-03). So a run needs github.com or go.dev reachable from the runner. If setup-go cannot install Go, the run ends before the program with no outcome line, and CLAUDE.md "Releases"'s no-outcome rule applies. | $0 |
@@ -1504,8 +1509,8 @@ None, because no table changes. A tag is a git ref on origin.
 | `GITHUB_TOKEN` | Minted per job by GitHub, so there is no secret to hold or rotate (gh-docs:actions/concepts/security/github_token) | $0 |
 | The sessions' GitHub credential | A GitHub App user access token held through the claude.ai GitHub connection, outside this design: `gh api -i user` shows an `X-Oauth-Client-Id` and empty `X-Oauth-Scopes`, and `gh api rate_limit` gives `core.limit` 15000 (2026-12-03). Its holder and rotation are that connection's. Its requests are attributed to `aghchan`, and it can reach only what both the App and the user may (gh-docs:apps/creating-github-apps/authenticating-with-a-github-app/authenticating-with-a-github-app-on-behalf-of-a-user lines 20 and 32-35), so the user's `admin` does not show that it holds `actions: write`. L3, the first dispatch and a gate, shows it first: a missing permission stops §1 before any tag. | $0 |
 | GitHub REST API | The program: GET `actions/workflows/ci.yml/runs`, within `GITHUB_TOKEN`'s 1,000 requests per hour per repository. Sessions: GET `actions/workflows/release.yml/runs?per_page=10` and `actions/workflows/ci.yml/runs`, POST `actions/workflows/release.yml/dispatches`, GET `actions/runs/<id>`, `actions/runs/<id>/jobs`, `check-runs/<job id>/annotations`, and `pulls/26` and the follow-up PR's `pulls/<follow-up>` ("Held"; `pulls/26` answered through the session's proxy, 2026-12-04), within the per-user limit of the sessions' credential. Call counts and the limit are in "Scaling". | $0 |
-| The session's GitHub proxy | It allows some Actions paths and refuses others: `actions/permissions` answered 403, "not permitted through this proxy" (2026-12-03). Its allow-list is held by the claude.ai session environment, outside this repo. What the dispatch path and the reads showed is in "Why". If a path is refused later, CLAUDE.md "Releases" has the fallback. Its git side refuses tag pushes ("Why") and carries the git-protocol reads that "Releases" and the live checks make, to origin `https://github.com/aghchan/simplegoapp` through the session's `HTTPS_PROXY`: `git ls-remote --tags origin 'v*'` listed origin's tags, and `git fetch --no-tags origin refs/tags/v0.3.1` printed `* tag v0.3.1 -> FETCH_HEAD`, exited 0 and left FETCH_HEAD at v0.3.1's tag object 23e4289… (git 2.43.0, 2026-12-03). L2's `GOPROXY=direct` fallback reads github.com the same way ("If L2 fails"). | $0 |
-| Repository settings | Actions is enabled (`ci` push run 47054290662, 2026-12-03). The workflow token can get `contents: write`: trail-names asks for it (basetobase-trail-names.yml:17-19), and its bot pushed branch `basetobase/trail-names` (PR #15, head 367e260 by `github-actions[bot]`, 2026-11-30). No ruleset exists (`gh api repos/aghchan/simplegoapp/rulesets` → `[]`, 2026-12-03). The fork pull request approval setting cannot be read here (`actions/permissions` and `actions/permissions/fork-pr-contributor-approval` → 403, 2026-12-03); nothing here depends on it ("Security"), and it stays at GitHub's default ("Owner rulings", amendment). No ruleset is created: the session's proxy refuses the write (`POST repos/aghchan/simplegoapp/rulesets` with an empty body → 403 "Write access to this GitHub API path is not permitted through this proxy", 2026-12-04), and no workflow token can hold `administration` (gh-docs:actions/concepts/security/github_token). | $0 |
+| The session's GitHub proxy | It allows some Actions paths and refuses others: `actions/permissions` answered 403, "not permitted through this proxy" (2026-12-03). Its allow-list is held by the claude.ai session environment, outside this repo. What the dispatch path and the reads showed is in "Why". If a path is refused later, CLAUDE.md "Releases" stops and reports the refused path. Its git side refuses tag pushes ("Why") and carries the git-protocol reads that "Releases" and the live checks make, to origin `https://github.com/aghchan/simplegoapp` through the session's `HTTPS_PROXY`: `git ls-remote --tags origin 'v*'` listed origin's tags, and `git fetch --no-tags origin refs/tags/v0.3.1` printed `* tag v0.3.1 -> FETCH_HEAD`, exited 0 and left FETCH_HEAD at v0.3.1's tag object 23e4289… (git 2.43.0, 2026-12-03). L2's `GOPROXY=direct` fallback reads github.com the same way ("If L2 fails"). | $0 |
+| Repository settings | Actions is enabled (`ci` push run 47054290662, 2026-12-03). The workflow token can get `contents: write`: trail-names asks for it (basetobase-trail-names.yml:17-19), and its bot pushed branch `basetobase/trail-names` (PR #15, head 367e260 by `github-actions[bot]`, 2026-11-30). No ruleset exists (`gh api repos/aghchan/simplegoapp/rulesets` → `[]`, 2026-12-03). The fork pull request approval setting cannot be read here (`actions/permissions` and `actions/permissions/fork-pr-contributor-approval` → 403, 2026-12-03); nothing here depends on it ("Security"), and it stays at GitHub's default ("Owner rulings", amendment). No ruleset is created: the session's proxy refuses the write (`POST repos/aghchan/simplegoapp/rulesets` with an empty body → 403 "Write access to this GitHub API path is not permitted through this proxy", 2026-12-04), and no workflow token can hold `administration`, which is not among the permissions a `GITHUB_TOKEN` can take (https://github.com/github/docs/blob/main/data/reusables/actions/github-token-scope-descriptions.md, :5-35, read 2026-12-04). This row is the one statement of both refusals; Non-goals, "Owner rulings" and the amendment refer here. | $0 |
 
 The design adds configuration keys. This list is an index: each key's
 shape is in the element that owns it.
@@ -1567,8 +1572,11 @@ are in "Failure and rollback".
     run (gh-docs:actions/concepts/security/github_token), and its actor is
     `github-actions[bot]`, as run 41525211233 (2026-11-02) shows for a
     pull request from that token's branch `basetobase/trail-names`. After
-    §1 no workflow's token here holds `actions: write` (Other workflows),
-    so none can dispatch.
+    §1 one workflow's token here holds `actions: write`, the cache-mode
+    design's purge job (docs/superpowers/specs/2026-12-04-patrol-job-cache-mode-design.md; Other workflows): a release it dispatched
+    has `github-actions[bot]` as its actor, which step 1 refuses, and a
+    run it cancelled ends with no outcome, which CLAUDE.md "Releases"'s
+    no-outcome rule handles ("Failure and rollback").
   - The owner's re-run of a run another caller started is refused too.
     `github.actor` is "the username of the user that triggered the initial
     workflow run. If the workflow run is a re-run, this value may differ
@@ -1654,6 +1662,10 @@ are in "Failure and rollback".
     `workflow_dispatch` (:2-12); `contents: read` (:13-14).
   - basetobase-trail-names.yml: `schedule` and `workflow_dispatch`
     (:12-16); `contents: write` and `pull-requests: write` (:17-19).
+  - basetobase-cache-purge.yml, once the cache-mode design's §1 lands
+    (docs/superpowers/specs/2026-12-04-patrol-job-cache-mode-design.md, Fit with existing features): `push` to main on three paths;
+    `actions: write` and `contents: read`, so it can dispatch, cancel and
+    disable runs but write no tag.
 
   So after §1 the workflow tokens that can write tags are release.yml's
   and trail-names', and Decisions (check-then-write) names every tag
@@ -2246,8 +2258,14 @@ The tests:
   "origin's v0.4.0 points at <C> but is not this run's tag; origin keeps
   it", exit 1, and origin keeps the rival's tag object; the released
   test, run as in R2, prints a `^{}` line at C, and its fetch prints `0`,
-  a message that does not name this run: anything else. Both fail the
-  moment `--force` is added to the push.
+  a message that does not name this run: anything else. Both runs, and
+  R2's, put a `git` shim first on `PATH` that appends each argv to a file
+  and then runs the real git, which the real **Git** finds on `PATH`; the
+  test asserts that the only `push` command a run makes is exactly
+  `push origin refs/tags/v0.4.0`, with no `--force`, `-f`, `--delete`,
+  `-d`, `--mirror`, `--prune`, `--all` or `--tags`, and no refspec
+  starting `+` or `:`. Both fail the moment `--force` or a delete path is
+  added to the push.
 - **R20.** A **Git** wrapper whose `Push` pushes, then returns an error →
   exit 0 and the release line with "push reported an error, but origin has
   v0.4.0 at <C>". Origin has `v0.4.0` at C. `out` ends at `ok: tag`, with
@@ -2309,8 +2327,9 @@ The tests:
     in package `main`, calls `pushFailedMessage("vX.Y.Z")`, the one place
     the program builds it, so the bullet and the program cannot drift;
   - one bullet holds `403`, `429` and `stop and report to the owner`, one
-    holds `proxy refuses` and `never asks the owner to start a run`, and
-    one holds `Never move or delete a tag`;
+    holds `proxy refuses` and `never asks the owner to start a run`, one
+    holds `actions/checkout`, `actions/setup-go` and
+    `release-tags-design.md §3`, and one holds `Never move or delete a tag`;
   - the section holds the heading `### Held` and the rule
     `Never dispatch a release (a version shaped vX.Y.Z) of a commit this list holds`,
     whose words bind only a release; it does not pin the entries, which
@@ -2608,6 +2627,18 @@ at L3 the same way. The owner is never asked to hold tags.
   points at §1's section and L2 has run it): recruiter CLAUDE.md:28 becomes
   `2. Release it: run simplegoapp's \`release\` workflow for vX.Y.Z at the merge commit, dry run first (simplegoapp CLAUDE.md, "Releases"); go on once its released test passes.`
   This is the only change in that commit, which names this design and §2.
+- **§3 Pin bump** (standing; this repo, any time after §1, one PR each
+  time it is needed): changes only release.yml's two `uses:` lines, each
+  to the commit of the newest tag of the same major, read with
+  `git ls-remote --tags https://github.com/actions/checkout 'refs/tags/v6*'`
+  and the same for setup-go (the `^{}` line's commit for an annotated
+  tag), and that tag in its comment. Its description carries
+  `Design: docs/superpowers/specs/2026-12-03-release-tags-design.md §3`.
+  A session opens it when a release's annotations name either action
+  (CLAUDE.md "Releases"), and merges it under the owner's standing rule
+  once its checks pass; R15 checks the pins' form. A new major is outside
+  §3. The release.yml listing in "Fit with existing features" shows §1's
+  pins.
 
 After §2, recruiter is bumped to L2's tag by its step 3, `go get`
 (recruiter CLAUDE.md:29-31). That bump is the connector design's C2,
@@ -2994,9 +3025,17 @@ designs name, under "Releases"' Held list.
   **(designer's call)**. Why: the job holds `contents: write` and writes
   permanent refs, and a moved major tag would run new code with that power.
   Over: `@v6` like every other workflow here (ci.yml:12-13), which follows
-  fixes by itself but trusts whatever v6 points at. Accepts: bumps made in
-  a session's PR when one is needed, with no Dependabot, and two pinning
-  styles in the repo.
+  fixes by itself but trusts whatever v6 points at. Accepts: bumps through
+  Delivery's standing §3, cued by an annotation naming either action in a
+  release's step 3, with no Dependabot; a security fix with no such
+  annotation reaches the pins only when a session bumps them for another
+  reason, since the session's proxy refuses GitHub's advisory database
+  (`gh api '/advisories?ecosystem=actions'` → 403, "sessions are bound to
+  their configured repositories") and Dependabot alerts (`gh api
+  repos/aghchan/simplegoapp/dependabot/alerts` → 403), both read
+  2026-12-04, while the job runs only on the owner's dispatch with
+  shape-checked inputs and both actions handle only main's own checkout
+  and toolchain; and two pinning styles in the repo.
 - release.yml runs on `ubuntu-latest`, as ci.yml:10 does **(designer's
   call)**. Why: a pinned label still takes GitHub's image updates ("We
   typically deploy weekly updates to the software on the runner images",
@@ -3150,13 +3189,18 @@ designs name, under "Releases"' Held list.
 **Owner rulings** (sign-off, 2026-12-04: the owner approved the design,
 with yes to the three questions below and the designer's calls as a whole)
 - Tag ruleset on `refs/tags/v*` restricting updates and deletions: yes at
-  sign-off, then dropped by the owner's amendment below. Nothing automated
-  can create it: the session's proxy refuses `POST
-  repos/aghchan/simplegoapp/rulesets` (Fit, Repository settings), and no
-  workflow token can hold `administration`. The anti-goal "the workflow
-  moving or deleting a tag" rests on the design's own checks: the push
-  has no `--force` and no delete path (R19), and git refuses to update a
-  tag that origin already holds without `--force`.
+  sign-off, then dropped by the owner's amendment below, since nothing
+  automated can create it (Fit, Repository settings). The anti-goal "the
+  workflow moving or deleting a tag" rests on the design's own checks: the
+  push has no `--force` and no delete path (R19), and git rejects any
+  update to `refs/tags/*` unless a leading `+` or `--force` overrides it
+  (https://github.com/git/git/blob/v2.43.0/Documentation/git-push.txt, :105-107, :127-129, read 2026-12-04). Other holders of
+  `contents: write`, the owner's hand flow and trail-names (Decisions,
+  check-then-write), are outside that anti-goal and could move or delete a
+  tag; consumers still build what they first fetched, since the module
+  mirror keeps what it served and the checksum database and go.sum pin
+  its hash ("Failure and rollback", A wrong tag). That residual is
+  accepted.
 - Fork PR workflow approval set to "Require approval for all external
   contributors": yes at sign-off, then dropped by the owner's amendment
   below. The session's proxy refuses that setting's API (Fit, Repository
@@ -3189,7 +3233,7 @@ Pre-check: 12 found, 12 fixed
 - GOAL-1 The Success line and goal 4 rest only on post-merge live checks that gate nothing, and their premise can be checked before merge: revised Why
 - GOAL-2 The Dispatch App has actions write but only contents read, so release.yml gives it tag power: the anti-goal is reachable: revised Security
 - GOAL-3 A push can report failure after the ref landed, leaving a tag on origin under a 'release failed' outcome, and step 15 never checks that case: revised Fit with existing features
-- GOAL-4 The tag-ruleset non-goal cites 'an owner question below' that does not exist, so the reach of the anti-goal 'a tag moved or deleted' is open
+- GOAL-4 The tag-ruleset non-goal cites 'an owner question below' that does not exist, so the reach of the anti-goal 'a tag moved or deleted' is open: owner: the ruleset was approved at sign-off and dropped by the owner's amendment of 2026-12-04; the anti-goal rests on R19 and git's refusal (Owner rulings)
 - GOAL-5 Step 9 accepts and suggests v2.0.0 once the latest is v1.x, although v2 and above is a non-goal and the tag is permanent: revised Fit with existing features
 - GOAL-6 No goal asks for the step summary or for the commit subject in it: revised Fit with existing features
 - BLD-1 Free choice of tag parsing allows bash integer wraparound to pass the successor check: revised Fit with existing features
@@ -3211,7 +3255,7 @@ Pre-check: 12 found, 12 fixed
 - INF-6 GitHub REST API and the session proxy are runtime dependencies the table omits: revised Infrastructure and dependencies
 - SEC-1 Dispatch App has actions: write but contents: read; release.yml gives it tag creation, against the anti-goal: revised Security
 - SEC-2 Callers omits workflow tokens; ci.yml declares no permissions and the repo's default token permission is unread: revised Security
-- SEC-3 The tag-ruleset "owner question below" does not exist; no ruleset protects tags, so nothing enforces the anti-goal
+- SEC-3 The tag-ruleset "owner question below" does not exist; no ruleset protects tags, so nothing enforces the anti-goal: owner: the ruleset was approved at sign-off and dropped by the owner's amendment of 2026-12-04; the anti-goal rests on R19 and git's refusal, and other writers are an accepted residual (Owner rulings)
 - SEC-4 Version shape has no size bound; bash integers wrap, so an oversized component can pass the successor check: revised Fit with existing features
 - SEC-5 Commit subject, GITHUB_REF and tag names go unescaped into the Markdown step summary; a backtick breaks the span: revised Security
 - SEC-6 Any workflow, including a fork PR's, can join group `release` and cancel a release; fork-approval setting unread: revised Security
@@ -3352,7 +3396,7 @@ Pre-check: 11 found, 11 fixed
 
 Round 7:
 Pre-check: 9 found, 9 fixed
-- GOAL-14 §1 ships ci.yml's read-only permissions, which no goal or anti-goal asks for
+- GOAL-14 §1 ships ci.yml's read-only permissions, which no goal or anti-goal asks for: owner: §1 adds `permissions: contents: read` to ci.yml, ruled yes at sign-off (Owner rulings)
 - GOAL-15 A skipped run (job if: false) has no annotation, and the no-outcome rule sends it back to step 0 with no end: revised Goals, non-goals, anti-goals
 - INF-19 The first-month cap of 40 runs assumes at most 2 restarts, but the live-check rule that waits for later releases allows more: revised Scaling
 - SEC-17 R15 does not pin that `release` is release.yml's only job or that no job sets its own `permissions`: revised How we'll know it works
@@ -3425,10 +3469,24 @@ by those rulings.
 
 Owner amendment, 2026-12-04: "do not require me to do maintenance by
 hand". Every step that had the owner act by hand is gone. The tag ruleset
-and the fork-approval setting are dropped, since the session's proxy
-refuses both APIs (ruleset write probed 2026-12-04) and no workflow token
-can change repository settings; GOAL-4 and SEC-3 now rest on R19 and
+and the fork-approval setting are dropped, since nothing automated can
+set either (Fit, Repository settings); GOAL-4 and SEC-3 now rest on R19 and
 git's refusal to update an existing tag without `--force` ("Owner
 rulings"). The "Releases" fallback to the owner's Actions-tab click
 becomes a stop and a report, and R23 pins the new bullet. The pinned SHAs
-are bumped in a session's PR.
+are bumped through Delivery's standing §3, cued by a release's
+annotations.
+
+Round 13:
+Scope: the owner amendment's changes and their answers, checked by the full panel, and the Base to Base patrol on PR #27: its GOAL-1 (no Quorum line) and GOAL-3 (round 12 not re-checked) are answered by the re-check after this round, which reads every change since revision 11, and its GOAL-2 by the `owner:` endings now on GOAL-4, SEC-3 and GOAL-14. The cache-mode design's SEC-15, its purge token's `actions: write`, is answered here in Security, Callers and Other workflows.
+Pre-check: 4 found, 4 fixed
+- INF-21 The SHA-pin bump has no named trigger now that no one watches for it: revised Delivery
+- BLD-22 Fit table still says CLAUDE.md "Releases" has a proxy-refusal fallback; the amendment removed it: revised Fit with existing features
+- BLD-23 SHA-pin bump 'when one needs it' has no trigger, no detector and no named actor: revised Delivery
+- QLT-18 R23's pinned phrase `never asks the owner to start a run` is wrapped across a line in the Releases text: defended: R23 collapses each run of whitespace in the section to one space before it matches any pinned phrase (How we'll know it works, R23), so a wrapped phrase matches
+- QLT-19 Action-pin bumps 'when one needs it' name no signal and no actor: revised Delivery
+- FUN-65 The dropped ruleset's replacement cites R19 for a delete path R19 does not test: revised How we'll know it works
+- FUN-66 "Bump the pinned SHAs in a PR when one needs it" has no trigger, owner or evidence: revised Delivery
+- GOAL-24 Session pin bumps need an approved design or owner bypass (rules.md:2-3), and nothing cues them: revised Delivery
+- SEC-22 With the ruleset dropped, other contents: write holders can move or delete v* tags; residual unstated: revised Decisions
+- SEC-23 No trigger tells a session that a pinned action SHA in the contents: write job needs a security bump: revised Decisions
