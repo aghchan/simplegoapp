@@ -3504,3 +3504,8 @@ Round 14:
 Scope: the re-check of revisions 12 and 13 by the full panel; the pre-check found nothing.
 Pre-check: 0 found
 - GOAL-25 §3 bumps only within a major, but its named cue, a runtime deprecation, has needed a new major here: revised Delivery
+
+Round 15:
+Pre-check: 0 found
+
+Quorum: GOAL, BLD, QLT, SCL, INF, SEC, FUN clear on revision 15
