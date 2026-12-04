@@ -102,6 +102,9 @@ function fakeIO(
     // Runs when list n of the caches answers its last page, before the lib sees that page: what it
     // changes, the next list shows.
     afterList?: Record<number, (caches: FakeCache[]) => void>;
+    // Runs before each page of the caches is read, with the number of the list it belongs to: what
+    // it changes, that page shows.
+    beforePage?: (list: number, page: number, caches: FakeCache[]) => void;
     // The next answers to the deletes of one id, ahead of the default (204 removes a held entry, and
     // one not held is 404, gone). These answers leave the caches as they are.
     deletes?: Record<string, Scripted<Answer<"deleted" | "gone">>[]>;
@@ -136,6 +139,7 @@ function fakeIO(
   }
   // 100 to a page, read as the caches are at the call.
   function cachesPage(page: number): Answer<Page<Cache>> {
+    o.beforePage?.(f.lists + 1, page, f.caches);
     const items = f.caches.slice((page - 1) * 100, page * 100).map((c) => ({ ...c }));
     const totalCount = f.caches.length;
     if (items.length < 100) {
@@ -809,6 +813,58 @@ describe("the purge driver", () => {
     expect(deleteIds(f)).toEqual(["15", "15", "15"]);
     expect(nthCall(f, "deleteCache", 3)).toBeLessThan(nthCall(f, "listCaches", 4));
     expect(f.logs.slice(-2)).toEqual(["cache-purge: deleted 3", "cache-purge: left from before the purge: 1"]);
+  });
+
+  // The caches list is newest-accessed first, so main's CI restoring an entry moves it to the front.
+  const toFront = (held: FakeCache[], i: number) => void held.unshift(...held.splice(i, 1));
+  // 150 entries after the cut, then X from before it: two pages, X on the second.
+  const afterCut = () => Array.from({ length: 150 }, (_, i) => cache(3_000 + i, isoSeconds(CUT + (i + 1) * MIN)));
+  const X = 3_150;
+  const x = () => cache(X, isoSeconds(CUT - MIN));
+
+  it("a list that read short when X moved to its front between pages cannot end the purge: the next list deletes X", async () => {
+    const f = fakeIO({
+      caches: [...afterCut(), x()],
+      beforePage: (list, page, held) => {
+        if (list === 1 && page === 2) toFront(held, held.length - 1);
+      },
+    });
+    expect(await purge(f)).toBe(0);
+    expect(deleteIds(f)).toEqual([String(X)]);
+    expect(f.caches.map((c) => c.id)).not.toContain(X);
+    expect(f.caches).toHaveLength(150);
+    expect(f.lists).toBe(3);
+    expect(f.logs.find((line) => line.startsWith("list 1:"))).toMatch(/read short/);
+    expect(f.logs.slice(-2)).toEqual(["cache-purge: deleted 1", "cache-purge: left from before the purge: 0"]);
+  });
+
+  it("a purge whose every list reads short exits 1 after the fourth list, with neither pinned line", async () => {
+    const f = fakeIO({
+      caches: [...afterCut(), x()],
+      // The same reorder in every list: the last entry moves to the front between pages 1 and 2.
+      beforePage: (_list, page, held) => {
+        if (page === 2) toFront(held, held.length - 1);
+      },
+    });
+    expect(await purge(f)).toBe(1);
+    expect(f.lists).toBe(ROUNDS + 1);
+    expect(callsTo(f, "listCaches")).toHaveLength(2 * (ROUNDS + 1));
+    // List 2 reads X on its first page, so its round deletes X; every list still reads short.
+    expect(deleteIds(f)).toEqual([String(X)]);
+    expect(f.logs.filter((line) => /^list [0-9]+:/.test(line))).toHaveLength(ROUNDS + 1);
+    for (const line of f.logs.filter((l) => /^list [0-9]+:/.test(l))) expect(line).toMatch(/read short/);
+    expect(linesWith(f, ...PINNED)).toEqual([]);
+    expect(f.logs.at(-1)).toMatch(/read short/);
+  });
+
+  it("a complete list over two pages with nothing at or before the cut ends the purge, and the run exits 0", async () => {
+    // An entry whose id is not digits counts once, as read.
+    const f = fakeIO({ caches: [...afterCut(), cache("77x", isoSeconds(CUT + MIN))] });
+    expect(await purge(f)).toBe(0);
+    expect(f.lists).toBe(1);
+    expect(callsTo(f, "listCaches").map(([, page]) => page)).toEqual([1, 2]);
+    expect(deleteIds(f)).toEqual([]);
+    expect(f.logs.slice(-2)).toEqual(["cache-purge: deleted 0", "cache-purge: left from before the purge: 0"]);
   });
 
   it("P16: an entry created after the cut, between a list and its deletes, is kept, and the run exits 0", async () => {

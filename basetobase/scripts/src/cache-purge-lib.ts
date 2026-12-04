@@ -365,18 +365,27 @@ function beforeCut(c: Cache, cut: number): boolean {
 }
 
 // Rounds: each lists every page, then deletes what it listed from at or before the cut. After the
-// last round's deletes, one more list decides.
+// last round's deletes, one more list decides. A list that read short may have missed an entry, so
+// it cannot end the purge, and the list that decides must not be short.
 async function purge(io: PurgeIO, cut: number): Promise<0 | 1> {
   io.log(`cut ${show("time", isoSeconds(cut))}`);
   let deleted = 0;
   for (let list = 1; ; list += 1) {
     const caches = await listAllCaches(io);
     const due = caches.items.filter((c) => beforeCut(c, cut));
+    const short = caches.read < caches.totalCount;
     io.log(
       `list ${list}: ${show("count", caches.items.length)} caches read, total_count ` +
-        `${show("count", caches.totalCount)}, ${show("count", due.length)} at or before the cut`,
+        `${show("count", caches.totalCount)}, ${show("count", due.length)} at or before the cut` +
+        (short ? `; read short, ${show("count", caches.read)} distinct` : ""),
     );
-    if (due.length === 0 || list > ROUNDS) {
+    if (short && list > ROUNDS) {
+      throw new PurgeFailure(
+        `The last list of main's caches read short: ${show("count", caches.read)} distinct entries read ` +
+          `of the ${show("count", caches.totalCount)} it reported.`,
+      );
+    }
+    if ((due.length === 0 && !short) || list > ROUNDS) {
       io.log(`cache-purge: deleted ${show("count", deleted)}`);
       io.log(`cache-purge: left from before the purge: ${show("count", due.length)}`);
       return due.length === 0 ? 0 : 1;
@@ -404,18 +413,33 @@ async function deleteOne(io: PurgeIO, c: Cache): Promise<boolean> {
   return answer.value === "deleted";
 }
 
+// One list of main's caches. `read` counts its distinct entries: an id that passes its check once
+// however often it was read, and an entry whose id fails it once per read.
+interface CacheList extends Page<Cache> {
+  read: number;
+}
+
 // main's caches, every page, until one holds fewer than PER_PAGE; totalCount is the largest any page
-// reported.
-async function listAllCaches(io: PurgeIO): Promise<Page<Cache>> {
+// reported. The list is newest-accessed first, so an entry restored between two page reads moves to
+// a page already read: the list repeats one entry in place of the one it misses, and its distinct
+// entries read short of that totalCount.
+async function listAllCaches(io: PurgeIO): Promise<CacheList> {
   const items: Cache[] = [];
+  // Keyed as text, so 7 and "7" count once and a repeat cannot pass for another entry.
+  const ids = new Set<string>();
+  let unchecked = 0;
   let totalCount = 0;
   for (let page = 1; ; page += 1) {
     const answer = await withRetries(io, () => io.listCaches(page));
     if (answer.kind !== "ok") {
       throw new PurgeFailure(`Listing main's caches, page ${page}, failed: ${failure(answer)}.`);
     }
+    for (const c of answer.value.items) {
+      if (CHECKS.id(c.id)) ids.add(String(c.id));
+      else unchecked += 1;
+    }
     items.push(...answer.value.items);
     totalCount = Math.max(totalCount, answer.value.totalCount);
-    if (answer.value.items.length < PER_PAGE) return { totalCount, items };
+    if (answer.value.items.length < PER_PAGE) return { totalCount, items, read: ids.size + unchecked };
   }
 }
