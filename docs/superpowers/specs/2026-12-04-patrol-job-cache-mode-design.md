@@ -300,3 +300,8 @@ Round 7:
 Scope: the re-check of revisions 5 and 6 by the full panel; the pre-check found nothing.
 Pre-check: 0 found
 - GOAL-11 §2 bumps only within a major, but its cue, a runtime deprecation, has needed a new major here: revised Delivery
+
+Round 8:
+Pre-check: 0 found
+
+Quorum: GOAL, BLD, QLT, SCL, INF, SEC, FUN clear on revision 8
