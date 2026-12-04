@@ -70,7 +70,7 @@
   | moved under the job | delete it, and insert `    cache-mode: none` after `  agent:` |
   | flow-style in a job | insert `  extra: { runs-on: ubuntu-latest, cache-mode: write, steps: [{ run: "true" }] }` after `jobs:` |
   | quoted key in the job | insert `    "cache-mode": none` after `  agent:` |
-  | escaped key in the job | insert `    "cache-mode": write` after `  agent:` |
+  | escaped key in the job | insert `    "cache\u002dmode": write` after `  agent:` |
   | explicit key in the job | insert `    ? cache-mode` then `    : write` after `  agent:` |
   | anchor and alias | `  agent:` → `  agent: &agent`, and append `  copy: *agent` at the end of the file |
   | merge key | insert `    <<: { cache-mode: write }` after `  agent:` |
@@ -94,7 +94,7 @@
   | step `env` | insert `        env:` and `          ACTIONS_CACHE_MODE: none` there |
   | job `env` | insert `      ACTIONS_CACHE_MODE: none` after the job's `    env:` (:37) |
   | workflow `env` | insert `env:` and `  ACTIONS_CACHE_MODE: none` before the `cache-mode` comment line |
-  | escaped name in the job `env` | insert `      "ACTIONS_CACHE_MODE": none` after the job's `    env:` |
+  | escaped name in the job `env` | insert `      "ACTIONS\u005fCACHE_MODE": none` after the job's `    env:` |
   | `$GITHUB_ENV` step | insert `      - run: echo "ACTIONS_CACHE_MODE=none" >> "$GITHUB_ENV"` between the `b2b` checkout and the guard |
 
 - [ ] **Step 3: Run** `npx vitest run --project node forwarder/test/agent-workflow.test.ts`. Expected: FAIL, because `../../shared/test/workflow-yaml.ts` cannot be resolved.
@@ -298,7 +298,7 @@
   |---|---|
   | `workflow_dispatch` | insert `  workflow_dispatch:` after `on:` |
   | `pull_request` | insert `  pull_request:` after `on:` |
-  | escaped event | insert `  "workflow_dispatch":` after `on:` |
+  | escaped event | insert `  "workflow\u005fdispatch":` after `on:` |
   | plain string | replace the whole `on:` block with `on: push` |
   | fourth path | add `      - basetobase/scripts/src/ci-exec.ts` to `paths` |
   | `write-all` | replace the `permissions:` block with `permissions: write-all` |
