@@ -128,8 +128,7 @@ satisfies it:
   Both merges are in b3b4b7a's history and not in v0.3.1's (`git
   merge-base --is-ancestor`, 2026-12-04), so v0.4.0 covers them, and its
   minor step overtakes their patch.
-- v0.5.0 at the merge commit of the follow-up PR that closes PR #26's
-  gap, queued and Held: connector §2, :1138. PR #26 is that §2, open
+- v0.5.0, queued and Held ("Releases", Held): connector §2, :1138. PR #26 is that §2, open
   (`gh api repos/aghchan/simplegoapp/pulls/26`, 2026-12-04).
 - v0.6.0, whose commit the revised connector design names: connector §3,
   :1147.
@@ -582,7 +581,25 @@ sign-off, "Owner questions")
   through them.
 
 **Git** (in `cmd/release`, the interface `steps` uses for git)
-- Is: an interface. Every method takes `ctx` first. The real one, built
+- Is: an interface. Every method takes `ctx` first. Its methods, the one
+  place the signatures are stated, with the step that calls each:
+  ```go
+  Fetch(ctx) error                                              // 6
+  ObjectType(ctx, sha string) (typ string, found bool, err error) // 7
+  IsAncestor(ctx, a, b string) (bool, error)                    // 8, 12
+  Tags(ctx) ([]tagRef, error)                                   // 9–11
+  Subject(ctx, commit string) (string, error)                   // 15
+  Tag(ctx, version, commit, message string) error               // 15
+  TagObject(ctx, name string) (string, error)                   // 15
+  Push(ctx, version string) error                               // 16
+  RemoteTag(ctx, version string) (object, commit string, err error) // 17
+  ```
+  `tagRef` is `struct{ name, commit string }`: a tag's name and its
+  peeled commit, which step 9 writes and steps 10–12 compare. `IsAncestor`
+  returns true for exit 0 and false for exit 1; an error is any other
+  outcome. `Subject` returns the commit's subject as git prints it, with
+  step 15 doing the trimming. `TagObject` returns the SHA of the tag
+  object `Tag` just made. The real one, built
   with `newGit(dir string, deadline, waitDelay time.Duration, log io.Writer)`,
   runs `exec.CommandContext(ctx, "git", args...)` with `cmd.Dir` set to
   `dir`, an argument array with no shell. git's stdout goes to a buffer
@@ -675,9 +692,23 @@ sign-off, "Owner questions")
 
 **RunsReader** (in `cmd/release`, the interface `steps` uses for `ci`'s
 runs)
-- Is: an interface with `Runs(ctx, commit) (runs, error)`. `runs` holds
-  `total_count` and, per run, `id`, `status`, `conclusion` (nullable),
-  `created_at` and `html_url`. The real one, built with
+- Is: an interface with `Runs(ctx, commit string) (runs, error)`. The
+  types, which a fake builds from fixed fields:
+  ```go
+  type runs struct {
+  	totalCount   int   // total_count
+  	workflowRuns []run // workflow_runs, in the order the response lists them
+  }
+  type run struct {
+  	id         int64     // id
+  	status     string    // status
+  	conclusion *string   // conclusion; nil when the response has null
+  	createdAt  time.Time // created_at, parsed as Does says
+  	htmlURL    string    // html_url
+  }
+  ```
+  Step 13 orders runs by `createdAt`, then `id`, as `time.Time` and
+  `int64`, never as strings. The real one, built with
   `newRunsReader(client *http.Client, apiURL, repo, token string)`, sends
   one GET with that client to
   `<apiURL>/repos/<repo>/actions/workflows/ci.yml/runs?head_sha=<commit>&event=push&per_page=100`,
@@ -808,8 +839,13 @@ runs)
     script that starts `sleep 30 &` and sleeps 30 s, always (a stalled
     fetch) or once a flag file exists that origin's `post-receive` hook
     creates (a stalled step 17), and otherwise runs `git upload-pack`.
-  - Hooks are `#!/bin/sh` scripts written with mode 0755; `sh` is on
-    `ubuntu-latest`.
+  - Hooks are `#!/bin/sh` scripts written with mode 0755. The Ubuntu
+    26.04 image `ubuntu-latest` names (image 20261122.9.1) lists Dash
+    0.5.12-12ubuntu3 and Bash 5.3.9 in Language and Runtime, and no entry
+    called `sh`
+    (https://raw.githubusercontent.com/actions/runner-images/main/images/ubuntu/Ubuntu2604-Readme.md
+    lines 16 and 20, read 2026-12-04). That `/bin/sh` is there, and is
+    dash, was not checked in that readme.
 - Does: per test or table row:
   1. takes its fixture. A row that ends before step 15, or runs with
      `DRY_RUN` other than `false`, writes nothing a later row would see: a
@@ -870,7 +906,9 @@ runs)
     2026-12-03).
 - Applies: `go test ./...`, in `ci` and locally.
 - Tests: None, because it is the tests. A wrong fixture shows as an R test
-  failing against the program.
+  failing against the program. No test pins the missing-`git` rule in
+  Fails: `TestMain`'s check runs before any test starts, and a test cannot
+  remove `git` from the runner that runs it.
 - Sources, all read 2026-12-03: plugins/standard/standard_test.go:36-57
   (a test that runs a script with `os/exec`); ci.yml:21 (the test
   command); https://raw.githubusercontent.com/golang/go/go1.25.0/src/net/http/httptest/server.go
@@ -989,10 +1027,7 @@ owner. The PR that ends a hold removes its entry in its own diff.
 
   "Held" binds every release, not only L2: self-served releases are new
   with this design, so a gap a PR has held must bind them (Decisions).
-  Its one entry keeps PR #26's gap out of every version until the
-  connector design's follow-up PR, the small code PR after its revision
-  (PR #26's body, Delivery), merges; that PR removes the entry in its own
-  diff. On 2026-12-04 PR #26 is open and unmerged (`gh api
+  Read on 2026-12-04, the Held entry's PR was open and unmerged (`gh api
   repos/aghchan/simplegoapp/pulls/26 --jq '{merged_at,
   merge_commit_sha}'` read `merged_at` null), so no commit contains its
   merge and nothing is held yet.
@@ -1081,7 +1116,7 @@ owner. The PR that ends a hold removes its entry in its own diff.
   - Nothing is retried.
   - Verify runs after either push result, on its own context.
   - The deadlines are the fields of `config`, `runDeadline`, `gitDeadline`, `httpTimeout`, `verifyDeadline` and `waitDelay`, valued in `defaults` (main.go); `run` builds the real Git and HTTP client from them.
-  - The program prints its line before the job's timeout: the setup allowance + `runDeadline` + `verifyDeadline` + 2 × `waitDelay` (one for the call `runDeadline` ends, one for step 17's) stays below release.yml's `timeout-minutes`. With today's `defaults` that is 45 + 180 + 30 + 4 = 259 s against 300 s, 41 s to spare. The 45 s allowance is the measured setup, 44.6 s, rounded up (design, "Scaling", Cost). R15 checks the sum, and its doc comment says the same. The setup grows with main's history: a release run whose job log shows more than 45 s from the job's start to `ok: caller` means raise the allowance and `timeout-minutes` together, keeping this sum below the timeout (design, Decisions).
+  - The program prints its line before the job's timeout: the setup allowance + `runDeadline` + `verifyDeadline` + 2 × `waitDelay` (one for the call `runDeadline` ends, one for step 17's) stays below release.yml's `timeout-minutes`. With today's `defaults` that is 45 + 180 + 30 + 4 = 259 s against 300 s, 41 s to spare. The 45 s allowance is the measured setup rounded up (design, "Scaling", Cost). R15 checks the sum, and its doc comment says the same. The setup grows with main's history: a release run whose job log shows more than 45 s from the job's start to `ok: caller` means raise the allowance and `timeout-minutes` together, keeping this sum below the timeout (design, Decisions).
   - Git never hands exec an `*os.File`, so `WaitDelay` bounds every call's pipes; R26 fails without it.
   - Never turn the Actions cache on: release.yml keeps the top-level `cache-mode: none` and setup-go's `cache: false`, and no job sets its own `cache-mode`; R15 checks it. The design's "Security", Go cache, gives the reason.
   - Inputs reach the program through `env` only, never `${{ }}` in `run:`; `run-name` uses no input but `inputs.dry_run`.
@@ -1093,23 +1128,23 @@ owner. The PR that ends a hold removes its entry in its own diff.
 
   ## Git calls
 
-  The git each `Git` method runs and what its exits mean. Code comments say only why.
+  The git each `Git` method runs and what its exits mean. The signatures are the `Git` interface's. Code comments say only why.
 
   | Method | git |
   |---|---|
-  | `Fetch(ctx)` | `fetch --force origin +refs/heads/main:refs/remotes/origin/main +refs/tags/*:refs/tags/*` |
-  | `ObjectType(ctx, sha) (typ string, found bool, err error)` | `cat-file --batch-check`, the SHA on stdin: `<sha> <type> <size>` gives the type, found; `<sha> missing` is not found and no error; any non-zero exit, unparseable output, or git failing to start is an error |
-  | `IsAncestor(ctx, a, b)` | `merge-base --is-ancestor <a> <b>`: exit 0 is true, 1 is false |
-  | `Tags(ctx)` | `for-each-ref --format=%(refname:strip=2) %(objectname) %(*objectname) refs/tags/v*`, once per run: one listing serves steps 9–11, so a run's git calls do not grow with the tag count. Each line is a tag's name, its object and its peeled object; a tag's commit is the third field, or the second for a lightweight tag, whose third is empty |
-  | `Subject(ctx, commit)` | `log -1 --format=%s <commit>` |
-  | `Tag(ctx, version, commit, message)` | `tag -a --cleanup=verbatim -F - <version> <commit>`, the message on stdin, with `GIT_COMMITTER_NAME=github-actions[bot]` and `GIT_COMMITTER_EMAIL=41898282+github-actions[bot]@users.noreply.github.com` in its environment |
-  | `TagObject(ctx, name)` | `rev-parse --verify refs/tags/<name>`: the tag object's SHA |
-  | `Push(ctx, version)` | `push origin refs/tags/<version>` |
-  | `RemoteTag(ctx, version) (object, commit string, err error)` | `ls-remote --tags origin refs/tags/<version> refs/tags/<version>^{}`: the object is the tag line's SHA; the commit is the `^{}` line's SHA, or the tag line's for a lightweight tag; no line means origin lacks it, and both are empty |
+  | `Fetch` | `fetch --force origin +refs/heads/main:refs/remotes/origin/main +refs/tags/*:refs/tags/*` |
+  | `ObjectType` | `cat-file --batch-check`, the SHA on stdin: `<sha> <type> <size>` gives the type, found; `<sha> missing` is not found and no error; any non-zero exit, unparseable output, or git failing to start is an error |
+  | `IsAncestor` | `merge-base --is-ancestor <a> <b>`: exit 0 is true, 1 is false |
+  | `Tags` | `for-each-ref --format=%(refname:strip=2) %(objectname) %(*objectname) refs/tags/v*`, once per run: one listing serves steps 9–11, so a run's git calls do not grow with the tag count. Each line is a tag's name, its object and its peeled object; a tag's commit is the third field, or the second for a lightweight tag, whose third is empty |
+  | `Subject` | `log -1 --format=%s <commit>` |
+  | `Tag` | `tag -a --cleanup=verbatim -F - <version> <commit>`, the message on stdin, with `GIT_COMMITTER_NAME=github-actions[bot]` and `GIT_COMMITTER_EMAIL=41898282+github-actions[bot]@users.noreply.github.com` in its environment |
+  | `TagObject` | `rev-parse --verify refs/tags/<name>`: the tag object's SHA |
+  | `Push` | `push origin refs/tags/<version>` |
+  | `RemoteTag` | `ls-remote --tags origin refs/tags/<version> refs/tags/<version>^{}`: the object is the tag line's SHA; the commit is the `^{}` line's SHA, or the tag line's for a lightweight tag; no line means origin lacks it, and both are empty |
 
   ## Steps and tests
 
-  `steps` runs the steps in this order. A passing step prints `ok: <Name>`, except 14 and 17, which pick the outcome, and a git failure's message names its step as `git failed at <Name>`. R23 checks the Step and Name columns against the `ok:` lines R2 asserts.
+  `steps` runs the steps in this order. A passing step prints `ok: <Name>`, except 14 and 17, which pick the outcome, and a git failure's message names its step as `git failed at <Name>`. R23 pins the Step and Name columns to the `ok:` names.
 
   | Step | Name | Test |
   |---|---|---|
@@ -1244,7 +1279,9 @@ None, because no table changes. A tag is a git ref on origin.
   - The measured parts of a run are about 45 s: 1 + 6 + 26 + 11.6 = 44.6 s.
     The 26 s is setup-go's in job 144068629245 of **release.yml**
     Bounds; Cost adds that job's set up job, 1 s, and checkout, 6 s (same
-    step timings, read 2026-12-03). The last is the cold build. With
+    step timings, read 2026-12-03). The 6 s rounds the 6.16 s that
+    History's measures give: 4.74 s fixed + 1.42 s of full-history fetch
+    = 6.16 s. The last term is the cold build. With
     the cache off, a standard-library program importing net/http, os/exec,
     encoding/json, regexp and strconv took 10.7 s, 11.5 s and 11.6 s with
     empty `GOCACHE` and `GOMODCACHE` and `GOPROXY=off` (go 1.25.0, 4 cores,
@@ -1326,9 +1363,14 @@ None, because no table changes. A tag is a git ref on origin.
     --count --since=2026-09-03T00:00:00Z b3b4b7a`, 2026-12-04). Its
     history packs to 1,444,261 bytes at b3b4b7a and 170,718 bytes at
     2b5f890, main on 2026-09-03 (`git rev-list --objects <commit> | git
-    pack-objects --stdout -q | wc -c`, 2026-12-04): about 0.42 MB a
-    month. A year at that rate makes the pack about 4.5 times today's
-    1.14 MiB (**release.yml** Bounds), 5.2 MiB; 10x is 11.4 MiB.
+    pack-objects --stdout -q | wc -c`, 2026-12-04). The rate is
+    (1,444,261 − 170,718) / 3 months = 424,514 bytes a month. A year
+    makes the pack 1,444,261 + 12 × 424,514 = 6,538,429 bytes, and
+    6,538,429 / 1,444,261 = 4.5 times today's. Growth uses this
+    pack-objects measure throughout: today's pack is 1,444,261 bytes, 1.38
+    MiB, a year out 6.24 MiB, and 10x is 13.8 MiB. The 1.14 MiB of
+    **release.yml** Bounds is another measure, `git count-objects -vH` on
+    the clone, and growth does not use it.
   - The 6 s checkout in Cost is job 144068629245's. Its log's timestamps
     give 5.41 s from the step's start to setup-go's: its `fetch --depth=1`
     took 0.67 s, and the other 4.74 s are fixed, 3.86 s of them before
@@ -1336,14 +1378,14 @@ None, because no table changes. A tag is a git ref on origin.
     and tag at b3b4b7a, took 1.42 s in basetobase-ci's `plan` job
     144074109062 (run 47054290600), whose checkout sets `fetch-depth: 0`
     (basetobase-ci.yml:49-52) and took 2.36 s in all (`gh api
-    repos/aghchan/simplegoapp/actions/jobs/<id>/logs`, 2026-12-04). So a
-    release checkout today is about 4.74 + 1.42 = 6.16 s, and the setup
-    1 + 6.16 + 26 + 11.6 = 44.76 s, inside the 45 s allowance.
-  - Taking all 1.42 s as transfer that grows with the pack: a year out,
-    the setup is 1 + 4.74 + 6.4 + 26 + 11.6 = 49.7 s, 4.7 s over the
-    allowance; at 10x, 1 + 4.74 + 14.2 + 26 + 11.6 = 57.5 s, 12.5 s over.
-    The invariant's 41 s spare absorbs both: 259 + 12.5 = 271.5 s against
-    the 300 s timeout. Decisions accepts the growth and names its signal.
+    repos/aghchan/simplegoapp/actions/jobs/<id>/logs`, 2026-12-04). Cost
+    rounds their sum to its 6 s checkout, so today's setup is Cost's, inside the 45 s allowance.
+  - Taking all 1.42 s as transfer that grows with the pack's size: a year
+    out it is 4.5 × 1.42 = 6.4 s, 6.4 − 1.42 = 4.98 s more, so the setup
+    is Cost's 44.6 + 4.98 = 49.6 s, 4.6 s over the allowance; at 10x it is
+    10 × 1.42 = 14.2 s, 12.78 s more, 44.6 + 12.78 = 57.4 s, 12.4 s over.
+    The invariant's spare (cmd/release/CLAUDE.md, Invariants) absorbs the
+    larger, 12.4 s. Decisions accepts the growth and names its signal.
 - **Concurrency.**
   - **release.yml**'s `concurrency` lets one run hold the group. One more
     run waits as pending. Each holds the group for at most the job's
@@ -1582,9 +1624,10 @@ are in "Failure and rollback".
     check-ref-format` exits 1 for `refs/tags/a::b` and
     `refs/tags/x##[error]y` (git 2.43.0, run locally 2026-12-03), so
     neither `::` nor `##[` can appear. The remaining server text is
-    GitHub's `remote:` sideband. cmd/release/CLAUDE.md keeps everything
-    else out of `log`, and R3's, R5's and R12's hostile rows fail a raw input
-    written there.
+    GitHub's `remote:` sideband, which was not checked against a GitHub
+    source, so what it can carry is unknown. R3's, R5's and R12's hostile
+    rows show that `log` carries only git's stderr: they fail a raw input
+    written there. cmd/release/CLAUDE.md keeps everything else out of `log`.
 - **Concurrency group.** The group `release` spans the repository, so any
   workflow can join it ("Scaling"), a fork pull request's included.
   - GitHub's setting "Approval for running fork pull request workflows from
@@ -2431,9 +2474,8 @@ evidence and not a gate
 (docs/superpowers/specs/2026-11-17-connector-and-sign-in-design.md:1055-1057),
 and is outside this design.
 
-The queue, in order: v0.4.0 at b3b4b7a; and v0.5.0 at the merge commit
-of the follow-up PR that closes PR #26's auth gap, not at PR #26's own
-merge commit. PR #26, open and unmerged, says the fix comes "back through
+The queue, in order: v0.4.0 at b3b4b7a; and v0.5.0, placed as "Releases"'
+Held entry says. PR #26, open and unmerged, says the fix comes "back through
 a revision of the connector design, then a small code PR", and: "`v0.5.0`
 should be tagged only after that PR lands, so no released version has the
 gap." (`gh api repos/aghchan/simplegoapp/pulls/26 --jq .body`, "For the
@@ -2443,10 +2485,8 @@ the revised connector design lands and names its commit; the live checks'
 empty-queue rule already covers it. v0.4.0 is planned as L2's tag. If it
 reaches origin first (the owner's hand flow stays open), the live checks
 take v0.5.0 as `<next>`, restarting at L3 if they had begun, and wait for
-that follow-up PR to merge. Later releases go through the workflow at the
-commits their merged designs name, under "Releases"' Held list, whose
-first entry keeps every release of a commit that contains PR #26's merge
-waiting for that PR.
+the Held entry to end. Later releases go through the workflow at the
+commits their merged designs name, under "Releases"' Held list.
 
 ## Decisions
 
@@ -2624,8 +2664,8 @@ waiting for that PR.
   Over: GitHub's default of 360 minutes
   (gh-docs:actions/reference/workflows-and-actions/workflow-syntax
   line 1242), which lets a hung call hold the group for hours;
-  `runDeadline` 4 minutes (revision 3), whose worst case, by the terms of
-  cmd/release/CLAUDE.md's Invariants, is 45 + 240 + 30 + 4 = 319 s, past the job's
+  `runDeadline` 4 minutes (revision 3), which adds 60 s to the sum in
+  cmd/release/CLAUDE.md's Invariants, 259 + 60 = 319 s, past the job's
   300 s; one deadline for every call, which
   lets one stall use the whole run; pkg/http's 10 s (http.go:29) for
   the REST read, which a slow but healthy full page could pass; and a
@@ -2637,8 +2677,8 @@ waiting for that PR.
   ("Failure and rollback").
 - Main's history growth is accepted, and the 45 s setup allowance stays
   **(designer's call)**. Why: checkout's `fetch-depth: 0` makes the setup
-  grow with history, and the invariant's 41 s spare absorbs a year's
-  growth and 10x today's pack ("Scaling", History). The signal is any
+  grow with history, and the spare in cmd/release/CLAUDE.md's Invariants
+  absorbs a year's growth and 10x today's pack ("Scaling", History). The signal is any
   release run whose setup, from the job's start to the program's first
   line, `ok: caller`, exceeds 45 s: the live checks read it from L1's and
   L2's job logs (the evidence), and a later run's job log shows it the
@@ -2868,8 +2908,7 @@ waiting for that PR.
   Accepts: a gate can take up to three dispatches, and its returns use
   the cap that L2 shares.
 - CLAUDE.md "Releases" holds a "Held" list that binds every release, and
-  its first entry holds every commit that contains PR #26's merge until
-  the follow-up PR that closes its gap merges **(designer's call)**. Why:
+  its first entry is PR #26's **(designer's call)**. Why:
   self-served releases are new with this design, so a gap a PR has held
   must bind them, not only L2: weather's, web sign-in's and the
   connector's own tag steps would otherwise release it (Fit with existing
@@ -2877,7 +2916,7 @@ waiting for that PR.
   the hold to the connector design's revision, which lets a self-served
   release in that window ship the gap. Accepts: weather's and web
   sign-in's releases, and the recruiter bumps after them, wait for the
-  follow-up PR.
+  Held entry to end.
 - The queue ends at v0.5.0 **(designer's call)**. Why: nothing on main
   orders connector §3 after the follow-up PR. The connector design orders
   only its own three PRs ("Three PRs, in this order",
@@ -3130,3 +3169,6 @@ Pre-check: 11 found, 11 fixed
 - FUN-54 The rollback `Revert §1` has no test or check, and does not say what happens to §2's recruiter line: revised Failure and rollback
 - FUN-55 R4 has no 41-character or empty COMMIT row, so a `{40,}` commit regex passes every row: revised How we'll know it works
 - FUN-56 R23 pins the message prefixes step 3 matches on, but nothing ties them to the program's messages, so the pin can pass while the match is dead: revised How we'll know it works
+
+Round 10:
+Pre-check: 10 found, 10 fixed
