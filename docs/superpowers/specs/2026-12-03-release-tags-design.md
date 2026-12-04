@@ -130,8 +130,10 @@ satisfies it:
   merge-base --is-ancestor`, 2026-12-04), so v0.4.0 covers them, and its
   minor step overtakes their patch.
 - v0.5.0, queued, at the commit "Releases"' Held entry names: connector
-  §2, :1138. PR #26 is that §2, open
-  (`gh api repos/aghchan/simplegoapp/pulls/26`, 2026-12-04).
+  §2, :1138. PR #26 is that §2, open and
+  unmerged: `state` open, `merged` false and `merged_at` null in
+  `gh api repos/aghchan/simplegoapp/pulls/26`, read 2026-12-04. Other
+  sections refer to this read.
 - Connector §3, :1147 ("tagged v0.6.0") and :1158 ("thetraveler requires
   v0.6.0"). Its number is the one step 11 gives when it is released, so
   the row's rule overtakes both lines, as it does a patch line.
@@ -154,7 +156,9 @@ satisfies it:
   patch tag and a second bump.
 
 There is no duplication. No release tooling exists: no Makefile target
-(Makefile:1-10), no workflow that writes tags and no `cmd/` directory.
+(Makefile:1-10), no workflow that writes tags and no `cmd/` directory (`git ls-tree
+--name-only origin/main`, tip b3b4b7a, read 2026-12-04, lists no `cmd` and
+no `internal`).
 `grep -rnE 'git tag|git push' .github/workflows/` (2026-12-03) finds one
 line: basetobase-trail-names.yml:74, `git push --force origin "$BRANCH"`,
 which pushes a branch, not a tag. No `git tag` line exists. The module's
@@ -330,10 +334,11 @@ sign-off, "Owner questions")
     raw.githubusercontent.com. So `log` is a command channel too, and it
     carries only git's stderr ("Security", Inputs at the edge).
   - `config` holds the four deadlines and `waitDelay`; `defaults` holds
-    their values. Both are in the config-keys table below.
+    their values. Both are rows of the table below; the config-keys table
+    after it gives each key.
   - `messages.go` holds the three message functions in the table below.
     The package's other files hold the steps and the parsed version.
-  - `main`, `inputs`, `outcome`, `readInputs`, `run`, `steps`, `escape`,
+  - `main`, `inputs`, `outcome`, `config`, `defaults`, `readInputs`, `run`, `steps`, `escape`,
     `successors`, `pushFailedMessage`, `ciWaitMessage` and
     `couldNotMessage` have fixed names and signatures, and tests call them
     directly. The table below gives each one's fields.
@@ -342,7 +347,9 @@ sign-off, "Owner questions")
   |---|---|---|---|---|---|---|---|---|
   | `main` | `func main()` in main.go | None, because it takes no arguments; it reads the environment through `readInputs` | calls `readInputs(os.Getenv)`, then `run(defaults, in, dir, os.Stdout, os.Stderr)` with its working directory, prints the outcome's line on stdout and exits with the outcome's code | None, because it returns `run`'s outcome | None, because it makes one `run` call | every run | R25 runs the built program | None, because it is this design's own code |
   | `inputs` | a struct of raw strings, one per name in Inputs below | None, because `readInputs` fills it | holds each value as read, empty when unset | None, because it is data | None, because it holds twelve strings | every run | R25; **release tests** Does 2 | None, because it is this design's own type |
-  | `outcome` | a struct holding the one annotation line and the exit code of the four outcomes below | None, because `steps` and `run` build it | carries the line and the code to `main` | None, because it is data | None, because it holds one line and one code | every run | every test asserts its outcome line (Tests below) | None, because it is this design's own type |
+  | `outcome` | a struct holding the one annotation line and the exit code of the four outcomes below | None, because `steps` and `run` build it | carries the line and the code to `main` | None, because it is data | None, because it holds one line and one code | every run | R1 and R2 (the dry-run and release lines, exit 0); R3 to R13, each refusal or failure row (the line and exit 1, by the rule that opens "How we'll know it works"); R25 (the built program's stdout and exit code, 0 and 1) | None, because it is this design's own type |
+  | `config` | a struct of five `time.Duration` fields in main.go: `runDeadline`, `gitDeadline`, `httpTimeout`, `verifyDeadline`, `waitDelay` | None, because `defaults` or a test fills it | holds the deadlines the config-keys table below gives, one per key | None, because it is data | None, because it holds five durations | every run | R26 sets each field on its own; R15 | None, because it is this design's own type |
+  | `defaults` | `var defaults = config{...}` in main.go | None, because it is a fixed value | holds each key's value from the config-keys table below; `main` passes it to `run` | None, because it is data | the values in the table below; their sum is checked against `timeout-minutes` | every run through `main` | R15 (the values and the sum); R26 calls `run` with it | None, because it is this design's own value |
   | `readInputs` | `readInputs(getenv func(string) string) inputs` | the names in Inputs below, through `getenv` | returns the raw strings, empty when unset | None, because it checks nothing; the steps do | None, because it makes one `getenv` call per name | `main`, and each test row with a map | R25; **release tests** Does 2 | None, because it reads our own environment |
   | `run` | `run(cfg config, in inputs, dir string, out, log io.Writer) outcome` | `defaults` or a test's `cfg`, the inputs, the clone's `dir`, two writers | makes a context ending `cfg.runDeadline` from now, builds the real **Git** (`newGit(dir, cfg.gitDeadline, cfg.waitDelay, log)`) and **RunsReader** (`newRunsReader(&http.Client{Timeout: cfg.httpTimeout}, apiURL, repo, token)`), calls `steps` | None, because it returns `steps`' outcome | the deadlines in Bounds below; `run` builds both types, so no `main` can drop a timeout | every run | R26; R1, R2, R12 and R25 read the buffers passed to it | None, because it composes types defined here |
   | `steps` | `steps(ctx, cfg config, in inputs, git Git, gh RunsReader, out io.Writer) outcome` | a context, `cfg`, the inputs, a **Git**, a **RunsReader**, `out` | does the steps below in order; each returns a refusal, a failure or nothing, so exactly one outcome | each refusal and failure in Does | the context it is given; step 17 takes a fresh `cfg.verifyDeadline` | every run; tests call it with a wrapped **Git** or a fake **RunsReader** | cmd/release/CLAUDE.md "Steps and tests" | None, because it is this design's own flow |
@@ -352,9 +359,9 @@ sign-off, "Owner questions")
   | `ciWaitMessage` | `ciWaitMessage(commit, status string) string` in messages.go | a commit that passed step 4 and the newest run's `status` as **RunsReader** decoded it | returns step 13's wait message, "ci on <commit> is <status>; dispatch again when it ends", the one place the program builds it | None, because it only formats a string | None, because the commit is shape-checked and the outcome line escapes the status | step 13's not-`completed` case | R12's `in_progress` row asserts through it; R23 calls it and pins its text | None, because it implements step 13 |
   | `couldNotMessage` | `couldNotMessage(what string) string` in messages.go | the action that failed: step 6's `fetch main and tags from origin`, or step 13's `read ci's runs for <commit>` | returns `could not <what>; origin unchanged`, the one place the program builds either failure | None, because it only formats a string | None, because `what` is fixed text and a shape-checked commit | steps 6 and 13 | R16 and R12's read-failure rows assert through it; R23 calls it and pins its text | None, because it implements steps 6 and 13 |
 
-  The config keys share one table, the template's columns. `config`
-  is the struct of these five fields and `defaults` its value; each
-  deadline's reason is in Decisions:
+  The config keys share one table, the template's columns, one row per
+  field of `config` and its value in `defaults`; each deadline's reason
+  is in Decisions:
 
   | Key | Is | Inputs | Does | Fails | Bounds | Applies | Tests | Sources |
   |---|---|---|---|---|---|---|---|---|
@@ -395,10 +402,9 @@ sign-off, "Owner questions")
   - Before the outcome, `steps` writes to `out` one `ok: <name>` line for
     each step from 1 to 16 that passes, in order, with the step's name in
     lower case, as the Name column of cmd/release/CLAUDE.md's "Steps and
-    tests" lists it: `ok: caller` to `ok: push`, 15 names. Step 14 writes
-    none, because it only picks the outcome; a skipped step 12 writes
-    none; and step 16 writes its line only when the push reports no error.
-    Decisions has the reason for these lines. On a **RunsReader**
+    tests" lists it: `ok: caller` to `ok: push`, 15 names. Which steps
+    print is that file's "Steps and tests" text. Decisions has the reason
+    for these lines. On a **RunsReader**
     error, `out` gets one `ci runs: <reason>` line, a fixed reason from
     **RunsReader** Fails. These lines name checks, never values. git's
     stderr goes to `log`. The program writes no step summary.
@@ -446,8 +452,8 @@ sign-off, "Owner questions")
      "commit is not a full 40-character lowercase SHA".
   5. **Branch.** `GITHUB_REF` must be `refs/heads/main`. Otherwise: "the
      release runs on main, not <GITHUB_REF>".
-  6. **Fetch.** `Fetch`. If it fails: failed, "could not fetch main and
-     tags from origin; origin unchanged" (`couldNotMessage`).
+  6. **Fetch.** `Fetch`. If it fails: failed, with
+     `couldNotMessage` (its row gives the action and the text).
   7. **Known commit.** `ObjectType(<commit>)` must find a `commit`.
      Refused, "<commit> is not a commit in this repository", for an
      unknown object, a tag object, a tree or a blob.
@@ -480,13 +486,12 @@ sign-off, "Owner questions")
       false: "commit <commit> is not newer than <latest> (<latest's
       commit>)".
   13. **ci green.** `Runs(<commit>)`, then:
-      - an error: the `ci runs: <reason>` line, then failed, "could not
-        read ci's runs for <commit>; origin unchanged" (`couldNotMessage`);
+      - an error: the `ci runs: <reason>` line, then failed, with
+        `couldNotMessage` (its row gives the action and the text);
       - `total_count` above 100: "more than 100 ci push runs on <commit>";
       - no run: "no ci push run on <commit>";
       - the newest run by `created_at`, ties broken by the larger run `id`,
-        is not `completed`: "ci on <commit> is <status>; dispatch again
-        when it ends" (`ciWaitMessage`);
+        is not `completed`: `ciWaitMessage(<commit>, <status>)`;
       - its conclusion is not `success`: "ci on <commit> concluded
         <conclusion>: <html_url>". The conclusion is the Go string
         **RunsReader** decoded, compared to `success` and written unquoted.
@@ -1046,10 +1051,9 @@ PR may drop an entry once it has ended.
   step 3, before any check reads the commit, so a hold has nothing to
   guard there, and Held does not bind it (Live checks).
   Read on 2026-12-04, origin had no v0.5.0 (`git ls-remote --tags origin
-  v0.5.0` printed nothing) and the Held entry's PR was open and unmerged
-  (`gh api repos/aghchan/simplegoapp/pulls/26 --jq '{merged_at,
-  merge_commit_sha}'` read `merged_at` null), so no commit contains its
-  merge and nothing is held yet.
+  v0.5.0` printed nothing) and PR #26 was open and unmerged ("Fit with
+  existing features" has the read), so no commit contains its merge and
+  nothing is held yet.
 - Fails:
   - A command that does not work as written: the live checks run each
     verbatim (Live checks says which check runs which step). R23 ties its
@@ -1165,7 +1169,7 @@ PR may drop an entry once it has ended.
 
   ## Steps and tests
 
-  `steps` runs the steps in this order. A passing step prints `ok: <Name>`, except 14 and 17, which pick the outcome, and a git failure's message names its step as `git failed at <Name>`. R23 pins the Step and Name columns to the `ok:` names.
+  `steps` runs the steps in this order. A passing step prints `ok: <Name>`, with four exceptions. Steps 14 and 17 print none, because they pick the outcome. A skipped step 12 prints none. Step 16 prints `ok: push` only when the push reports no error, and none when it reports one. A git failure's message names its step as `git failed at <Name>`. R23 pins the Step and Name columns to the `ok:` names.
 
   | Step | Name | Test |
   |---|---|---|
@@ -1280,7 +1284,10 @@ None, because no table changes. A tag is a git ref on origin.
     2026-12-03 (`git log` on the tags, 2026-12-03), and 3 releases are
     expected: the 2 queued and connector §3's (Delivery).
   - We plan for 10 runs a month: 3 releases, each with a dry run and a real
-    run, plus up to 4 refused or failed tries. A step-3 return inside a
+    run, plus up to 4 refused or failed tries. The 4 is this design's
+    assumption, not a count: no release has run, so none was observed. It
+    stands for one refused or failed try per release (3) and one spare.
+    A step-3 return inside a
     live check is one more dispatch, at most 2 for the release (Live
     checks), and counts among those tries.
   - The first month adds the live checks' 7 runs (L3 two, L1 and L2 one
@@ -1631,7 +1638,9 @@ are in "Failure and rollback".
   - What it still buys once ci.yml reads only: the release job is the one
     job here that builds Go with a token that can write tags, so the rule
     keeps code nobody merged, saved into main's Go cache, away from that
-    token. ci's restore of main's cache then reaches a read-only token.
+    token. ci's setup-go step has no `cache:` key (ci.yml:13-15), so by
+    the default cited under "The guard" below it restores main's cache,
+    and that restore then reaches a read-only token.
   - The guard: setup-go's cache is on by default (action.yml:15-17 at
     v6.5.0, the commit pinned in release.yml,
     https://github.com/actions/setup-go/blob/v6.5.0/action.yml, read
@@ -2533,7 +2542,7 @@ evidence and not a gate
 and is outside this design.
 
 The queue, in order: v0.4.0 at b3b4b7a; and v0.5.0, placed as "Releases"'
-Held entry says. PR #26, open and unmerged, says the fix comes "back through
+Held entry says. PR #26 (open: "Fit with existing features") says the fix comes "back through
 a revision of the connector design, then a small code PR", and: "`v0.5.0`
 should be tagged only after that PR lands, so no released version has the
 gap." (`gh api repos/aghchan/simplegoapp/pulls/26 --jq .body`, "For the
@@ -2589,7 +2598,8 @@ designs name, under "Releases"' Held list.
   one-off operator tools under `cmd/` (recruiter's cmd/ holds agent, import
   and setup; recruiter cmd/import/main.go:1-3, "Command import creates
   Linear issues from a JSON file"), so `cmd/` is the owner's convention and
-  `internal/` would be a first. `go test ./...` skips directories starting
+  `internal/` would be a first (the `git ls-tree` read in "Fit with
+  existing features"). `go test ./...` skips directories starting
   with "." (`go help packages`, read locally with go 1.25.0, 2026-12-03), so code under `.github/` would
   go untested. Over: `internal/release`, a new kind of directory with its
   own BEST_PRACTICES bullet; `pkg/`, which holds reusable services
@@ -2743,13 +2753,9 @@ designs name, under "Releases"' Held list.
 - Main's history growth is accepted, and the 45 s setup allowance stays
   **(designer's call)**. Why: checkout's `fetch-depth: 0` makes the setup
   grow with history, and the spare in cmd/release/CLAUDE.md's Invariants
-  absorbs a year's growth and 10x today's pack ("Scaling", History). The signal is any
-  release run whose setup, from the job's start to the program's first
-  line, `ok: caller`, exceeds 45 s: the live checks read it from L1's and
-  L2's job logs (the evidence), and a later run's job log shows it the
-  same way. The response is raising the allowance and `timeout-minutes`
-  together, keeping the invariant (cmd/release/CLAUDE.md's Invariants say
-  so). Over: a shallow fetch, `fetch-depth` set to a number, which bounds
+  absorbs a year's growth and 10x today's pack ("Scaling", History). The signal and the
+  response are in cmd/release/CLAUDE.md's Invariants; the live checks read
+  the signal from L1's and L2's job logs (the evidence). Over: a shallow fetch, `fetch-depth` set to a number, which bounds
   the transfer but needs its own argument that step 8's ancestry check,
   step 12's and the tag reads of steps 9–11 still find every commit they
   need. Accepts: an input that grows without bound, watched by a measured
@@ -2777,7 +2783,7 @@ designs name, under "Releases"' Held list.
   tests and R25's process test see the order of the steps, and that a
   step which did not run printed nothing (goal 6). They sit beside the one
   annotation, name checks only, from the Name column of
-  cmd/release/CLAUDE.md's "Steps and tests", and never print a value read
+  cmd/release/CLAUDE.md's "Steps and tests", which also says which steps print, and never print a value read
   from input or the API. Over: returning a step trace from `steps` to the
   tests without printing it, which would lose R25's process-level view of
   the order. Accepts: up to 15 extra log lines a run.
@@ -3267,3 +3273,6 @@ Pre-check: 10 found, 10 fixed
 - SEC-21 The rollback reverts ci.yml's read-only permissions with §1, giving ci's PR-code jobs a write token again: revised Failure and rollback
 - FUN-57 R12 has no row for a negative, fractional, exponent or mismatched total_count, though RunsReader states each behaviour: revised How we'll know it works
 - FUN-58 No test holds the full text of ciWaitMessage or couldNotMessage, so the refusal wording can change unnoticed: revised How we'll know it works
+
+Round 11:
+Pre-check: 9 found, 9 fixed
