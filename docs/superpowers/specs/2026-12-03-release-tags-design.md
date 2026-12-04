@@ -3506,6 +3506,7 @@ Pre-check: 0 found
 - GOAL-25 §3 bumps only within a major, but its named cue, a runtime deprecation, has needed a new major here: revised Delivery
 
 Round 15:
+Scope: the re-check of revision 14's answer to GOAL-25 by the full panel; the pre-check found nothing. The Base to Base patrol on PR #27 read the same revision: its GOAL-1 and GOAL-2 named the PR description, written before the owner amendment, which now matches the design, and its Mainline agent returned no verdict.
 Pre-check: 0 found
 
 Quorum: GOAL, BLD, QLT, SCL, INF, SEC, FUN clear on revision 15
