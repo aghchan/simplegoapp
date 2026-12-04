@@ -262,3 +262,160 @@ async function listRange(
   }
   parts.push({ ...range, read: ids.size, totalCount });
 }
+
+// The program: refuse what it cannot read, then wait for readiness and purge, or in a dry run read
+// once and delete nothing. Every outcome is the exit code.
+export async function runPurge(
+  io: PurgeIO,
+  env: { sha: string | undefined; dryRun: string | undefined },
+): Promise<0 | 1> {
+  const { sha, dryRun } = env;
+  if (!isSha(sha)) {
+    io.log("PURGE_SHA is not 40 lowercase hex characters; nothing was read or deleted.");
+    return 1;
+  }
+  // A mode the program cannot read must not fall through to a real purge.
+  if (dryRun !== undefined && dryRun !== "" && dryRun !== "1") {
+    io.log("PURGE_DRY_RUN is set, but neither empty nor 1; nothing was read or deleted.");
+    return 1;
+  }
+  try {
+    return dryRun === "1" ? await dryRunOnce(io, sha) : await waitAndPurge(io, sha);
+  } catch (e) {
+    if (!(e instanceof PurgeFailure)) throw e;
+    io.log(e.message);
+    return 1;
+  }
+}
+
+async function waitAndPurge(io: PurgeIO, m: string): Promise<0 | 1> {
+  const start = io.now();
+  for (;;) {
+    const r = await check(io, m, start);
+    io.log(checkLine(r));
+    if (isReady(r)) {
+      logEvidence(io, m, r);
+      io.log(`R ${show("time", isoSeconds(r.at))}`);
+      return purge(io, r.at - CUT_MS);
+    }
+    if (r.at - start >= STOP_MS) {
+      const blocking = r.runs.filter((run) => blocks(run, r.at));
+      io.log(`Not ready ${STOP_MS / 3_600_000} hours after the start. The runs that block:`);
+      for (const run of blocking) io.log(runLine(run));
+      return 1;
+    }
+    await io.sleep(CHECK_EVERY_MS);
+  }
+}
+
+// A dry run's one check is at its start, so it is never ready; its verdict names the ready time, or
+// says blocked. It exists to show the reads work, so a failed fetch fails it.
+async function dryRunOnce(io: PurgeIO, m: string): Promise<0 | 1> {
+  const r = await check(io, m, io.now());
+  logEvidence(io, m, r);
+  io.log(checkLine(r));
+  const caches = await listAllCaches(io);
+  io.log(
+    `dry run: ${show("count", caches.items.length)} caches read on main, ` +
+      `total_count ${show("count", caches.totalCount)}; none deleted`,
+  );
+  return r.fetched ? 0 : 1;
+}
+
+// An old-file run blocks while it is not completed, or until 40 minutes after its finish; a finish
+// that cannot be read blocks, as in readyAt.
+function blocks(run: ClassedRun, at: number): boolean {
+  if (!run.oldFile) return false;
+  if (run.status !== "completed" || !isTime(run.updatedAt)) return true;
+  return Date.parse(run.updatedAt) + WAIT_MS > at;
+}
+
+function checkLine(r: CheckResult): string {
+  const open = r.runs.filter((run) => run.oldFile && run.status !== "completed").map((run) => show("id", run.id));
+  const verdict = r.readyAt === null ? "blocked" : `ready at ${show("time", isoSeconds(r.readyAt))}`;
+  return (
+    `check at ${show("time", isoSeconds(r.at))}: ${show("count", r.runs.length)} runs read; ` +
+    `old-file runs not completed: ${open.join(", ") || "none"}; ${verdict}`
+  );
+}
+
+// M, each part of the window, then every run.
+function logEvidence(io: PurgeIO, m: string, r: CheckResult): void {
+  io.log(`M ${show("sha", m)}`);
+  for (const p of r.parts) {
+    io.log(
+      `part ${show("time", p.from)}..${show("time", p.to)}: ${show("count", p.read)} runs read, ` +
+        `total_count ${show("count", p.totalCount)}`,
+    );
+  }
+  for (const run of r.runs) io.log(runLine(run));
+}
+
+function runLine(run: ClassedRun): string {
+  return (
+    `run ${show("id", run.id)}: head_sha ${show("sha", run.headSha)}, ` +
+    `${run.oldFile ? "old-file" : "not old-file"}, status ${show("status", run.status)}, ` +
+    `updated_at ${show("time", run.updatedAt)}`
+  );
+}
+
+// An entry that cannot be shown to postdate the cut may be an old-file run's save.
+function beforeCut(c: Cache, cut: number): boolean {
+  return !isTime(c.createdAt) || Date.parse(c.createdAt) <= cut;
+}
+
+// Rounds: each lists every page, then deletes what it listed from at or before the cut. After the
+// last round's deletes, one more list decides.
+async function purge(io: PurgeIO, cut: number): Promise<0 | 1> {
+  io.log(`cut ${show("time", isoSeconds(cut))}`);
+  let deleted = 0;
+  for (let list = 1; ; list += 1) {
+    const caches = await listAllCaches(io);
+    const due = caches.items.filter((c) => beforeCut(c, cut));
+    io.log(
+      `list ${list}: ${show("count", caches.items.length)} caches read, total_count ` +
+        `${show("count", caches.totalCount)}, ${show("count", due.length)} at or before the cut`,
+    );
+    if (due.length === 0 || list > ROUNDS) {
+      io.log(`cache-purge: deleted ${show("count", deleted)}`);
+      io.log(`cache-purge: left from before the purge: ${show("count", due.length)}`);
+      return due.length === 0 ? 0 : 1;
+    }
+    for (const c of due) {
+      if (await deleteOne(io, c)) deleted += 1;
+    }
+  }
+}
+
+// True only for a delete answered 204. A failure is logged and the entry left for the next list.
+async function deleteOne(io: PurgeIO, c: Cache): Promise<boolean> {
+  const entry = `cache ${show("id", c.id)}, created_at ${show("time", c.createdAt)}`;
+  // An id reaches a URL path only after its shape check.
+  if (!CHECKS.id(c.id)) {
+    io.log(`${entry}: left, since its id is not digits`);
+    return false;
+  }
+  const answer = await withRetries(io, () => io.deleteCache(String(c.id)));
+  if (answer.kind !== "ok") {
+    io.log(`${entry}: left: ${failure(answer)}`);
+    return false;
+  }
+  io.log(`${entry}: ${answer.value === "deleted" ? "deleted" : "already gone"}`);
+  return answer.value === "deleted";
+}
+
+// main's caches, every page, until one holds fewer than PER_PAGE; totalCount is the largest any page
+// reported.
+async function listAllCaches(io: PurgeIO): Promise<Page<Cache>> {
+  const items: Cache[] = [];
+  let totalCount = 0;
+  for (let page = 1; ; page += 1) {
+    const answer = await withRetries(io, () => io.listCaches(page));
+    if (answer.kind !== "ok") {
+      throw new PurgeFailure(`Listing main's caches, page ${page}, failed: ${failure(answer)}.`);
+    }
+    items.push(...answer.value.items);
+    totalCount = Math.max(totalCount, answer.value.totalCount);
+    if (answer.value.items.length < PER_PAGE) return { totalCount, items };
+  }
+}

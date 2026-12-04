@@ -13,6 +13,7 @@ import {
   RETRY_WAITS_MS,
   retryWait,
   ROUNDS,
+  runPurge,
   show,
   STATUSES,
   STOP_MS,
@@ -43,10 +44,19 @@ const CHILD = "9f8e7d6c5b4a39281706f5e4d3c2b1a098f7e6d5";
 const LATER = "5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f80";
 const STRANGER = "0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d";
 const NO_HINTS: Hints = { retryAfter: null, rateRemaining: null, rateReset: null };
+// The fake IO holds this as the real one holds GITHUB_TOKEN.
+const TOKEN = "ghs_FakeToken0123456789abcdefABCDEF";
 
-// A run as the fake holds it. `created` is the fake's own filter field, which the lib never sees.
+// A run as the fake holds it. `created` is the fake's own filter field, which the lib never sees;
+// any other field reaches the lib as an API answer's would.
 interface FakeRun extends Run {
   created: number;
+  displayTitle?: string;
+}
+
+// A cache as the fake holds it. `key` reaches the lib as an API answer's would.
+interface FakeCache extends Cache {
+  key?: string;
 }
 
 // An answer, or one made from the fake clock at the moment of the call.
@@ -60,6 +70,13 @@ interface Fake {
   calls: unknown[][];
   sleeps: number[];
   logs: string[];
+  // main's caches: each list reads them as they are, and a delete answered 204 removes one.
+  caches: FakeCache[];
+  // The lists of the caches answered to their last page so far.
+  lists: number;
+  // Deletes in flight now, and the most ever in flight at once.
+  inFlight: number;
+  maxInFlight: number;
   // Answers that replace the next calls of each method, in order.
   script: {
     listRuns: Scripted<Answer<Page<Run>>>[];
@@ -81,6 +98,13 @@ function fakeIO(
     at?: number;
     // Changes a runs page before it is answered, as a list that shifts between reads.
     editPage?: (page: number, items: Run[]) => Run[];
+    caches?: FakeCache[];
+    // Runs when list n of the caches answers its last page, before the lib sees that page: what it
+    // changes, the next list shows.
+    afterList?: Record<number, (caches: FakeCache[]) => void>;
+    // The next answers to the deletes of one id, ahead of the default (204 removes a held entry, and
+    // one not held is 404, gone). These answers leave the caches as they are.
+    deletes?: Record<string, Scripted<Answer<"deleted" | "gone">>[]>;
   } = {},
 ): Fake {
   const known = new Set(o.descendants ?? []);
@@ -90,6 +114,10 @@ function fakeIO(
     calls: [],
     sleeps: [],
     logs: [],
+    caches: [...(o.caches ?? [])],
+    lists: 0,
+    inFlight: 0,
+    maxInFlight: 0,
     script: { listRuns: [], listCaches: [], deleteCache: [], fetchMain: [], isAncestor: [] },
   };
   function answer<T>(queue: Scripted<T>[], otherwise: () => T): T {
@@ -103,23 +131,45 @@ function fakeIO(
     const matching = (o.runs ?? [])
       .filter((r) => r.created >= Date.parse(from) && r.created <= Date.parse(to))
       .sort((a, b) => b.created - a.created);
-    const items = matching
-      .slice((page - 1) * 100, page * 100)
-      .map(({ id, headSha, status, updatedAt }) => ({ id, headSha, status, updatedAt }));
+    const items = matching.slice((page - 1) * 100, page * 100).map(({ created, ...rest }) => rest);
     return { kind: "ok", value: { totalCount: matching.length, items: o.editPage ? o.editPage(page, items) : items } };
   }
-  f.io = {
+  // 100 to a page, read as the caches are at the call.
+  function cachesPage(page: number): Answer<Page<Cache>> {
+    const items = f.caches.slice((page - 1) * 100, page * 100).map((c) => ({ ...c }));
+    const totalCount = f.caches.length;
+    if (items.length < 100) {
+      f.lists += 1;
+      o.afterList?.[f.lists]?.(f.caches);
+    }
+    return { kind: "ok", value: { totalCount, items } };
+  }
+  function removeCache(id: string): Answer<"deleted" | "gone"> {
+    const i = f.caches.findIndex((c) => String(c.id) === id);
+    if (i === -1) return { kind: "ok", value: "gone" };
+    f.caches.splice(i, 1);
+    return { kind: "ok", value: "deleted" };
+  }
+  const io: PurgeIO & { token: string } = {
+    token: TOKEN,
     listRuns: async (from, to, page) => {
       f.calls.push(["listRuns", from, to, page]);
       return answer(f.script.listRuns, () => runsPage(from, to, page));
     },
     listCaches: async (page) => {
       f.calls.push(["listCaches", page]);
-      return answer<Answer<Page<Cache>>>(f.script.listCaches, () => ({ kind: "ok", value: { totalCount: 0, items: [] } }));
+      return answer(f.script.listCaches, () => cachesPage(page));
     },
     deleteCache: async (id) => {
       f.calls.push(["deleteCache", id]);
-      return answer<Answer<"deleted" | "gone">>(f.script.deleteCache, () => ({ kind: "ok", value: "gone" }));
+      f.inFlight += 1;
+      f.maxInFlight = Math.max(f.maxInFlight, f.inFlight);
+      // A turn of the event loop, so deletes sent together overlap here.
+      await new Promise((resolve) => setImmediate(resolve));
+      f.inFlight -= 1;
+      return answer(f.script.deleteCache, () =>
+        answer<Answer<"deleted" | "gone">>(o.deletes?.[id] ?? [], () => removeCache(id)),
+      );
     },
     fetchMain: async () => {
       f.calls.push(["fetchMain"]);
@@ -147,6 +197,7 @@ function fakeIO(
       f.logs.push(line);
     },
   };
+  f.io = io;
   return f;
 }
 
@@ -561,5 +612,355 @@ describe("retries", () => {
   ];
   it.each(waits)("retryWait: %s", (_, answer, failedTry, wait) => {
     expect(retryWait(answer, failedTry, START)).toBe(wait);
+  });
+});
+
+describe("the purge driver", () => {
+  // With no run holding it, the purge is ready at the check 40 minutes after the start: that time is
+  // R, and the cut is 20 minutes before it.
+  const R = START + WAIT_MS;
+  const CUT = R - CUT_MS;
+  // The sleeps between the first check and the one that is ready.
+  const WAITS: number[] = Array(WAIT_MS / CHECK_EVERY_MS).fill(CHECK_EVERY_MS);
+  const DELETED: Answer<"deleted"> = { kind: "ok", value: "deleted" };
+  const PINNED = ["cache-purge: deleted ", "cache-purge: left from before the purge: "];
+
+  function cache(id: unknown, createdAt: unknown, over: Partial<FakeCache> = {}): FakeCache {
+    return { id, createdAt, ...over };
+  }
+
+  function purge(f: Fake, dryRun?: string): Promise<0 | 1> {
+    return runPurge(f.io, { sha: M, dryRun });
+  }
+
+  function deleteIds(f: Fake): unknown[] {
+    return callsTo(f, "deleteCache").map(([, id]) => id);
+  }
+
+  // The index in f.calls of the nth call (1-based) of a method.
+  function nthCall(f: Fake, method: string, n: number): number {
+    let seen = 0;
+    return f.calls.findIndex(([name]) => name === method && (seen += 1) === n);
+  }
+
+  function linesWith(f: Fake, ...texts: string[]): string[] {
+    return f.logs.filter((line) => texts.some((text) => line.includes(text)));
+  }
+
+  it("P10: an old-file run still in progress at 5 hours stops the purge with exit 1 and no cache call", async () => {
+    const f = fakeIO({ runs: [run(41, PARENT, "in_progress")] });
+    expect(await purge(f)).toBe(1);
+    expect(f.time).toBe(START + STOP_MS);
+    expect(f.sleeps).toEqual(Array(STOP_MS / CHECK_EVERY_MS).fill(300_000));
+    expect(callsTo(f, "listRuns")).toHaveLength(STOP_MS / CHECK_EVERY_MS + 1);
+    expect(callsTo(f, "listCaches")).toEqual([]);
+    expect(callsTo(f, "deleteCache")).toEqual([]);
+    // Each check names it, and so does the stop's list of the runs that block.
+    const checks = f.logs.filter((line) => line.startsWith("check "));
+    expect(checks).toHaveLength(STOP_MS / CHECK_EVERY_MS + 1);
+    for (const line of checks) expect(line).toMatch(/: 41; blocked$/);
+    expect(f.logs.at(-1)).toBe(`run 41: head_sha ${PARENT}, old-file, status in_progress, updated_at ${isoSeconds(START - 60 * MIN)}`);
+    expect(linesWith(f, ...PINNED)).toEqual([]);
+  });
+
+  it("P10: the stop names an old-file run that finished within 40 minutes, or whose finish cannot be read, and no other", async () => {
+    const f = fakeIO({
+      runs: [
+        run(42, PARENT, "completed", { updatedAt: isoSeconds(START + STOP_MS - 10 * MIN) }),
+        run(43, STRANGER, "completed", { updatedAt: "yesterday" }),
+        run(44, PARENT, "completed"),
+        run(45, M, "in_progress"),
+      ],
+    });
+    expect(await purge(f)).toBe(1);
+    expect(f.time).toBe(START + STOP_MS);
+    const stop = f.logs.findIndex((line) => line.startsWith("Not ready"));
+    expect(f.logs.slice(stop + 1)).toEqual([
+      `run 42: head_sha ${PARENT}, old-file, status completed, updated_at ${isoSeconds(START + STOP_MS - 10 * MIN)}`,
+      `run 43: head_sha ${STRANGER}, old-file, status completed, updated_at (unexpected)`,
+    ]);
+    expect(callsTo(f, "listCaches")).toEqual([]);
+  });
+
+  const badShas: [string, string | undefined][] = [
+    ["unset", undefined],
+    ['"abc"', "abc"],
+    ["40 uppercase hex", M.toUpperCase()],
+    ["41 hex", `${M}0`],
+  ];
+  it.each(badShas)("P11: a sha %s exits 1 with no IO call but its log line", async (_, sha) => {
+    const f = fakeIO({ caches: [cache(1, isoSeconds(CUT - MIN))] });
+    expect(await runPurge(f.io, { sha, dryRun: undefined })).toBe(1);
+    expect(f.logs).toHaveLength(1);
+    expect(f.calls).toEqual([["log", f.logs[0]]]);
+    if (sha !== undefined) expect(f.logs[0]).not.toContain(sha);
+  });
+
+  it.each(["true", "0"])("P11: a dry-run mode %j exits 1 with no IO call but its log line", async (dryRun) => {
+    const f = fakeIO({ caches: [cache(1, isoSeconds(CUT - MIN))] });
+    expect(await purge(f, dryRun)).toBe(1);
+    expect(f.logs).toHaveLength(1);
+    expect(f.calls).toEqual([["log", f.logs[0]]]);
+  });
+
+  it("P12: lists no cache before the check that is ready, at START + 40 min with no runs; an empty mode purges", async () => {
+    const f = fakeIO({ caches: [cache(1, isoSeconds(CUT - MIN))] });
+    expect(await purge(f, "")).toBe(0);
+    const before = f.calls.slice(0, nthCall(f, "listCaches", 1));
+    expect(before.filter(([name]) => name === "sleep")).toEqual(WAITS.map((ms) => ["sleep", ms]));
+    const checks = before.filter(([name]) => name === "listRuns");
+    expect(checks).toHaveLength(WAITS.length + 1);
+    expect(checks.at(-1)).toEqual(["listRuns", isoSeconds(START - WINDOW_MS), isoSeconds(R), 1]);
+    expect(before.filter(([name]) => name === "deleteCache")).toEqual([]);
+    expect(deleteIds(f)).toEqual(["1"]);
+    // The check before it named the time, and was not yet there.
+    expect(f.logs.filter((line) => line.startsWith("check ")).slice(-2)).toEqual([
+      `check at ${isoSeconds(R - CHECK_EVERY_MS)}: 0 runs read; old-file runs not completed: none; ready at ${isoSeconds(R)}`,
+      `check at ${isoSeconds(R)}: 0 runs read; old-file runs not completed: none; ready at ${isoSeconds(R)}`,
+    ]);
+  });
+
+  it("P12: the evidence comes once, after the check that is ready: M, the parts, every run, then R", async () => {
+    const f = fakeIO({
+      runs: [run(1, PARENT, "completed"), run(2, CHILD, "in_progress", { created: START - 100 * MIN })],
+      descendants: [CHILD],
+    });
+    expect(await purge(f)).toBe(0);
+    const evidence = f.logs.indexOf(`M ${M}`);
+    expect(f.logs.slice(evidence - 1, evidence + 6)).toEqual([
+      `check at ${isoSeconds(R)}: 2 runs read; old-file runs not completed: none; ready at ${isoSeconds(R)}`,
+      `M ${M}`,
+      `part ${isoSeconds(START - WINDOW_MS)}..${isoSeconds(R)}: 2 runs read, total_count 2`,
+      `run 2: head_sha ${CHILD}, not old-file, status in_progress, updated_at ${isoSeconds(START - 60 * MIN)}`,
+      `run 1: head_sha ${PARENT}, old-file, status completed, updated_at ${isoSeconds(START - 60 * MIN)}`,
+      `R ${isoSeconds(R)}`,
+      `cut ${isoSeconds(CUT)}`,
+    ]);
+    expect(f.logs.filter((line) => line.startsWith("M "))).toHaveLength(1);
+  });
+
+  it("P13: deletes every entry at or before the cut, on every page, one call at a time, and keeps the rest", async () => {
+    // 250 entries over three pages, their times shuffled across the pages: minutes -124..125 from
+    // the cut, each once.
+    const caches = Array.from({ length: 250 }, (_, i) => cache(1_000 + i, isoSeconds(CUT + (((i * 37) % 250) - 124) * MIN)));
+    const due = caches.filter((c) => Date.parse(c.createdAt as string) <= CUT);
+    const kept = caches.filter((c) => Date.parse(c.createdAt as string) > CUT);
+    expect([due.length, kept.length]).toEqual([125, 125]);
+    const before = caches.find((c) => c.createdAt === isoSeconds(CUT - MIN))!;
+    const after = caches.find((c) => c.createdAt === isoSeconds(CUT + MIN))!;
+
+    const f = fakeIO({ caches });
+    expect(await purge(f)).toBe(0);
+    expect(new Set(deleteIds(f))).toEqual(new Set(due.map((c) => String(c.id))));
+    expect(deleteIds(f)).toHaveLength(125);
+    expect(deleteIds(f)).toContain(String(before.id));
+    expect(deleteIds(f)).not.toContain(String(after.id));
+    expect(f.caches.map((c) => c.id)).toEqual(kept.map((c) => c.id));
+    expect(f.maxInFlight).toBe(1);
+
+    // Round 1 reads pages 1-3 before its first delete; the second list reads what is left.
+    expect(callsTo(f, "listCaches").map(([, page]) => page)).toEqual([1, 2, 3, 1, 2]);
+    expect(nthCall(f, "listCaches", 3)).toBeLessThan(nthCall(f, "deleteCache", 1));
+    expect(nthCall(f, "deleteCache", 125)).toBeLessThan(nthCall(f, "listCaches", 4));
+
+    expect(f.logs).toContain(`cache ${before.id}, created_at ${isoSeconds(CUT - MIN)}: deleted`);
+    expect(f.logs.slice(-2)).toEqual(["cache-purge: deleted 125", "cache-purge: left from before the purge: 0"]);
+    // Only the two pinned lines carry the pinned prefixes; no per-delete line does.
+    expect(linesWith(f, ...PINNED)).toHaveLength(2);
+  });
+
+  it("an entry created at the cut, written with milliseconds, is deleted, and its line shows that time", async () => {
+    const atCut = `${isoSeconds(CUT).slice(0, -1)}.000Z`;
+    const f = fakeIO({ caches: [cache(11, atCut)] });
+    expect(await purge(f)).toBe(0);
+    expect(deleteIds(f)).toEqual(["11"]);
+    expect(linesWith(f, "cache 11,")).toEqual([`cache 11, created_at ${atCut}: deleted`]);
+  });
+
+  it("P14: a delete answered 404 counts as gone, and the run exits 0", async () => {
+    // Another purge deletes the entry between this one's list and its delete.
+    const f = fakeIO({
+      caches: [cache(12, isoSeconds(CUT - MIN))],
+      afterList: { 1: (held) => void held.splice(0, 1) },
+    });
+    expect(await purge(f)).toBe(0);
+    expect(deleteIds(f)).toEqual(["12"]);
+    expect(f.logs).toContain(`cache 12, created_at ${isoSeconds(CUT - MIN)}: already gone`);
+    expect(f.logs.slice(-2)).toEqual(["cache-purge: deleted 0", "cache-purge: left from before the purge: 0"]);
+  });
+
+  it("P15: an entry the first list missed is deleted in round 2, and the run exits 0", async () => {
+    const x = cache(14, isoSeconds(CUT - 30 * MIN));
+    const f = fakeIO({
+      caches: [cache(13, isoSeconds(CUT - MIN))],
+      afterList: { 1: (held) => void held.push(x) },
+    });
+    expect(await purge(f)).toBe(0);
+    expect(deleteIds(f)).toEqual(["13", "14"]);
+    expect(nthCall(f, "listCaches", 2)).toBeLessThan(nthCall(f, "deleteCache", 2));
+    expect(callsTo(f, "listCaches")).toHaveLength(3);
+    expect(f.logs.slice(-2)).toEqual(["cache-purge: deleted 2", "cache-purge: left from before the purge: 0"]);
+  });
+
+  it("P15: an entry still listed after three rounds of 204s is left after a fourth list, and the run exits 1", async () => {
+    const f = fakeIO({ caches: [cache(15, isoSeconds(CUT - MIN))], deletes: { "15": [DELETED, DELETED, DELETED] } });
+    expect(await purge(f)).toBe(1);
+    expect(callsTo(f, "listCaches")).toHaveLength(ROUNDS + 1);
+    expect(deleteIds(f)).toEqual(["15", "15", "15"]);
+    expect(nthCall(f, "deleteCache", 3)).toBeLessThan(nthCall(f, "listCaches", 4));
+    expect(f.logs.slice(-2)).toEqual(["cache-purge: deleted 3", "cache-purge: left from before the purge: 1"]);
+  });
+
+  it("P16: an entry created after the cut, between a list and its deletes, is kept, and the run exits 0", async () => {
+    const rebuilt = cache(17, isoSeconds(CUT + 5 * MIN));
+    const f = fakeIO({
+      caches: [cache(16, isoSeconds(CUT - MIN))],
+      afterList: { 1: (held) => void held.push(rebuilt) },
+    });
+    expect(await purge(f)).toBe(0);
+    expect(deleteIds(f)).toEqual(["16"]);
+    expect(f.caches).toEqual([rebuilt]);
+    expect(callsTo(f, "listCaches")).toHaveLength(2);
+    expect(f.logs.slice(-2)).toEqual(["cache-purge: deleted 1", "cache-purge: left from before the purge: 0"]);
+  });
+
+  const leaks = ["injected", "::error::bad", TOKEN];
+
+  it("P17: a dry run prints no run title, no field that fails its check, and not the token", async () => {
+    const bad = "::error::bad";
+    const f = fakeIO({
+      runs: [
+        run(1, PARENT, "completed", { displayTitle: "::error::injected" }),
+        run(bad, bad, bad, { updatedAt: bad, displayTitle: "::error::injected", created: START - 90 * MIN }),
+      ],
+      caches: [cache(21, isoSeconds(CUT - MIN), { key: "::error::injected" })],
+    });
+    expect(await purge(f, "1")).toBe(0);
+    expect(linesWith(f, ...leaks)).toEqual([]);
+    expect(f.logs).toContain("run (unexpected): head_sha (unexpected), old-file, status (unexpected), updated_at (unexpected)");
+    expect(f.logs).toContain(
+      `check at ${isoSeconds(START)}: 2 runs read; old-file runs not completed: (unexpected); blocked`,
+    );
+  });
+
+  it("P17: a purge prints no cache key, and deletes an entry whose created_at fails its check", async () => {
+    const f = fakeIO({
+      caches: [
+        cache(22, "::error::bad", { key: "::error::injected" }),
+        cache(23, isoSeconds(CUT - MIN), { key: "::error::injected" }),
+        cache(24, isoSeconds(CUT + MIN), { key: "::error::injected" }),
+      ],
+    });
+    expect(await purge(f)).toBe(0);
+    expect(linesWith(f, ...leaks)).toEqual([]);
+    expect(deleteIds(f)).toEqual(["22", "23"]);
+    expect(f.logs).toContain("cache 22, created_at (unexpected): deleted");
+    expect(f.logs.slice(-2)).toEqual(["cache-purge: deleted 2", "cache-purge: left from before the purge: 0"]);
+  });
+
+  it("never sends an id that is not digits to deleteCache, and counts it as left when at or before the cut", async () => {
+    const f = fakeIO({
+      caches: [
+        cache("77x", isoSeconds(CUT - MIN)),
+        cache([9876], isoSeconds(CUT + MIN)),
+        cache(26, isoSeconds(CUT - MIN)),
+      ],
+    });
+    expect(await purge(f)).toBe(1);
+    expect(deleteIds(f)).toEqual(["26"]);
+    expect(callsTo(f, "listCaches")).toHaveLength(ROUNDS + 1);
+    expect(linesWith(f, "77x", "9876")).toEqual([]);
+    expect(f.logs.filter((line) => line.startsWith("cache (unexpected),"))).toHaveLength(ROUNDS);
+    expect(f.logs.slice(-2)).toEqual(["cache-purge: deleted 1", "cache-purge: left from before the purge: 1"]);
+  });
+
+  it("P18: a delete answered 500 three times waits 60 s, then 120 s, and is left for the next round", async () => {
+    const f = fakeIO({
+      caches: [cache(31, isoSeconds(CUT - MIN))],
+      deletes: { "31": [refused(500), refused(500), refused(500)] },
+    });
+    expect(await purge(f)).toBe(0);
+    expect(f.sleeps).toEqual([...WAITS, 60_000, 120_000]);
+    expect(deleteIds(f)).toEqual(["31", "31", "31", "31"]);
+    expect(nthCall(f, "listCaches", 2)).toBeLessThan(nthCall(f, "deleteCache", 4));
+    expect(f.logs).toContain(`cache 31, created_at ${isoSeconds(CUT - MIN)}: left: HTTP 500`);
+    expect(f.caches).toEqual([]);
+    expect(f.logs.slice(-2)).toEqual(["cache-purge: deleted 1", "cache-purge: left from before the purge: 0"]);
+  });
+
+  const once: [string, Answer<never>, string][] = [
+    ["401", refused(401), "HTTP 401"],
+    ["403 with no hints", refused(403), "HTTP 403"],
+    ["422", refused(422), "HTTP 422"],
+  ];
+  it.each(once)("P19: a delete answered %s is tried once and left for the next round", async (_, answer, text) => {
+    const f = fakeIO({ caches: [cache(32, isoSeconds(CUT - MIN))], deletes: { "32": [answer] } });
+    expect(await purge(f)).toBe(0);
+    expect(f.sleeps).toEqual(WAITS);
+    expect(deleteIds(f)).toEqual(["32", "32"]);
+    expect(nthCall(f, "listCaches", 2)).toBeLessThan(nthCall(f, "deleteCache", 2));
+    expect(f.logs).toContain(`cache 32, created_at ${isoSeconds(CUT - MIN)}: left: ${text}`);
+    expect(f.logs.slice(-2)).toEqual(["cache-purge: deleted 1", "cache-purge: left from before the purge: 0"]);
+  });
+
+  it("P18: a cache list that fails three times exits 1 and deletes nothing more", async () => {
+    const f: Fake = fakeIO({
+      caches: [cache(33, isoSeconds(CUT - MIN))],
+      afterList: {
+        1: (held) => {
+          held.push(cache(34, isoSeconds(CUT - 2 * MIN)));
+          f.script.listCaches.push(refused(500), refused(500), refused(500));
+        },
+      },
+    });
+    expect(await purge(f)).toBe(1);
+    expect(deleteIds(f)).toEqual(["33"]);
+    expect(callsTo(f, "listCaches")).toHaveLength(4);
+    expect(f.sleeps).toEqual([...WAITS, 60_000, 120_000]);
+    expect(f.logs.at(-1)).toContain("HTTP 500");
+    expect(linesWith(f, ...PINNED)).toEqual([]);
+  });
+
+  it("P20: a dry run whose check names a ready time reads once, lists every page of caches, and deletes nothing", async () => {
+    const caches = Array.from({ length: 150 }, (_, i) => cache(2_000 + i, isoSeconds(CUT - (i + 1) * MIN)));
+    const f = fakeIO({ runs: [run(1, PARENT, "completed")], caches });
+    expect(await purge(f, "1")).toBe(0);
+    expect(f.sleeps).toEqual([]);
+    expect(callsTo(f, "listRuns")).toHaveLength(1);
+    expect(callsTo(f, "deleteCache")).toEqual([]);
+    expect(callsTo(f, "listCaches").map(([, page]) => page)).toEqual([1, 2]);
+    expect(f.logs).toEqual([
+      `M ${M}`,
+      `part ${isoSeconds(START - WINDOW_MS)}..${isoSeconds(START)}: 1 runs read, total_count 1`,
+      `run 1: head_sha ${PARENT}, old-file, status completed, updated_at ${isoSeconds(START - 60 * MIN)}`,
+      `check at ${isoSeconds(START)}: 1 runs read; old-file runs not completed: none; ready at ${isoSeconds(R)}`,
+      "dry run: 150 caches read on main, total_count 150; none deleted",
+    ]);
+  });
+
+  it("P20: a dry run whose check is blocked reads once, lists the caches, and deletes nothing", async () => {
+    const f = fakeIO({ runs: [run(1, PARENT, "in_progress")], caches: [cache(41, isoSeconds(CUT - MIN))] });
+    expect(await purge(f, "1")).toBe(0);
+    expect(f.sleeps).toEqual([]);
+    expect(callsTo(f, "deleteCache")).toEqual([]);
+    expect(callsTo(f, "listCaches")).toEqual([["listCaches", 1]]);
+    expect(f.logs).toContain(`run 1: head_sha ${PARENT}, old-file, status in_progress, updated_at ${isoSeconds(START - 60 * MIN)}`);
+    expect(f.logs.slice(-2)).toEqual([
+      `check at ${isoSeconds(START)}: 1 runs read; old-file runs not completed: 1; blocked`,
+      "dry run: 1 caches read on main, total_count 1; none deleted",
+    ]);
+  });
+
+  const failedReads: [string, (f: Fake) => void, Parameters<typeof fakeIO>[0]][] = [
+    ["listCaches answers 401", (f) => f.script.listCaches.push(refused(401)), {}],
+    ["listRuns answers 401", (f) => f.script.listRuns.push(refused(401)), {}],
+    ["fetchMain fails", () => {}, { fetchFails: true }],
+  ];
+  it.each(failedReads)("P20: a dry run where %s exits 1, with no sleep and no delete", async (_, script, o) => {
+    const f = fakeIO({ ...o, runs: [run(1, PARENT, "completed")], caches: [cache(42, isoSeconds(CUT - MIN))] });
+    script(f);
+    expect(await purge(f, "1")).toBe(1);
+    expect(f.sleeps).toEqual([]);
+    expect(callsTo(f, "deleteCache")).toEqual([]);
   });
 });
