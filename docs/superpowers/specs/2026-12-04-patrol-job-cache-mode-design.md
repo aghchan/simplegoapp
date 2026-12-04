@@ -26,7 +26,7 @@ Anti-goal: a patrol job that no longer starts. The pre-merge run catches it befo
 
 ## Fit with existing features
 
-- basetobase-agent.yml: gains the key at the top, with a comment saying why, and a guard step right after the two checkouts (:54, :58), before setup-go. The comment at :64 is reworded to say the two flags keep those actions from trying a cache the workflow already denies.
+- basetobase-agent.yml: gains the key at the top, with a comment saying why, and a guard step right after the two checkouts (:54, :58), before setup-go, that logs exactly `cache mode: <ACTIONS_CACHE_MODE>` and fails the job unless the value is `none`. The comment at :64 is reworded to say the two flags keep those actions from trying a cache the workflow already denies.
 - Dispatch dispatches the workflow as before (`dispatchWorkflow`, basetobase/dispatch/src/github/client.ts:156, called at do.ts:482), with the same inputs; the forwarder is unchanged.
 - basetobase/CLAUDE.md:38, the Agent jobs bullet, gains one clause: the workflow sets `cache-mode: none` because the job runs PR code, a guard step checks it, and agent-workflow.test.ts pins both.
 - The job restores no cache today ("Why"), so its runs see no change but the guard step's line.
@@ -47,14 +47,14 @@ None, because the job's load is unchanged but for one short guard step, and it u
 
 - `cache-mode` is a github.com workflow key (https://github.com/github/docs/blob/main/data/features/actions-cache-mode.yml, `fpt: '*'`, read 2026-12-04; syntax at https://github.com/github/docs/blob/main/content/actions/reference/workflows-and-actions/workflow-syntax.md, :421-439, read 2026-12-04).
 - The guard step uses `actions/github-script@v9`, pinned by major like the workflow's other actions (`actions/checkout@v6`, :54). It is a JavaScript action (`using: node24`, https://github.com/actions/github-script/blob/v9/action.yml, read 2026-12-04), so the runner gives it `ACTIONS_CACHE_MODE`, which `run` steps do not get (dependency-caching.md:318). The `v9` tag exists (`git ls-remote https://github.com/actions/github-script`, read 2026-12-04). Its token input defaults to the job's own `contents: read` token, and the script makes no API call.
-- No new service, secret or cost. The step adds a few seconds a job; the pre-merge run measures it.
+- No new service, secret or cost. The guard step's time is measured on the pre-merge run and posted with it ("How we'll know it works").
 
 ## Security
 
 - Callers are unchanged: Dispatch's App dispatches the job, and its permissions stay `contents: read` and `id-token: write` (basetobase-agent.yml:25-27). Cache access goes from `write` to `none` (dependency-caching.md:311).
 - The guard step runs main's workflow text before the agent starts, and it reads only an environment variable.
 - What this does not cover: code with sudo can still read the job's runtime token. The barrier is that token's server-side scope (dependency-caching.md:291), which this design takes from GitHub's docs and does not test; the guard shows the mode the runner granted.
-- Jobs already running at the merge keep the old file. §1 merges only when no agent job is in flight (the dashboard shows no open run with a live agent). A GitHub re-run of an older job reaches PR code only if Dispatch answers its brief, and Dispatch answers 410 once that agent is done (basetobase/CLAUDE.md:36); the owner's retries dispatch a fresh run, which uses the new file (basetobase/CLAUDE.md:27).
+- Jobs already running at the merge keep the old file. §1 merges only when no agent job is in flight: `gh api 'repos/aghchan/simplegoapp/actions/workflows/basetobase-agent.yml/runs?status=in_progress'` and the same with `status=queued` both read `total_count` 0 just before the merge. A GitHub re-run of an older job reaches PR code only if Dispatch answers its brief, and Dispatch answers 410 once that agent is done (basetobase/CLAUDE.md:36); the owner's retries dispatch a fresh run, which uses the new file (basetobase/CLAUDE.md:27).
 - No secret or personal data moves.
 
 ## Failure and rollback
@@ -62,13 +62,13 @@ None, because the job's load is unchanged but for one short guard step, and it u
 - GitHub refuses the key: the pre-merge run fails to start, and nothing has shipped.
 - After the merge, a refused dispatch becomes the agent's failure `dispatch failed: <message>` (do.ts:479-492), which fails the check and shows on the dashboard.
 - The guard fails (the mode is not `none`, or GitHub stops setting `ACTIONS_CACHE_MODE`): every agent job fails loudly. A skipped cache step never fails a job (workflow-syntax.md:439), so only the guard can.
-- The fix for either is a PR to basetobase-agent.yml, which is unpatrolled (basetobase/config/basetobase.json:27) and gets the neutral check, then the owner's retry of the failed agents (basetobase/CLAUDE.md:27).
+- The fix for either is a PR to basetobase-agent.yml, which gets the neutral check ("Delivery"), then the owner's retry of the failed agents (basetobase/CLAUDE.md:27).
 - A revert of §1 brings back `write` for PR code. The owner accepts that risk for as long as the revert stands; the revert PR's description says so and names the follow-up, a fix PR that restores the key.
 
 ## How we'll know it works
 
-- **Test** (basetobase/shared/test/agent-workflow.test.ts, following config.test.ts's readFileSync and regex form, basetobase/shared/test/config.test.ts:37-55, picked up by basetobase/vitest.config.ts:10). A helper, `cacheModeProblems(text)`, takes every line that holds `cache-mode` and is not a comment, and returns a problem unless there is exactly one, `cache-mode: none` at column 0 before `jobs:`. Rows that must give a problem: the line removed; the line moved under `jobs.agent`; a flow-style `{ cache-mode: write }` in a job; the line present only as a comment; the value `read`. The real file gives none. The test also asserts that the guard step's `uses: actions/github-script@v9` comes before `exec node`, and that `cache: false` and `package-manager-cache: false` are present. basetobase-ci runs it on the PR, since its `pull_request` paths include `.github/workflows/basetobase-*.yml` (basetobase-ci.yml:10).
-- **Pre-merge run.** With the owner's approval, given at sign-off, the builder dispatches basetobase-agent.yml on the §1 branch, with run_id `cache-mode-check`, agent_id `check`, a random nonce and the PR head as sha. Expected: the run starts, so GitHub accepts the key; the guard logs `cache mode: none` and passes; the forwarder is refused its brief and the job fails there. The refusal is harmless: an unknown run has no stored state, so `authorize` finds nothing and `brief` and `failure` answer forbidden without writing (do.ts:262-280, basetobase/dispatch/src/routes/agent.ts:57-60, :88-93). The OIDC check accepts any ref of this workflow (basetobase/dispatch/src/auth/oidc.ts:18-28), so the refusal is the unknown run, not the branch. The failure-report step's call is refused too, and it is `continue-on-error`. The run's link and the guard's line are posted on the §1 PR before merge.
+- **Test** (basetobase/shared/test/agent-workflow.test.ts, following config.test.ts's readFileSync and regex form, basetobase/shared/test/config.test.ts:37-55, picked up by basetobase/vitest.config.ts:10). A helper, `cacheModeProblems(text)`, takes every line that holds `cache-mode` and is not a comment, and returns a problem unless there is exactly one, `cache-mode: none` at column 0 before `jobs:`. Rows that must give a problem: the line removed; the line moved under `jobs.agent`; a flow-style `{ cache-mode: write }` in a job; the line present only as a comment; the value `read`. The real file gives none. The test also asserts that the guard step's `uses: actions/github-script@v9` comes before the forwarder's `exec node` step (basetobase-agent.yml:75), and that `cache: false` and `package-manager-cache: false` are present. basetobase-ci runs it on the PR, since its `pull_request` paths include `.github/workflows/basetobase-*.yml` (basetobase-ci.yml:10).
+- **Pre-merge run.** With the owner's approval, given at sign-off, the builder dispatches basetobase-agent.yml on the §1 branch, with run_id `cache-mode-check`, agent_id `check`, a random nonce and the PR head as sha. Expected: the run starts, so GitHub accepts the key; the guard logs `cache mode: none` and passes; the forwarder is refused its brief and the job fails there. The refusal is harmless: an unknown run has no stored state, so `authorize` finds nothing and `brief` and `failure` answer forbidden without writing (do.ts:262-280, basetobase/dispatch/src/routes/agent.ts:57-60, :88-93). The OIDC check accepts any ref of this workflow (basetobase/dispatch/src/auth/oidc.ts:18-28), so the refusal is the unknown run, not the branch. The failure-report step's call is refused too, and that step is `continue-on-error` (basetobase-agent.yml:89-91). The run's link, the guard's line and the guard step's duration are posted on the §1 PR before merge.
 - **After merge.** The builder posts the first patrol job's guard line on the §1 PR.
 
 ## Approaches
@@ -86,12 +86,13 @@ None, because the job's load is unchanged but for one short guard step, and it u
 - `cache-mode: none` at the workflow level **(designer's call)**. Why: the job runs unaccepted code under a trusted trigger on main's ref, so least privilege is no cache access, and the workflow level covers jobs added later. Over: job-level `none`, which a new job would silently skip. Accepts: no job in this workflow can use a cache without editing this line.
 - `cache: false` and `package-manager-cache: false` stay, pinned by the test **(designer's call)**. Why: they keep the two actions from attempting a cache step the token refuses, and stay correct if the key is ever removed. Over: removing them as redundant. Accepts: two lines that repeat the key's effect.
 - The guard fails the job rather than warning **(designer's call)**. Why: it is the only check that runs on every job, and a warning in a log nobody reads protects nothing. Over: logging the mode without failing. Accepts: if GitHub ever stops setting `ACTIONS_CACHE_MODE`, every agent job fails until a fix PR.
-- A pre-merge dispatch on the §1 branch **(designer's call)**. Why: it is the only way to see GitHub accept the key before main carries it, since the job runs only by dispatch and Dispatch dispatches only main (do.ts:482). Over: detecting a refusal after the merge and reverting, which fails every agent job meanwhile. Accepts: one failed throwaway run and two refused calls to Dispatch.
+- A pre-merge dispatch on the §1 branch **(designer's call)**. Why: it is the only way to see GitHub accept the key before main carries it, since the job runs only by dispatch and Dispatch dispatches it on main ("Why"). Over: detecting a refusal after the merge and reverting, which fails every agent job meanwhile. Accepts: one failed throwaway run and two refused calls to Dispatch.
+- Rollback is a revert, which reopens `write` while it stands **(designer's call)**. Why: the pre-merge run leaves only a guard or dispatch failure after the merge, and a revert is the fastest way back to running agents. Over: dispatching the agent workflow on a dedicated non-default ref, so any cache it wrote landed outside main's scope (dependency-caching.md:243-245), which is a Dispatch change and a branch kept equal to main. Accepts: while a revert stands, agent jobs have cache write again, and the revert PR names the fix PR that ends it ("Failure and rollback").
 - The rule is recorded in basetobase/CLAUDE.md as well as the comment and the test **(designer's call)**. Why: that file is where the agent jobs' rules live (:38), and a session extending the workflow reads it first. Over: the comment and the test alone. Accepts: one more place to keep in step.
 
 ## Left to the builder
 
-The wording of the comments, the guard's script and its message, and the test names.
+The wording of the comments, the guard's script and its failure message, and the test names.
 
 ## Design review
 
@@ -115,3 +116,6 @@ Pre-check: 7 found, 7 fixed
 - FUN-4 Rollback and the 'GitHub refuses the key' failure are asserted, not tested or sourced: revised Failure and rollback
 - FUN-5 Other cache paths in the job are not enumerated: revised Security
 - FUN-6 Keeping `cache: false` and `package-manager-cache: false` removes the only observable difference and is untested: revised Decisions
+
+Round 2:
+Pre-check: 8 found, 7 fixed (the eighth read the round-1 challenge lines as pre-check findings)
