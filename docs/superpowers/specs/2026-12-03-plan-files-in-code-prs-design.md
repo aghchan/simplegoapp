@@ -894,4 +894,4 @@ Round 20:
 Scope: the re-check of revision 19's answer to SEC-28 by the full panel; the pre-check found nothing.
 Pre-check: 0 found
 
-Quorum: GOAL, BLD, QLT, SCL, INF, FUN, SEC clear on revision 19
+Quorum: GOAL, BLD, QLT, SCL, INF, FUN, SEC clear on revision 20
