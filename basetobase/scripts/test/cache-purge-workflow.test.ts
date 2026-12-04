@@ -11,6 +11,10 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 const CHECKOUT = "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803";
 const SETUP_NODE = "actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38";
+// The run step's whole environment: no other name, so PURGE_DRY_RUN is never set, and M is the
+// commit pushed.
+const RUN_ENV = { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}", PURGE_SHA: "${{ github.sha }}" };
+const byKey = (v: unknown) => Object.entries(obj(v)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 
 function purgeWorkflowProblems(workflow: Workflow): string[] {
   const found = [...workflow.problems];
@@ -32,12 +36,15 @@ function purgeWorkflowProblems(workflow: Workflow): string[] {
   if (!same(top.permissions, { actions: "write", contents: "read" })) found.push("permissions are not actions write, contents read");
   if (top["cache-mode"] !== "none") found.push("top-level cache-mode is not the string none");
   if (Object.hasOwn(top, "concurrency")) found.push("top level has concurrency");
+  // The run step's env is the purge's only environment: one at a wider level reaches it too.
+  if (Object.hasOwn(top, "env")) found.push("top level has env");
   const jobs = obj(top.jobs);
   if (!same(Object.keys(jobs), ["purge"])) found.push("jobs is not exactly purge");
   for (const [name, job] of Object.entries(jobs)) {
     if (Object.hasOwn(obj(job), "permissions")) found.push(`job ${name} has permissions`);
     if (Object.hasOwn(obj(job), "cache-mode")) found.push(`job ${name} has its own cache-mode`);
     if (Object.hasOwn(obj(job), "concurrency")) found.push(`job ${name} has concurrency`);
+    if (Object.hasOwn(obj(job), "env")) found.push(`job ${name} has env`);
   }
   const purge = obj(jobs.purge);
   if (purge["timeout-minutes"] !== 330) found.push("timeout-minutes is not 330");
@@ -54,7 +61,7 @@ function purgeWorkflowProblems(workflow: Workflow): string[] {
   }
   const runs = steps.filter((s) => Object.hasOwn(s, "run"));
   if (runs.length !== 1 || runs[0]?.run !== "node scripts/src/cache-purge.ts") found.push("the one run step is not the purge");
-  if (!same(Object.keys(obj(runs[0]?.env)).sort(), ["GITHUB_TOKEN", "PURGE_SHA"])) found.push("run env keys are not GITHUB_TOKEN and PURGE_SHA");
+  if (!same(byKey(runs[0]?.env), byKey(RUN_ENV))) found.push("run env is not exactly GITHUB_TOKEN and PURGE_SHA, with their values");
   return found;
 }
 
@@ -123,6 +130,9 @@ describe("basetobase-cache-purge.yml", () => {
     ["unpinned", (t) => replaceLine(t, CHECKOUT_LINE, "      - uses: actions/checkout@v6")],
     ["timeout", (t) => replaceLine(t, "    timeout-minutes: 330", "    timeout-minutes: 360")],
     ["dry run", (t) => insertAfter(t, PURGE_SHA, '          PURGE_DRY_RUN: "1"')],
+    ["workflow env", (t) => insertBefore(t, "jobs:", "env:", '  PURGE_DRY_RUN: "1"')],
+    ["job env", (t) => insertAfter(t, PURGE, "    env:", '      PURGE_DRY_RUN: "1"')],
+    ["sha before the push", (t) => replaceLine(t, PURGE_SHA, "          PURGE_SHA: ${{ github.event.before }}")],
   ];
   it.each(rows)("purgeWorkflowProblems fails: %s", (_name, mutate) => {
     const text = mutate(real.text);
