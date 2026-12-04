@@ -131,13 +131,13 @@ satisfies it:
   minor step overtakes their patch.
 - Connector §2's release, queued, at the follow-up PR's merge commit,
   whose release ends "Releases"' Held entry: connector §2, :1138
-  ("tagged v0.5.0"). Its number is the one step 11 gives when it is released, so
+  ("tagged v0.5.0"). Its number is the next minor when it is released (Decisions), so
   the row's rule overtakes :1138, as it does §3's lines. PR #26 is that §2, open and
   unmerged: `state` open, `merged` false and `merged_at` null in
   `gh api repos/aghchan/simplegoapp/pulls/26`, read 2026-12-04. Other
   sections refer to this read.
 - Connector §3, :1147 ("tagged v0.6.0") and :1158 ("thetraveler requires
-  v0.6.0"). Its number is the one step 11 gives when it is released, so
+  v0.6.0"). Its number is the next minor when it is released (Decisions), so
   the row's rule overtakes both lines, as it does a patch line.
   thetraveler requires the first release that contains connector §3,
   whose commit the revised connector design names.
@@ -1494,7 +1494,7 @@ None, because no table changes. A tag is a git ref on origin.
 
 | Item | Version or source | Cost |
 |---|---|---|
-| GitHub Actions, `ubuntu-latest` | Already used by every workflow here (ci.yml:10) | $0: this repo is public (REST, 2026-12-03), and standard hosted runners are free in public repositories (gh-docs:billing/concepts/product-billing/github-actions, "Included compute usage and storage"). If it went private, minutes would meter against the owner's plan: $12 a month included on GitHub Free and $18 on Pro, at $0.006 a minute for a standard Linux runner (same page). The first month's minutes and their price on a private repository, release.yml's and those the release tests add to `ci`, are in "Scaling", Cost, and 1,250 minutes at 10x would cost $7.50 (1,250 × $0.006), inside either amount on its own; `ci`'s existing minutes draw on the same amount and are not this design's. The real cost stays $0 while the repository is public. The workflow is revisited if the visibility changes. |
+| GitHub Actions, `ubuntu-latest` | Already used by every workflow here (ci.yml:10) | $0: this repo is public (REST, 2026-12-03), and standard hosted runners are free in public repositories (gh-docs:billing/concepts/product-billing/github-actions, "Included compute usage and storage"). If it went private, minutes would meter against the owner's plan: $12 a month included on GitHub Free and $18 on Pro, at $0.006 a minute for a standard Linux runner (same page). The first month's minutes and their price on a private repository, release.yml's and those the release tests add to `ci`, are in "Scaling", Cost, and 1,250 minutes at 10x would cost $7.50 (1,250 × $0.006), and `ci`'s existing jobs billed 103 minutes in the last 30 days (verify 78, plugin 25, each job rounded up to a whole minute; the jobs of the 25 runs in "Scaling", Cost, `gh api repos/aghchan/simplegoapp/actions/runs/<id>/jobs`, read 2026-12-04). Together that is about 228 minutes ($1.37) a month, and at 10x about 2,280 minutes ($13.68): inside Pro's $18 and past Free's $12, so a private repository on Free would pay about $1.68 a month beyond the included amount at 10x. The real cost stays $0 while the repository is public. The workflow is revisited if the visibility changes. |
 | `actions/checkout` | Pinned in **release.yml**: the commit of v6.1.0, which `v6` also points at (`git ls-remote https://github.com/actions/checkout 'refs/tags/v6*'`, 2026-12-03; this session's proxy refuses `gh api` for that repository). Pinned by SHA because the job holds `contents: write` and writes permanent refs. The repo has no dependabot.yml (.github/ holds only workflows/, 2026-12-03), so bumps are by hand (**cmd/release/CLAUDE.md**). | $0 |
 | `actions/setup-go` | Pinned in **release.yml**: the commit of v6.5.0, which `v6` also points at (the same read on https://github.com/actions/setup-go). Pinned and bumped as checkout. Its cache is off ("Security"). | $0 |
 | Actions cache | Not used, by the no-cache rule ("Security", Go cache). So the repository's 10 GB cache allowance (gh-docs:billing/concepts/product-billing/github-actions line 51) and its usage, which this session cannot read (`actions/cache/usage` → 403, 2026-12-03), do not bear on a release. The cost is a cold build ("Scaling", Cost). | $0 |
@@ -1840,7 +1840,7 @@ are in "Failure and rollback".
   it did before §1 (2026-12-04), or reads `state` `deleted`, a value the
   REST description's `workflow` schema allows (line 171165 of the file in
   **release program** Sources, read 2026-12-04); `grep -c '^## Releases'
-  CLAUDE.md` prints 0; `git ls-tree --name-only origin/main cmd` prints
+  CLAUDE.md` prints 0; `git ls-tree --name-only origin/main cmd/release` prints
   nothing and `grep -c 'cmd/release' CLAUDE.md` prints 0, as on b3b4b7a
   (2026-12-04); and, when §1 carried ci.yml's `permissions` ("Owner
   questions"), `grep -c 'contents: read' .github/workflows/ci.yml`
@@ -2472,7 +2472,9 @@ expected line below from the latest read (Decisions):
 - `<latest>` is origin's latest release-shaped tag, and `<list>` its
   successors as step 11 writes them;
 - `<next>` is the first queued release that origin lacks, and `<merge>`
-  its merge commit's full SHA (Delivery lists the queue). While that commit
+  its merge commit's full SHA (Delivery lists the queue). Its version is
+  the queue's: v0.4.0, or the next minor after `<latest>` for a release
+  whose number no merged design fixes (Decisions). While that commit
   does not exist, the checks wait for it, and the read before the next
   dispatch comes after the wait. When origin holds every queued release,
   the checks wait for the next release a merged design names;
@@ -2621,7 +2623,7 @@ and is outside this design.
 
 The queue, in order: v0.4.0 at b3b4b7a; and connector §2's release at
 the follow-up PR's merge commit, the release that ends "Releases"' Held
-entry, its number the one step 11 gives when it is released. PR #26 (open: "Fit with existing features") says the fix comes "back through
+entry, its number the next minor after origin's latest release when it is released (Decisions). PR #26 (open: "Fit with existing features") says the fix comes "back through
 a revision of the connector design, then a small code PR", and: "`v0.5.0`
 should be tagged only after that PR lands, so no released version has the
 gap." (`gh api repos/aghchan/simplegoapp/pulls/26 --jq .body`, "For the
@@ -2629,8 +2631,8 @@ owner", read 2026-12-03). Held overtakes that line's number (Decisions).
 The queue ends there (Decisions). thetraveler
 requires the first release that contains connector §3. That release
 becomes the next release a merged design names once the revised
-connector design lands and names its commit, and its number is the one
-step 11 gives when it is released (Decisions); the live checks'
+connector design lands and names its commit, and its number is the
+next minor by the same rule (Decisions); the live checks'
 empty-queue rule already covers it. v0.4.0 is planned as L2's tag. If it
 reaches origin first (the owner's hand flow stays open), the live checks
 take connector §2's release as `<next>`, restarting at L3 if they had begun, and wait for
@@ -3088,8 +3090,8 @@ designs name, under "Releases"' Held list.
   Step 12 refuses every commit older than the follow-up's release, so no
   gap commit is left to release. A release at a commit without PR #26's
   merge, v0.5.0 included, has no gap, so it ends nothing and holds
-  nothing. The follow-up's release takes the number step 11 gives, as
-  connector §3's does. Over: binding L2 only,
+  nothing. The follow-up's release takes the next minor, as
+  connector §3's does (the numbering Decision). Over: binding L2 only,
   through Delivery's queue, and leaving the hold to the connector design's
   revision, which lets a self-served release in that window ship the gap;
   the timed entry of revision 10, which ended at the follow-up's
@@ -3115,14 +3117,27 @@ designs name, under "Releases"' Held list.
   than §3's merge, and step 12 would refuse a release fixed at §3's merge.
   Over: naming §3's merge commit now. Accepts: §3's commit is named later,
   by the revised connector design.
-- No version is kept for connector §3: its number is the one step 11
-  gives when it is released, and thetraveler requires the first release
+- No version is kept for connector §3: its number is the next minor
+  when it is released, and thetraveler requires the first release
   that contains it **(designer's call)**. Why: a reserved number would
   hold every other release behind §3. Over: a Held entry that reserves
   v0.6.0 for §3, holding every commit without §3's merge until origin
   has v0.6.0. Accepts: connector :1158 names a number that may be wrong
   until the revised connector design restates it, and that design's
   revision says so.
+- A release whose number no merged design fixes takes the next minor
+  after origin's latest release (minor + 1, patch 0), one of step 11's
+  successors **(designer's call)**. Why: the live checks compute
+  `<next>` before each dispatch, and step 12 makes a tag permanent, so
+  the session is not left to pick among step 11's three; the weather
+  and web sign-in designs already release with "the next minor
+  version" (docs/superpowers/specs/2026-11-27-weather-design.md:609,
+  docs/superpowers/specs/2026-11-27-web-sign-in-and-pages-design.md:1018-1019),
+  and it gives v0.5.0 after v0.4.0, connector :1138's number. Over: the
+  next patch, step 11's first successor, which would mark a feature
+  release as a fix; and the owner naming the number at each dispatch,
+  which stops the checks on a question. Accepts: a release that holds
+  only fixes still takes a minor when no merged design names a patch.
 
 **Owner questions**
 - Tag ruleset on `refs/tags/v*` restricting updates and deletions, creation
