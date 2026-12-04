@@ -2681,7 +2681,9 @@ designs name, under "Releases"' Held list.
   uses it. Over: two shared fixture variants, a
   `v1.18446744073709551615.0` and a
   `v1.18446744073709551615.18446744073709551615` on B, each with a
-  refused version run through `steps` (242 builds). Accepts: the 0- and
+  refused version run through `steps`: R10 would grow from 21 rows to 23
+  and the shared builds from 43 to 45, about 0.24 s more at Bounds' 0.12 s
+  a build. Accepts: the 0- and
   1-successor cases are not run through `steps`.
 - The program lives in `cmd/release` **(designer's call)**. Why:
   aghchan/recruiter, the owner's other repo on this framework, keeps its
@@ -3386,3 +3388,6 @@ Pre-check: 9 found, 9 fixed
 - FUN-60 Held's decision procedure is run by no test or live check: R23 only pins its heading and rule line: revised How we'll know it works
 - FUN-61 R23's pin of Held's rule line is a string that the design's own CLAUDE.md text breaks across two lines: revised How we'll know it works
 - FUN-62 The post-revert hand check reads neither the kept ci.yml permissions nor the removal of cmd/release and its CLAUDE.md line: revised Failure and rollback
+
+Round 12:
+Pre-check: 1 found, 1 fixed
