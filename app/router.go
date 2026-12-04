@@ -1,10 +1,12 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
 	nethttp "net/http"
 	"reflect"
 
+	"github.com/aghchan/simplegoapp/pkg/auth"
 	"github.com/aghchan/simplegoapp/pkg/http"
 	"github.com/aghchan/simplegoapp/pkg/http/apierror"
 	"github.com/aghchan/simplegoapp/pkg/logger"
@@ -149,6 +151,25 @@ func newRouter(
 	}
 
 	return router
+}
+
+// mount registers the sign-in metadata routes; a nil signIn mounts nothing.
+func mount(router *mux.Router, signIn auth.Service) {
+	if signIn == nil {
+		return
+	}
+
+	body, err := json.Marshal(signIn.ResourceMetadata())
+	if err != nil {
+		panic("marshaling resource metadata: " + err.Error())
+	}
+
+	for _, path := range signIn.MetadataPaths() {
+		router.HandleFunc(path, func(w nethttp.ResponseWriter, r *nethttp.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Write(body)
+		}).Methods(nethttp.MethodGet)
+	}
 }
 
 func addImbeddedStructs(logger logger.Logger, singletonsByType map[reflect.Type]reflect.Value) {

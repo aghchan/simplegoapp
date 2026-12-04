@@ -223,3 +223,19 @@ func TestTimeoutBypassesWebsocketUpgradeCaseInsensitive(t *testing.T) {
 		t.Fatalf("mixed-case Upgrade header must bypass timeout, got %d", w.Code)
 	}
 }
+
+func TestHasAuthMiddleware(t *testing.T) {
+	t.Cleanup(func() { SetAuthMiddleware(nil) })
+	SetAuthMiddleware(nil)
+	if HasAuthMiddleware() {
+		t.Fatal("true with no hook")
+	}
+	SetAuthMiddleware(func(next http.Handler) http.Handler { return next })
+	if !HasAuthMiddleware() {
+		t.Fatal("false after SetAuthMiddleware")
+	}
+	SetAuthMiddleware(nil)
+	if HasAuthMiddleware() {
+		t.Fatal("true after SetAuthMiddleware(nil)")
+	}
+}
