@@ -1167,7 +1167,7 @@ PR may drop an entry once it has ended.
   - The runner reads workflow commands on stdout and stderr; write nothing to log but git's stderr; R3's, R5's and R12's hostile rows fail if an input reaches log.
   - Never add `--force` or a delete path to the push; R19 fails if you do.
   - Step 13 reads ci.yml's push runs on main; R27 fails if ci.yml's name, push trigger or read-only `permissions` change.
-  - Bump the pinned action SHAs in release.yml only by a pin-bump PR (design, Delivery §3): its two `uses:` lines and their version comments, to the newest tag of the same major. A session opens one when a release's annotations name either action (CLAUDE.md "Releases"); no Dependabot runs here, and the owner is never asked to.
+  - Bump the pinned action SHAs in release.yml only by a pin-bump PR (design, Delivery §3): its two `uses:` lines and their version comments, to the tag Delivery §3 picks, the same major's newest or, when that is already pinned, the next major's. A session opens one when a release's annotations name either action (CLAUDE.md "Releases"); no Dependabot runs here, and the owner is never asked to.
 
   ## Git calls
 
@@ -2636,8 +2636,17 @@ at L3 the same way. The owner is never asked to hold tags.
   `Design: docs/superpowers/specs/2026-12-03-release-tags-design.md §3`.
   A session opens it when a release's annotations name either action
   (CLAUDE.md "Releases"), and merges it under the owner's standing rule
-  once its checks pass; R15 checks the pins' form. A new major is outside
-  §3. The release.yml listing in "Fit with existing features" shows §1's
+  once its checks pass; R15 checks the pins' form. When the newest
+  same-major tag is the one already pinned, so there is nothing to bump,
+  §3 takes the newest tag of the next major instead (`'refs/tags/v7*'`
+  after v6, one major at a time), but only when that tag's `action.yml`
+  (`https://raw.githubusercontent.com/actions/<name>/<commit>/action.yml`)
+  still declares every input release.yml sets on it: `fetch-depth` for
+  checkout, `go-version-file` and `cache` for setup-go. Otherwise the
+  session opens no PR, drafts a design for the bump under
+  standard:system-design, which reaches the owner at its sign-off, and
+  names the annotation in its report. The next release's dry run, step 2,
+  runs a bumped pin before any tag is written (GOAL-25). The release.yml listing in "Fit with existing features" shows §1's
   pins.
 
 After §2, recruiter is bumped to L2's tag by its step 3, `go get`
@@ -3490,3 +3499,8 @@ Pre-check: 4 found, 4 fixed
 - GOAL-24 Session pin bumps need an approved design or owner bypass (rules.md:2-3), and nothing cues them: revised Delivery
 - SEC-22 With the ruleset dropped, other contents: write holders can move or delete v* tags; residual unstated: revised Decisions
 - SEC-23 No trigger tells a session that a pinned action SHA in the contents: write job needs a security bump: revised Decisions
+
+Round 14:
+Scope: the re-check of revisions 12 and 13 by the full panel; the pre-check found nothing.
+Pre-check: 0 found
+- GOAL-25 §3 bumps only within a major, but its named cue, a runtime deprecation, has needed a new major here: revised Delivery
