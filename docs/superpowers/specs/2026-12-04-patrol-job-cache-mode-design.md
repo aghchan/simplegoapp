@@ -1,7 +1,7 @@
 # Patrol job cache access: none
 
 - Size: short
-- Status: in review
+- Status: approved 2026-12-04
 - From: the plan-files design review, SEC-13 (raised as pre-existing and left to its own design); https://claude.ai/code/session_012U8BKMDCPmZpReTXvAzVWm
 
 ## What we're building
@@ -242,3 +242,5 @@ Pre-check: 11 found, 11 fixed
 - SEC-10 The re-probe Security relies on has no watcher, and its triggers cannot see a change to the server-side scope it tests: revised Security
 
 Round cap (owner, 2026-12-04): stopped after round 5. The round-5 challenges above were revised after the last re-check and were not re-checked.
+
+Sign-off, 2026-12-04: the owner approved the design, the designer's calls as a whole and the points flagged for sign-off.
