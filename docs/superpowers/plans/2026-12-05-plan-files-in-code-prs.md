@@ -29,7 +29,7 @@
 - The PR title is `Plan files in code PRs: the forwarder's plan check` **(planner's ruling: main's squash titles take `<design title>: <summary>`)**.
 - The PR description has exactly one line that starts `Design:`, and it is this line:
   `Design: docs/superpowers/specs/2026-12-03-plan-files-in-code-prs-design.md §1`
-- Change only the files in the design's "Fit" table. Add no shared test-helper module **(planner's ruling: the design says "The table lists every file that changes")**. The one exception is this plan file, if Task 12 carries it.
+- Change only the files in the design's "Fit" table. Add no shared test-helper module, so each test file copies the fixtures it uses (plan-rules.test.ts, plans.test.ts and run.test.ts). This is required by design :309, "The table lists every file that changes" **(planner's ruling, upheld by the controlling session's F2 ruling)**. The one exception is this plan file, which the PR carries: it is committed as the branch's first commit, eba8e7c (the controlling session's ruling).
 
 **Who runs which task**
 - Tasks 1-11 run subagent-driven: a fresh implementer, then a task reviewer, for each task.
@@ -42,7 +42,7 @@
 - `run.ts` imports `plans.ts`, `plan-rules.ts` and `errno.ts`.
 
 **Constants**
-No module writes any of these values as a literal; each lives in one file:
+No `src` module writes any of these values as a literal; each lives in one `src` file. Tests pin the values literally (design :111 and :117 name those rows) (F4).
 - In `plan-rules.ts`:
   - `PLAN_ROLE: RoleId = "granite-chief"`
   - `PLAN_DIR = "docs/superpowers/plans/"`
@@ -51,6 +51,7 @@ No module writes any of these values as a literal; each lives in one file:
   - `MAX_LOGGED_FINDINGS = 100`
   - `LOG_PATH_MAX = 200`
   - `DETAIL_PATH_MAX = 1000`
+  - a private, unexported `SPEC_DIR = "docs/superpowers/specs/"`, which serves rule 2 and `designOf`'s pattern, so the value has one home (F3)
 - In `plans.ts`:
   - `MAX_ADDED_PLAN_PATHS = 100`
   - `GIT_TIMEOUT_MS = 60_000`
@@ -77,6 +78,7 @@ They are exported as one `REASONS` object in `plan-rules.ts`, verbatim from the 
 **Failure strings**
 - The plan check's failure is the whole string `plan check failed: <reason>`, where `<reason>` is one of:
   - `git <sub> exited <code>`
+  - `git <sub> exited <signal>`, for a signal sent from outside the check (F13)
   - `git <sub> timed out`
   - `git <sub> could not start: <errno>`
   - `git <sub> could not start`
@@ -94,8 +96,8 @@ They are exported as one `REASONS` object in `plan-rules.ts`, verbatim from the 
   - `plan check: <k> more`
   - `plan check: 0 findings`
 - The system event is `plan check: <n> finding(s)`.
-- git's stderr line goes to `console.error` as `git <sub> stderr: <shownPath(first line) cut to LOG_PATH_MAX>` **(planner's ruling: the design does not fix this line's form; `console.error` keeps `plan check:` on stdout for the lines `report`'s Does 2 defines, so the watch's `grep -c` counts only those)**.
-- Log cuts are plain `slice`s with no `…`. Only titles and details end with `…`, and the `…` falls inside their maximum **(planner's ruling: the design names `…` only for titles and details, and its 330-byte log working counts none)**.
+- git's stderr line is the first line of its stderr (design :151; F12). It goes to `console.error` as `git <sub> stderr: <shownPath(first line) cut to LOG_PATH_MAX>` **(planner's ruling: the design does not fix this line's form; `console.error` keeps `plan check:` on stdout for the lines `report`'s Does 2 defines, so the watch's `grep -c` counts only those)**.
+- Log cuts are plain `slice`s with no `…`. Only titles, details and a cut agent summary end with `…`, and the `…` falls inside their maximum **(planner's ruling, amended by the controlling session's F16 ruling: the design names `…` for titles, details and the summary cut (:207), and its 330-byte log working counts none)**.
 
 **Hazard text**
 - Title: `Plan file: <shownPath(path)>`, cut to 120 and ending `…`.
@@ -106,6 +108,10 @@ They are exported as one `REASONS` object in `plan-rules.ts`, verbatim from the 
   **(planner's ruling: the design asks only that this detail say the job log lists up to `MAX_LOGGED_FINDINGS`.)** `100` is written as `${MAX_LOGGED_FINDINGS}`.
 
 **Commands**
+- Working directories (F23):
+  - Every vitest, npm and node command runs in `basetobase/`.
+  - Every git, go and plugin command runs from the repo root, `/home/user/sga-plan-files-code`.
+  - Every commit block starts at the repo root.
 - In `basetobase/`, run `npx -y npm@11 ci` once per worktree. Then use:
   - one file: `npx vitest run --project node <path>`
   - Dispatch: `npx vitest run --project dispatch dispatch/test/machine.test.ts`
@@ -119,12 +125,15 @@ They are exported as one `REASONS` object in `plan-rules.ts`, verbatim from the 
   - `npx -y @anthropic-ai/claude-code@2.1.311 plugin validate plugins/standard --strict`
 
 **Test git repositories**
-- Every git call in a test passes `-c user.name=Plan Check -c user.email=plan-check@example.invalid -c commit.gpgsign=false -c init.defaultBranch=main` **(planner's ruling: runners have no git identity)**.
+- The tests' own git helper does two things on every call **(planner's ruling: runners have no git identity; the env lines were added by the controlling session's F8 ruling, so a developer's global or system config, such as `core.hooksPath` or `init.templateDir`, does not apply)**:
+  - It passes `-c user.name=Plan Check -c user.email=plan-check@example.invalid -c commit.gpgsign=false -c init.defaultBranch=main`.
+  - It runs with env `{ ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" }`.
+  The 0xFF row's `update-index` call needs no identity and takes none (F11).
 - A fake git is a `#!/bin/sh` file in the test's temp directory, chmod `0o755`. Every path it uses is written into the script text: its call log, its release file, the real git from `command -v git` at test time, and any canned output file **(planner's ruling: `gitEnv` passes only PATH and HOME, so an environment variable never reaches the script)**.
 - A fake that must be killed sleeps with `exec sleep 30` **(planner's ruling: `exec` replaces the shell, so the kill reaches the process it runs)**.
 
 **Commits**
-- The subject is `basetobase: <what>` for `basetobase/`, `.basetobase/` and `.github/` changes, and `standard: <what>` for `plugins/` and `docs/` changes.
+- On the §1 branch, the subject is `basetobase: <what>` for `basetobase/`, `.basetobase/` and `.github/` changes, and `standard: <what>` for `plugins/` and `docs/` changes. A commit holds only one of the two groups, so Task 10 makes two commits. Canary commits keep `stray:` (F18).
 - End each message with the session's attribution lines.
 - Put no secrets, tokens or personal data in code, tests, commits, comments, task prompts or the PR.
 
@@ -196,7 +205,7 @@ describe("hazardDigits", () => {
 
 - [ ] **Step 3: Implement `hazardDigits` in `verdict.ts`.** A string that is `<prefix>-` followed by one or more ASCII digits (`/^\d+$/`) gives its digit string. Anything else gives `undefined`. Use no BigInt. `isHazardId(id, prefix)` becomes `hazardDigits(id, prefix) !== undefined`. Add `export` to `TITLE_MAX` and `SUMMARY_MAX`.
 
-- [ ] **Step 4: Run it again.** Run the same command. Expected: PASS, and the existing id rows at :102-118 still pass.
+- [ ] **Step 4: Run it again.** Run the same command, then `npx vitest run --project dispatch`, since verdict.ts is Worker code (F22). Expected: PASS, the existing id rows at :102-118 still pass, and the dispatch tests still pass.
 
 - [ ] **Step 5: Typecheck.** Run `npm run typecheck`. Expected: no errors.
 
@@ -216,30 +225,36 @@ git commit -m "basetobase: hazardDigits, and export the title and summary limits
 **Interfaces:**
 - Consumes: `RoleId` (type), `basetobase/shared/src/config.ts`.
 - Produces:
-  - Every `plan-rules.ts` constant in Global Constraints, including `REASONS`.
+  - Every `plan-rules.ts` constant in Global Constraints, including `REASONS`, and the private `SPEC_DIR` (F3).
   - `export type Design = { path: string; part?: string } | { reason: string }`
   - `export function designOf(goal: string): Design`
   - `export function shownPath(path: string): string`
 
 - [ ] **Step 1: Write the failing tests.** The constants: one `toEqual` of `REASONS` against the eleven sentences in Global Constraints, written out verbatim, and one row each for `PLAN_ROLE`, `PLAN_DIR`, `PLAN_MAX_BYTES`, `MAX_PLAN_HAZARDS`, `MAX_LOGGED_FINDINGS`, `LOG_PATH_MAX` and `DETAIL_PATH_MAX`, against the values listed there.
 
-`designOf` rows. Here `S = "docs/superpowers/specs/2026-11-17-connector-and-sign-in-design.md"` and `g = (...l: string[]) => ["Connector §2", "", ...l].join("\n")`:
+`designOf` rows. Define these two helpers at module scope; Task 3 uses them too and does not define them again (F1):
+
+```ts
+const SPEC = "docs/superpowers/specs/2026-11-17-connector-and-sign-in-design.md";
+const goal = (...lines: string[]) => ["Connector and sign-in §2", "", ...lines].join("\n");
+```
 
 | Goal | Expect |
 |---|---|
-| `g(\`Design: ${S} §2\`)` | `{ path: S, part: "2" }` |
-| `g(\`Design: ${S}\`)` | `{ path: S }`, with no `part` key (`toStrictEqual`) |
-| `g("Fixes: pkg/auth/auth_test.go")` (zero lines) | `{ reason: REASONS.designLine }` |
+| `goal(\`Design: ${SPEC} §2\`)` | `{ path: SPEC, part: "2" }` |
+| `goal(\`Design: ${SPEC}\`)` | `{ path: SPEC }`, with no `part` key (`toStrictEqual`) |
+| `goal("Fixes: pkg/auth/auth_test.go")` (zero lines) | `{ reason: REASONS.designLine }` |
 | the same `Design:` line twice | reason |
-| `g("Design: docs/superpowers/plans/x.md")` | reason |
-| `g(\`Design: ${S} §0\`)` | reason |
-| `g(\`Design: ${S} §2 and more\`)` | reason |
-| `g(\`Design: ${S} §2  \`)` | `{ path: S, part: "2" }` |
-| `"Connector\r\n\r\nDesign: " + S + " §2\r\n"` | `{ path: S, part: "2" }` |
-| `g(\`Design: ${S} §99999999999999999999\`)` | `part: "99999999999999999999"` |
-| `\`Design: ${S} §1\n\nDesign: ${S} §2\`` (title counts) | reason |
-| `g(\` Design: ${S} §2\`)` and `g(\`design: ${S} §2\`)` (Review Focus 2) | reason |
-| each of those two lines beside `Design: ${S} §2` | `{ path: S, part: "2" }` |
+| `goal(\`Design: ${SPEC} §2\`, "Design: nowhere")` (a valid line beside a malformed one, F7) | reason |
+| `goal("Design: docs/superpowers/plans/x.md")` | reason |
+| `goal(\`Design: ${SPEC} §0\`)` | reason |
+| `goal(\`Design: ${SPEC} §2 and more\`)` | reason |
+| `goal(\`Design: ${SPEC} §2  \`)` | `{ path: SPEC, part: "2" }` |
+| `"Connector\r\n\r\nDesign: " + SPEC + " §2\r\n"` | `{ path: SPEC, part: "2" }` |
+| `goal(\`Design: ${SPEC} §99999999999999999999\`)` | `part: "99999999999999999999"` |
+| `\`Design: ${SPEC} §1\n\nDesign: ${SPEC} §2\`` (title counts) | reason |
+| `goal(\` Design: ${SPEC} §2\`)` and `goal(\`design: ${SPEC} §2\`)` (Review Focus 2) | reason |
+| each of those two lines beside `Design: ${SPEC} §2` | `{ path: SPEC, part: "2" }` |
 
 `shownPath` rows:
 - `"docs/superpowers/plans/a.md"` → `"\"docs/superpowers/plans/a.md\""`
@@ -253,7 +268,7 @@ git commit -m "basetobase: hazardDigits, and export the title and summary limits
 - [ ] **Step 2: Run them.** Run `npx vitest run --project node forwarder/test/plan-rules.test.ts`. Expected: FAIL, the module is missing.
 
 - [ ] **Step 3: Implement `plan-rules.ts`.**
-  - `designOf` splits the goal on `/\r?\n/` and keeps the lines that start `Design:`. Exactly one such line must match `/^Design: (docs\/superpowers\/specs\/\S+\.md)(?: §([1-9]\d*))?\s*$/`. The result has a `part` key only when the line names a part, and the part stays a digit string.
+  - `designOf` splits the goal on `/\r?\n/`. In the design's words (:48), the goal must hold exactly one line starting `Design:`, and that line must match, as a whole line, the pattern built from `SPEC_DIR`: `` new RegExp(`^Design: (${SPEC_DIR}\\S+\\.md)(?: §([1-9]\\d*))?\\s*$`) ``, which is the design's `^Design: (docs/superpowers/specs/\S+\.md)(?: §([1-9]\d*))?\s*$`. Zero lines, two lines (even identical ones), or one line that does not match give the reason (F7, F3). The result has a `part` key only when the line names a part, and the part stays a digit string.
   - `shownPath` is `JSON.stringify(path)`, followed by a replace of every `#` and every code unit outside 0x20-0x7E with `\u` and four lower-case hex digits. Run the regex without the `u` flag, so it matches each UTF-16 unit.
 
 - [ ] **Step 4: Run them again.** Run the same command. Expected: PASS.
@@ -281,17 +296,15 @@ git commit -m "basetobase: plan rules' constants, designOf and shownPath"
   - `export function planCandidate(changes: Change[]): string | undefined`
   - `export function planFindings(design: Design, changes: Change[], plan: PlanRead | undefined): Finding[]`
 
-- [ ] **Step 1: Write the failing T1 table.** These helpers go in the test file **(planner's ruling on T1's fixture data, left to the builder: P3's other design is `docs/superpowers/specs/2026-11-27-weather-design.md` §1, and P5's second plan is `docs/superpowers/plans/2026-12-03-sign-in-extra.md`)**:
+- [ ] **Step 1: Write the failing T1 table.** These helpers go in the test file, beside Task 2's `SPEC` and `goal`, which are not defined again (F1) **(planner's ruling on T1's fixture data, left to the builder: P3's other design is `docs/superpowers/specs/2026-11-27-weather-design.md` §1, and P5's second plan is `docs/superpowers/plans/2026-12-03-sign-in-extra.md`)**:
 
 ```ts
-const SPEC = "docs/superpowers/specs/2026-11-17-connector-and-sign-in-design.md";
 const PLAN = "docs/superpowers/plans/2026-12-03-sign-in.md";
 const EXTRA = "docs/superpowers/plans/2026-12-03-sign-in-extra.md";
 const CODE = "pkg/auth/auth.go";
 const add = (path: string, mode = "100644"): Change => ({ path, added: true, mode });
 const edit = (path: string): Change => ({ path, added: false, mode: "100644" });
 const del = (path: string): Change => ({ path, added: false, mode: "000000" });
-const goal = (...lines: string[]) => ["Connector and sign-in §2", "", ...lines].join("\n");
 const D2 = goal(`Design: ${SPEC} §2`);
 const S = (rest: string, path = SPEC) => `**Spec:** \`${path}\`${rest}`;
 // writing-plans' header, the Spec line at line 11 as in 8e6fb10's plan
@@ -342,7 +355,7 @@ Rows. Each row is `expect(check(goal, changes, text?, bytes?)).toEqual(expected)
 | lone `\r` in line 1 | D2 | add(CODE), add(PLAN) | T(S(" §2"), "# Sign-in\r Implementation Plan") | → line1 |
 | tail after a space | D2 | add(CODE), add(PLAN) | T(S(" §2 (Delivery: x)")) | `[]` |
 | two spaces | D2 / goal(`Design: ${SPEC}`) | add(CODE), add(PLAN) | T(S(" §2  §1")) / T(S("  §1")) | → specForm |
-| glued (FUN-25) | D2 | add(CODE), add(PLAN) | T(S(" §2.")), T(S(" §2,")), T(S(" §2§3")), T(S(" §2x")), T(S(" §2\tx")); and no part with T(S(".")) | → specForm, each |
+| glued (FUN-25) | D2; for the last, goal(`Design: ${SPEC}`) (F6) | add(CODE), add(PLAN) | T(S(" §2.")), T(S(" §2,")), T(S(" §2§3")), T(S(" §2x")), T(S(" §2\tx")); and no part with T(S(".")) | → specForm, each |
 | added but on base | D2 | add(CODE), `{ path: PLAN, added: false, mode: "100644" }` | none | → mergedPlan |
 | huge part | goal(`Design: ${SPEC} §99999999999999999999`) | add(CODE), add(PLAN) | T(S(" §99999999999999999999")) | `[]` |
 | `Fixes:` code only | goal("Fixes: pkg/auth/auth_test.go") | edit(CODE) | none | `[]` |
@@ -358,11 +371,11 @@ Rows. Each row is `expect(check(goal, changes, text?, bytes?)).toEqual(expected)
 | Review Focus 3 | D2 | add(CODE), add(PLAN), add("docs/superpowers/plans/notes.txt") / add("docs/superpowers/plans/link.md","120000") | GOOD | only the stray: notDirectMd / notRegular |
 
 Also add these rows:
-- **Throws (QLT-11).** Each `expect(() => planFindings(designOf(D2), [add(CODE), add(PLAN)], plan)).toThrow()` holds, where `plan` is one of:
+- **Throws (QLT-11).** Each `expect(() => planFindings(designOf(D2), [add(CODE), add(PLAN)], plan)).toThrow(/does not describe the candidate/)` holds, so an incidental TypeError does not pass (F5), where `plan` is one of:
   - `{ path: CODE, bytes: 1, text: "x" }`
   - `undefined`
   - `{ path: PLAN, bytes: 10 }`
-- **Throws with no candidate.** `planFindings(designOf(D2), [edit(CODE)], { path: PLAN, bytes: 1, text: "x" })` throws too.
+- **Throws with no candidate.** `planFindings(designOf(D2), [edit(CODE)], { path: PLAN, bytes: 1, text: "x" })` throws the same message too.
 - **Roster.** `expect(config.roster.map((e) => e.id)).toContain(PLAN_ROLE)`, with `config` imported from `../../shared/src/config.ts`.
 - **`planCandidate`.**
   - `[add(CODE), add(PLAN)]` → `PLAN`
@@ -375,12 +388,12 @@ Also add these rows:
   - **The private screen.** Candidates are the changes whose path starts with `PLAN_DIR`, kept in diff order. For each candidate, the private step applies rules 4-6 and records the first reason that applies:
     - not `added` → `mergedPlan`
     - mode not `100644` or `100755` → `notRegular`
-    - not matching `/^docs\/superpowers\/plans\/[^/]+\.md$/`, or holding `\ufffd` → `notDirectMd`
+    - not `path.startsWith(PLAN_DIR) && /^[^/]+\.md$/.test(path.slice(PLAN_DIR.length))`, or holding `\ufffd` → `notDirectMd` (F3: no second copy of `PLAN_DIR`'s value)
     When more than one candidate is left, each of them gets `moreThanOne`.
   - **`planCandidate`** returns the single path left, or `undefined`.
   - **`planFindings`, in order:**
-    1. Throw unless `plan?.path === planCandidate(changes)` and, when `plan.bytes <= PLAN_MAX_BYTES`, `plan.text` is a string.
-    2. Rule 2: any change under `docs/superpowers/specs/` gives every candidate `designChanged`.
+    1. Throw `new Error("plan does not describe the candidate")` unless `plan?.path === planCandidate(changes)` and, when `plan.bytes <= PLAN_MAX_BYTES`, `plan.text` is a string (F5).
+    2. Rule 2: any change whose path starts with `SPEC_DIR` gives every candidate `designChanged` (F3).
     3. Rule 3: no change outside `PLAN_DIR` gives every candidate `planAlone`.
     4. Otherwise, take the screen's reasons. Then, for the one path left:
        - rule 8: `tooLarge`
@@ -424,9 +437,9 @@ git commit -m "basetobase: planCandidate and planFindings with T1"
   - `checkPlans` never rejects. Its `failure` holds the whole string, including `plan check failed: `.
 
 - [ ] **Step 1: Write the test helpers.** All of them live in `plans.test.ts`:
-  - Task 3's fixtures `SPEC`, `PLAN`, `CODE`, `D2`, `S`, `T`, `GOOD` and `fail`, copied, since there is no shared test module.
+  - Tasks 2-3's fixtures `SPEC`, `goal`, `PLAN`, `CODE`, `D2`, `S`, `T`, `GOOD` and `fail`, copied, since there is no shared test module (design :309; F2). Copy only the fixtures the file uses.
   - `repo()`: a `git init` in a `mkdtemp` directory.
-  - `git(dir, ...args)`: `execFileSync("git", [...IDENTITY, "-C", dir, ...args], { encoding: "utf8" })`.
+  - `git(dir, ...args)`: `execFileSync("git", [...IDENTITY, "-C", dir, ...args], { encoding: "utf8", env: GIT_TEST_ENV })`, where `GIT_TEST_ENV` is `{ ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" }` (F8).
   - `commit(dir, files: Record<string, string | Buffer>)`: write the files, run `git add --` on them, commit, and return the sha.
   - `fakeGit(dir, steps)`: writes a `#!/bin/sh` script.
     - Before anything else, the script logs its subcommand to a calls file. The subcommand is the first argument that is `diff`, `ls-tree`, `cat-file` or `show`.
@@ -455,7 +468,7 @@ git commit -m "basetobase: planCandidate and planFindings with T1"
     - Exactly 1,048,576 bytes → `[]`.
     - A plan path holding a space and a newline (`docs/superpowers/plans/a b\nc.md`) reaches the spy's `changes` unchanged.
     - A real gitlink and a real symlink, added with `update-index --add --cacheinfo 160000,<sha>,<PLAN>` and `120000,<blob>,<PLAN>` → notRegular. The logs hold no `cat-file` or `show`.
-    - The 0xFF path → one finding, notDirectMd, whose path is `"docs/superpowers/plans/\ufffd.md"`. There is no failure, and the logs hold no `ls-tree`, `cat-file` or `show`. Commit it with `execFileSync("sh", ["-c", "git <IDENTITY> -C \"$1\" update-index --add --cacheinfo \"100644,$2,docs/superpowers/plans/$(printf '\\377').md\"", "sh", dir, blob])` and then `git commit` **(planner's ruling: Node argv cannot carry a byte that is not UTF-8)**.
+    - The 0xFF path → one finding, notDirectMd, whose path is `"docs/superpowers/plans/\ufffd.md"`. There is no failure, and the logs hold no `ls-tree`, `cat-file` or `show`. Commit it with `execFileSync("sh", ["-c", "git -C \"$1\" update-index --add --cacheinfo \"100644,$2,docs/superpowers/plans/$(printf '\\377').md\"", "sh", dir, blob], { env: GIT_TEST_ENV })`, with no identity, since `update-index` needs none (F11), and then `git commit` through the helper **(planner's ruling: Node argv cannot carry a byte that is not UTF-8)**.
     - 1,048,577 bytes and 2 MiB → tooLarge, and the logs hold no `show`.
   - **The base tip (FUN-18, SCL-1).**
     - The base branch adds `docs/superpowers/plans/x.md`. The head branch, from the common commit, adds the same path with other content → mergedPlan.
@@ -480,6 +493,9 @@ git commit -m "basetobase: planCandidate and planFindings with T1"
     - `killSignal: "SIGKILL"`
     - `env` deep-equal to `gitEnv(process.env)`
     - `maxBuffer` equal to `DIFF_MAX_BUFFER`, `LS_TREE_MAX_BUFFER`, `CAT_FILE_MAX_BUFFER` and `PLAN_MAX_BYTES + 1`, in call order
+
+    Each call's args also start with `["-c", "core.fsmonitor=false", "-C", dir]`. The diff's args hold `--no-renames`, `--no-ext-diff` and `--no-textconv`, and the ls-tree's args hold `--literal-pathspecs` (F9: no other row can see these flags).
+  - **The constants' values (F10).** `MAX_ADDED_PLAN_PATHS` is 100, `GIT_TIMEOUT_MS` is 60_000, `DIFF_MAX_BUFFER` is 16_777_216, `LS_TREE_MAX_BUFFER` is 6_291_456 and `CAT_FILE_MAX_BUFFER` is 65_536, each pinned literally.
   - **A malformed diff.** A fake diff printing each of the following → `plan check failed: git diff output not understood`:
     - an odd field count
     - status `U`
@@ -534,7 +550,7 @@ git commit -m "basetobase: checkPlans reads the PR's plans/ changes through git"
 - Consumes: `errnoCode`, `shownPath`, `LOG_PATH_MAX`.
 - Produces: no new export. It produces the failure strings and the stderr line in Global Constraints.
 
-- [ ] **Step 1: Write the failing rows.** Each reason follows `plan check failed: `.
+- [ ] **Step 1: Write the failing rows.** Each reason follows `plan check failed: `. The timeout rows with a pid file, the E2BIG row and Task 6's 1,000,000-digit timing row are required by the design (:443, :459); CI runs them on ubuntu-latest x64 (F8).
   - **Timeouts.**
     - A fake that runs `exec sleep 30`, with `timeoutMs: 100` → `git diff timed out`.
     - A fake that runs `echo $$ > <pid file>; exec sleep 30`, with `timeoutMs: 100` → `git diff timed out`. Once the check returns, poll `process.kill(pid, 0)` for up to 1 s until it throws `ESRCH`.
@@ -542,6 +558,7 @@ git commit -m "basetobase: checkPlans reads the PR's plans/ changes through git"
     - `git` set to a missing path → `git diff could not start: ENOENT`.
     - A recorder `mockImplementationOnce` rejecting with `new Error("spawn git HEAD:docs/superpowers/plans/secret.md")` → exactly `plan check failed: git diff could not start`.
   - **Exit codes.** A fake that wraps the real git, with `exit 3` on one step → `git ls-tree exited 3`, `git cat-file exited 3` and `git show exited 3`.
+  - **A signal from outside (F13).** A fake whose `ls-tree` step runs `kill -TERM $$` → `git ls-tree exited SIGTERM`.
   - **Output too large.**
     - `maxBuffer: 10` on a real repository → `git diff output too large`.
     - With no `maxBuffer` override, a fake diff printing 8,000 entries of 50-byte code paths (`:100644 100644 <40 hex> <40 hex> M\0<path>\0`) → `{ findings: [] }`.
@@ -558,7 +575,7 @@ git commit -m "basetobase: checkPlans reads the PR's plans/ changes through git"
 
 - [ ] **Step 2: Run them.** Run `npx vitest run --project node forwarder/test/plans.test.ts`. Expected: FAIL, the reasons are `internal`.
 
-- [ ] **Step 3: Implement a private `gitFailure(sub: string, error: unknown): string` and the stderr log in `plans.ts`.** Each git call's catch logs the error's first non-empty stderr line, as in Global Constraints. It then returns `plan check failed: ` plus the first of these that applies **(planner's ruling on the order, from the error shapes measured on Node 22.23.4)**:
+- [ ] **Step 3: Implement a private `gitFailure(sub: string, error: unknown): string` and the stderr log in `plans.ts`.** Each git call's catch logs the first line of the error's stderr, as in Global Constraints (design :151; F12). It then returns `plan check failed: ` plus the first of these that applies **(planner's ruling on the order, from the error shapes measured on Node 22.23.4)**:
   1. `code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"` → `output too large`
   2. `killed === true` → `timed out`
   3. a numeric `code` → `exited <code>`
@@ -600,6 +617,8 @@ git commit -m "basetobase: the plan check names git's failures, and logs git's s
   - `same` means `toBe` the input.
   - `rejected(field)` means `mergePlanFindings` gives `{ failure }` matching `` new RegExp(`^plan check: merged verdict rejected: ${field}`) ``.
 
+  A row whose agent verdict already holds hazards (the `GOAL-1` and `GOAL-3` row, the 1,000,000 row and the id rows) passes `status: "hazards"` to `clear`, since `parseVerdict` rejects a `clear` verdict with hazards and `withPlanHazards` would return its input (F14).
+
   **The rows:**
   - `clear()` with `[f()]` → `toEqual` the following:
     - `{ ...clear(), status: "hazards" }`
@@ -616,7 +635,7 @@ git commit -m "basetobase: the plan check names git's failures, and logs git's s
   - **Folding.**
     - 20 findings → 20 hazards, none titled `… more`.
     - 21 → 19 hazards, then one titled `Plan file: 2 more`, whose detail contains `the job log lists up to 100`.
-    - 25 → 20 hazards, the last titled `Plan file: 6 more`.
+    - 25 → 20 hazards, the last titled `Plan file: 6 more`, and the summary contains `Plan check: 20 plan file hazard(s) added by the forwarder.`, since n is the hazards added, not the findings (design :207; F15).
   - **Ids.** Each row also checks `new Set(ids).size === ids.length`.
     - `GOAL-9007199254740993` → `GOAL-9007199254740994`
     - `GOAL-12345678901234567890123` → `GOAL-12345678901234567890124`
@@ -670,7 +689,7 @@ git commit -m "basetobase: withPlanHazards and mergePlanFindings"
   - the options at :55-69, which gain `planCheck`
   - `let findings`, beside the other `let`s at :103-108
   - `runClaude` at :181-208
-- Modify: `basetobase/forwarder/test/fixtures/fake-claude.mjs` (the prompt parse; the values at :54-64)
+- Modify: `basetobase/forwarder/test/fixtures/fake-claude.mjs` (the prompt parse; the values at :52-68, of which the design cites :54-55, :61-62 and :64; F24)
 - Test: `basetobase/forwarder/test/run.test.ts`
 
 **Interfaces:**
@@ -704,7 +723,7 @@ git commit -m "basetobase: withPlanHazards and mergePlanFindings"
   - **Not a repository.** A Granite Chief brief with the default `repoDir` and `FAKE_PID_FILE` set:
     - `c.failures[0]` matches `/^plan check failed: git diff exited [1-9]\d*$/`.
     - The pid file does not exist.
-  - **Cancel.** Use the good-plan repository, with `FAKE_PID_FILE` set and a `planCheck.git` fake that touches `started`, waits for `release`, runs the real git, then appends `<sub>` to `exits`. Use `planCheck.findings` that sets a flag and calls `planFindings`.
+  - **Cancel.** Give this row a 15,000 ms timeout, since it polls for up to 5 s and then sleeps 1 s, past vitest's default 5,000 ms (F17). Use the good-plan repository, with `FAKE_PID_FILE` set and a `planCheck.git` fake that touches `started`, waits for `release`, runs the real git, then appends `<sub>` to `exits`. Use `planCheck.findings` that sets a flag and calls `planFindings`.
     1. Wait until `started` exists.
     2. `signals.emit("SIGTERM")`. Await: code 1, and `c.failures` is `["job cancelled"]`.
     3. Write `release`. Poll for up to 5 s until `exits` holds `show` and the flag is set. Sleep 1 s more.
@@ -745,7 +764,7 @@ git commit -m "basetobase: run the plan check before claude and log what it foun
 
 **Files:**
 - Modify: `basetobase/forwarder/src/run.ts`:
-  - `finish` at :227
+  - `finish` at :218-232, whose `report` call is at :227 (F24)
   - `report` at :391-425
 - Modify: `basetobase/forwarder/test/fixtures/fake-claude.mjs` (the `FAKE_VERDICT` values and the header comment at :3)
 - Test: `basetobase/forwarder/test/run.test.ts`
@@ -842,7 +861,7 @@ git commit -m "basetobase: Granite Chief leaves plan files to the forwarder's ch
 - Modify: `docs/BEST_PRACTICES.md:488-490`
 - Modify: `plugins/standard/.claude-plugin/plugin.json:3`
 - Test: `basetobase/forwarder/test/plan-rules.test.ts` (T4)
-- Test: `basetobase/shared/test/config.test.ts:38-56` (T4's paths row)
+- Test: `basetobase/shared/test/config.test.ts:37-56` (T4's paths row; F24)
 
 **Interfaces:**
 - Consumes: `planFindings`, `designOf` and `REASONS` (Tasks 2-3).
@@ -889,7 +908,7 @@ Before merging a PR that adds or changes a file under `docs/superpowers/plans/`,
 
 - [ ] **Step 6: Add the paths.** Append `'plugins/standard/rules.md'` to the end of both `paths` lists in basetobase-ci.yml.
 
-- [ ] **Step 7: Run them again.** Run the Step 4 commands. Expected: PASS. rules.md has 20 lines, within the cap of 40.
+- [ ] **Step 7: Run them again.** Run the Step 4 commands, then `(cd basetobase && npm run typecheck)`, since Steps 2-3 edit two TS test files (F19). Expected: PASS and no type errors. rules.md has 20 lines, within the cap of 40.
 
 - [ ] **Step 8: Update the docs and the version.**
   - **`plugins/CLAUDE.md`, the new line:** `- rules.md's plan-file lines (the header and the \`**Spec:**\` forms) are an interface with basetobase/forwarder/src/plan-rules.ts, held by basetobase/forwarder/test/plan-rules.test.ts. Change them together.`
@@ -899,11 +918,13 @@ Before merging a PR that adds or changes a file under `docs/superpowers/plans/`,
 
 - [ ] **Step 9: Check the Go tree and the plugins.** Run `go vet ./...`, the gofmt check and both `plugin validate --strict` commands. Expected: no output from vet and gofmt, and both validations pass.
 
-- [ ] **Step 10: Commit**
+- [ ] **Step 10: Commit, as two commits.** A commit holds only one subject group (Global Constraints → Commits; F18), so the `standard:` files go first and the `basetobase:` files second. Both run from the repo root.
 
 ```bash
-git add plugins/standard/rules.md plugins/standard/standard_test.go plugins/CLAUDE.md plugins/standard/doc.go plugins/standard/.claude-plugin/plugin.json docs/BEST_PRACTICES.md .github/workflows/basetobase-ci.yml basetobase/forwarder/test/plan-rules.test.ts basetobase/shared/test/config.test.ts
-git commit -m "standard: the plan-file author lines, held to the plan check by T4"
+git add plugins/standard/rules.md plugins/standard/standard_test.go plugins/CLAUDE.md plugins/standard/doc.go plugins/standard/.claude-plugin/plugin.json docs/BEST_PRACTICES.md
+git commit -m "standard: the plan-file author lines and their Go pins"
+git add .github/workflows/basetobase-ci.yml basetobase/forwarder/test/plan-rules.test.ts basetobase/shared/test/config.test.ts
+git commit -m "basetobase: T4 holds rules.md's plan form to the plan check, and basetobase-ci runs on rules.md"
 ```
 
 ### Task 11: T6 and the basetobase docs
@@ -917,9 +938,9 @@ git commit -m "standard: the plan-file author lines, held to the plan check by T
 - Consumes: `sweptOn`, `bypass`, `checkRunOf`, `reviewOutcome` and `PUBLIC`, all already in the file.
 - Produces: nothing new.
 
-- [ ] **Step 1: Write T6.** Add `it("leaves a Plan file hazard standing")`:
-  - `bypass(sweptOn(NO_DESIGN_TITLE, 'Plan file: "docs/superpowers/plans/2026-12-03-sign-in.md"'))` gives `reviewOutcome` `"hazards"`.
-  - The check's `output.title` is `"1 hazard flagged"`.
+- [ ] **Step 1: Write T6.** Add `it("leaves a Plan file hazard standing")`. `bypass` returns `{ state, effects }` (machine.test.ts:1390), so take `const { state } = bypass(sweptOn(NO_DESIGN_TITLE, 'Plan file: "docs/superpowers/plans/2026-12-03-sign-in.md"'))` (F20):
+  - `reviewOutcome(state)` is `"hazards"`.
+  - `checkRunOf(state, PUBLIC)`'s `output.title` is `"1 hazard flagged"`.
   - Its `output.summary` contains `**GOAL-2** Plan file: "docs/superpowers/plans/2026-12-03-sign-in.md" — Granite Chief`.
 
 - [ ] **Step 2: Run it.** Run `npx vitest run --project dispatch dispatch/test/machine.test.ts`. Expected: PASS at once. T6 is a guard: no Dispatch code changes, and it pins that the bypass waives only `No approved design`.
@@ -943,12 +964,9 @@ git commit -m "basetobase: T6, and the plan check in the CLAUDE.md files"
 - Consumes: the branch after Task 11.
 - Produces: the PR number `N`, and the subscription to its activity.
 
-- [ ] **Step 1: Verify the branch.** Run every command in Global Constraints → Commands. Expected: all pass, and `git status --short` shows only this plan file, untracked.
+- [ ] **Step 1: Verify the branch.** Run every command in Global Constraints → Commands. Expected: all pass, and `git status --short` prints nothing: the plan is committed, and `.superpowers/sdd/` is ignored by its own `.gitignore` (F25).
 
-- [ ] **Step 2: Decide whether the PR carries this plan.**
-  - **Recommendation (planner's; the executing session decides): carry it.** The design exists to keep each part's plan on main beside its code. §1 is unpatrolled, so no Granite Chief hazard can push the plan out. ci and basetobase-ci already run on the PR. And the plan meets the header and `**Spec:**` rules it adds, so §1's own sixth author line gets its first real read.
-  - **If carried:** `git add docs/superpowers/plans/2026-12-05-plan-files-in-code-prs.md && git commit -m "standard: the plan for plan files in code PRs §1"`.
-  - **If not:** copy the file to the scratchpad, delete it from the worktree, and push without it.
+- [ ] **Step 2: The PR carries this plan.** Done: the plan is the branch's first commit, eba8e7c (the controlling session's ruling). §1 is unpatrolled, so no Granite Chief hazard can push the plan out, and §1's own sixth author line gets its first real read (F25).
 
 - [ ] **Step 3: Write the PR body** to a scratchpad file. It holds, in order:
   - a short summary of the change
@@ -979,10 +997,12 @@ On revert:
 
   - the PR attribution lines.
 
-- [ ] **Step 4: If carried, run the real plan check against the branch.** Expected: `{"findings":[]}`. Run:
+- [ ] **Step 4: Run the real plan check against the branch.** It always runs, since the PR carries the plan (F25). Expected: `{"findings":[]}`. Compute the shas at the repo root, then run node in `basetobase/` (F23):
 
 ```bash
+cd /home/user/sga-plan-files-code
 git fetch origin main
+BASE="$(git rev-parse origin/main)" HEAD_SHA="$(git rev-parse HEAD)"
 cd /home/user/sga-plan-files-code/basetobase && node --input-type=module -e '
 import { readFileSync } from "node:fs";
 import { checkPlans } from "./forwarder/src/plans.ts";
@@ -990,7 +1010,7 @@ const [dir, title, body, base, head] = process.argv.slice(1);
 const goal = `${title}\n\n${readFileSync(body, "utf8")}`;
 const brief = { role: "granite-chief", name: "Granite Chief", model: "sonnet", prefix: "GOAL", goal, prNumber: 0, baseSha: base, headSha: head };
 console.log(JSON.stringify(await checkPlans(dir, brief)));
-' /home/user/sga-plan-files-code "Plan files in code PRs: the forwarder's plan check" <body file> "$(git rev-parse origin/main)" "$(git rev-parse HEAD)"
+' /home/user/sga-plan-files-code "Plan files in code PRs: the forwarder's plan check" <body file> "$BASE" "$HEAD_SHA"
 ```
 
 - [ ] **Step 5: Push and open the PR.**
@@ -1012,13 +1032,13 @@ gh api repos/aghchan/simplegoapp/pulls -f title="Plan files in code PRs: the for
   - `M`, the merge commit sha.
   - `T_merge`, the PR's `merged_at`, in UTC.
 
-- [ ] **Step 1: Rebase.** Run `git fetch origin main && git rebase origin/main`, and resolve any conflicts.
+- [ ] **Step 1: Merge main in.** From the repo root, run `git fetch origin main && git merge origin/main`, and resolve any conflicts **(the controlling session's ruling, F26: a merge reads main's changes and main's plugin.json version before merge, which is the design's aim at :558; the squash merge makes main's tree the same, and no history is rewritten)**.
 
 - [ ] **Step 2: Re-read main's plugin version.** Run `git show origin/main:plugins/standard/.claude-plugin/plugin.json`. If main's minor has moved past 0.1.0, set ours to the next minor above it, for example 0.3.0 over 0.2.0, and commit.
 
-- [ ] **Step 3: Verify and push.** If the rebase brought anything in, re-run Task 12 Step 1, then `git push --force-with-lease`. If the PR carries the plan, re-run Task 12 Step 4 on the new head. Expected: all green, and `{"findings":[]}`.
+- [ ] **Step 3: Verify and push.** If the merge brought anything in, re-run Task 12 Step 1, then `git push`, without force (F26). Re-run Task 12 Step 4 on the new head. Expected: all green, and `{"findings":[]}`.
 
-- [ ] **Step 4: Read the plan by the sixth author line,** if the PR carries a plans/ file. Read it against rules.md's six new lines. Post a comment on `N` whose first line is `Plan files read before merge`, with one line per author line saying what was checked and what was found, and the Step 3 check output. On a breach, fix it and do not merge.
+- [ ] **Step 4: Read the plan by the sixth author line.** The PR carries a plans/ file, this plan. Read it against rules.md's six new lines. Post a comment on `N` whose first line is `Plan files read before merge`, with one line per author line saying what was checked and what was found, and the Step 3 check output. On a breach, fix it and do not merge.
 
 - [ ] **Step 5: Gate.**
 
@@ -1272,7 +1292,7 @@ gh api repos/aghchan/simplegoapp/pulls/<N> --jq .merged_at
 
 - [ ] **Step 3: The revert path,** on an owner ruling to revert.
   1. Branch `claude/sleepy-babbage-yagb39-plan-files-revert` from origin/main and run `git revert --no-edit <M>`.
-  2. If the §1 PR carried this plan, run `git checkout <M> -- docs/superpowers/plans/2026-12-05-plan-files-in-code-prs.md` and commit, because plans merged under the rule stay on main.
+  2. The §1 PR carried this plan, so run `git checkout <M> -- docs/superpowers/plans/2026-12-05-plan-files-in-code-prs.md` and commit, because plans merged under the rule stay on main.
   3. Set plugin.json to the next minor above main's.
   4. Run Task 12 Step 1's suite.
   5. Open the PR with:
