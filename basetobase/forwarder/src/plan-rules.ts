@@ -43,3 +43,76 @@ export function shownPath(path: string): string {
     (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );
 }
+
+export type Change = { path: string; added: boolean; mode: string };
+export type PlanRead = { path: string; bytes: number; text?: string };
+export type Finding = { path: string; reason: string };
+
+type Screened = { path: string; reason?: string };
+
+function screen(changes: Change[]): Screened[] {
+  const screened: Screened[] = changes
+    .filter((change) => change.path.startsWith(PLAN_DIR))
+    .map(({ path, added, mode }) => {
+      if (!added) return { path, reason: REASONS.mergedPlan };
+      if (mode !== "100644" && mode !== "100755") return { path, reason: REASONS.notRegular };
+      if (!/^[^/]+\.md$/.test(path.slice(PLAN_DIR.length)) || path.includes("\ufffd")) {
+        return { path, reason: REASONS.notDirectMd };
+      }
+      return { path };
+    });
+  const left = screened.filter((entry) => entry.reason === undefined);
+  if (left.length > 1) for (const entry of left) entry.reason = REASONS.moreThanOne;
+  return screened;
+}
+
+export function planCandidate(changes: Change[]): string | undefined {
+  return screen(changes).find((entry) => entry.reason === undefined)?.path;
+}
+
+function textReason(design: { path: string; part?: string }, text: string): string | undefined {
+  const lines = text.split(/\r?\n/);
+  if (lines[lines.length - 1] === "") lines.pop();
+  const line1 = (lines[0] ?? "").replace(/[ \t]+$/, "");
+  if (!/^# \S.* Implementation Plan$/.test(line1)) return REASONS.line1;
+  const specAt = lines.findIndex((line) => line.startsWith("**Spec:**"));
+  const headingAt = lines.findIndex((line) => line.startsWith("## "));
+  if (specAt === -1 || (headingAt !== -1 && headingAt < specAt)) return REASONS.noSpec;
+  const spec = lines[specAt]!.replace(/[ \t]+$/, "");
+  const prefix = `**Spec:** \`${design.path}\`${design.part === undefined ? "" : ` §${design.part}`}`;
+  if (!spec.startsWith(prefix)) return REASONS.specForm;
+  const rest = spec.slice(prefix.length);
+  if (rest === "" || (rest.startsWith(" ") && !rest.replace(/^ +/, "").startsWith("§"))) {
+    return undefined;
+  }
+  return REASONS.specForm;
+}
+
+export function planFindings(
+  design: Design,
+  changes: Change[],
+  plan: PlanRead | undefined,
+): Finding[] {
+  const candidate = planCandidate(changes);
+  if (
+    plan?.path !== candidate ||
+    (plan !== undefined && plan.bytes <= PLAN_MAX_BYTES && typeof plan.text !== "string")
+  ) {
+    throw new Error("plan does not describe the candidate");
+  }
+  const screened = screen(changes);
+  const every = (reason: string): Finding[] => screened.map(({ path }) => ({ path, reason }));
+  if (changes.some((change) => change.path.startsWith(SPEC_DIR))) return every(REASONS.designChanged);
+  if (changes.every((change) => change.path.startsWith(PLAN_DIR))) return every(REASONS.planAlone);
+  const findings: Finding[] = [];
+  for (const { path, reason } of screened) {
+    let found = reason;
+    if (found === undefined && plan !== undefined) {
+      if (plan.bytes > PLAN_MAX_BYTES) found = REASONS.tooLarge;
+      else if ("reason" in design) found = design.reason;
+      else found = textReason(design, plan.text!);
+    }
+    if (found !== undefined) findings.push({ path, reason: found });
+  }
+  return findings;
+}
