@@ -14,6 +14,7 @@ import {
   planFindings,
   shownPath,
   type Change,
+  type Finding,
 } from "../src/plan-rules.ts";
 
 const SPEC = "docs/superpowers/specs/2026-11-17-connector-and-sign-in-design.md";
@@ -273,6 +274,27 @@ describe("planFindings", () => {
       [],
     ],
     ["Fixes: code only", goal("Fixes: pkg/auth/auth_test.go"), [edit(CODE)], GOOD, []],
+    [
+      "no ## heading at all",
+      D2,
+      withCode,
+      ["# Sign-in Implementation Plan", "", S(" §2"), ""].join("\n"),
+      [],
+    ],
+    [
+      "rule 4 over 6",
+      D2,
+      [add(CODE), edit(`${P}x.txt`)],
+      GOOD,
+      [fail(`${P}x.txt`, "mergedPlan")],
+    ],
+    [
+      "rule 5 over 6",
+      D2,
+      [add(CODE), add(`${P}sub/x.md`, "120000")],
+      GOOD,
+      [fail(`${P}sub/x.md`, "notRegular")],
+    ],
     ["README", D2, [edit("README.md"), add(PLAN)], GOOD, []],
     ["nothing", D2, [], GOOD, []],
     ["X.MD", D2, [add(CODE), add(`${P}X.MD`)], GOOD, [fail(`${P}X.MD`, "notDirectMd")]],
@@ -312,7 +334,7 @@ describe("planFindings", () => {
       GOOD,
       [fail(`${P}link.md`, "notRegular")],
     ],
-  ] as [string, string, Change[], string, { path: string; reason: string }[]][])(
+  ] satisfies [string, string, Change[], string, Finding[]][])(
     "%s",
     (_name, g, changes, text, expected) => {
       expect(check(g, changes, text)).toEqual(expected);
@@ -344,6 +366,7 @@ describe("planFindings", () => {
     ["a plan for another path", { path: CODE, bytes: 1, text: "x" }],
     ["no plan", undefined],
     ["no text within the cap", { path: PLAN, bytes: 10 }],
+    ["no text at the cap", { path: PLAN, bytes: 1_048_576 }],
   ])("throws on %s", (_name, plan) => {
     expect(() => planFindings(designOf(D2), withCode, plan)).toThrow(
       /does not describe the candidate/,

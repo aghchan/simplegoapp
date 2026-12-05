@@ -66,11 +66,14 @@ function screen(changes: Change[]): Screened[] {
   return screened;
 }
 
+const candidateOf = (screened: Screened[]) =>
+  screened.find((entry) => entry.reason === undefined)?.path;
+
 export function planCandidate(changes: Change[]): string | undefined {
-  return screen(changes).find((entry) => entry.reason === undefined)?.path;
+  return candidateOf(screen(changes));
 }
 
-function textReason(design: { path: string; part?: string }, text: string): string | undefined {
+function textReason(design: Exclude<Design, { reason: string }>, text: string): string | undefined {
   const lines = text.split(/\r?\n/);
   if (lines[lines.length - 1] === "") lines.pop();
   const line1 = (lines[0] ?? "").replace(/[ \t]+$/, "");
@@ -93,14 +96,13 @@ export function planFindings(
   changes: Change[],
   plan: PlanRead | undefined,
 ): Finding[] {
-  const candidate = planCandidate(changes);
+  const screened = screen(changes);
   if (
-    plan?.path !== candidate ||
+    plan?.path !== candidateOf(screened) ||
     (plan !== undefined && plan.bytes <= PLAN_MAX_BYTES && typeof plan.text !== "string")
   ) {
     throw new Error("plan does not describe the candidate");
   }
-  const screened = screen(changes);
   const every = (reason: string): Finding[] => screened.map(({ path }) => ({ path, reason }));
   if (changes.some((change) => change.path.startsWith(SPEC_DIR))) return every(REASONS.designChanged);
   if (changes.every((change) => change.path.startsWith(PLAN_DIR))) return every(REASONS.planAlone);
