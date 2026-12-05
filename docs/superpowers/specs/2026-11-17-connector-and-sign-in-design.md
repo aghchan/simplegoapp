@@ -427,6 +427,8 @@ before `mount`)
 - Bounds: runs once, at startup.
 - Applies: in §3, with or without an entry.
 - Tests: M14 for its panics; A18 and M15 for the mounted connector.
+- Sources: `injectFields`'s parameter types (`PR #26` app/router.go:44)
+  and where `NewApp` builds them (`PR #26` app/app.go:44, 56).
 
 **Public-path dispatch** (in `app/router.go`, returned by `mount`; served
 by `Handler()`)
@@ -457,9 +459,8 @@ by `Handler()`)
   `MatcherFunc`) can change the answer. While sign-in is registered, an
   app route on a public path is never reached; `app/CLAUDE.md` says so
   from §2.
-- Fails: no per-request error of its own. At startup, `mount` panics
-  with `public path <path> has no framework handler` on a
-  **`PublicPaths()`** entry that is neither `/health` nor a metadata path.
+- Fails: none at request time. Its one startup panic is `mount`'s
+  (**`mount`**, "Fails").
 - Bounds: one map lookup on `r.URL.Path` for every request; on a public
   path, then a method check and one fixed write (Scaling, "Hot path, per
   request").
@@ -1420,13 +1421,15 @@ the SDK's client)
   marker: `fmt.Errorf("lookup %s: %w", in.Marker, err)`, and a
   test-local type, `driverError{Message string}`, whose `Error()` returns
   `ERROR: invalid input syntax for type uuid: "<marker>"`, the shape
-  Postgres gives; the log holds that type's name and not the marker. The
+  Postgres gives (the masking decision cites it); the log holds that type's name and not the marker. The
   test imports no pgx package. An integer marker is used as an index,
   beside the string markers. No marker appears in any log line or error
   body, and the integer marker appears in neither decimal nor hex. Walk
   bounds: a 1,000-deep `fmt.Errorf` chain logs 8 types and `...`; an
   error whose `Unwrap` returns itself logs 8 types and `...`, and the call
-  returns; `errors.Join(a, b)` logs `*errors.joinError` only.
+  returns; `errors.Join(a, b)` logs `*errors.joinError` only. A chain of
+  8 errors whose type names total more than 512 bytes logs a list of
+  exactly 512 bytes. A panic raised 40 calls deep logs 32 frames.
 
 **Compatibility**
 
@@ -1880,7 +1883,11 @@ the sign-in requirement. thetraveler requires v0.6.0.
   **(designer's call)**. Why: an error or panic value from app code can
   quote a tool argument, which goal 9 keeps out of error bodies and log
   lines, and a driver error quotes one by itself: Postgres quotes a bad
-  input and pgx puts it in `Error()` (review SEC-17). The runtime does
+  input as `invalid input syntax for type uuid: "<input>"`
+  (src/backend/utils/adt/uuid.c:138-141 at tag REL_17_2,
+  https://raw.githubusercontent.com/postgres/postgres/REL_17_2/src/backend/utils/adt/uuid.c,
+  read 2026-12-05), and pgx puts the message in `Error()` (pgx v5.10.0,
+  the version go.mod pins, pgconn/errors.go:53-55) (review SEC-17). The runtime does
   too. Go's bounds errors print the index and the length
   (`boundsErrorFmts` and `boundsError.Error`, lines 159-169 and 195-219
   of https://raw.githubusercontent.com/golang/go/go1.25.0/src/runtime/error.go,
@@ -1903,7 +1910,8 @@ the sign-in requirement. thetraveler requires v0.6.0.
   the log loses a panic's text, the index, the length and argument
   words, though the stack's file:line still names the failing line.
 - L2's driver error is a test-local type, `driverError`, whose `Error()`
-  has the shape Postgres gives **(designer's call)**. Why: the logging
+  has the shape Postgres gives (cited in the masking decision)
+  **(designer's call)**. Why: the logging
   rule reads only types, so any type whose text quotes the marker proves
   it (review INF-8, QLT-20). Over: importing
   `github.com/jackc/pgx/v5/pgconn`, which turns an indirect module into a
