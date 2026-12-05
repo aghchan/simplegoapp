@@ -49,19 +49,25 @@ for (const line of lines) {
 }
 if (env.FAKE_STDERR) process.stderr.write(`${env.FAKE_STDERR}\n`);
 
+// The role, head sha and hazard-id prefix come from the prompt's last line, as a real agent reads them.
+const asked = /Role: (\S+)\. Head SHA: (\S+)\. Hazard ids: ([A-Z]+)-N\./.exec(
+  stdin.trimEnd().split("\n").pop() ?? "",
+);
+const [role, headSha, prefix] = asked ? asked.slice(1) : ["mainline", "head58", "FUN"];
+
 const verdicts = {
   valid: JSON.stringify({
-    role: "mainline",
-    headSha: "head58",
+    role,
+    headSha,
     status: "clear",
     hazards: [],
     summary: "Works.",
   }),
   hazards: JSON.stringify({
-    role: "mainline",
-    headSha: "head58",
+    role,
+    headSha,
     status: "hazards",
-    hazards: [{ id: "FUN-1", title: "README omits the database the app needs", detail: "go run . exits" }],
+    hazards: [{ id: `${prefix}-1`, title: "README omits the database the app needs", detail: "go run . exits" }],
     summary: "Breaks without Postgres credentials.",
   }),
   broken: "{not json",

@@ -13,6 +13,10 @@ import type { Batcher } from "./batcher.ts";
 import { DispatchError } from "./client.ts";
 import type { DispatchClient } from "./client.ts";
 import { errnoCode } from "./errno.ts";
+import { LOG_PATH_MAX, MAX_LOGGED_FINDINGS, shownPath } from "./plan-rules.ts";
+import type { Finding } from "./plan-rules.ts";
+import { checkPlans } from "./plans.ts";
+import type { PlanCheckOptions } from "./plans.ts";
 import { buildPrompt } from "./prompt.ts";
 
 // What authenticates the forwarder to Dispatch. Claude runs the pull request's code and has no use
@@ -67,6 +71,7 @@ export async function runAgent(o: {
   deadlineMs?: number;
   killGraceMs?: number;
   cancelStepMs?: number;
+  planCheck?: PlanCheckOptions;
 }): Promise<number> {
   const retryDelaysMs = o.retryDelaysMs ?? RETRY_DELAYS_MS;
   const killGraceMs = o.killGraceMs ?? KILL_GRACE_MS;
@@ -107,6 +112,8 @@ export async function runAgent(o: {
   let agentInDispatch: string | undefined;
   let pastDeadline = false;
   let cancelled = false;
+  // What the plan check found, for the verdict's merge.
+  let findings: Finding[] = [];
 
   // Dispatch answers 410 once the run is stopped or it is done with this agent.
   async function unlessUnwanted(call: () => Promise<void>): Promise<void> {
@@ -187,6 +194,11 @@ export async function runAgent(o: {
       warn("reading the agent templates failed", error);
       return "cannot read agent templates";
     }
+    const checked = await checkPlans(o.repoDir, brief, o.planCheck);
+    if ("failure" in checked) return checked.failure;
+    findings = checked.findings;
+    for (const line of planCheckLines(findings)) console.log(line);
+    if (findings.length > 0) push("system", `plan check: ${findings.length} finding(s)`);
     if (cancelled) return undefined;
     let child: Claude;
     try {
@@ -278,6 +290,18 @@ export async function runAgent(o: {
   } finally {
     for (const { name, handler } of handlers) signals.off(name, handler);
   }
+}
+
+// The job log's copy of what the plan check found: one line per finding up to the cap.
+function planCheckLines(findings: Finding[]): string[] {
+  if (findings.length === 0) return ["plan check: 0 findings"];
+  const lines = findings
+    .slice(0, MAX_LOGGED_FINDINGS)
+    .map((f) => `plan check: ${shownPath(f.path).slice(0, LOG_PATH_MAX)}: ${f.reason}`);
+  if (findings.length > MAX_LOGGED_FINDINGS) {
+    lines.push(`plan check: ${findings.length - MAX_LOGGED_FINDINGS} more`);
+  }
+  return lines;
 }
 
 // Any other status, or none, fails the job.
