@@ -77,7 +77,7 @@ async function commit(dir: string, files: Record<string, string | Buffer>): Prom
   return git(dir, "rev-parse", "HEAD").trim();
 }
 
-type Step = { stdout?: string; stderr?: string; code?: number };
+type Step = { stdout?: string; stderr?: string; code?: number; sh?: (realGit: string) => string };
 
 async function fakeGit(dir: string, steps: Record<string, Step>) {
   const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
@@ -89,7 +89,11 @@ async function fakeGit(dir: string, steps: Record<string, Step>) {
     const err = join(dir, `fake-${sub}.err`);
     await writeFile(out, step.stdout ?? "");
     await writeFile(err, step.stderr ?? "");
-    cases.push(`  ${sub}) cat '${out}'; cat '${err}' >&2; exit ${step.code ?? 0} ;;`);
+    cases.push(
+      step.sh
+        ? `  ${sub}) ${step.sh(realGit)} ;;`
+        : `  ${sub}) cat '${out}'; cat '${err}' >&2; exit ${step.code ?? 0} ;;`,
+    );
   }
   const script = join(dir, "fake-git");
   await writeFile(
@@ -558,6 +562,181 @@ describe("checkPlans: internal errors", () => {
     };
     expect(await checkPlans(dir, graniteBrief(base, head), { findings })).toEqual({
       failure: "plan check failed: internal",
+    });
+  });
+});
+
+describe("checkPlans: git's failures", () => {
+  const failed = (reason: string) => ({ failure: `plan check failed: ${reason}` });
+  const ENTRY = (path: string) => `:100644 100644 ${"a".repeat(40)} ${"b".repeat(40)} A\0${path}\0`;
+  const sleeps: Step = { sh: () => "exec sleep 30" };
+
+  it("times out a sleeping git", async () => {
+    const dir = await repo();
+    const fake = await fakeGit(dir, { diff: sleeps });
+    expect(await checkPlans(dir, graniteBrief("a", "b"), { git: fake.git, timeoutMs: 100 })).toEqual(
+      failed("git diff timed out"),
+    );
+  });
+
+  it("kills the timed-out process", async () => {
+    const dir = await repo();
+    const pidFile = join(dir, "pid");
+    const fake = await fakeGit(dir, {
+      diff: { sh: () => `echo $$ > '${pidFile}'; exec sleep 30` },
+    });
+    expect(await checkPlans(dir, graniteBrief("a", "b"), { git: fake.git, timeoutMs: 100 })).toEqual(
+      failed("git diff timed out"),
+    );
+    const pid = Number((await readFile(pidFile, "utf8")).trim());
+    let gone = false;
+    for (let i = 0; i < 20 && !gone; i++) {
+      try {
+        process.kill(pid, 0);
+        await new Promise((r) => setTimeout(r, 50));
+      } catch (error) {
+        gone = (error as NodeJS.ErrnoException).code === "ESRCH";
+      }
+    }
+    expect(gone).toBe(true);
+  });
+
+  it("names the errno of a git that cannot start", async () => {
+    const dir = await repo();
+    expect(
+      await checkPlans(dir, graniteBrief("a", "b"), { git: join(dir, "no-such-git") }),
+    ).toEqual(failed("git diff could not start: ENOENT"));
+  });
+
+  it("keeps a code-less spawn error's message out of the reason", async () => {
+    const dir = await repo();
+    recorder.mockImplementationOnce(() =>
+      Promise.reject(new Error("spawn git HEAD:docs/superpowers/plans/secret.md")),
+    );
+    expect(await checkPlans(dir, graniteBrief("a", "b"))).toEqual(failed("git diff could not start"));
+    expect(recorder).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["ls-tree", "cat-file", "show"])("reports git %s exiting 3", async (sub) => {
+    const { dir, base, head } = await pair({ [PLAN]: GOOD });
+    const fake = await fakeGit(dir, { [sub]: { code: 3 } });
+    expect(await checkPlans(dir, graniteBrief(base, head), { git: fake.git })).toEqual(
+      failed(`git ${sub} exited 3`),
+    );
+  });
+
+  it("reports a signal sent from outside", async () => {
+    const { dir, base, head } = await pair({ [PLAN]: GOOD });
+    const fake = await fakeGit(dir, { "ls-tree": { sh: () => "kill -TERM $$" } });
+    expect(await checkPlans(dir, graniteBrief(base, head), { git: fake.git })).toEqual(
+      failed("git ls-tree exited SIGTERM"),
+    );
+  });
+
+  describe("output too large", () => {
+    const bytes = (n: number, to = "") => ({ sh: () => `head -c ${n} /dev/zero | tr '\\0' x${to}` });
+
+    it("fails a diff over a small maxBuffer", async () => {
+      const { dir, base, head } = await pair({});
+      expect(await checkPlans(dir, graniteBrief(base, head), { maxBuffer: 10 })).toEqual(
+        failed("git diff output too large"),
+      );
+    });
+
+    it("parses 8,000 code paths under the diff cap", async () => {
+      const dir = await repo();
+      const stdout = Array.from({ length: 8000 }, (_, i) =>
+        ENTRY(`${"p".repeat(46)}${String(i).padStart(4, "0")}`).replace(" A\0", " M\0"),
+      ).join("");
+      const fake = await fakeGit(dir, { diff: { stdout } });
+      expect(await checkPlans(dir, graniteBrief("a", "b"), { git: fake.git })).toEqual({
+        findings: [],
+      });
+    });
+
+    it("fails a diff of 16,777,217 bytes", async () => {
+      const dir = await repo();
+      const fake = await fakeGit(dir, { diff: { stdout: "x".repeat(16_777_217) } });
+      expect(await checkPlans(dir, graniteBrief("a", "b"), { git: fake.git })).toEqual(
+        failed("git diff output too large"),
+      );
+    });
+
+    it("fails an ls-tree of 6,291,457 bytes and runs nothing after", async () => {
+      const { dir, base, head } = await pair({ [PLAN]: GOOD });
+      const fake = await fakeGit(dir, { "ls-tree": bytes(6_291_457) });
+      expect(await checkPlans(dir, graniteBrief(base, head), { git: fake.git })).toEqual(
+        failed("git ls-tree output too large"),
+      );
+      expect(await fake.calls()).toEqual(["diff", "ls-tree"]);
+    });
+
+    it("fails a cat-file of 65,537 bytes without a show", async () => {
+      const { dir, base, head } = await pair({ [PLAN]: GOOD });
+      const fake = await fakeGit(dir, { "cat-file": { stdout: "1".repeat(65_537) } });
+      expect(await checkPlans(dir, graniteBrief(base, head), { git: fake.git })).toEqual(
+        failed("git cat-file output too large"),
+      );
+      expect(await fake.calls()).not.toContain("show");
+    });
+
+    it("fails an ls-tree of 6,291,457 bytes on stderr alone", async () => {
+      const { dir, base, head } = await pair({ [PLAN]: GOOD });
+      const fake = await fakeGit(dir, { "ls-tree": bytes(6_291_457, " >&2") });
+      expect(await checkPlans(dir, graniteBrief(base, head), { git: fake.git })).toEqual(
+        failed("git ls-tree output too large"),
+      );
+    });
+
+    it("fails a 1 MiB plan holding one 0xFF byte", async () => {
+      const body = Buffer.concat([Buffer.from(pad(GOOD, PLAN_MAX_BYTES - 1)), Buffer.from([0xff])]);
+      expect(body.length).toBe(PLAN_MAX_BYTES);
+      const { dir, base, head } = await pair({ [PLAN]: body });
+      expect(await checkPlans(dir, graniteBrief(base, head))).toEqual(
+        failed("git show output too large"),
+      );
+    });
+  });
+
+  it("reports E2BIG for a 131,072-byte path", async () => {
+    const dir = await repo();
+    const path = `${PLANS}${"a".repeat(131_046)}.md`;
+    expect(path).toHaveLength(131_072);
+    const fake = await fakeGit(dir, { diff: { stdout: ENTRY(path) } });
+    expect(await checkPlans(dir, graniteBrief("a", "b"), { git: fake.git })).toEqual(
+      failed("git ls-tree could not start: E2BIG"),
+    );
+  });
+
+  describe("git's stderr line", () => {
+    const stderrLines = (spy: { mock: { calls: unknown[][] } }) =>
+      spy.mock.calls.map((c) => String(c[0]));
+
+    it("logs one sanitized first line", async () => {
+      const dir = await repo();
+      const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+      const fake = await fakeGit(dir, {
+        diff: { stderr: "fatal: docs/superpowers/plans/##[error]x\nsecond line\n", code: 1 },
+      });
+      await checkPlans(dir, graniteBrief("a", "b"), { git: fake.git });
+      const lines = stderrLines(spy);
+      spy.mockRestore();
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(/^git diff stderr: /);
+      expect(lines[0]).not.toContain("\n");
+      expect(lines[0]).not.toMatch(/^::/);
+      expect(lines[0]).not.toContain("##[");
+      expect(lines[0]).not.toContain("second line");
+    });
+
+    it("cuts a 300-character first line to 200 after shownPath", async () => {
+      const dir = await repo();
+      const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+      const fake = await fakeGit(dir, { diff: { stderr: `${"y".repeat(300)}\n`, code: 1 } });
+      await checkPlans(dir, graniteBrief("a", "b"), { git: fake.git });
+      const lines = stderrLines(spy);
+      spy.mockRestore();
+      expect(lines).toEqual([`git diff stderr: ${JSON.stringify("y".repeat(300)).slice(0, 200)}`]);
     });
   });
 });

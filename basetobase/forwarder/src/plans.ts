@@ -1,13 +1,16 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { AgentBrief } from "../../shared/src/types.ts";
+import { errnoCode } from "./errno.ts";
 import {
+  LOG_PATH_MAX,
   PLAN_DIR,
   PLAN_MAX_BYTES,
   PLAN_ROLE,
   designOf,
   planCandidate,
   planFindings,
+  shownPath,
   type Change,
   type Finding,
   type PlanRead,
@@ -44,6 +47,25 @@ export function gitEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 class PlanCheckFailure extends Error {}
 
+// The failure's reason, from the error shapes execFile throws: never its message, which can quote a path.
+function gitFailure(sub: string, error: unknown): string {
+  const e = (error ?? {}) as { code?: unknown; killed?: unknown; signal?: unknown };
+  if (e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return `git ${sub} output too large`;
+  if (e.killed === true) return `git ${sub} timed out`;
+  if (typeof e.code === "number") return `git ${sub} exited ${e.code}`;
+  if (typeof e.signal === "string" && e.signal !== "") return `git ${sub} exited ${e.signal}`;
+  const code = errnoCode(error);
+  return code === undefined ? `git ${sub} could not start` : `git ${sub} could not start: ${code}`;
+}
+
+function logStderr(sub: string, error: unknown): void {
+  const stderr = (error as { stderr?: unknown } | null)?.stderr;
+  if (typeof stderr !== "string") return;
+  const first = stderr.split("\n")[0]!;
+  if (first === "") return;
+  console.error(`git ${sub} stderr: ${shownPath(first).slice(0, LOG_PATH_MAX)}`);
+}
+
 const DIFF_META = /^:[0-7]{6} ([0-7]{6}) [0-9a-f]+ [0-9a-f]+ ([AMDT])$/;
 
 export async function checkPlans(
@@ -67,18 +89,24 @@ async function findingsOf(
 ): Promise<Finding[]> {
   if (brief.role !== PLAN_ROLE) return [];
   const git = async (args: string[], cap: number): Promise<string> => {
-    const { stdout } = await run(
-      options.git ?? "git",
-      ["-c", "core.fsmonitor=false", "-C", repoDir, ...args],
-      {
-        env: gitEnv(process.env),
-        timeout: options.timeoutMs ?? GIT_TIMEOUT_MS,
-        killSignal: "SIGKILL",
-        maxBuffer: options.maxBuffer ?? cap,
-        encoding: "utf8",
-      },
-    );
-    return stdout;
+    const sub = args.find((a) => !a.startsWith("-"))!;
+    try {
+      const { stdout } = await run(
+        options.git ?? "git",
+        ["-c", "core.fsmonitor=false", "-C", repoDir, ...args],
+        {
+          env: gitEnv(process.env),
+          timeout: options.timeoutMs ?? GIT_TIMEOUT_MS,
+          killSignal: "SIGKILL",
+          maxBuffer: options.maxBuffer ?? cap,
+          encoding: "utf8",
+        },
+      );
+      return stdout;
+    } catch (error) {
+      logStderr(sub, error);
+      throw new PlanCheckFailure(gitFailure(sub, error));
+    }
   };
 
   const fields = (
