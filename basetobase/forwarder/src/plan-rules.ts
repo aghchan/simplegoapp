@@ -39,7 +39,7 @@ export function designOf(goal: string): Design {
 
 export function shownPath(path: string): string {
   return JSON.stringify(path).replace(
-    /[#\u0000-\u001f\u007f-￿]/g,
+    /[#\u0000-\u001f\u007f-\uffff]/g,
     (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );
 }

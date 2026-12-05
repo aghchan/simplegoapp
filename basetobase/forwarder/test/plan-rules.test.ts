@@ -97,8 +97,8 @@ describe("shownPath", () => {
     ["docs/superpowers/plans/a.md", '"docs/superpowers/plans/a.md"'],
     ["a\nb", '"a\\nb"'],
     ["##[x", '"\\u0023\\u0023[x"'],
-    [" ‮", '"\\u2028\\u202e"'],
-    ["é", '"\\u00e9"'],
+    ["\u2028\u202e", '"\\u2028\\u202e"'],
+    ["\u00e9", '"\\u00e9"'],
     ['a"b\\c\x7f\ud800#', '"a\\"b\\\\c\\u007f\\ud800\\u0023"'],
   ])("shows %j", (input, expected) => {
     expect(shownPath(input)).toBe(expected);
