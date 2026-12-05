@@ -287,6 +287,23 @@ describe("checkPlans: real repositories", () => {
     }
   });
 
+  it("flags a gitlink as notRegular though the head's .gitmodules sets ignore = all for it", async () => {
+    const dir = await repo();
+    const base = await commit(dir, { [CODE]: "a\n" });
+    await writeFile(join(dir, CODE), "b\n");
+    await writeFile(
+      join(dir, ".gitmodules"),
+      `[submodule "x"]\n\tpath = ${PLAN}\n\turl = https://example.invalid/x.git\n\tignore = all\n`,
+    );
+    git(dir, "add", CODE, ".gitmodules");
+    git(dir, "update-index", "--add", "--cacheinfo", `160000,${base},${PLAN}`);
+    git(dir, "commit", "-q", "-m", "c");
+    const head = git(dir, "rev-parse", "HEAD").trim();
+    expect(await checkPlans(dir, graniteBrief(base, head))).toEqual({
+      findings: [fail(PLAN, "notRegular")],
+    });
+  });
+
   it("flags a path that is not UTF-8 as notDirectMd, reading nothing further", async () => {
     const dir = await repo();
     const base = await commit(dir, { [CODE]: "a\n" });
@@ -436,6 +453,7 @@ describe("checkPlans: an empty diff", () => {
     expect(await checkPlans(dir, graniteBrief("a", "b"), { git: fake.git })).toEqual({
       findings: [],
     });
+    expect(await fake.calls()).toEqual(["diff"]);
   });
 });
 
@@ -839,6 +857,15 @@ describe("withPlanHazards and mergePlanFindings", () => {
   }, 30_000);
 
   describe("folding", () => {
+    const foldedOf = (out: unknown, more: number) => {
+      const hazards = hazardsOf(out);
+      expect(hazards.map((h) => h.id)).toEqual(Array.from({ length: 20 }, (_v, i) => `GOAL-${i + 1}`));
+      expect(hazards.map((h) => h.title)).toEqual([
+        ...Array.from({ length: 19 }, (_v, i) => `Plan file: "${PLANS}p${i}.md"`),
+        `Plan file: ${more} more`,
+      ]);
+    };
+
     it("adds 20 findings as 20 hazards", () => {
       const out = hazardsOf(withPlanHazards(clear(), many(20), B));
       expect(out).toHaveLength(20);
@@ -846,7 +873,9 @@ describe("withPlanHazards and mergePlanFindings", () => {
     });
 
     it("folds 21 findings into 19 and one more", () => {
-      const out = hazardsOf(withPlanHazards(clear(), many(21), B));
+      const verdict = withPlanHazards(clear(), many(21), B);
+      foldedOf(verdict, 2);
+      const out = hazardsOf(verdict);
       expect(out).toHaveLength(20);
       expect(out[18]!.title).not.toMatch(/ more$/);
       expect(out[19]!.title).toBe("Plan file: 2 more");
@@ -861,8 +890,22 @@ describe("withPlanHazards and mergePlanFindings", () => {
       const hazards = hazardsOf(out);
       expect(hazards).toHaveLength(20);
       expect(hazards[19]!.title).toBe("Plan file: 6 more");
+      foldedOf(out, 6);
       expect(summaryOf(out)).toContain("Plan check: 20 plan file hazard(s) added by the forwarder.");
     });
+  });
+
+  it("leaves its input verdict and findings unchanged and returns a new object", () => {
+    const verdict = clear({ status: "hazards", hazards: [hz("GOAL-3")] });
+    const findings = many(21);
+    const verdictBefore = structuredClone(verdict);
+    const findingsBefore = structuredClone(findings);
+    const out = withPlanHazards(verdict, findings, B);
+    expect(out).not.toBe(verdict);
+    expect(hazardsOf(out)).not.toBe(verdict.hazards);
+    expect(hazardsOf(out)).toHaveLength(21);
+    expect(verdict).toEqual(verdictBefore);
+    expect(findings).toEqual(findingsBefore);
   });
 
   describe("ids", () => {

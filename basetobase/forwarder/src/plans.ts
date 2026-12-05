@@ -117,7 +117,7 @@ async function findingsOf(
   const fields = (
     await git(
       ["diff", "-z", "--raw", "--no-abbrev", "--no-renames", "--no-ext-diff", "--no-textconv",
-        `${brief.baseSha}...${brief.headSha}`],
+        "--ignore-submodules=none", `${brief.baseSha}...${brief.headSha}`],
       DIFF_MAX_BUFFER,
     )
   ).split("\0");
@@ -210,8 +210,7 @@ export function withPlanHazards(verdict: unknown, findings: Finding[], brief: Pl
   }
   let highest = "0";
   for (const hazard of parsed.hazards) {
-    const digits = hazardDigits(hazard.id, brief.prefix);
-    if (digits === undefined) return verdict;
+    const digits = hazardDigits(hazard.id, brief.prefix) ?? "0";
     highest = larger(highest, digits.replace(/^0+/, "") || "0");
   }
   const shown = findings.length > MAX_PLAN_HAZARDS ? MAX_PLAN_HAZARDS - 1 : findings.length;
