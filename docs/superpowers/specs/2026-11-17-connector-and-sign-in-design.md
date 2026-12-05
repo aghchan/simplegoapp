@@ -145,9 +145,9 @@ app, which goal 8 rules out. An app with no sign-in and no connector logs
 
 ## Fit with existing features
 
-Code citations in this design are to main at 03de316, the commit it was
-first written against, unless marked `PR #26`: §2's branch at 64427ab,
-which is not yet on main.
+Code citations in this design are to main at 03de316, the baseline they
+are now read against, unless marked `PR #26`: §2's branch at 64427ab,
+which is not yet on main. The design began at d073c59, on 00d98d9.
 
 **Not duplicates.** `pkg/gmail/authorize.go` obtains Google tokens for
 this app's outbound calls; `pkg/auth` verifies tokens presented to this
@@ -158,11 +158,12 @@ An app uses it or `pkg/auth`, never both (below).
 
 | Thing | Change | What existing callers see |
 |---|---|---|
-| `app.NewApp` (app/app.go:33) | Signature unchanged. 1) It calls a new function in `router.go` that takes the `app.MCP` entry out of the routes slice and passes the rest to `newRouter` unchanged. 2) After `resolve`, it looks up `auth.Service` as it looks up `postgres.Service` (app/app.go:86), but optionally. 3) It calls `router.go`'s mount function, which mounts the connector and builds the **Public-path dispatch** (both in "API contract"). 4) It panics when `auth.Service` is registered while `pkghttp.HasAuthMiddleware()` is true. | No change without the new entry and service. |
+| `app.NewApp` (app/app.go:33) | Signature unchanged. 1) It calls a new function in `router.go` that takes the `app.MCP` entry out of the routes slice and passes the rest to `newRouter` unchanged. 2) After `resolve`, it looks up `auth.Service` as it looks up `postgres.Service` (app/app.go:86), but optionally. 3) It calls `router.go`'s `mount`, which mounts the connector and returns the **Public-path dispatch** with `auth.Service` registered, or the router without (all in "API contract"). It stores the result in a new field, `inner http.Handler`, which replaces `router` (app/app.go:27). 4) It panics when `auth.Service` is registered while `pkghttp.HasAuthMiddleware()` is true. | No change without the new entry and service. |
 | `app` package logger | `NewApp` gets its logger from an unexported package variable, `newLogger = logger.NewService` (owner). Only `app`'s own tests replace it. | No change: the same logger is built. |
-| `App.Run` chain (app/app.go:110-118) | Built by the new `Handler()`. The auth slot (line 117) holds `pkghttp.Auth()` when no `auth.Service` is registered, and the service's middleware when one is. Only one of them can be set. With `auth.Service` registered, the chain ends in the **Public-path dispatch** instead of the router. | Same chain for today's apps. |
+| `App.Run` chain (app/app.go:110-118) | Built by the new `Handler()`. The auth slot (line 117) holds `pkghttp.Auth()` when no `auth.Service` is registered, and the service's middleware when one is. Only one of them can be set. The chain's inner end is `App.inner`: the **Public-path dispatch** with `auth.Service` registered, the router without. | Same chain for today's apps. |
 | `app` interface (app/app.go:18) | Gains `Handler() http.Handler`, the chain `Run` serves. `Run` calls it. | Additive. Tests use it with `httptest`. |
-| `router.go` (app/router.go) | All parsing of the routes slice stays here. It gains the `app.MCP` entry kind, the function that takes it out of the slice, and the function that mounts the metadata routes and the connector, with every connector registration panic. That function builds the **Public-path dispatch**. `newRouter` is unchanged. `app/CLAUDE.md` "Router rules" lists the third entry kind. | Unchanged for `app.Spec` and path pairs. `router_test.go` calls `newRouter` as before. |
+| `router.go` (app/router.go) | All parsing of the routes slice stays here. It gains the `app.MCP` entry kind, the function that takes it out of the slice, and `mount`, which builds the **Public-path dispatch** and mounts the connector, with every connector registration panic. `newRouter`'s inline not-found and method-not-allowed handlers (`PR #26` app/router.go:87-92) move to two unexported package functions, `notFound` and `methodNotAllowed`, which `newRouter` and the dispatch both use, with no change in behaviour. `HealthController.GET` (`PR #26` app/router.go:41-42) calls a new unexported package function, `health`, which the dispatch also uses; it still writes nothing. In §2, `app/CLAUDE.md` says that while sign-in is registered an app route on a public path is never reached; in §3, its "Router rules" list the third entry kind. | Unchanged for `app.Spec` and path pairs. `router_test.go` calls `newRouter` as before. |
+| `auth.Service` (`PR #26` pkg/auth/service.go:33-42) | Gains `PublicPaths() []string` (API contract). | An `auth.Service` fake in a consumer's tests gains the method. No tag holds the interface yet; v0.5.0 is its first. |
 | `injectFields` (app/router.go:42) | Before injecting a field, it panics with `field <Name> of <Type> is unexported; injected fields must be exported` when the field cannot be set. Tool sets use it too. | Today an unexported field panics inside reflect; now the panic names it. Existing messages are unchanged (router_test.go:47-57). |
 | Config flattening (app/app.go:58-74) | For a field with an `env:` tag, `os.LookupEnv` is read first. Set and not empty: its value replaces the YAML value in the struct and in the flat map. Otherwise: the YAML value is exported as today (app/app.go:68). `env:` is for string fields only. A tagged field of another type panics with `config: <Section>.<Field> has an env tag but is not a string`; today it panics on the type assertion at app/app.go:68. The config file stays required (app/app.go:50-53). | Changes only when a tagged variable is already set at startup: today YAML overwrites it; after, it wins (owner). `main.go:23` (`TWILIO_PHONE_NUMBER`) is this repo's one tag today. |
 | `pkg/postgres` `connect` (pkg/postgres/service.go:120) | The DSN is built by a new unexported function, `dsn(config map[string]interface{}) (string, error)`, which `connect` calls; `connect` panics with its error before opening anything. `dsn` escapes the user and password with `url.UserPassword` (owner), so a credential containing `@`, `/`, `:`, `?` or `#` round-trips, and a DSN whose credentials need no escaping is byte-identical to today. When the connection fails, `connect` replaces the raw password, its escaped form and the whole DSN with `xxxxx` in the error's text before logging it, and in any panic text it raises (owner). An empty password skips the raw and escaped replacements, and the whole-DSN replacement always applies. A non-empty password is replaced wherever it appears, so a short development password such as `password` also hides that word in the error text (owner). `connect` opens the driver through an unexported variable, `open`, which tests replace. `dsn` reads `postgres_sslmode` with a checked type assertion. Absent or empty: the DSN is byte-identical to today. One of `disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full`: the DSN ends `?sslmode=<value>`. Anything else: `postgres: postgres_sslmode must be one of disable, allow, prefer, require, verify-ca, verify-full`. With `ENV=PRODUCTION` (owner): anything but `require`, `verify-ca` or `verify-full` gives `postgres: in production postgres_sslmode must be require, verify-ca or verify-full`; an empty `postgres_user` gives `postgres: in production postgres_user must be set`, and likewise for `postgres_password`. | Outside production, no change unless a credential was stored percent-encoded, which must now be stored raw (owner). In production, an app must set a TLS mode, a user and a password (owner). |
@@ -313,59 +314,104 @@ raised in `router.go` as the router's are (app/CLAUDE.md):
   `NewApp`): `auth.NewService and SetAuthMiddleware are both set; use one`
 - a second `app.MCP` entry
 - a path not starting with `/`
-- a connector path equal to `/health` or a metadata path, or matching a
-  route already on the router (checked with the router's own matcher for
-  `POST`)
+- a connector path that is a public path, `/health` or a metadata path
+  (**`PublicPaths()`**), checked before the router's matcher: `app.MCP
+  path <path> is a public path`
+- a connector path that a route on the router answers under any method:
+  `app.MCP path <path> is already answered by a route on the router`. The
+  check calls the router's matcher for `POST` on the connector path and
+  counts a match whose `MatchErr` is nil or `mux.ErrMethodMismatch`, so a
+  `GET`-only `/mcp` route clashes with a connector at `/mcp`.
+  `mux.ErrNotFound`, which the router's not-found handler gives, is not a
+  clash.
 - no tool set
 - an empty `Info.Name` or `Info.Version`
 - a tool set that is not a pointer to a struct
-- an unexported tool-set field
+- an unexported tool-set field: the `injectFields` panic in "Fit with
+  existing features"
 - a tool name that breaks the pattern or repeats
 - an empty `Title` or `Description`
 - `Destructive` or `Idempotent` with `ReadOnly`
 - a nil handler
-- more than 64 tools
+- more than 64 tools: `app.MCP has <n> tools; at most 64 are allowed`
 - `In` or `Out` that is not a struct
+
+`<path>` is the connector path as registered, and `<n>` the tool count.
 
 **`PublicPaths()`** (in `pkg/auth`, a method of `auth.Service`)
 - Is: `PublicPaths() []string`, the paths sign-in leaves public.
 - Inputs: None, because the list is built in `NewService` from the checked
   `auth_resource`.
-- Does: returns `/health` followed by `MetadataPaths()`. A request is on a
-  public path when its `r.URL.Path` equals one of them, by the matching
-  rule in "Security". `Middleware()` and the **Public-path dispatch** both
-  use this list and this test, so a path is public to one exactly when it
-  is public to the other.
+- Does: returns `/health` followed by `MetadataPaths()`, as a fresh copy
+  on every call. The service keeps its own list private, so a caller that
+  edits the result changes nothing. A request is on a public path when its
+  `r.URL.Path` equals one of them, by the matching rule in "Security".
+  `Middleware()` and the **Public-path dispatch** both use this list and
+  this test, so a path is public to one exactly when it is public to the
+  other. No shared predicate is exported: one list, one field, and A16's
+  encoded-path cases fail if either side keys on another field.
 - Fails: None, because `NewService` panics on bad config before the list
   exists.
 - Bounds: two or three paths: `/health`, and the one or two metadata paths
   in "Routes".
 - Applies: with `auth.Service` registered.
-- Tests: A11 (the middleware), A16 (the dispatch).
+- Tests: A11 (the middleware and the copy), A16 (the dispatch).
 - Sources: the middleware builds this same set today (`PR #26`
   pkg/auth/middleware.go:23-27).
 
-**Public-path dispatch** (in `app/router.go`, built by the function that
-mounts the metadata routes; served by `Handler()`)
-- Is: with `auth.Service` registered, the handler at the inner end of
-  `Handler()`'s chain, in the router's place. A request on a public path
-  (**`PublicPaths()`**) goes to a framework-only router. Every other
-  request goes to the router `newRouter` returns.
+**`mount`** (in `app/router.go`, called by `NewApp`)
+- Is: `mount(router *mux.Router, signIn auth.Service) http.Handler`. It
+  has no result today (`PR #26` app/router.go:157).
+- Inputs: the router `newRouter` returns, and the `auth.Service`
+  singleton, or nil when none is registered. In §3 it also takes the
+  `app.MCP` entry and what injecting its tool sets needs.
+- Does: with `signIn` nil it returns `router` itself. With `signIn` set it
+  marshals the metadata document once and returns the **Public-path
+  dispatch** wrapping `router`. It no longer adds the metadata routes to
+  `router`: they exist only in the dispatch. In §3 it first adds the
+  connector to `router`, after the checks in "Registration mistakes".
+- Fails: the connector registration panics, and the metadata panic it
+  raises today (`PR #26` app/router.go:162-165).
+- Bounds: runs once, at startup.
+- Applies: always. `NewApp` stores the result in `App.inner`, an
+  `http.Handler` field that replaces `App.router` (`PR #26`
+  app/app.go:30, 76-86). `Handler()` passes `this.inner` to
+  `pkghttp.Chain` where it passes `this.router` today (`PR #26`
+  app/app.go:106-107).
+- Tests: A11, A16 and A18 through `Handler()`; M14 for its panics.
+
+**Public-path dispatch** (in `app/router.go`, returned by `mount`; served
+by `Handler()`)
+- Is: with `auth.Service` registered, a plain `http.Handler`, not a
+  `mux.Router`, at the inner end of `Handler()`'s chain, in the router's
+  place. It holds a map from each **`PublicPaths()`** entry to that path's
+  framework handler, and the router `newRouter` returns.
 - Inputs: the request; **`PublicPaths()`**, read once at startup; the
   router `newRouter` returns.
-- Does: the framework-only router is a new `mux.Router` with
-  `SkipClean(true)`, so it sees the exact path the middleware compared. It
-  holds `GET /health` (the `HealthController`) and `GET` on each metadata
-  path, with the same not-found and method-not-allowed handlers as
-  `newRouter`'s (`PR #26` app/router.go:87-92). On a public path, `GET` gets the
-  framework's answer and any other method gets the `405` problem. The app's
+- Does: it looks up `r.URL.Path` in the map.
+  - Not found: the request goes to the router, as today.
+  - Found, and the method is `GET`: the path's handler answers.
+  - Found, any other method, `HEAD` and an `OPTIONS` that is not a
+    preflight included: `methodNotAllowed` writes the `405` problem, with
+    the status, headers and body `newRouter`'s method-not-allowed handler
+    gives today. That handler sets no `Allow` header, so neither does
+    this one.
+
+  `/health`'s handler is `health`, the function `HealthController.GET`
+  calls, so `/health` answers exactly as it does today: `200` with an
+  empty body. Each metadata path's handler writes the body `mount`
+  marshalled. No path is cleaned and no template is parsed, so a metadata
+  path holding `//` or `{` is served at exactly that string. The app's
   routes, subrouters, connector and any handler the app sets on its router
   are never consulted for a public path, so no matcher they use (path
   template, `PathPrefix`, `Host`, `Headers`, `Queries`, `Schemes`,
   `MatcherFunc`) can change the answer. While sign-in is registered, an
-  app route on a public path is never reached; `app/CLAUDE.md` says so.
+  app route on a public path is never reached; `app/CLAUDE.md` says so
+  from §2.
 - Fails: adds no startup panic and no per-request error of its own.
-- Bounds: one map lookup per request.
+- Bounds: one map lookup on `r.URL.Path` for every request; on a public
+  path, then a method check and one fixed write (Scaling, "Hot path, per
+  request").
 - Applies: only with `auth.Service` registered. Without it, `Handler()`
   serves the router as today, `/health` stays the last route
   (`PR #26` app/router.go:83), and an app route that answers `/health` keeps doing
@@ -519,6 +565,11 @@ instance is assumed to have 512 MiB of memory.
 
 **Hot path, per request.**
 
+- Public-path dispatch, with sign-in registered: every request pays one
+  map lookup on `r.URL.Path`. A request on a public path then pays a
+  method check and one fixed write, with no I/O; the metadata body is
+  prebuilt. B1 measures the connector, not this, and no benchmark is
+  added for it (Decisions).
 - Sign-in: parsing, one signature check, no outbound call while the key
   is held.
 - Connector: one bounded body read, the SDK's per-request server session
@@ -662,10 +713,24 @@ and set in its `local.yml`.
 | Key | Required | Default | Meaning |
 |---|---|---|---|
 | `auth_provider` | yes | none | `workos`. Empty or unknown panics, as `llm_provider` errors (pkg/llm/service.go:68-79). |
-| `auth_issuer` | yes | none | The AuthKit domain as an absolute URL, with no trailing slash. The token's `iss` must equal it. Not an absolute URL: startup panics with `auth: auth_issuer must be an absolute URL` (A17). |
-| `auth_resource` | yes | none | The app's public connector URL as an absolute URL, exactly as entered in Claude. The token's `aud` must contain it. |
+| `auth_issuer` | yes | none | The AuthKit domain as an absolute URL (below), with no trailing slash. The token's `iss` must equal it. Its checks and their order are below (A17). |
+| `auth_resource` | yes | none | The app's public connector URL as an absolute URL (below), exactly as entered in Claude. The token's `aud` must contain it. Empty: `auth: auth_resource must be set`. Not an absolute URL: `auth: auth_resource must be an absolute URL` (A13). |
 | `auth_jwks_url` | no | `<auth_issuer>/oauth2/jwks` | The key set. The test seam. |
 | `postgres_sslmode` | outside production, no; in production, yes | absent | Read by `pkg/postgres`. In production it must be `require`, `verify-ca` or `verify-full` (owner). |
+
+**Absolute URL.** A value is an absolute URL when `url.Parse` succeeds,
+the scheme is `http` or `https`, and the host is not empty. This rule is
+the one meant wherever this design says `auth_issuer` or `auth_resource`
+is an absolute URL.
+
+**`auth_issuer`'s checks**, in this order. The first that fails names the
+startup panic:
+
+1. Empty: `auth: auth_issuer must be set`.
+2. Not an absolute URL: `auth: auth_issuer must be an absolute URL`.
+3. Ends with `/`: `auth: auth_issuer must not end in /`.
+4. With `ENV=PRODUCTION`, the scheme is not `https`: `auth: in production
+   auth_issuer must start with https://`.
 
 With `ENV=PRODUCTION`, `auth_issuer`, `auth_resource` and `auth_jwks_url`
 must start with `https://`, else startup panics, naming the key. With
@@ -755,14 +820,18 @@ the query string is never read.
 the caller's subject, the outcome, the duration and the request id. It
 never logs a token, a header, an argument or a result.
 
-- **Handler errors.** The error's message is logged, cut at 512 bytes.
-  `pkg/mcp/CLAUDE.md` states the handler contract: an error never carries
-  an argument, a token or personal data.
+- **Handler errors.** The log gets the type of each error in the returned
+  error's `errors.Unwrap` chain, and no message. A driver error's text,
+  such as a Postgres message that quotes an argument, never reaches the
+  framework log. `pkg/mcp/CLAUDE.md` says that an app that wants an
+  error's text logs it in its own code, under its own rules.
 - **Panics.** The log gets the tool name, the request id and the stack. It
   gets the panic value only when that value is a `runtime.Error`, whose
-  text the runtime writes.
+  text the runtime writes, cut at 512 bytes. It is the only error text
+  the framework logs from a tool call.
 - **`mcp.Errorf`.** The message is returned to the caller unmasked, cut at
-  1 KiB. It is for messages about the caller's own request.
+  1 KiB. It is for messages about the caller's own request. The log
+  records it as `caller error`, with no message.
 - **`401` bodies.** One of two fixed phrases, never which check failed.
 - **The subject.** The sign-in service's opaque user id, kept as long as the
   host keeps logs.
@@ -883,7 +952,14 @@ account.
   `https://a.example`, `https://a.example/` and
   `https://a.example:8443/v1/mcp`, the app serves one, one and two
   metadata paths, and `<M>` in A2's header is exact for each. A metadata
-  path with a trailing slash: `401`.
+  path with a trailing slash: `401`. With `auth_resource` set to
+  `https://a.example/v1//mcp`, `GET
+  /.well-known/oauth-protected-resource/v1//mcp` gets `200` and the
+  document, and the cleaned `/.well-known/oauth-protected-resource/v1/mcp`
+  gets `401`. With `https://a.example/v1/{x`, `GET
+  /.well-known/oauth-protected-resource/v1/{x` gets `200` and the
+  document. A caller appends to and edits the slice `PublicPaths()`
+  returned; then `/health` is still public and `/x` still gets `401`.
 - A12. Without a token, all `401`: an `app.Spec` route, a path-pair route,
   an unknown path, and a wrong method on a protected path. With a token
   these are `200`, `200`, `404` and `405`. An `OPTIONS` preflight with
@@ -893,6 +969,10 @@ account.
   ending in `/`, empty `auth_resource`, an `auth_resource` that is not an
   absolute URL, unknown `auth_provider`, and, with `ENV=PRODUCTION`, an
   `http://` value in `auth_issuer`, `auth_resource` or `auth_jwks_url`.
+  By the absolute-URL rule in "Infrastructure and dependencies", each of
+  these `auth_resource` values panics with `auth: auth_resource must be an
+  absolute URL`: `a.example`, `https://`, `localhost:8080`,
+  `a.example:8443`, `http://[::1` and `a.example/`.
 - A14. A `SetAuthMiddleware` hook with `auth.Service`: startup panic with
   its message. A hook without `auth.Service`: the app starts and the hook
   runs, as today. After `SetAuthMiddleware(nil)`, `HasAuthMiddleware`
@@ -922,15 +1002,57 @@ account.
     `HEAD` and with an `OPTIONS` that is not a preflight, each of which
     gets the `405` problem.
 
+  Positive controls: each registration gets one request that must reach
+  its handler (its counter becomes 1). With a valid token: `POST /other`
+  for both `/{slug}` path pairs; `GET /x/y` for `/{a}/{b}`; `GET /other`
+  for `PathPrefix("/")`, the `PathPrefix("/")` subrouter and the
+  `MatcherFunc` route; `GET /.well-known/oauth-protected-resource/other`
+  for the `{rest:.*}` route; and `GET /x` with `Host: a.example` for the
+  `Host` subrouter. A registration that answers only `/health`, and the
+  `418` mount, cannot be reached on that path while sign-in is
+  registered, so its control runs in the same app without
+  `auth.Service`: `GET /health` for the `/health` path pair; `GET /health`
+  with the host, query or header for the `Host`, `Queries` and `Headers`
+  routes; `HEAD /health` for `Methods("HEAD", "OPTIONS")`; and `POST
+  /health`, which gets `418`, for the `418` mount.
+
+  Encoded paths, with no token, on the `/{slug}` `POST` app and on an
+  `app.Spec` app whose mount calls `router.UseEncodedPath()` and adds
+  `/{slug}` with `POST`: `GET /%68ealth` gets the framework's `200` and
+  `POST /%68ealth` the `405` problem, with the app's counter at 0. The
+  encoded metadata variant `GET /.well-known/oauth-protected-resource%2F`
+  has the `r.URL.Path` `/.well-known/oauth-protected-resource/`, which is
+  not a public path, so it gets the middleware's `401`. The second app's
+  positive control is `POST /other` with a valid token. These cases tie
+  the two path tests: the middleware and the dispatch both key on
+  `r.URL.Path`, and a side that keyed on `EscapedPath()` or `RequestURI`
+  fails them.
+
   Controls, with a valid token: routes `/healthz`, `/health/{x}` and
   `/.well-known/other` each get their own handler's answer, so the dispatch
   is exact; this repo's route shapes (main.go:46-54) answer as in A12.
   Without `auth.Service`, `POST /health` reaches a `/{slug}` `POST`
   handler and `GET /health` gets `200`, as today (C1).
-- A17. Outside production, an `auth_issuer` of `auth.example` (no scheme):
-  startup panics with `auth: auth_issuer must be an absolute URL`.
-- A18. With `auth.Service` and an `app.MCP` entry at `/{x}`, A16's
-  requests get A16's answers and the connector's handler never runs.
+- A17. Each `auth_issuer` below panics at startup with the message of
+  the first of its checks in "Infrastructure and dependencies" that
+  fails:
+  - outside production, `auth.example`, `https://`, `localhost:8080`,
+    `auth.example:8443`, `http://[::1` and `auth.example/`: `auth:
+    auth_issuer must be an absolute URL` (`auth.example/` fails the
+    absolute-URL rule before the slash check)
+  - outside production, `https://auth.example/`: `auth: auth_issuer must
+    not end in /`
+  - with `ENV=PRODUCTION`, `http://auth.example`: `auth: in production
+    auth_issuer must start with https://`
+
+  The control, `https://auth.example`, starts.
+- A18. A connector-only app: `auth.Service`, an `app.MCP` entry at
+  `/{x}`, and no app routes. A16's requests on public paths, with no
+  token, get A16's framework answers, and the connector's counter stays
+  at 0. `POST /abc` with a valid token and a `tools/call` body reaches
+  the connector (counter 1). A18 does not combine the connector with
+  A16's apps: an A16 app whose route already answers the connector path
+  panics at startup with the connector clash message, which M14 covers.
 
 **Key set** (package `auth`, test clock, `authtest` server)
 
@@ -1003,8 +1125,9 @@ the SDK's client)
   nested struct, and `arguments` absent: each gives `isError: true`. A
   counter shows the handler did not run, and no slot was taken.
 - M4. `mcp.Errorf("trip not found")`: that text. A 1,500-byte `Errorf`:
-  its first 1,024 bytes. `errors.New` of a 2,000-byte message: text
-  `internal error`, and the log holds the first 512 bytes.
+  its first 1,024 bytes, and the log holds `caller error` and none of its
+  text. `errors.New` of a 2,000-byte message: text `internal error`, and
+  the log holds its type, `*errors.errorString`, and none of its text.
 - M5. `panic("x")`, `panic(errors.New("x"))` and `panic(nil)`: `isError:
   true`, `internal error`, and the next call succeeds. The log has the
   tool name and stack, and the value `x` does not appear. An index out of
@@ -1056,12 +1179,15 @@ the SDK's client)
     handler's output or `connector busy`, and the number of handler runs
     equals the number of outputs.
 - M14. These registration mistakes in "API contract" panic with their
-  messages:
+  exact messages:
   - `app.MCP` without `auth.NewService`
-  - a connector path of `/health`, a metadata path, or a path an `app.Spec`
-    route already serves
+  - a connector path of `/health` or a metadata path: the public-path
+    message, naming the path
+  - a path an `app.Spec` route already serves, and `/mcp` beside a
+    `GET`-only `/mcp` path pair: the clash message, naming the path
   - an unexported tool-set field
-  - 65 tools, while the same app with 64 starts
+  - 65 tools: `app.MCP has 65 tools; at most 64 are allowed`, while the
+    same app with 64 starts
 - M15. End to end in `app/` with a tool set defined in the test. No token:
   A2's response on the connector path. A valid token: the handler returns
   the caller's subject. An `OPTIONS` preflight with
@@ -1145,7 +1271,10 @@ the SDK's client)
   and a `503`. No marker appears in any log line or error body.
 - L2. Through `Handler()` with a connector. A tool argument and a tool
   result carry markers, on a success, a schema failure, a handler error
-  and a panic. No marker appears in any log line or error body.
+  and a panic. Two more handlers return errors that quote the argument's
+  marker: `fmt.Errorf("lookup %s: %w", in.Marker, err)`, and a
+  `*pgconn.PgError` whose `Message` holds it. No marker appears in any log
+  line or error body.
 
 **Compatibility**
 
@@ -1241,10 +1370,13 @@ evidence only).
   - After it merges, the owner rotates the Ticketmaster key.
 - **§2 Sign-in**, tagged v0.5.0.
   - `pkg/auth` and `pkg/auth/authtest`.
-  - `Handler()`, the `newLogger` variable, and in `router.go` the function
-    that mounts the metadata routes and builds the **Public-path
-    dispatch**.
+  - `Handler()`, the `newLogger` variable, the `App.inner` field, and in
+    `router.go` `mount`, which returns the **Public-path dispatch**, with
+    the `notFound`, `methodNotAllowed` and `health` functions it shares
+    with `newRouter`.
   - `auth.Service.PublicPaths()` and the `auth_issuer` absolute-URL check.
+  - `app/CLAUDE.md`: while sign-in is registered, an app route on a public
+    path is never reached.
   - `pkghttp.HasAuthMiddleware`, `pkghttp.GetBytes` and
     `apierror.Unavailable`.
   - jwt and jwkset.
@@ -1252,12 +1384,13 @@ evidence only).
   - Tests A1–A17, K1–K10, G1, L1 and C1.
 - **§3 Connector**, tagged v0.6.0.
   - `pkg/mcp`, and in `router.go` the `app.MCP` entry kind, the function
-    that takes it out of the slice, the connector added to the mount
-    function, and the connector registration panics.
+    that takes it out of the slice, the connector added to `mount`, and
+    the connector registration panics.
   - `apierror.TooLarge`.
   - The named panic in `injectFields`.
   - The SDK.
-  - The docs, `app/CLAUDE.md`, `app/tool/CLAUDE.md` and the golden flow.
+  - The docs, the connector entry kind in `app/CLAUDE.md`,
+    `app/tool/CLAUDE.md` and the golden flow.
   - Tests M1–M16, R1, L2, B1 and A18.
 
 §2 does not need §1. §3 needs §2 for `Handler()`, `auth.FromContext` and
@@ -1460,14 +1593,15 @@ the sign-in requirement. thetraveler requires v0.6.0.
 - Redaction skips an empty password, and otherwise hides every occurrence
   of the password **(owner)**.
 - `auth_issuer` is an absolute URL with no trailing slash, and
-  `auth_resource` is an absolute URL **(designer's call)**. Why: `iss` must
+  `auth_resource` is an absolute URL, both by the one rule in
+  Infrastructure, "Absolute URL" **(designer's call)**. Why: `iss` must
   equal `auth_issuer` exactly, so an issuer with no scheme turns every token
   into a `401` before any key fetch, and nothing is logged; a startup panic
-  names the key instead (A17). Over: accepting any string, which hides the
-  typo until the first sign-in fails. Accepts: one more startup panic, for a
-  value that could never verify a token.
-- With sign-in registered, a request on a public path is dispatched to a
-  framework-only router, so no app route can answer it **(designer's
+  names the key instead (A13, A17). Over: accepting any string, which
+  hides the typo until the first sign-in fails. Accepts: one more startup
+  panic, for a value that could never verify a token.
+- With sign-in registered, a request on a public path is answered by the
+  framework's own handlers, so no app route can answer it **(designer's
   call)**. Why: the middleware exempts those paths by path alone, so an app
   route that answered one would run with no verified caller, the first
   anti-goal; a startup check of the app's routes cannot see routes
@@ -1476,6 +1610,47 @@ the sign-in requirement. thetraveler requires v0.6.0.
   router (revision 8), which misses those routes. Accepts: the unreached
   app route the **Public-path dispatch** names, with no startup error to
   say so.
+- No startup log line names an app route on a public path; `app/CLAUDE.md`
+  says such a route is never reached, from §2 **(designer's call)**. Why:
+  the decision above accepted no startup error, and a walk that compares
+  path templates would miss the conditional routes that made the dispatch
+  necessary (**Public-path dispatch**; review QLT-17, FUN-38). Over: a
+  startup log line for an app route whose literal template equals a public
+  path. Accepts: a developer learns of the shadowing from `app/CLAUDE.md`
+  and A16's documented answers.
+- The **Public-path dispatch** is an exact map from path to handler, not
+  a second `mux.Router` **(designer's call)**. Why: a path is public to
+  the middleware and to the dispatch by the same string equality on
+  `r.URL.Path`; mux cleans a path holding `//` with a `301` and reads `{`
+  as a template, both measured by FUN in round 9 on mux v1.8.1 (review
+  FUN-36; A11). Over: a framework-only `mux.Router`. Accepts: the `405`
+  answer is written by the framework (`methodNotAllowed`), not by mux.
+- The middleware and the dispatch each test `r.URL.Path` against
+  **`PublicPaths()`**, and no shared predicate is exported
+  **(designer's call)**. Why: one list, one field, and a test that fails on
+  drift: A16's encoded-path cases fail if either side keys on
+  `EscapedPath()` or `RequestURI` (review QLT-16). Over: an exported
+  predicate in `pkg/auth`, such as `IsPublic(r) bool`, called by both, or a
+  context stamp the middleware sets. Accepts: the one-line test is written
+  twice, in `pkg/auth` and in `app`, tied only by A16.
+- No benchmark is added for the dispatch **(designer's call)**. Why: B1
+  measures the connector, and the dispatch's cost is one map lookup,
+  below anything B1 can resolve (Scaling, "Hot path, per request"; review
+  SCL-13). Over: extending B1, or a sibling benchmark for `/health` and a
+  request on another path. Accepts: the dispatch's cost is stated, not
+  measured.
+- `auth.Service` gains `PublicPaths() []string` **(designer's call)**.
+  Why: the service owns the list it builds in `NewService`, and both the
+  middleware and the dispatch read that one list (API contract,
+  **`PublicPaths()`**; review BLD-21). Over: an exported package function
+  such as `auth.PublicPaths(svc)`. Accepts: every `auth.Service` fake in a
+  consumer's tests gains one method (Fit, `auth.Service` row).
+- A connector path clashes with a route on the router that answers it
+  under any method **(designer's call)**. Why: a `GET`-only `/mcp` app
+  route next to a `POST` connector at `/mcp` is a mistake either way (API
+  contract, "Registration mistakes"; review QLT-14). Over: counting only a
+  route that answers `POST`. Accepts: an app cannot share a connector path
+  across methods (M14).
 - The **Public-path dispatch** and the `auth_issuer` absolute-URL check
   ship in §2, before v0.5.0 is tagged **(designer's call)**. Why: v0.5.0 is
   the first version an app can register sign-in with, and a tag is
@@ -1525,18 +1700,26 @@ the sign-in requirement. thetraveler requires v0.6.0.
   with what callers and the issuer send (review SCL-2, SCL-3). Accepts:
   a larger body, result or token is refused, an app serves at most 64
   tools, and a token still works up to 30 s past `exp` (M8, A3, A4).
-- A tool's error is masked unless built with `mcp.Errorf`. Logged errors
-  are cut at 512 bytes, and a panic's value is logged only for a
-  `runtime.Error` **(designer's call)**. Why: an error or panic value
-  from app code can quote a tool argument, which goal 9 keeps out of
-  error bodies and log lines; masking keeps it from the caller, the cut
-  bounds what a log line holds, and a `runtime.Error`'s text is the
-  runtime's own (Security, "Logs and errors"; review SEC-5; L2, M4, M5).
-  Over: returning and logging every error whole, which lets whatever a
+- A tool's error is masked unless built with `mcp.Errorf`. A handler's
+  error is logged as the type of each error in its `errors.Unwrap`
+  chain, with no message; an `mcp.Errorf` is logged as `caller error`,
+  with no message; and a panic's value is logged only for a
+  `runtime.Error`, cut at 512 bytes **(designer's call)**. Why: an error
+  or panic value from app code can quote a tool argument, which goal 9
+  keeps out of error bodies and log lines, and a driver error quotes one
+  by itself: Postgres quotes a bad input and pgx puts it in `Error()`
+  (review SEC-17). Masking keeps it from the caller, logging only types
+  keeps it from the log while still saying what failed, and a
+  `runtime.Error`'s text is the runtime's own (Security, "Logs and
+  errors"; review SEC-5; L2, M4, M5). Over: logging the error's message
+  cut at 512 bytes, which bounds a quoted argument without removing it;
+  and returning and logging every error whole, which lets whatever a
   database or service error quotes reach Claude and the logs. Accepts:
   Claude sees `internal error` for any failure not wrapped in
-  `mcp.Errorf`, and the log loses a panic's value and anything past
-  512 bytes.
+  `mcp.Errorf`; the framework log loses the driver's text, such as a
+  Postgres message that quotes an argument, and an app that wants it logs
+  it in its own code, under its own rules; and the log loses a panic's
+  value other than a `runtime.Error`'s.
 - The SDK's DNS-rebinding check is off **(designer's call)**. Why: it
   answered `403` to a non-loopback `Host` on a loopback address, which
   breaks a tunnel or same-machine proxy, and the attack it stops needs a
@@ -1723,13 +1906,31 @@ Quorum: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear on revision 7
 
 Round 8:
 Pre-check: 8 found, 8 fixed
-- BLD-17 Public-path guard: the probe request is not stated, and a path-and-method probe misses routes with Host, header or query matchers
+- BLD-17 Public-path guard: the probe request is not stated, and a path-and-method probe misses routes with Host, header or query matchers: revised API contract
 - BLD-18 'Absolute URL' for auth_issuer is not defined, and the order of the issuer checks is open
-- GOAL-18 Public-path guard walks with a bare GET, so host-, query- and header-scoped routes still serve /health with no token
-- GOAL-19 v0.5.0 ships the bypass the guard closes, against PR #26's note to the owner; folding a5c477e into §2 unweighed
-- QLT-12 Public-path guard probes with a bare GET, so conditional routes on a public path pass unseen
-- QLT-13 Guard re-derives the public path list in app instead of reading it from auth.Service
+- GOAL-18 Public-path guard walks with a bare GET, so host-, query- and header-scoped routes still serve /health with no token: revised API contract
+- GOAL-19 v0.5.0 ships the bypass the guard closes, against PR #26's note to the owner; folding a5c477e into §2 unweighed: revised Delivery
+- QLT-12 Public-path guard probes with a bare GET, so conditional routes on a public path pass unseen: revised API contract
+- QLT-13 Guard re-derives the public path list in app instead of reading it from auth.Service: revised API contract
 - QLT-14 Connector clash check and public-path guard use different matching rules; Decisions says they share one
-- SEC-15 Guard walks with a bare GET; routes with Host, Queries or Headers matchers pass it and serve /health with no token
-- SEC-16 v0.5.0 is tagged with the known public-path bypass; the decision weighs a later fourth PR, not the guard before the tag
-- FUN-33 Public-path guard walks one bare GET, so Host, header and query routes slip past it
+- SEC-15 Guard walks with a bare GET; routes with Host, Queries or Headers matchers pass it and serve /health with no token: revised API contract
+- SEC-16 v0.5.0 is tagged with the known public-path bypass; the decision weighs a later fourth PR, not the guard before the tag: revised Delivery
+- FUN-33 Public-path guard walks one bare GET, so Host, header and query routes slip past it: revised API contract
+
+Round 9:
+Pre-check: 35 found, 35 fixed
+- SCL-13 Hot path omits the Public-path dispatch that now runs on every request; its cost is named in one place only
+- SCL-14 PublicPaths() returns a slice from a singleton; the design does not say it is a copy or immutable
+- BLD-19 A18 reuses A16's apps, but a connector at /{x} makes most of them panic at startup
+- BLD-20 The mount function's signature and result, and how Handler() receives the dispatch, are not stated; building it also conflicts with 'newRouter is unchanged'
+- BLD-21 Adding PublicPaths() to the exported auth.Service interface has no Decisions entry
+- BLD-22 M14 now asserts the 65-tool panic 'with its message', but the message is not given
+- QLT-15 Public-path dispatch: which router holds the metadata routes, and are the 404/405/health/metadata handlers copied
+- QLT-16 'Is this path public' is implemented twice, in the auth middleware and in the dispatch, and no test ties the two
+- QLT-17 The dispatch ships in §2 (v0.5.0) but the app/CLAUDE.md note that app routes on public paths are never reached ships in §3
+- SEC-17 Masking decision says goal 9 keeps arguments out of logs, but handler error text is logged and pgx errors quote it
+- FUN-34 A16 and A18 assert only that a handler never runs; no request makes the same handler run
+- FUN-35 No test on the one input where the dispatch's path and the middleware's path can differ
+- FUN-36 SkipClean(true) is justified by a case no test uses; the mux router inside the dispatch re-parses public paths
+- FUN-37 A17 still tests one bad issuer and 'absolute URL' has no stated rule (round 8 test note unanswered)
+- FUN-38 The only notice of the silent shadowing ships a PR after the code that causes it
