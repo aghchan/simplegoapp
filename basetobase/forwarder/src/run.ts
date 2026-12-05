@@ -12,6 +12,7 @@ import { createBatcher, isPermanent, RETRY_DELAYS_MS } from "./batcher.ts";
 import type { Batcher } from "./batcher.ts";
 import { DispatchError } from "./client.ts";
 import type { DispatchClient } from "./client.ts";
+import { errnoCode } from "./errno.ts";
 import { buildPrompt } from "./prompt.ts";
 
 // What authenticates the forwarder to Dispatch. Claude runs the pull request's code and has no use
@@ -345,8 +346,7 @@ function stopClaude(child: Claude, graceMs: number): void {
 
 // By code before message: some spawn errors quote their arguments.
 function startFailure(error: unknown): string {
-  const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
-  const reason = code ?? (error instanceof Error ? error.message : String(error));
+  const reason = errnoCode(error) ?? (error instanceof Error ? error.message : String(error));
   return `cannot start claude: ${reason}`;
 }
 
