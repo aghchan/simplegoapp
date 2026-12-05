@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { config } from "../../shared/src/config.ts";
 import {
@@ -399,5 +400,38 @@ describe("planCandidate", () => {
 describe("roster", () => {
   it("holds the plan role", () => {
     expect(config.roster.map((e) => e.id)).toContain(PLAN_ROLE);
+  });
+});
+
+describe("rules.md's plan form (T4)", () => {
+  const rules = readFileSync(new URL("../../../plugins/standard/rules.md", import.meta.url), "utf8");
+  const specForms = [...rules.matchAll(/``(.+?)``/g)]
+    .map((match) => match[1]!)
+    .filter((span) => span.includes("**Spec:**"));
+  const headerForm = rules.match(/`([^`]*Implementation Plan[^`]*)`/)?.[1];
+  const design = "docs/superpowers/specs/2026-12-03-example-design.md";
+  const fill = (form: string) =>
+    form.replaceAll("<path>", design).replaceAll("<n>", "2").replaceAll("<name>", "Example");
+
+  it("gives at least two spec forms and a header form", () => {
+    expect(specForms.length).toBeGreaterThanOrEqual(2);
+    expect(headerForm).toBeDefined();
+  });
+
+  it.each([0, 1])("passes spec form %i through planFindings, bare and with a suffix", (i) => {
+    const form = specForms[i]!;
+    const withPart = form.includes("<n>");
+    const goalText = goal(`Design: ${design}${withPart ? " §2" : ""}`);
+    const designOfGoal = designOf(goalText);
+    for (const suffix of ["", " (Delivery: example)"]) {
+      const text = `${fill(headerForm!)}\n\n${fill(form)}${suffix}\n\n## Global Constraints\n`;
+      const path = "docs/superpowers/plans/2026-12-03-example.md";
+      const plan = { path, bytes: Buffer.byteLength(text), text };
+      expect(planFindings(designOfGoal, [add("pkg/example/example.go"), add(path)], plan)).toEqual([]);
+    }
+  });
+
+  it("holds no empty reason", () => {
+    for (const reason of Object.values(REASONS)) expect(reason).not.toBe("");
   });
 });
