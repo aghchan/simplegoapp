@@ -22,7 +22,7 @@ on:
         type: string
 permissions:
   contents: read
-cache-mode: none
+cache-mode: write
 jobs:
   probe:
     runs-on: ubuntu-latest
