@@ -146,6 +146,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
@@ -681,6 +682,7 @@ describe("checkPlans: git's failures", () => {
     });
 
     it("fails an ls-tree of 6,291,457 bytes on stderr alone", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
       const { dir, base, head } = await pair({ [PLAN]: GOOD });
       const fake = await fakeGit(dir, { "ls-tree": bytes(6_291_457, " >&2") });
       expect(await checkPlans(dir, graniteBrief(base, head), { git: fake.git })).toEqual(
@@ -720,7 +722,6 @@ describe("checkPlans: git's failures", () => {
       });
       await checkPlans(dir, graniteBrief("a", "b"), { git: fake.git });
       const lines = stderrLines(spy);
-      spy.mockRestore();
       expect(lines).toHaveLength(1);
       expect(lines[0]).toMatch(/^git diff stderr: /);
       expect(lines[0]).not.toContain("\n");
@@ -735,7 +736,6 @@ describe("checkPlans: git's failures", () => {
       const fake = await fakeGit(dir, { diff: { stderr: `${"y".repeat(300)}\n`, code: 1 } });
       await checkPlans(dir, graniteBrief("a", "b"), { git: fake.git });
       const lines = stderrLines(spy);
-      spy.mockRestore();
       expect(lines).toEqual([`git diff stderr: ${JSON.stringify("y".repeat(300)).slice(0, 200)}`]);
     });
   });
