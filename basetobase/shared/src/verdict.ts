@@ -3,9 +3,9 @@ import type { Hazard, Verdict } from "./types.ts";
 
 export class VerdictError extends Error {}
 
-const TITLE_MAX = 120;
+export const TITLE_MAX = 120;
 const DETAIL_MAX = 4000;
-const SUMMARY_MAX = 1000;
+export const SUMMARY_MAX = 1000;
 
 // Messages name the field and the rule, never the submitted value: agent output is untrusted and
 // these messages are passed on.
@@ -31,9 +31,17 @@ function asBoundedString(value: unknown, path: string, max: number): string {
   return value;
 }
 
-function isHazardId(id: string, prefix: string): boolean {
+// The digit string of a `<prefix>-<digits>` id, or undefined for any other value.
+export function hazardDigits(id: unknown, prefix: string): string | undefined {
+  if (typeof id !== "string") return undefined;
   const head = `${prefix}-`;
-  return id.startsWith(head) && /^\d+$/.test(id.slice(head.length));
+  if (!id.startsWith(head)) return undefined;
+  const digits = id.slice(head.length);
+  return /^\d+$/.test(digits) ? digits : undefined;
+}
+
+function isHazardId(id: string, prefix: string): boolean {
+  return hazardDigits(id, prefix) !== undefined;
 }
 
 function asHazard(value: unknown, path: string, prefix: string): Hazard {
