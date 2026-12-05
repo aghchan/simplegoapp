@@ -1479,6 +1479,16 @@ describe("bypassDesign", () => {
     ]);
   });
 
+  it("leaves a Plan file hazard standing", () => {
+    const { state } = bypass(sweptOn(NO_DESIGN_TITLE, 'Plan file: "docs/superpowers/plans/2026-12-03-sign-in.md"'));
+    expect(reviewOutcome(state)).toBe("hazards");
+    const check = checkRunOf(state, PUBLIC);
+    expect(check.output.title).toBe("1 hazard flagged");
+    expect(check.output.summary).toContain(
+      '**GOAL-2** Plan file: "docs/superpowers/plans/2026-12-03-sign-in.md" — Granite Chief',
+    );
+  });
+
   it("waives only Granite Chief's", () => {
     const kt = onVerdict(
       report(patrolRun(), "granite-chief", "clear", 2000).state,
