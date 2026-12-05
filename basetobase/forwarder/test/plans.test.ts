@@ -1,10 +1,10 @@
 import { execFileSync, execFile } from "node:child_process";
 import { chmodSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentBrief } from "../../shared/src/types.ts";
 import { PLAN_MAX_BYTES, REASONS, planFindings } from "../src/plan-rules.ts";
 import {
@@ -58,8 +58,11 @@ const GIT_TEST_ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFI
 const git = (dir: string, ...args: string[]) =>
   execFileSync("git", [...IDENTITY, "-C", dir, ...args], { encoding: "utf8", env: GIT_TEST_ENV });
 
+const tempDirs: string[] = [];
+
 async function repo(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "plans-"));
+  tempDirs.push(dir);
   git(dir, "init", "-q");
   return dir;
 }
@@ -136,6 +139,10 @@ const PLANS = "docs/superpowers/plans/";
 
 beforeEach(() => {
   recorder.mockClear();
+});
+
+afterEach(async () => {
+  await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
 describe("gitEnv", () => {
@@ -241,7 +248,9 @@ describe("checkPlans: real repositories", () => {
     const path = `${PLANS}a b\nc.md`;
     const { dir, base, head } = await pair({ [path]: GOOD });
     const spy = vi.fn(planFindings);
-    await checkPlans(dir, graniteBrief(base, head), { findings: spy });
+    expect(await checkPlans(dir, graniteBrief(base, head), { findings: spy })).toEqual({
+      findings: [],
+    });
     expect(spy.mock.calls[0]![1]).toContainEqual({ path, added: true, mode: "100644" });
   });
 
@@ -364,12 +373,16 @@ describe("checkPlans: the ls-tree condition", () => {
   it("skips ls-tree for code only, and for code plus an edit of a merged plan", async () => {
     const code = await pair({});
     const fakeA = await fakeGit(code.dir, {});
-    await checkPlans(code.dir, graniteBrief(code.base, code.head), { git: fakeA.git });
+    expect(
+      await checkPlans(code.dir, graniteBrief(code.base, code.head), { git: fakeA.git }),
+    ).toEqual({ findings: [] });
     expect(await fakeA.calls()).not.toContain("ls-tree");
 
     const merged = await pair({ [PLAN]: `${GOOD}more\n` }, { [PLAN]: GOOD });
     const fakeB = await fakeGit(merged.dir, {});
-    await checkPlans(merged.dir, graniteBrief(merged.base, merged.head), { git: fakeB.git });
+    expect(
+      await checkPlans(merged.dir, graniteBrief(merged.base, merged.head), { git: fakeB.git }),
+    ).toEqual({ findings: [fail(PLAN, "mergedPlan")] });
     expect(await fakeB.calls()).not.toContain("ls-tree");
   });
 
@@ -378,8 +391,13 @@ describe("checkPlans: the ls-tree condition", () => {
 
   it("runs one ls-tree for 100 added plans/ paths", async () => {
     const { dir, base, head } = await pair(many(100));
+    const OUTCOME_100 = {
+      findings: Object.keys(many(100)).sort().map((path) => fail(path, "moreThanOne")),
+    };
     const fake = await fakeGit(dir, {});
-    await checkPlans(dir, graniteBrief(base, head), { git: fake.git });
+    expect(await checkPlans(dir, graniteBrief(base, head), { git: fake.git })).toEqual(
+      OUTCOME_100,
+    );
     expect((await fake.calls()).filter((c) => c === "ls-tree")).toHaveLength(1);
   });
 
@@ -498,7 +516,7 @@ describe("checkPlans: output it does not understand", () => {
   const diffFailure = "plan check failed: git diff output not understood";
 
   it.each([
-    ["an odd field count", ":100644 100644 aa bb M\0a.go\0extra\0"],
+    ["an odd field count", ":100644 100644 aa bb M\0a.go\0:100644 100644 aa bb M\0"],
     ["status U", ":100644 100644 aa bb U\0a.go\0"],
     ["mode 10064", ":100644 10064 aa bb M\0a.go\0"],
   ])("rejects a diff with %s", async (_name, stdout) => {
