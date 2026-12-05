@@ -902,6 +902,25 @@ describe("withPlanHazards and mergePlanFindings", () => {
     });
   });
 
+  describe("the agent's extra fields", () => {
+    const extra = () =>
+      clear({ note: "kept", status: "hazards", hazards: [{ ...hz("GOAL-1"), extra: "kept too" }] });
+
+    it("keeps a top-level field and a hazard field through withPlanHazards", () => {
+      const out = withPlanHazards(extra(), [f()], B) as { note: string };
+      expect(out.note).toBe("kept");
+      expect(hazardsOf(out)[0]).toEqual({ ...hz("GOAL-1"), extra: "kept too" });
+      expect(hazardsOf(out)).toHaveLength(2);
+    });
+
+    it("keeps them in mergePlanFindings' verdict", () => {
+      const out = merged(extra(), [f()]) as { note: string };
+      expect(out.note).toBe("kept");
+      expect(hazardsOf(out)[0]).toEqual({ ...hz("GOAL-1"), extra: "kept too" });
+      expect(hazardsOf(out)[1]!.id).toBe("GOAL-2");
+    });
+  });
+
   describe("mergePlanFindings", () => {
     it("returns the verdict holding the plan hazard", () => {
       const out = mergePlanFindings(clear(), [f()], B);

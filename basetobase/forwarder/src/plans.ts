@@ -238,7 +238,7 @@ export function withPlanHazards(verdict: unknown, findings: Finding[], brief: Pl
   return {
     ...(verdict as object),
     status: "hazards",
-    hazards: parsed.hazards.concat(added),
+    hazards: (verdict as { hazards: unknown[] }).hazards.concat(added),
     summary: summary + sentence,
   };
 }
@@ -250,7 +250,8 @@ export function mergePlanFindings(
 ): { verdict: unknown } | { failure: string } {
   const merged = withPlanHazards(verdict, findings, brief);
   try {
-    return { verdict: parseVerdict(merged, brief) };
+    parseVerdict(merged, brief);
+    return { verdict: merged };
   } catch (error) {
     const message = error instanceof Error ? error.message : "internal";
     return { failure: `plan check: merged verdict rejected: ${message}` };
