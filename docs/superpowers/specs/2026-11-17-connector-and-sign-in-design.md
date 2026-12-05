@@ -421,10 +421,11 @@ raised (app/CLAUDE.md), `takeMCP` raises the second-entry one and
   `NewApp` calls it as its first step, before `resolve` and `newRouter`
   (`PR #26` app/app.go:56, 76), so a mistake in the slice stops startup
   before any service is built.
-- Fails: a second entry: `app.MCP registered twice` (M14).
+- Fails: the second-entry panic ("Registration mistakes"; M14).
 - Bounds: one pass over the slice, at startup.
 - Applies: in §3, with or without an entry.
-- Tests: M14 for its panic; C1 for a slice with no entry.
+- Tests: M14 for its panic; C1 for a slice with no entry; M15 for an
+  entry between two other routes.
 - Sources: `app.Spec`'s entry and how `newRouter` recognises it
   (app/router.go:20-33, 93).
 
@@ -1382,7 +1383,9 @@ the SDK's client)
   A2's response on the connector path. A valid token: the handler returns
   the caller's subject. An `OPTIONS` preflight with
   `Access-Control-Request-Method: POST` to the connector without a token:
-  `204`.
+  `204`. The routes slice holds an `app.Spec` route, the `app.MCP` entry
+  and a path pair, in that order; with a valid token both routes answer
+  as they do without the entry, so `takeMCP` passed them on in order.
 - M16. Reader places, with bodies sent slowly:
   - Subject A's 9th slow request gets `503 connector busy` with
     `Retry-After: 1`, and subject B's is read.
@@ -2207,3 +2210,6 @@ Pre-check: 4 found, 4 fixed
 - FUN-47 M5 asserts that the one-character value `x` does not appear anywhere in a log that now holds function names: revised How we'll know it works
 
 Round cap (designer, 2026-12-05, applying the owner's 2026-12-04 rule for the other designs): stopped after round 11. GOAL, SEC, SCL and INF were clear on revision 11. The round-11 challenges above were revised in revision 12 and were not re-checked.
+Pre-check on revision 12: 3 found, 2 fixed, 1 declined (it read Round
+11's pre-check count as covering the panel's challenges; that count is
+the pre-check's own findings, as in every round).
