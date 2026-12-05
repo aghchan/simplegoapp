@@ -1,6 +1,6 @@
 // Stands in for the claude binary: reads the prompt from stdin, replays stream.jsonl, writes a verdict,
 // exits.
-// FAKE_VERDICT_DIR + FAKE_VERDICT (valid | hazards | none | broken) control the verdict file; FAKE_EXIT the exit code.
+// FAKE_VERDICT_DIR + FAKE_VERDICT (valid | hazards | extra | otherprefix | badid | nullhazard | none | broken) control the verdict file; FAKE_EXIT the exit code.
 // FAKE_SPLIT writes every line in two chunks, FAKE_STDERR adds a stderr line, FAKE_LEAK echoes the
 // secrets a real agent could echo, FAKE_ARGS_FILE records argv, cwd and the stdin it was given.
 // FAKE_HANG keeps running after the verdict until killed, FAKE_IGNORE_TERM ignores SIGTERM,
@@ -70,6 +70,22 @@ const verdicts = {
     hazards: [{ id: `${prefix}-1`, title: "README omits the database the app needs", detail: "go run . exits" }],
     summary: "Breaks without Postgres credentials.",
   }),
+  extra: JSON.stringify({ role, headSha, status: "clear", hazards: [], summary: "Works.", note: "kept" }),
+  otherprefix: JSON.stringify({
+    role,
+    headSha,
+    status: "hazards",
+    hazards: [{ id: "OTHER-1", title: "Another prefix", detail: "Not this agent's prefix" }],
+    summary: "Works.",
+  }),
+  badid: JSON.stringify({
+    role,
+    headSha,
+    status: "hazards",
+    hazards: [{ id: `${prefix}-x`, title: "Bad id", detail: "The id has no number" }],
+    summary: "Works.",
+  }),
+  nullhazard: JSON.stringify({ role, headSha, status: "hazards", hazards: [null], summary: "Works." }),
   broken: "{not json",
 };
 const verdict = verdicts[env.FAKE_VERDICT ?? "none"];

@@ -15,8 +15,8 @@ import type { DispatchClient } from "./client.ts";
 import { errnoCode } from "./errno.ts";
 import { LOG_PATH_MAX, MAX_LOGGED_FINDINGS, shownPath } from "./plan-rules.ts";
 import type { Finding } from "./plan-rules.ts";
-import { checkPlans } from "./plans.ts";
-import type { PlanCheckOptions } from "./plans.ts";
+import { checkPlans, mergePlanFindings } from "./plans.ts";
+import type { PlanBrief, PlanCheckOptions } from "./plans.ts";
 import { buildPrompt } from "./prompt.ts";
 
 // What authenticates the forwarder to Dispatch. Claude runs the pull request's code and has no use
@@ -237,7 +237,8 @@ export async function runAgent(o: {
     const drained = await untilCancelled(drain(batcher));
     await untilCancelled(upload());
     if (unwanted) return exitWhenUnwanted(agentInDispatch);
-    const outcome = await untilCancelled(report(reports, failure, verdictPath, retryDelaysMs));
+    const plan = { findings, brief: { role: brief.role, prefix: brief.prefix, headSha: brief.headSha } };
+    const outcome = await untilCancelled(report(reports, failure, verdictPath, retryDelaysMs, plan));
     // A retried verdict's 410 most likely means its first attempt landed: Dispatch says which.
     if (unwanted) return exitWhenUnwanted(agentInDispatch);
     // Green means the review passed: a hazards verdict or a failed agent fails the job.
@@ -417,8 +418,12 @@ async function report(
   failure: string | undefined,
   verdictPath: string,
   retryDelaysMs: number[],
+  plan: { findings: Finding[]; brief: PlanBrief },
 ): Promise<"clear" | "hazards" | "failure" | "undelivered"> {
-  const outcome = failure === undefined ? await readVerdict(verdictPath) : { failure };
+  let outcome = failure === undefined ? await readVerdict(verdictPath) : { failure };
+  if ("verdict" in outcome && plan.findings.length > 0) {
+    outcome = mergePlanFindings(outcome.verdict, plan.findings, plan.brief);
+  }
   if ("failure" in outcome) {
     try {
       await withRetries("reporting the failure", retryDelaysMs, () =>

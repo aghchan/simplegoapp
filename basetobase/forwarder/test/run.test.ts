@@ -75,7 +75,15 @@ function recorder(over: Partial<DispatchClient> = {}) {
 }
 
 type RunOptions = Parameters<typeof runAgent>[0];
-type Verdict = "valid" | "hazards" | "none" | "broken";
+type Verdict =
+  | "valid"
+  | "hazards"
+  | "none"
+  | "broken"
+  | "extra"
+  | "otherprefix"
+  | "badid"
+  | "nullhazard";
 
 function start(
   verdict: Verdict,
@@ -228,11 +236,13 @@ async function planRun(
   goal: string,
   planCheck: RunOptions["planCheck"] = {},
   env: Record<string, string> = {},
+  verdict: Verdict = "valid",
+  over: Partial<DispatchClient> = {},
 ) {
   const logs: string[] = [];
   vi.spyOn(console, "log").mockImplementation((line: string) => void logs.push(line));
-  const o = recorder({ brief: async () => graniteBrief(r, goal) });
-  const code = await start("valid", env, o.client, { repoDir: r.dir, planCheck });
+  const o = recorder({ brief: async () => graniteBrief(r, goal), ...over });
+  const code = await start(verdict, env, o.client, { repoDir: r.dir, planCheck });
   return { ...o, code, logs, plans: logs.filter((l) => l.startsWith("plan check:")) };
 }
 
@@ -365,6 +375,126 @@ exit $rc
       expect(o.c.events.flat().filter((e) => e.text.startsWith("plan check:"))).toEqual([
         expect.objectContaining({ text: "plan check: 101 finding(s)" }),
       ]);
+    });
+
+    describe("the merged verdict", () => {
+      const PLAN_HAZARD = {
+        id: "GOAL-1",
+        title: `Plan file: "${PLAN}"`,
+        detail:
+          `The plan's first \`**Spec:**\` line must name the PR's \`Design:\` path and part in the form rules.md gives. Path: "${PLAN}". ` +
+          "Raised by the forwarder's plan check (basetobase/forwarder/src/plans.ts), not by the agent. The form is in plugins/standard/rules.md.",
+      };
+      const MERGED = {
+        role: "granite-chief",
+        status: "hazards",
+        hazards: [PLAN_HAZARD],
+        summary: "Works. Plan check: 1 plan file hazard(s) added by the forwarder.",
+        note: "kept",
+      };
+
+      it("posts the agent's verdict with the plan hazard added, its extra fields kept", async () => {
+        const r = await planRepo({ path: PLAN, text: BAD_PLAN });
+        const o = await planRun(r, DESIGN_GOAL, {}, {}, "extra");
+        expect(o.c.verdicts).toEqual([{ ...MERGED, headSha: r.headSha }]);
+        expect(o.logs).toContain("reported: verdict hazards");
+        expect(o.logs).toContain(`  GOAL-1 Plan file: "${PLAN}"`);
+        expect(o.code).toBe(1);
+      });
+
+      it("sends the same merged verdict on every retry", async () => {
+        const r = await planRepo({ path: PLAN, text: BAD_PLAN });
+        const seen: unknown[] = [];
+        const o = await planRun(r, DESIGN_GOAL, {}, {}, "extra", {
+          verdict: async (v) => {
+            seen.push(structuredClone(v));
+            if (seen.length === 1) throw unavailable("verdict");
+          },
+        });
+        expect(seen).toHaveLength(2);
+        expect(seen[1]).toEqual(seen[0]);
+        const sent = seen[1] as { hazards: { id: string; title: string }[] };
+        expect(sent.hazards.filter((h) => h.title.startsWith("Plan file:"))).toHaveLength(1);
+        expect(new Set(sent.hazards.map((h) => h.id)).size).toBe(sent.hazards.length);
+        expect(o.code).toBe(1);
+      });
+
+      it("leaves a verdict alone when no plan finding exists, whatever prefix it uses", async () => {
+        const r = await planRepo();
+        const logging = await loggingGit(r.dir);
+        const o = await planRun(r, FIXES_GOAL, { git: logging.git }, {}, "otherprefix");
+        expect(o.c.verdicts[0]).toEqual({
+          role: "granite-chief",
+          headSha: r.headSha,
+          status: "hazards",
+          hazards: [{ id: "OTHER-1", title: "Another prefix", detail: "Not this agent's prefix" }],
+          summary: "Works.",
+        });
+        expect(await logging.calls()).toContain("diff");
+      });
+
+      it("still counts a 422 on an unmerged verdict as reported", async () => {
+        const r = await planRepo();
+        const o = await planRun(r, FIXES_GOAL, {}, {}, "otherprefix", {
+          verdict: async () =>
+            Promise.reject(
+              new DispatchError(
+                'POST /agent/verdict → 422: {"error":"status must be clear or hazards"}',
+                422,
+              ),
+            ),
+        });
+        expect(errors).toEqual([
+          'verdict rejected: POST /agent/verdict → 422: {"error":"status must be clear or hazards"}',
+        ]);
+        expect(o.code).toBe(1);
+      });
+
+      it("posts a mainline verdict as read, whatever the repository holds", async () => {
+        const r = await planRepo({ path: PLAN, text: BAD_PLAN });
+        const { c } = await run("valid", {}, {}, { repoDir: r.dir });
+        expect(c.verdicts[0]).toEqual({
+          role: "mainline",
+          headSha: "head58",
+          status: "clear",
+          hazards: [],
+          summary: "Works.",
+        });
+      });
+
+      it("sends a 413 once, and reports no failure", async () => {
+        const r = await planRepo({ path: PLAN, text: BAD_PLAN });
+        const calls: unknown[] = [];
+        const o = await planRun(r, DESIGN_GOAL, {}, {}, "valid", {
+          verdict: async (v) => {
+            calls.push(v);
+            throw new DispatchError("POST /agent/verdict → 413", 413);
+          },
+        });
+        expect(calls).toHaveLength(1);
+        expect((calls[0] as { hazards: { title: string }[] }).hazards[0]?.title).toBe(`Plan file: "${PLAN}"`);
+        expect(o.c.failures).toEqual([]);
+        expect(o.code).toBe(1);
+      });
+
+      it("reports claude's failure and sends no verdict", async () => {
+        const r = await planRepo({ path: PLAN, text: BAD_PLAN });
+        const o = await planRun(r, DESIGN_GOAL, {}, { FAKE_EXIT: "1" }, "valid");
+        expect(o.c.failures).toEqual(["claude exited 1"]);
+        expect(o.c.verdicts).toEqual([]);
+        expect(o.plans[0]).toMatch(/^plan check: /);
+      });
+
+      it.each(["badid", "nullhazard"] as const)(
+        "fails the job when the merge rejects the %s verdict",
+        async (verdict) => {
+          const r = await planRepo({ path: PLAN, text: BAD_PLAN });
+          const o = await planRun(r, DESIGN_GOAL, {}, {}, verdict);
+          expect(o.c.failures[0]).toMatch(/^plan check: merged verdict rejected: hazards\[0\]/);
+          expect(o.c.verdicts).toEqual([]);
+          expect(o.code).toBe(1);
+        },
+      );
     });
   });
 
