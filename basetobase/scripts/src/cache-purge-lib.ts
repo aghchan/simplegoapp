@@ -200,12 +200,12 @@ export async function check(io: PurgeIO, m: string, start: number): Promise<Chec
   // would add none.
   const at = io.now();
   const parts: Part[] = [];
-  const listed = new Map<unknown, Run>();
+  const listed: Listed = { runs: [], ids: new Set() };
   await listRange(io, Math.floor((start - WINDOW_MS) / 1000), Math.floor(at / 1000), parts, listed);
   const fetched = await io.fetchMain();
   if (!fetched) io.log("git fetch origin main failed; runs are classed against the commits this clone has.");
   const runs: ClassedRun[] = [];
-  for (const { id, headSha, status, updatedAt } of listed.values()) {
+  for (const { id, headSha, status, updatedAt } of listed.runs) {
     // A head_sha reaches git's argv only after its shape check.
     const oldFile = !isSha(headSha) || (headSha !== m && !(await io.isAncestor(m, headSha)));
     runs.push({ id, headSha, status, updatedAt, oldFile });
@@ -213,14 +213,21 @@ export async function check(io: PurgeIO, m: string, start: number): Promise<Chec
   return { at, parts, runs, fetched, readyAt: readyAt(runs, start) };
 }
 
-// Lists the runs created from..to, in whole seconds, both inclusive, into `listed`, once by id. The
-// list serves at most LIST_CAP results, so a range whose first page reports more is split in halves.
+// The runs read across the parts. Two answers are one run only when their id passes its check and
+// matches: a run whose id fails it is kept each time it is read, so it never hides another run.
+interface Listed {
+  runs: Run[];
+  ids: Set<unknown>;
+}
+
+// Lists the runs created from..to, in whole seconds, both inclusive, into `listed`. The list serves
+// at most LIST_CAP results, so a range whose first page reports more is split in halves.
 async function listRange(
   io: PurgeIO,
   from: number,
   to: number,
   parts: Part[],
-  listed: Map<unknown, Run>,
+  listed: Listed,
 ): Promise<void> {
   const range = { from: isoSeconds(from * 1000), to: isoSeconds(to * 1000) };
   // Distinct ids, so a page that shifted and repeats one run in place of another reads short.
@@ -249,7 +256,12 @@ async function listRange(
     totalCount = Math.max(totalCount, value.totalCount);
     for (const run of value.items) {
       ids.add(run.id);
-      if (!listed.has(run.id)) listed.set(run.id, run);
+      if (!CHECKS.id(run.id)) {
+        listed.runs.push(run);
+      } else if (!listed.ids.has(run.id)) {
+        listed.ids.add(run.id);
+        listed.runs.push(run);
+      }
     }
     // Page LIST_CAP / PER_PAGE is the last the list serves: a part still short there was cut.
     if (value.items.length < PER_PAGE || ids.size >= totalCount || page * PER_PAGE >= LIST_CAP) break;

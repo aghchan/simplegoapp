@@ -544,6 +544,21 @@ describe("the window's list", () => {
     const ranges = new Set(callsTo(f, "listRuns").map(([, from, to]) => `${from}..${to}`));
     expect(ranges.size).toBe(3);
   });
+
+  it("keeps two runs with no id in two parts: the second, an old-file run in progress, blocks", async () => {
+    const runs = spread(1_001, (i, created) => run(i + 1, PARENT, "completed", { created }));
+    // The older part is listed first, so its run with no id is read first.
+    runs.push(
+      run(undefined, PARENT, "completed", { created: (FROM_S + 10) * 1000 }),
+      run(undefined, PARENT, "in_progress", { created: START - 10 * MIN }),
+    );
+    const r = await check(fakeIO({ runs }).io, M, START);
+    expect(r.parts).toHaveLength(2);
+    for (const part of r.parts) expect(part.read).toBe(part.totalCount);
+    expect(r.runs).toHaveLength(1_003);
+    expect(r.runs.filter((x) => x.id === undefined).map((x) => x.status)).toEqual(["completed", "in_progress"]);
+    expect(r.readyAt).toBeNull();
+  });
 });
 
 describe("retries", () => {
