@@ -6,7 +6,8 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentBrief } from "../../shared/src/types.ts";
-import { PLAN_MAX_BYTES, REASONS, planFindings } from "../src/plan-rules.ts";
+import { SUMMARY_MAX } from "../../shared/src/verdict.ts";
+import { PLAN_MAX_BYTES, REASONS, planFindings, type Finding } from "../src/plan-rules.ts";
 import {
   CAT_FILE_MAX_BUFFER,
   DIFF_MAX_BUFFER,
@@ -15,6 +16,8 @@ import {
   MAX_ADDED_PLAN_PATHS,
   checkPlans,
   gitEnv,
+  mergePlanFindings,
+  withPlanHazards,
 } from "../src/plans.ts";
 import { errnoCode } from "../src/errno.ts";
 
@@ -737,6 +740,278 @@ describe("checkPlans: git's failures", () => {
       await checkPlans(dir, graniteBrief("a", "b"), { git: fake.git });
       const lines = stderrLines(spy);
       expect(lines).toEqual([`git diff stderr: ${JSON.stringify("y".repeat(300)).slice(0, 200)}`]);
+    });
+  });
+});
+
+describe("withPlanHazards and mergePlanFindings", () => {
+  const B = { role: "granite-chief" as const, prefix: "GOAL", headSha: "head26" };
+  const clear = (over: Record<string, unknown> = {}) => ({
+    role: "granite-chief",
+    headSha: "head26",
+    status: "clear",
+    hazards: [] as unknown[],
+    summary: "Fits the design.",
+    ...over,
+  });
+  const hz = (id: string) => ({ id, title: "t", detail: "d" });
+  const f = (path = PLAN): Finding => ({ path, reason: REASONS.specForm });
+  const many = (n: number) => Array.from({ length: n }, (_v, i) => f(`${PLANS}p${i}.md`));
+  const rejected = (field: string) => new RegExp(`^plan check: merged verdict rejected: ${field}`);
+  const hazardsOf = (v: unknown) => (v as { hazards: { id: string; title: string; detail: string }[] }).hazards;
+  const summaryOf = (v: unknown) => (v as { summary: string }).summary;
+  const sentence = (n: number) => ` Plan check: ${n} plan file hazard(s) added by the forwarder.`;
+  const merged = (verdict: unknown, findings: Finding[]) => {
+    const result = mergePlanFindings(verdict, findings, B);
+    if (!("verdict" in result)) throw new Error(result.failure);
+    return result.verdict;
+  };
+  const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+  const tail =
+    " Raised by the forwarder's plan check (basetobase/forwarder/src/plans.ts), not by the agent. The form is in plugins/standard/rules.md.";
+
+  it("adds one hazard for one finding", () => {
+    expect(withPlanHazards(clear(), [f()], B)).toEqual({
+      ...clear(),
+      status: "hazards",
+      hazards: [
+        {
+          id: "GOAL-1",
+          title: 'Plan file: "docs/superpowers/plans/2026-12-03-sign-in.md"',
+          detail: `${REASONS.specForm} Path: "docs/superpowers/plans/2026-12-03-sign-in.md".${tail}`,
+        },
+      ],
+      summary: `Fits the design.${sentence(1)}`,
+    });
+  });
+
+  it("numbers the new hazard after GOAL-1 and GOAL-3", () => {
+    const v = clear({ status: "hazards", hazards: [hz("GOAL-1"), hz("GOAL-3")] });
+    const out = withPlanHazards(v, [f()], B);
+    expect(hazardsOf(out).map((h) => h.id)).toEqual(["GOAL-1", "GOAL-3", "GOAL-4"]);
+  });
+
+  it("returns its input for no findings", () => {
+    const v = clear();
+    expect(withPlanHazards(v, [], B)).toBe(v);
+  });
+
+  it.each([
+    ["no hazards key", { role: "granite-chief", headSha: "head26", status: "clear", summary: "s" }],
+    ["a string", "x"],
+    ["null", null],
+  ])("returns %s unchanged", (_n, v) => {
+    expect(withPlanHazards(v, [f()], B)).toBe(v);
+  });
+
+  it.each([
+    ["summary 5", clear({ summary: 5 })],
+    ["summary null", clear({ summary: null })],
+    ["summary missing", (() => { const v = clear(); delete (v as Record<string, unknown>).summary; return v; })()],
+    ["hazards a string", clear({ hazards: "x" })],
+  ])("rejects %s", (_n, v) => {
+    expect(withPlanHazards(v, [f()], B)).toBe(v);
+    expect(mergePlanFindings(v, [f()], B)).toEqual({ failure: expect.stringMatching(rejected("(summary|hazards)")) });
+  });
+
+  it.each([["null", [null]], ["3", [3]]])("rejects a hazard that is %s", (_n, hazards) => {
+    const v = clear({ status: "hazards", hazards });
+    expect(() => withPlanHazards(v, [f()], B)).not.toThrow();
+    expect(withPlanHazards(v, [f()], B)).toBe(v);
+    expect(mergePlanFindings(v, [f()], B)).toEqual({ failure: expect.stringMatching(rejected("hazards\\[0\\]")) });
+  });
+
+  it.each([
+    ["a 1,001-character summary", clear({ summary: "x".repeat(1001) })],
+    ["an empty summary", clear({ summary: "" })],
+    ["status bogus", clear({ status: "bogus" })],
+  ])("rejects %s", (_n, v) => {
+    expect(withPlanHazards(v, [f()], B)).toBe(v);
+    expect(mergePlanFindings(v, [f()], B)).toEqual({ failure: expect.stringMatching(rejected("(summary|status)")) });
+  });
+
+  it("adds one hazard to 1,000,000", () => {
+    const hazards = Array.from({ length: 1_000_000 }, (_v, i) => hz(`GOAL-${i + 1}`));
+    const out = hazardsOf(withPlanHazards(clear({ status: "hazards", hazards }), [f()], B));
+    expect(out).toHaveLength(1_000_001);
+    expect(out[1_000_000]!.id).toBe("GOAL-1000001");
+    expect(out[1_000_000]!.title.startsWith("Plan file: ")).toBe(true);
+  }, 30_000);
+
+  describe("folding", () => {
+    it("adds 20 findings as 20 hazards", () => {
+      const out = hazardsOf(withPlanHazards(clear(), many(20), B));
+      expect(out).toHaveLength(20);
+      expect(out.some((h) => h.title.endsWith("… more") || / more$/.test(h.title))).toBe(false);
+    });
+
+    it("folds 21 findings into 19 and one more", () => {
+      const out = hazardsOf(withPlanHazards(clear(), many(21), B));
+      expect(out).toHaveLength(20);
+      expect(out[18]!.title).not.toMatch(/ more$/);
+      expect(out[19]!.title).toBe("Plan file: 2 more");
+      expect(out[19]!.detail).toContain("the job log lists up to 100");
+      expect(out[19]!.detail).toBe(
+        `2 more plan files fail the plan check; the job log lists up to 100.${tail}`,
+      );
+    });
+
+    it("counts the hazards added, not the findings, in the summary", () => {
+      const out = withPlanHazards(clear(), many(25), B);
+      const hazards = hazardsOf(out);
+      expect(hazards).toHaveLength(20);
+      expect(hazards[19]!.title).toBe("Plan file: 6 more");
+      expect(summaryOf(out)).toContain("Plan check: 20 plan file hazard(s) added by the forwarder.");
+    });
+  });
+
+  describe("ids", () => {
+    const idsAfter = (existing: string[], count = 1) => {
+      const v = clear({ status: "hazards", hazards: existing.map(hz) });
+      const ids = hazardsOf(withPlanHazards(v, many(count), B)).map((h) => h.id);
+      expect(new Set(ids).size).toBe(ids.length);
+      return ids;
+    };
+
+    it.each([
+      ["GOAL-9007199254740993", "GOAL-9007199254740994"],
+      ["GOAL-12345678901234567890123", "GOAL-12345678901234567890124"],
+      ["GOAL-007", "GOAL-8"],
+      ["GOAL-0", "GOAL-1"],
+      ["GOAL-999", "GOAL-1000"],
+    ])("numbers after %s as %s", (existing, next) => {
+      expect(idsAfter([existing]).at(-1)).toBe(next);
+    });
+
+    it("counts up across several new hazards", () => {
+      expect(idsAfter(["GOAL-9"], 3)).toEqual(["GOAL-9", "GOAL-10", "GOAL-11", "GOAL-12"]);
+    });
+
+    it("rejects GOAL-x beside GOAL-2", () => {
+      const v = clear({ status: "hazards", hazards: [hz("GOAL-x"), hz("GOAL-2")] });
+      expect(withPlanHazards(v, [f()], B)).toBe(v);
+      expect(mergePlanFindings(v, [f()], B)).toEqual({ failure: expect.stringMatching(rejected("hazards\\[0\\]")) });
+    });
+
+    it("carries a 1,000,000-digit id in under 100 ms", () => {
+      const v = clear({ status: "hazards", hazards: [hz(`GOAL-${"9".repeat(1_000_000)}`)] });
+      const start = performance.now();
+      const out = withPlanHazards(v, [f()], B);
+      expect(performance.now() - start).toBeLessThan(100);
+      expect(hazardsOf(out)[1]!.id).toBe(`GOAL-1${"0".repeat(1_000_000)}`);
+    });
+  });
+
+  describe("mergePlanFindings", () => {
+    it("returns the verdict holding the plan hazard", () => {
+      const out = mergePlanFindings(clear(), [f()], B);
+      expect(out).toEqual({ verdict: expect.objectContaining({ status: "hazards" }) });
+      expect(hazardsOf((out as { verdict: unknown }).verdict)).toHaveLength(1);
+    });
+
+    it.each([
+      ["FUN-1", clear({ status: "hazards", hazards: [hz("FUN-1")] })],
+      ["GOAL-x", clear({ status: "hazards", hazards: [hz("GOAL-x")] })],
+      ["null", clear({ status: "hazards", hazards: [null] })],
+      ["3", clear({ status: "hazards", hazards: [3] })],
+    ])("rejects an agent hazard %s", (_n, v) => {
+      expect(mergePlanFindings(v, [f()], B)).toEqual({ failure: expect.stringMatching(rejected("hazards\\[0\\]")) });
+    });
+  });
+
+  describe("summaries", () => {
+    it("appends the sentence to a short summary", () => {
+      expect(summaryOf(merged(clear(), [f()]))).toBe(`Fits the design.${sentence(1)}`);
+    });
+
+    it("cuts a 1,000-character summary to exactly 1000", () => {
+      const agent = "a".repeat(1000);
+      const out = summaryOf(merged(clear({ summary: agent }), [f()]));
+      expect(out).toHaveLength(1000);
+      const cut = SUMMARY_MAX - sentence(1).length - 1;
+      expect(out).toBe(`${agent.slice(0, cut)}…${sentence(1)}`);
+    });
+
+    it.each([
+      ["inside a pair", 0],
+      ["after a whole pair", 1],
+    ])("keeps the cut well formed when it lands %s", (_n, shift) => {
+      const cut = SUMMARY_MAX - sentence(1).length - 1;
+      // the pair starts at cut - 1 (cut lands inside it) or at cut - 2 (cut lands just after it)
+      const start = cut - 1 - shift;
+      const agent = "a".repeat(start) + "😀".repeat(3) + "b".repeat(1000 - start - 6);
+      expect(agent.length).toBe(1000);
+      const out = summaryOf(merged(clear({ summary: agent }), [f()]));
+      expect(LONE_SURROGATE.test(out)).toBe(false);
+      expect(out.length).toBeLessThanOrEqual(1000);
+      expect(out).toContain(`…${sentence(1)}`);
+      expect(out.endsWith(sentence(1))).toBe(true);
+    });
+  });
+
+  describe("titles", () => {
+    const title = (path: string) => hazardsOf(merged(clear(), [f(path)]))[0]!.title;
+
+    it("has no line break for a path holding a newline", () => {
+      expect(title(`${PLANS}a\nb\r.md`)).not.toMatch(/[\n\r]/);
+    });
+
+    it("shows U+2028 and U+202E as escapes", () => {
+      const t = title(`${PLANS}a\u2028b\u202e.md`);
+      expect(t).toContain("\\u2028");
+      expect(t).toContain("\\u202e");
+    });
+
+    it("has no ##[", () => {
+      expect(title(`${PLANS}##[error title=x].md`)).not.toContain("##[");
+    });
+
+    it("keeps a 120-character title whole and cuts a 121-character one", () => {
+      expect(title("a".repeat(107))).toHaveLength(120);
+      expect(title("a".repeat(107))).not.toContain("…");
+      const cut = title("a".repeat(108));
+      expect(cut).toHaveLength(120);
+      expect(cut.endsWith("…")).toBe(true);
+    });
+
+    it("cuts a 300-character path to 120", () => {
+      const t = title("a".repeat(300));
+      expect(t).toHaveLength(120);
+      expect(t.endsWith("…")).toBe(true);
+    });
+
+    it("shows U+FFFD as an escape", () => {
+      expect(title(`${PLANS}\ufffd.md`)).toBe('Plan file: "docs/superpowers/plans/\\ufffd.md"');
+    });
+  });
+
+  describe("details", () => {
+    const detail = (path: string) => hazardsOf(merged(clear(), [f(path)]))[0]!.detail;
+    const pathPart = (d: string) => {
+      const from = d.indexOf(" Path: ") + " Path: ".length;
+      return d.slice(from, d.length - `.${tail}`.length);
+    };
+
+    it.each([
+      ["2,000 ASCII characters", "a".repeat(2000)],
+      ["1,000 of é", "é".repeat(1000)],
+    ])("holds a path of %s to 1,300 characters", (_n, path) => {
+      const d = detail(path);
+      expect(d.length).toBeLessThanOrEqual(1300);
+      expect(pathPart(d).endsWith("…")).toBe(true);
+      expect(mergePlanFindings(clear(), [f(path)], B)).toEqual({ verdict: expect.anything() });
+    });
+
+    it("keeps a 1,000-character path part whole", () => {
+      const p = pathPart(detail("a".repeat(998)));
+      expect(p).toHaveLength(1000);
+      expect(p.endsWith("…")).toBe(false);
+    });
+
+    it("cuts a 1,001-character path part to 1,000 ending …", () => {
+      const p = pathPart(detail("a".repeat(999)));
+      expect(p).toHaveLength(1000);
+      expect(p.endsWith("…")).toBe(true);
     });
   });
 });

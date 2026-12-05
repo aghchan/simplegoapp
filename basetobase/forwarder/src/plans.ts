@@ -1,9 +1,14 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import type { RoleId } from "../../shared/src/config.ts";
 import type { AgentBrief } from "../../shared/src/types.ts";
+import { SUMMARY_MAX, TITLE_MAX, hazardDigits, parseVerdict } from "../../shared/src/verdict.ts";
 import { errnoCode } from "./errno.ts";
 import {
+  DETAIL_PATH_MAX,
   LOG_PATH_MAX,
+  MAX_LOGGED_FINDINGS,
+  MAX_PLAN_HAZARDS,
   PLAN_DIR,
   PLAN_MAX_BYTES,
   PLAN_ROLE,
@@ -158,4 +163,96 @@ async function findingsOf(
     }
   }
   return (options.findings ?? planFindings)(designOf(brief.goal), changes, plan);
+}
+
+export type PlanBrief = { role: RoleId; prefix: string; headSha: string };
+
+const RAISED_BY =
+  "Raised by the forwarder's plan check (basetobase/forwarder/src/plans.ts), not by the agent. The form is in plugins/standard/rules.md.";
+
+function cutTo(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1)}\u2026` : text;
+}
+
+// The larger of two digit strings without leading zeros: the longer, then the greater.
+function larger(a: string, b: string): string {
+  if (a.length !== b.length) return a.length > b.length ? a : b;
+  return a > b ? a : b;
+}
+
+// Adds one by a string carry, so ids past Number.MAX_SAFE_INTEGER stay exact.
+function increment(digits: string): string {
+  let end = digits.length;
+  while (end > 0 && digits[end - 1] === "9") end--;
+  const nines = digits.length - end;
+  if (end === 0) return `1${"0".repeat(nines)}`;
+  return `${digits.slice(0, end - 1)}${Number(digits[end - 1]) + 1}${"0".repeat(nines)}`;
+}
+
+function hazardFor(id: string, finding: Finding) {
+  const shown = shownPath(finding.path);
+  return {
+    id,
+    title: cutTo(`Plan file: ${shown}`, TITLE_MAX),
+    detail: `${finding.reason} Path: ${cutTo(shown, DETAIL_PATH_MAX)}. ${RAISED_BY}`,
+  };
+}
+
+// Adds the findings to the agent's verdict as hazards. A verdict that does not parse comes back
+// unchanged, for mergePlanFindings to reject with the parser's own message.
+export function withPlanHazards(verdict: unknown, findings: Finding[], brief: PlanBrief): unknown {
+  if (findings.length === 0) return verdict;
+  let parsed: ReturnType<typeof parseVerdict>;
+  try {
+    parsed = parseVerdict(verdict, brief);
+  } catch {
+    return verdict;
+  }
+  let highest = "0";
+  for (const hazard of parsed.hazards) {
+    const digits = hazardDigits(hazard.id, brief.prefix);
+    if (digits === undefined) return verdict;
+    highest = larger(highest, digits.replace(/^0+/, "") || "0");
+  }
+  const shown = findings.length > MAX_PLAN_HAZARDS ? MAX_PLAN_HAZARDS - 1 : findings.length;
+  const added = findings.slice(0, shown).map((finding) => {
+    highest = increment(highest);
+    return hazardFor(`${brief.prefix}-${highest}`, finding);
+  });
+  if (shown < findings.length) {
+    highest = increment(highest);
+    const more = findings.length - shown;
+    added.push({
+      id: `${brief.prefix}-${highest}`,
+      title: cutTo(`Plan file: ${more} more`, TITLE_MAX),
+      detail: `${more} more plan files fail the plan check; the job log lists up to ${MAX_LOGGED_FINDINGS}. ${RAISED_BY}`,
+    });
+  }
+  const sentence = ` Plan check: ${added.length} plan file hazard(s) added by the forwarder.`;
+  let summary = parsed.summary;
+  if (summary.length + sentence.length > SUMMARY_MAX) {
+    summary = summary.slice(0, SUMMARY_MAX - sentence.length - 1);
+    if (/[\ud800-\udbff]$/.test(summary)) summary = summary.slice(0, -1);
+    summary += "\u2026";
+  }
+  return {
+    ...(verdict as object),
+    status: "hazards",
+    hazards: parsed.hazards.concat(added),
+    summary: summary + sentence,
+  };
+}
+
+export function mergePlanFindings(
+  verdict: unknown,
+  findings: Finding[],
+  brief: PlanBrief,
+): { verdict: unknown } | { failure: string } {
+  const merged = withPlanHazards(verdict, findings, brief);
+  try {
+    return { verdict: parseVerdict(merged, brief) };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "internal";
+    return { failure: `plan check: merged verdict rejected: ${message}` };
+  }
 }
