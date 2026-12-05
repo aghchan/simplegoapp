@@ -1,0 +1,5 @@
+name: Cache probe
+description: Tries one cache save from the agent job and prints what the cache service answered (scratch branch only).
+runs:
+  using: node24
+  main: main.mjs

@@ -1,7 +1,5 @@
-# Dispatch starts this workflow with workflow_dispatch; nothing else triggers it.
-# vars.BASETOBASE_URL must equal Dispatch's PUBLIC_URL byte for byte: it is the OIDC audience.
+# The cache-mode probe (scratch branch only): docs/superpowers/specs/2026-12-04-patrol-job-cache-mode-design.md, "How we'll know it works".
 name: basetobase-agent
-# The Actions list names the Dispatch run and agent each run serves.
 run-name: Base to Base · ${{ inputs.run_id }} · ${{ inputs.agent_id }}
 on:
   workflow_dispatch:
@@ -24,99 +22,34 @@ on:
         type: string
 permissions:
   contents: read
-  id-token: write
-# Agent ids repeat across runs, so the group names the run as well.
-concurrency:
-  group: basetobase-agent-${{ inputs.run_id }}-${{ inputs.agent_id }}
-  cancel-in-progress: false
-# The agent runs pull request code; a cache it saved in main's scope would be restored by trusted builds.
 cache-mode: none
 jobs:
-  agent:
-    name: ${{ inputs.agent_id }}
+  probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    env:
-      CLAUDE_CODE_VERSION: "2.1.292"
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_PASSWORD: password
-          POSTGRES_DB: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
     steps:
-      # Templates and forwarder come from the default branch, never from the pull request.
       - uses: actions/checkout@v6
+      - run: npm install --prefix probe @actions/cache@6.3.0
+      - uses: ./probe
+  purge-dry-run:
+    runs-on: ubuntu-latest
+    cache-mode: none
+    permissions:
+      actions: read
+      contents: read
+    defaults:
+      run:
+        working-directory: basetobase
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          path: b2b
-          persist-credentials: false
-      - name: Check the cache mode
-        uses: ./b2b/basetobase/forwarder/cache-guard
-      - uses: actions/checkout@v6
-        with:
-          path: repo
-          ref: ${{ inputs.sha }}
           fetch-depth: 0
           persist-credentials: false
-      # The workflow already denies the cache; these flags keep setup-go and setup-node from trying one.
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: repo/go.mod
-          cache: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24
           package-manager-cache: false
-      - run: npm install -g @anthropic-ai/claude-code@${{ env.CLAUDE_CODE_VERSION }}
-      - run: cp b2b/.basetobase/ci/local.yml repo/local.yml
-      - run: exec node b2b/basetobase/forwarder/src/main.ts
+      - run: node scripts/src/cache-purge.ts
         env:
-          RUN_ID: ${{ inputs.run_id }}
-          AGENT_ID: ${{ inputs.agent_id }}
-          NONCE: ${{ inputs.nonce }}
-          DISPATCH_URL: ${{ vars.BASETOBASE_URL }}
-          B2B_REPO_DIR: ${{ github.workspace }}/repo
-          B2B_TEMPLATES_DIR: ${{ github.workspace }}/b2b
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-      # A job that ends before the forwarder reported (a setup step failed, the forwarder never got
-      # a brief or was killed, the job was cancelled) would leave the agent to Dispatch's deadlines.
-      # The token request and the body mirror forwarder/src/client.ts. A 410 means the agent had
-      # already reported. Secrets stay off argv and out of the log: headers come in through a file
-      # descriptor, the body from the environment.
-      - name: Report the job's end to Dispatch
-        if: failure() || cancelled()
-        continue-on-error: true
-        timeout-minutes: 2
-        env:
-          RUN_ID: ${{ inputs.run_id }}
-          AGENT_ID: ${{ inputs.agent_id }}
-          NONCE: ${{ inputs.nonce }}
-          DISPATCH_URL: ${{ vars.BASETOBASE_URL }}
-          JOB_STATUS: ${{ job.status }}
-        run: |
-          set -euo pipefail
-          case "$JOB_STATUS" in
-            failure) ended=failed ;;
-            *) ended=$JOB_STATUS ;;
-          esac
-          export REASON="job $ended before the agent reported"
-          audience=$(jq -rn 'env.DISPATCH_URL | @uri')
-          token=$(curl -sS --fail --max-time 15 --retry 2 \
-            -H @<(printf 'Authorization: bearer %s\n' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN") \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$audience" | jq -er '.value')
-          status=$(jq -cn '{run_id: env.RUN_ID, agent_id: env.AGENT_ID, nonce: env.NONCE, reason: env.REASON}' |
-            curl -sS --max-time 15 --retry 2 -o /dev/null -w '%{http_code}' \
-              -H @<(printf 'Authorization: Bearer %s\nContent-Type: application/json\n' "$token") \
-              --data-binary @- "${DISPATCH_URL%/}/agent/failure")
-          case "$status" in
-            2??) echo "reported: failure · $REASON" ;;
-            410) echo "Dispatch already had this agent's report" ;;
-            *) echo "reporting the failure failed: POST /agent/failure → $status" >&2; exit 1 ;;
-          esac
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PURGE_SHA: ${{ inputs.sha }}
+          PURGE_DRY_RUN: "1"
