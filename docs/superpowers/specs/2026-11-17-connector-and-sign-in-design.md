@@ -158,9 +158,9 @@ An app uses it or `pkg/auth`, never both (below).
 
 | Thing | Change | What existing callers see |
 |---|---|---|
-| `app.NewApp` (app/app.go:33) | Signature unchanged. 1) It calls a new function in `router.go` that takes the `app.MCP` entry out of the routes slice and passes the rest to `newRouter` unchanged. 2) After `resolve`, it looks up `auth.Service` as it looks up `postgres.Service` (app/app.go:86), but optionally. 3) It calls `router.go`'s `mount`, which mounts the connector and returns the **Public-path dispatch** with `auth.Service` registered, or the router without (all in "API contract"). It stores the result in a new field, `inner http.Handler`, which replaces `router` (app/app.go:27). 4) It panics when `auth.Service` is registered while `pkghttp.HasAuthMiddleware()` is true. | No change without the new entry and service. |
+| `app.NewApp` (app/app.go:33) | Signature unchanged. 1) It calls a new function in `router.go` that takes the `app.MCP` entry out of the routes slice and passes the rest to `newRouter` unchanged. 2) After `resolve`, it looks up `auth.Service` as it looks up `postgres.Service` (app/app.go:86), but optionally. 3) It calls `router.go`'s `mount`, which mounts the connector and returns the **Public-path dispatch** with `auth.Service` registered, or the router without (all in "API contract"). It stores the result in `App.inner` (**`mount`**, "Applies"). 4) It panics when `auth.Service` is registered while `pkghttp.HasAuthMiddleware()` is true. | No change without the new entry and service. |
 | `app` package logger | `NewApp` gets its logger from an unexported package variable, `newLogger = logger.NewService` (owner). Only `app`'s own tests replace it. | No change: the same logger is built. |
-| `App.Run` chain (app/app.go:110-118) | Built by the new `Handler()`. The auth slot (line 117) holds `pkghttp.Auth()` when no `auth.Service` is registered, and the service's middleware when one is. Only one of them can be set. The chain's inner end is `App.inner`: the **Public-path dispatch** with `auth.Service` registered, the router without. | Same chain for today's apps. |
+| `App.Run` chain (app/app.go:110-118) | Built by the new `Handler()`. The auth slot (line 117) holds `pkghttp.Auth()` when no `auth.Service` is registered, and the service's middleware when one is. Only one of them can be set. The chain's inner end is `App.inner` (**`mount`**, "Applies"). | Same chain for today's apps. |
 | `app` interface (app/app.go:18) | Gains `Handler() http.Handler`, the chain `Run` serves. `Run` calls it. | Additive. Tests use it with `httptest`. |
 | `router.go` (app/router.go) | All parsing of the routes slice stays here. It gains the `app.MCP` entry kind, the function that takes it out of the slice, and `mount`, which builds the **Public-path dispatch** and mounts the connector, with every connector registration panic. `newRouter`'s inline not-found and method-not-allowed handlers (`PR #26` app/router.go:87-92) move to two unexported package functions, `notFound` and `methodNotAllowed`, which `newRouter` and the dispatch both use, with no change in behaviour. `HealthController.GET` (`PR #26` app/router.go:41-42) calls a new unexported package function, `health`, which the dispatch also uses; it still writes nothing. In §2, `app/CLAUDE.md` says that while sign-in is registered an app route on a public path is never reached; in §3, its "Router rules" list the third entry kind. | Unchanged for `app.Spec` and path pairs. `router_test.go` calls `newRouter` as before. |
 | `auth.Service` (`PR #26` pkg/auth/service.go:33-42) | Gains `PublicPaths() []string` (API contract). | An `auth.Service` fake in a consumer's tests gains the method. No tag holds the interface yet; v0.5.0 is its first. |
@@ -370,8 +370,10 @@ raised in `router.go` as the router's are (app/CLAUDE.md):
   dispatch** wrapping `router`. It no longer adds the metadata routes to
   `router`: they exist only in the dispatch. In §3 it first adds the
   connector to `router`, after the checks in "Registration mistakes".
-- Fails: the connector registration panics, and the metadata panic it
-  raises today (`PR #26` app/router.go:162-165).
+- Fails: the connector registration panics (M14). It keeps the metadata
+  panic it raises today (`PR #26` app/router.go:162-165), which no test
+  reaches, because `ResourceMetadata` holds only strings and string
+  slices (`PR #26` pkg/auth/service.go:27-31) and cannot fail to marshal.
 - Bounds: runs once, at startup.
 - Applies: always. `NewApp` stores the result in `App.inner`, an
   `http.Handler` field that replaces `App.router` (`PR #26`
@@ -576,7 +578,9 @@ instance is assumed to have 512 MiB of memory.
   (stateless mode), one JSON decode, one schema check, the handler, and
   two encodes of the result (structured and text).
 - The framework makes no query.
-- Its cost per request is not measured. Benchmark B1 records it.
+- The connector's cost per request is not measured here; benchmark B1
+  records it. The dispatch's cost is stated above and not measured
+  (Decisions).
 
 **Memory.** A running tool call holds at most 256 KiB of body and about
 768 KiB of response: the result twice, once structured and once as text,
@@ -1374,7 +1378,9 @@ evidence only).
     `router.go` `mount`, which returns the **Public-path dispatch**, with
     the `notFound`, `methodNotAllowed` and `health` functions it shares
     with `newRouter`.
-  - `auth.Service.PublicPaths()` and the `auth_issuer` absolute-URL check.
+  - `auth.Service.PublicPaths()`, and the absolute-URL rule and check
+    order for `auth_issuer` and `auth_resource` ("Infrastructure and
+    dependencies").
   - `app/CLAUDE.md`: while sign-in is registered, an app route on a public
     path is never reached.
   - `pkghttp.HasAuthMiddleware`, `pkghttp.GetBytes` and
@@ -1622,8 +1628,10 @@ the sign-in requirement. thetraveler requires v0.6.0.
   a second `mux.Router` **(designer's call)**. Why: a path is public to
   the middleware and to the dispatch by the same string equality on
   `r.URL.Path`; mux cleans a path holding `//` with a `301` and reads `{`
-  as a template, both measured by FUN in round 9 on mux v1.8.1 (review
-  FUN-36; A11). Over: a framework-only `mux.Router`. Accepts: the `405`
+  as a template, both in gorilla/mux v1.8.1, the version go.mod pins: `ServeHTTP`
+  redirects to `cleanPath`'s result unless `SkipClean` is set
+  (mux.go:175-192), and every route path is parsed for braces
+  (regexp.go:41-43) (review FUN-36; A11). Over: a framework-only `mux.Router`. Accepts: the `405`
   answer is written by the framework (`methodNotAllowed`), not by mux.
 - The middleware and the dispatch each test `r.URL.Path` against
   **`PublicPaths()`**, and no shared predicate is exported
@@ -1651,8 +1659,8 @@ the sign-in requirement. thetraveler requires v0.6.0.
   contract, "Registration mistakes"; review QLT-14). Over: counting only a
   route that answers `POST`. Accepts: an app cannot share a connector path
   across methods (M14).
-- The **Public-path dispatch** and the `auth_issuer` absolute-URL check
-  ship in §2, before v0.5.0 is tagged **(designer's call)**. Why: v0.5.0 is
+- The **Public-path dispatch** and the absolute-URL checks on
+  `auth_issuer` and `auth_resource` ship in §2, before v0.5.0 is tagged **(designer's call)**. Why: v0.5.0 is
   the first version an app can register sign-in with, and a tag is
   permanent, so shipping them later leaves a released version in which an
   app route can answer a public path with no token. Over: shipping them in
