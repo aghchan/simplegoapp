@@ -63,3 +63,16 @@ They run behind `pkg/auth`'s middleware with `authtest` tokens
   argument, result or error text.
 - An app that wants an error's text logs it in its own code, under its own
   rules.
+
+## Running calls
+
+- Only `tools/call` holds a slot: 32 per handler, 8 per subject. `initialize`,
+  `ping` and `tools/list` never take one.
+- The slot is taken after the arguments pass the schema and `prepare`, so an
+  invalid call takes none, and is released when the handler returns, errors or
+  panics, before the result is marshalled. It is held even past the 10 s cut:
+  the cut answers the client, it does not stop the handler.
+- A full set of slots gives `connector busy, try again` (outcome `busy`, Info)
+  and the handler does not run.
+- `limits` deletes a subject's count at zero, so the maps do not grow with the
+  number of subjects seen.

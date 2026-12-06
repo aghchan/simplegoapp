@@ -51,11 +51,20 @@ func (this *handler) toolHandler(tool Tool, resolved *jsonschema.Resolved) sdk.T
 			return toolError(err.Error()), nil
 		}
 
+		if !this.limits.takeSlot(identity.Subject) {
+			logged("busy")
+			return toolError("connector busy, try again"), nil
+		}
+		held := func(ctx context.Context) (any, error) {
+			defer this.limits.releaseSlot(identity.Subject)
+			return call(ctx)
+		}
+
 		callCtx, cancel := context.WithCancel(rc)
 		defer cancel()
 		defer context.AfterFunc(ctx, cancel)()
 
-		res, outcome, extra := run(callCtx, call)
+		res, outcome, extra := run(callCtx, held)
 		logged(outcome, extra...)
 		return res, nil
 	}

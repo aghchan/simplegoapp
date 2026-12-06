@@ -17,8 +17,9 @@ const maxTools = 64
 var toolNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
 type handler struct {
-	log logger.Logger
-	sdk http.Handler
+	log    logger.Logger
+	limits *limits
+	sdk    http.Handler
 }
 
 // NewHandler serves tools as a stateless, JSON-response MCP endpoint. It
@@ -26,7 +27,7 @@ type handler struct {
 func NewHandler(log logger.Logger, info Info, tools []Tool) http.Handler {
 	schemas := checkTools(tools)
 
-	this := &handler{log: log}
+	this := &handler{log: log, limits: newLimits()}
 	server := sdk.NewServer(&sdk.Implementation{Name: info.Name, Version: info.Version}, nil)
 	for i, tool := range tools {
 		resolved, err := schemas[i].Resolve(nil)
