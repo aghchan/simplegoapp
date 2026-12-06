@@ -81,6 +81,7 @@ type Verdict =
   | "none"
   | "broken"
   | "extra"
+  | "long"
   | "otherprefix"
   | "badid"
   | "nullhazard";
@@ -402,6 +403,24 @@ exit $rc
         expect(o.code).toBe(1);
       });
 
+      it("cuts an over-long summary before merging, so the plan hazard still lands", async () => {
+        const r = await planRepo({ path: PLAN, text: BAD_PLAN });
+        const o = await planRun(r, DESIGN_GOAL, {}, {}, "long");
+        expect(o.c.failures).toEqual([]);
+        const sentence = " Plan check: 1 plan file hazard(s) added by the forwarder.";
+        const cut = 1000 - sentence.length - 1;
+        expect(o.c.verdicts).toEqual([
+          {
+            role: "granite-chief",
+            headSha: r.headSha,
+            status: "hazards",
+            hazards: [PLAN_HAZARD],
+            summary: `${"s".repeat(cut)}…${sentence}`,
+          },
+        ]);
+        expect(o.logs).toContain("verdict: summary cut from 1500 to 1000 characters");
+      });
+
       it("sends the same merged verdict on every retry", async () => {
         const r = await planRepo({ path: PLAN, text: BAD_PLAN });
         const seen: unknown[] = [];
@@ -627,6 +646,18 @@ exit $rc
       "Claude token rejected: renew the CLAUDE_CODE_OAUTH_TOKEN repo secret with `claude setup-token`",
     ]);
     expect(code).toBe(1);
+  });
+
+  it("cuts an over-long summary to Dispatch's bound, logs the cut and still reports the verdict", async () => {
+    const logs: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((line: string) => void logs.push(line));
+    const { c, code } = await run("long");
+    expect(c.failures).toEqual([]);
+    expect(c.verdicts).toEqual([
+      { role: "mainline", headSha: "head58", status: "clear", hazards: [], summary: `${"s".repeat(999)}…` },
+    ]);
+    expect(logs).toContain("verdict: summary cut from 1500 to 1000 characters");
+    expect(code).toBe(0);
   });
 
   it("logs the verdict status once reported", async () => {

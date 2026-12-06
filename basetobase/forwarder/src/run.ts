@@ -13,6 +13,7 @@ import type { Batcher } from "./batcher.ts";
 import { DispatchError } from "./client.ts";
 import type { DispatchClient } from "./client.ts";
 import { errnoCode } from "./errno.ts";
+import { fitVerdict } from "./fit.ts";
 import { LOG_PATH_MAX, MAX_LOGGED_FINDINGS, shownPath } from "./plan-rules.ts";
 import type { Finding } from "./plan-rules.ts";
 import { checkPlans, mergePlanFindings } from "./plans.ts";
@@ -421,6 +422,11 @@ async function report(
   plan: { findings: Finding[]; brief: PlanBrief },
 ): Promise<"clear" | "hazards" | "failure" | "undelivered"> {
   let outcome = failure === undefined ? await readVerdict(verdictPath) : { failure };
+  if ("verdict" in outcome) {
+    const fitted = fitVerdict(outcome.verdict);
+    for (const line of fitted.cuts) console.log(line);
+    outcome = { verdict: fitted.verdict };
+  }
   if ("verdict" in outcome && plan.findings.length > 0) {
     outcome = mergePlanFindings(outcome.verdict, plan.findings, plan.brief);
   }

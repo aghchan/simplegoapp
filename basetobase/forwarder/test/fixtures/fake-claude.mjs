@@ -1,6 +1,6 @@
 // Stands in for the claude binary: reads the prompt from stdin, replays stream.jsonl, writes a verdict,
 // exits.
-// FAKE_VERDICT_DIR + FAKE_VERDICT (valid | hazards | extra | otherprefix | badid | nullhazard | none | broken) control the verdict file; FAKE_EXIT the exit code.
+// FAKE_VERDICT_DIR + FAKE_VERDICT (valid | hazards | extra | long | otherprefix | badid | nullhazard | none | broken) control the verdict file; FAKE_EXIT the exit code.
 // FAKE_SPLIT writes every line in two chunks, FAKE_STDERR adds a stderr line, FAKE_LEAK echoes the
 // secrets a real agent could echo, FAKE_ARGS_FILE records argv, cwd and the stdin it was given.
 // FAKE_HANG keeps running after the verdict until killed, FAKE_IGNORE_TERM ignores SIGTERM,
@@ -71,6 +71,7 @@ const verdicts = {
     summary: "Breaks without Postgres credentials.",
   }),
   extra: JSON.stringify({ role, headSha, status: "clear", hazards: [], summary: "Works.", note: "kept" }),
+  long: JSON.stringify({ role, headSha, status: "clear", hazards: [], summary: "s".repeat(1500) }),
   otherprefix: JSON.stringify({
     role,
     headSha,
