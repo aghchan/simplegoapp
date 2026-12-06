@@ -81,3 +81,15 @@ func TestWriteUnwrapsWrappedErrors(t *testing.T) {
 		t.Fatalf("status: got %d, want 409", w.Code)
 	}
 }
+
+func TestUnavailable(t *testing.T) {
+	e := Unavailable("x")
+	if e.Status != 503 || e.Code != "unavailable" || e.Detail != "x" {
+		t.Fatalf("got %+v", e)
+	}
+	rec := httptest.NewRecorder()
+	Write(rec, httptest.NewRequest("GET", "/", nil), e)
+	if rec.Code != 503 || !strings.Contains(rec.Body.String(), `"code":"unavailable"`) {
+		t.Fatalf("got %d %s", rec.Code, rec.Body.String())
+	}
+}

@@ -29,6 +29,9 @@ func UnsupportedMedia(detail string) *Error {
 }
 func Timeout() *Error               { return &Error{Status: 504, Code: "timeout", Detail: "request timed out"} }
 func Internal(detail string) *Error { return &Error{Status: 500, Code: "internal", Detail: detail} }
+func Unavailable(detail string) *Error {
+	return &Error{Status: 503, Code: "unavailable", Detail: detail}
+}
 func MethodNotAllowed() *Error {
 	return &Error{Status: 405, Code: "method_not_allowed", Detail: "method not allowed"}
 }

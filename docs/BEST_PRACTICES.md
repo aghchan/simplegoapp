@@ -24,6 +24,7 @@ can wire everything automatically.
 │   └── controller/<name>/     # HTTP controllers, one package per resource
 ├── domain/<name>/             # Business-logic services (application-specific)
 └── pkg/<name>/                # Infrastructure & integration services (reusable)
+    ├── auth/                  # Sign-in: bearer-token verification
     ├── logger/                # zap-backed structured logger
     ├── http/                  # Controller base type, outbound HTTP helpers, websockets
     ├── postgres/              # gorm-backed Postgres service + migrations
@@ -265,6 +266,48 @@ verb-method convention below remains for websockets and out-of-contract
 endpoints (`/health` is framework-registered). See `app/controller/orders/`
 for the reference implementation.
 
+### Sign-in (pkg/auth)
+
+Register `auth.NewService` in the service slice in main.go and every route
+except `/health` and the protected-resource metadata paths then needs a
+bearer token. Without it, the app logs `auth: not registered, every route is
+public` and nothing changes.
+
+Four config keys, none a secret, so they are committed in `config.yml` and
+set in `local.yml`: `auth_provider` (`workos`), `auth_issuer`,
+`auth_resource` (this API's absolute URL, the token audience) and the
+optional `auth_jwks_url` (default `<auth_issuer>/oauth2/jwks`).
+`auth_issuer`, `auth_resource` and a set `auth_jwks_url` must be absolute
+URLs: a lower-case `http://` or `https://`, a host, a port from 1 to 65535 if
+any, and no userinfo, `?` or `#`. In production (`ENV=PRODUCTION`) they must
+also start with `https://`. Otherwise startup panics.
+An app declares the keys in its config struct under these `config:` names:
+
+```go
+type Config struct {
+    Auth struct {
+        Provider string `yaml:"provider" config:"auth_provider"`
+        Issuer   string `yaml:"issuer"   config:"auth_issuer"`
+        Resource string `yaml:"resource" config:"auth_resource"`
+        JWKSURL  string `yaml:"jwks_url" config:"auth_jwks_url"`
+    } `yaml:"auth"`
+}
+```
+
+Handlers read the caller with `auth.FromContext(r.Context())`, which returns
+the verified `auth.Identity{Subject}`; `ok == false` means no verified caller,
+so the handler refuses. Never combine sign-in with
+`pkghttp.SetAuthMiddleware`: `NewApp` panics when both are set. While sign-in is
+registered, an app route on `/health` or a metadata path is never reached (see
+`app/CLAUDE.md`).
+
+WorkOS settings: enable Client ID Metadata Document, add a Resource Indicator
+equal to `auth_resource`, and turn public sign-up on.
+
+**Ownership rule.** Sign-up is open, so a valid token only says who the caller
+is. Every record a handler reads or writes must be checked against
+`Identity.Subject`. See [pkg/auth/CLAUDE.md](../pkg/auth/CLAUDE.md).
+
 ### Verb-convention controllers (websockets and out-of-contract routes)
 
 Verb-convention controllers follow a convention-over-configuration model
@@ -357,6 +400,8 @@ service with a `Service` interface:
 - `zap` → `pkg/logger` — a four-method `Logger` interface
   (`Info`/`Warn`/`Error`/`Fatal`) over the sugared logger.
 - `net/http`, `gorilla/websocket`, `gorilla/schema` → `pkg/http`.
+- `golang-jwt/jwt` and `MicahParks/jwkset` → `pkg/auth` — `Verify`,
+  `Middleware`, `FromContext`; app code never parses a token.
 - `twilio-go` → `pkg/twilio` — a single `SendSMS(phoneNumber, body string)`.
 - Linear's GraphQL API → `pkg/linear` — issues, comments, states, and Relay
   cursors, so no caller writes a GraphQL document.
