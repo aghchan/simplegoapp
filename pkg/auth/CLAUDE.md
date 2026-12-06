@@ -61,6 +61,11 @@ public-path dispatch each match `r.URL.Path` against it exactly, with no
 normalization: `/health/`, `/HEALTH` and `/x/../health` are guarded. Public
 requests skip the `Authorization` header entirely.
 
+The two agree only because both read the service's own list. A wrapper that
+embeds `auth.Service` and overrides `PublicPaths()` does not change
+`Middleware()`, whose public set stays the embedded service's: override both
+or neither, or a path the middleware exempts can reach an app route unguarded.
+
 Checks, in order:
 
 1. Exactly one `Authorization: Bearer <token>` header, token non-empty, no
