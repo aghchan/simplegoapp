@@ -26,8 +26,9 @@ describe("cut", () => {
     expect(cut("a".repeat(11), 10)).toBe(`${"a".repeat(9)}…`));
 
   it.each([
-    ["inside a pair", 9],
-    ["after a whole pair", 8],
+    ["inside a pair", 8],
+    ["after a whole pair", 7],
+    ["before a pair", 9],
   ])("never leaves a lone surrogate when the cut lands %s", (_name, start) => {
     const text = "a".repeat(start) + "😀".repeat(3);
     const out = cut(text, 10);
@@ -92,6 +93,16 @@ describe("fitVerdict", () => {
     expect(LONE_SURROGATE.test(summary)).toBe(false);
     expect(out.cuts).toEqual([
       `verdict: summary cut from ${SUMMARY_MAX + 4} to ${summary.length} characters`,
+    ]);
+  });
+
+  it("drops a pair a hazard title's cut would split", () => {
+    const v = verdict({ hazards: [hazard({ title: "t".repeat(TITLE_MAX - 2) + "😀".repeat(2) })] });
+    const out = fitVerdict(v);
+    const title = parseVerdict(out.verdict, brief).hazards[0]!.title;
+    expect(title).toBe(`${"t".repeat(TITLE_MAX - 2)}…`);
+    expect(out.cuts).toEqual([
+      `verdict: hazards[0].title cut from ${TITLE_MAX + 2} to ${TITLE_MAX - 1} characters`,
     ]);
   });
 
