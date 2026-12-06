@@ -1,12 +1,16 @@
+import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { chmodSync, existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentBrief, AgentEvent } from "../../shared/src/types.ts";
 import { createBatcher } from "../src/batcher.ts";
 import { createDispatchClient, DispatchError } from "../src/client.ts";
 import type { DispatchClient } from "../src/client.ts";
+import { shownPath, planFindings } from "../src/plan-rules.ts";
+import type { Finding } from "../src/plan-rules.ts";
 import { buildPrompt } from "../src/prompt.ts";
 import { runAgent } from "../src/run.ts";
 
@@ -37,6 +41,7 @@ beforeEach(async () => {
   await mkdir(repoDir);
   await mkdir(join(templatesDir, ".basetobase", "patrol"), { recursive: true });
   await writeFile(join(templatesDir, ".basetobase", "patrol", "mainline.md"), "MAINLINE ROLE\n");
+  await writeFile(join(templatesDir, ".basetobase", "patrol", "granite-chief.md"), "GRANITE CHIEF ROLE\n");
   await writeFile(join(templatesDir, ".basetobase", "patrol", "_verdict.md"), "VERDICT RULES\n");
   errors = [];
   vi.spyOn(console, "error").mockImplementation((line: string) => void errors.push(line));
@@ -70,7 +75,15 @@ function recorder(over: Partial<DispatchClient> = {}) {
 }
 
 type RunOptions = Parameters<typeof runAgent>[0];
-type Verdict = "valid" | "hazards" | "none" | "broken";
+type Verdict =
+  | "valid"
+  | "hazards"
+  | "none"
+  | "broken"
+  | "extra"
+  | "otherprefix"
+  | "badid"
+  | "nullhazard";
 
 function start(
   verdict: Verdict,
@@ -143,10 +156,348 @@ function alive(pid: number): boolean {
   }
 }
 
+
+const IDENTITY = [
+  "-c", "user.name=Plan Check",
+  "-c", "user.email=plan-check@example.invalid",
+  "-c", "commit.gpgsign=false",
+  "-c", "init.defaultBranch=main",
+];
+const GIT_TEST_ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+const git = (dir: string, ...args: string[]) =>
+  execFileSync("git", [...IDENTITY, "-C", dir, ...args], { encoding: "utf8", env: GIT_TEST_ENV });
+
+const SPEC = "docs/superpowers/specs/2026-11-17-connector-and-sign-in-design.md";
+const CODE = "pkg/auth/auth.go";
+const PLAN = "docs/superpowers/plans/2026-12-03-sign-in.md";
+const T = (spec: string) =>
+  ["# Sign-in Implementation Plan", "", "> **For agentic workers:** steps", "", "**Goal:** g", "",
+   "**Architecture:** a", "", "**Tech Stack:** Go", "", spec, "", "## Global Constraints", ""].join("\n");
+const GOOD_PLAN = T(`**Spec:** \`${SPEC}\` §2 (Delivery: "§2 Connector")`);
+const BAD_PLAN = T(`**Spec:** \`${SPEC}\` §1 (Delivery: "§2 Connector")`);
+const DESIGN_GOAL = `Connector and sign-in §2\n\nDesign: ${SPEC} §2`;
+const FIXES_GOAL = "Fix sign-in\n\nFixes: pkg/auth/auth_test.go";
+
+let repoCount = 0;
+
+// A repository whose base commits CODE; the head edits it and adds `plan`.
+async function planRepo(plan?: { path: string; text: string }) {
+  const dir = join(root, `plan-repo-${repoCount++}`);
+  await mkdir(join(dir, "pkg", "auth"), { recursive: true });
+  git(dir, "init", "-q");
+  await writeFile(join(dir, CODE), "a\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "base");
+  const baseSha = git(dir, "rev-parse", "HEAD").trim();
+  await writeFile(join(dir, CODE), "b\n");
+  if (plan) {
+    await mkdir(dirname(join(dir, plan.path)), { recursive: true });
+    await writeFile(join(dir, plan.path), plan.text);
+  }
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "head");
+  return { dir, baseSha, headSha: git(dir, "rev-parse", "HEAD").trim() };
+}
+
+const graniteBrief = (r: { baseSha: string; headSha: string }, goal: string): AgentBrief => ({
+  role: "granite-chief",
+  name: "Granite Chief",
+  model: "sonnet",
+  prefix: "GOAL",
+  goal,
+  prNumber: 26,
+  baseSha: r.baseSha,
+  headSha: r.headSha,
+});
+
+const realGit = () => execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+
+// A fake git that records each subcommand and runs the real one.
+async function loggingGit(dir: string) {
+  const calls = join(dir, "git-calls");
+  await writeFile(calls, "");
+  const script = join(dir, "logging-git");
+  await writeFile(script, `#!/bin/sh
+for a in "$@"; do
+  case "$a" in diff|ls-tree|cat-file|show) echo "$a" >> '${calls}'; break ;; esac
+done
+exec '${realGit()}' "$@"
+`);
+  chmodSync(script, 0o755);
+  return {
+    git: script,
+    calls: async () => (await readFile(calls, "utf8")).split("\n").filter((l) => l !== ""),
+  };
+}
+
+// One Granite Chief run on `r`; the stdout lines are returned beside the recorder.
+async function planRun(
+  r: { dir: string; baseSha: string; headSha: string },
+  goal: string,
+  planCheck: RunOptions["planCheck"] = {},
+  env: Record<string, string> = {},
+  verdict: Verdict = "valid",
+  over: Partial<DispatchClient> = {},
+) {
+  const logs: string[] = [];
+  vi.spyOn(console, "log").mockImplementation((line: string) => void logs.push(line));
+  const o = recorder({ brief: async () => graniteBrief(r, goal), ...over });
+  const code = await start(verdict, env, o.client, { repoDir: r.dir, planCheck });
+  return { ...o, code, logs, plans: logs.filter((l) => l.startsWith("plan check:")) };
+}
+
 const readPid = async (file: string) => Number(await readFile(file, "utf8"));
 const streamText = () => readFile(new URL("stream.jsonl", fixtures), "utf8");
 
 describe("runAgent", () => {
+  describe("the plan check", () => {
+    it.each([
+      ["a code-only PR", undefined, FIXES_GOAL],
+      ["a conforming plan", { path: PLAN, text: GOOD_PLAN }, DESIGN_GOAL],
+    ])("passes %s, logs 0 findings and runs claude after it", async (_name, plan, goal) => {
+      const r = await planRepo(plan);
+      const logging = await loggingGit(r.dir);
+      const o = await planRun(r, goal, { git: logging.git });
+      expect(o.code).toBe(0);
+      expect(o.c.verdicts[0]).toEqual({
+        role: "granite-chief",
+        headSha: r.headSha,
+        status: "clear",
+        hazards: [],
+        summary: "Works.",
+      });
+      expect(o.plans).toEqual(["plan check: 0 findings"]);
+      expect(o.c.events.flat().filter((e) => e.text.startsWith("plan check:"))).toEqual([]);
+      expect(await logging.calls()).toContain("diff");
+      const first = (prefix: string) => o.logs.findIndex((l) => l.startsWith(prefix));
+      expect(first("plan check:")).toBeGreaterThanOrEqual(0);
+      expect(first("plan check:")).toBeLessThan(first("claude: "));
+    });
+
+    it("fails the job without starting claude when the directory is not a repository", async () => {
+      const pidFile = join(root, "pid");
+      const o = await planRun(
+        { dir: repoDir, baseSha: "base58", headSha: "head58" },
+        FIXES_GOAL,
+        {},
+        { FAKE_PID_FILE: pidFile },
+      );
+      expect(o.code).toBe(1);
+      expect(o.c.failures[0]).toMatch(/^plan check failed: git diff exited [1-9]\d*$/);
+      expect(existsSync(pidFile)).toBe(false);
+    });
+
+    it("stops at a cancel: claude never starts and nothing more is sent", async () => {
+      const r = await planRepo({ path: PLAN, text: GOOD_PLAN });
+      const started = join(root, "started");
+      const release = join(root, "release");
+      const exits = join(root, "exits");
+      const pidFile = join(root, "pid");
+      const script = join(root, "slow-git");
+      await writeFile(script, `#!/bin/sh
+sub=""
+for a in "$@"; do
+  case "$a" in diff|ls-tree|cat-file|show) sub="$a"; break ;; esac
+done
+touch '${started}'
+while [ ! -e '${release}' ]; do sleep 0.05; done
+'${realGit()}' "$@"
+rc=$?
+echo "$sub" >> '${exits}'
+exit $rc
+`);
+      chmodSync(script, 0o755);
+      let sawFindings = false;
+      const signals = new EventEmitter();
+      const o = recorder({ brief: async () => graniteBrief(r, DESIGN_GOAL) });
+      vi.stubEnv("FAKE_PID_FILE", pidFile);
+      const running = start("valid", {}, o.client, {
+        repoDir: r.dir,
+        signals,
+        planCheck: {
+          git: script,
+          findings: (...args) => {
+            sawFindings = true;
+            return planFindings(...args);
+          },
+        },
+      });
+      await until(() => existsSync(started));
+      signals.emit("SIGTERM");
+      expect(await running).toBe(1);
+      expect(o.c.failures).toEqual(["job cancelled"]);
+      await writeFile(release, "");
+      const giveUpAt = Date.now() + 5000;
+      const exited = async () =>
+        (await readFile(exits, "utf8").catch(() => "")).split("\n").includes("show");
+      while (!((await exited()) && sawFindings) && Date.now() < giveUpAt) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      expect(await exited()).toBe(true);
+      expect(sawFindings).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      expect(existsSync(pidFile)).toBe(false);
+      expect(o.c.events.flat()).toEqual([]);
+      expect(existsSync(join(workDir, "verdict.json"))).toBe(false);
+    }, 15000);
+
+    it.each(["docs/superpowers/plans/a\nb.md", "docs/superpowers/plans/##[error title=x].md"])(
+      "keeps a hostile path (%j) to one safe log line and one event",
+      async (path) => {
+        const r = await planRepo({ path, text: BAD_PLAN });
+        const o = await planRun(r, DESIGN_GOAL);
+        expect(o.plans).toHaveLength(1);
+        for (const line of o.plans) {
+          expect(line).not.toContain("\n");
+          expect(line).not.toContain("##[");
+          expect(line.startsWith("::")).toBe(false);
+        }
+        const events = o.c.events.flat().filter((e) => e.text.startsWith("plan check:"));
+        expect(events).toEqual([
+          expect.objectContaining({ kind: "system", text: "plan check: 1 finding(s)" }),
+        ]);
+      },
+    );
+
+    it("logs the first 100 findings, then how many more", async () => {
+      const r = await planRepo({ path: PLAN, text: GOOD_PLAN });
+      const findings: Finding[] = [
+        { path: "p".repeat(300), reason: "r" },
+        ...Array.from({ length: 100 }, (_, i) => ({ path: `p${i + 1}`, reason: "r" })),
+      ];
+      const o = await planRun(r, DESIGN_GOAL, { findings: () => findings });
+      expect(o.plans).toHaveLength(101);
+      expect(o.plans[0]).toBe(`plan check: ${shownPath("p".repeat(300)).slice(0, 200)}: r`);
+      expect(o.plans.slice(1, 100)).toEqual(
+        Array.from({ length: 99 }, (_, i) => `plan check: ${shownPath(`p${i + 1}`)}: r`),
+      );
+      expect(o.plans[100]).toBe("plan check: 1 more");
+      expect(o.c.events.flat().filter((e) => e.text.startsWith("plan check:"))).toEqual([
+        expect.objectContaining({ text: "plan check: 101 finding(s)" }),
+      ]);
+    });
+
+    describe("the merged verdict", () => {
+      const PLAN_HAZARD = {
+        id: "GOAL-1",
+        title: `Plan file: "${PLAN}"`,
+        detail:
+          `The plan's first \`**Spec:**\` line must name the PR's \`Design:\` path and part in the form rules.md gives. Path: "${PLAN}". ` +
+          "Raised by the forwarder's plan check (basetobase/forwarder/src/plans.ts), not by the agent. The form is in plugins/standard/rules.md.",
+      };
+      const MERGED = {
+        role: "granite-chief",
+        status: "hazards",
+        hazards: [PLAN_HAZARD],
+        summary: "Works. Plan check: 1 plan file hazard(s) added by the forwarder.",
+        note: "kept",
+      };
+
+      it("posts the agent's verdict with the plan hazard added, its extra fields kept", async () => {
+        const r = await planRepo({ path: PLAN, text: BAD_PLAN });
+        const o = await planRun(r, DESIGN_GOAL, {}, {}, "extra");
+        expect(o.c.verdicts).toEqual([{ ...MERGED, headSha: r.headSha }]);
+        expect(o.logs).toContain("reported: verdict hazards");
+        expect(o.logs).toContain(`  GOAL-1 Plan file: "${PLAN}"`);
+        expect(o.code).toBe(1);
+      });
+
+      it("sends the same merged verdict on every retry", async () => {
+        const r = await planRepo({ path: PLAN, text: BAD_PLAN });
+        const seen: unknown[] = [];
+        const o = await planRun(r, DESIGN_GOAL, {}, {}, "extra", {
+          verdict: async (v) => {
+            seen.push(structuredClone(v));
+            if (seen.length === 1) throw unavailable("verdict");
+          },
+        });
+        expect(seen).toHaveLength(2);
+        expect(seen[1]).toEqual(seen[0]);
+        const sent = seen[1] as { hazards: { id: string; title: string }[] };
+        expect(sent.hazards.filter((h) => h.title.startsWith("Plan file:"))).toHaveLength(1);
+        expect(new Set(sent.hazards.map((h) => h.id)).size).toBe(sent.hazards.length);
+        expect(o.code).toBe(1);
+      });
+
+      it("leaves a verdict alone when no plan finding exists, whatever prefix it uses", async () => {
+        const r = await planRepo();
+        const logging = await loggingGit(r.dir);
+        const o = await planRun(r, FIXES_GOAL, { git: logging.git }, {}, "otherprefix");
+        expect(o.c.verdicts[0]).toEqual({
+          role: "granite-chief",
+          headSha: r.headSha,
+          status: "hazards",
+          hazards: [{ id: "OTHER-1", title: "Another prefix", detail: "Not this agent's prefix" }],
+          summary: "Works.",
+        });
+        expect(await logging.calls()).toContain("diff");
+      });
+
+      it("still counts a 422 on an unmerged verdict as reported", async () => {
+        const r = await planRepo();
+        const o = await planRun(r, FIXES_GOAL, {}, {}, "otherprefix", {
+          verdict: async () =>
+            Promise.reject(
+              new DispatchError(
+                'POST /agent/verdict → 422: {"error":"status must be clear or hazards"}',
+                422,
+              ),
+            ),
+        });
+        expect(errors).toEqual([
+          'verdict rejected: POST /agent/verdict → 422: {"error":"status must be clear or hazards"}',
+        ]);
+        expect(o.code).toBe(1);
+      });
+
+      it("posts a mainline verdict as read, whatever the repository holds", async () => {
+        const r = await planRepo({ path: PLAN, text: BAD_PLAN });
+        const { c } = await run("valid", {}, {}, { repoDir: r.dir });
+        expect(c.verdicts[0]).toEqual({
+          role: "mainline",
+          headSha: "head58",
+          status: "clear",
+          hazards: [],
+          summary: "Works.",
+        });
+      });
+
+      it("sends a 413 once, and reports no failure", async () => {
+        const r = await planRepo({ path: PLAN, text: BAD_PLAN });
+        const calls: unknown[] = [];
+        const o = await planRun(r, DESIGN_GOAL, {}, {}, "valid", {
+          verdict: async (v) => {
+            calls.push(v);
+            throw new DispatchError("POST /agent/verdict → 413", 413);
+          },
+        });
+        expect(calls).toHaveLength(1);
+        expect((calls[0] as { hazards: { title: string }[] }).hazards[0]?.title).toBe(`Plan file: "${PLAN}"`);
+        expect(o.c.failures).toEqual([]);
+        expect(o.code).toBe(1);
+      });
+
+      it("reports claude's failure and sends no verdict", async () => {
+        const r = await planRepo({ path: PLAN, text: BAD_PLAN });
+        const o = await planRun(r, DESIGN_GOAL, {}, { FAKE_EXIT: "1" }, "valid");
+        expect(o.c.failures).toEqual(["claude exited 1"]);
+        expect(o.c.verdicts).toEqual([]);
+        expect(o.plans[0]).toMatch(/^plan check: /);
+      });
+
+      it.each(["badid", "nullhazard"] as const)(
+        "fails the job when the merge rejects the %s verdict",
+        async (verdict) => {
+          const r = await planRepo({ path: PLAN, text: BAD_PLAN });
+          const o = await planRun(r, DESIGN_GOAL, {}, {}, verdict);
+          expect(o.c.failures[0]).toMatch(/^plan check: merged verdict rejected: hazards\[0\]/);
+          expect(o.c.verdicts).toEqual([]);
+          expect(o.code).toBe(1);
+        },
+      );
+    });
+  });
+
   it("streams events in order and posts the verdict", async () => {
     const { c, code } = await run("valid");
     expect(code).toBe(0);

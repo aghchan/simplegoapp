@@ -527,8 +527,10 @@ it with the skill `standard:system-design` (plugin `standard@simplegoapp`, in
 as `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md`. The code PR's
 description names it with `Design: <path>` (`Design: <path> §<n>` for one part
 of it); a simple bug fix's names the promise it restores with `Fixes: <path>`.
-Base to Base's Granite Chief holds the PR to those lines. Then follow the
-checklist for the kind of change:
+Base to Base's Granite Chief holds the PR to those lines. The code PR may add
+the plan `superpowers:writing-plans` wrote for that part, in the form
+`plugins/standard/rules.md` gives. Then follow the checklist for the kind of
+change:
 
 **A new domain service**
 

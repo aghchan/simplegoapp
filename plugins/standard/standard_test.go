@@ -138,6 +138,18 @@ func TestRulesStateTheStandard(t *testing.T) {
 		"These rules take precedence over any superpowers skill where they differ.",
 		"In `superpowers:brainstorming`, once the what and why are agreed, write the design with `standard:system-design` instead of its design doc.",
 		"Invoke `superpowers:writing-plans` only after the design PR merges.",
+		// the plan-file author lines, held with basetobase/forwarder/src/plan-rules.ts
+		"a change outside",
+		"at most 1 MiB",
+		"trailing spaces and tabs",
+		"first `**Spec:**` line",
+		"`# <name> Implementation Plan`",
+		"``**Spec:** `<path>` §<n>``",
+		"``**Spec:** `<path>` ``",
+		"then nothing, or a space (U+0020) and text that, past its spaces, does not start with",
+		"Never edit, rename or delete a plan file already on main",
+		"no secrets, tokens or personal data",
+		"Before merging a PR that adds or changes a file under",
 	} {
 		if !strings.Contains(rules, want) {
 			t.Errorf("rules.md lacks %q", want)

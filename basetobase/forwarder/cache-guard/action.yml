@@ -1,0 +1,5 @@
+name: Check the cache mode
+description: Fails the job unless the workflow's cache-mode is exactly none.
+runs:
+  using: node24
+  main: main.ts

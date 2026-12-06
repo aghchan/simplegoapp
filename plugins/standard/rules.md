@@ -10,5 +10,11 @@ Never skip the design on your own.
 When the owner says a change is an emergency, build it without a design and say the PR needs the owner's bypass on the Base to Base dashboard and then owes a short design.
 Write a bypassed change's design with `standard:system-design`; its PR description says `For: #<n>`, the bypassed PR's number.
 Open a code PR with a `Design: <path>` line in its description, or `Design: <path> §<n>` for one part of a design. Add a line per design when the PR delivers parts of several.
+Add a plan file only to a code PR with exactly one `Design:` line and a change outside `docs/superpowers/plans/`, never to a design PR: one `.md` file of at most 1 MiB directly under `docs/superpowers/plans/`, the `superpowers:writing-plans` plan for that line.
+Keep writing-plans' header in it: line 1 `# <name> Implementation Plan`, and its first `**Spec:**` line before the first `## ` heading; trailing spaces and tabs on either line are ignored.
+Start that line ``**Spec:** `<path>` §<n>`` for `Design: <path> §<n>`, or ``**Spec:** `<path>` `` for `Design: <path>`, then nothing, or a space (U+0020) and text that, past its spaces, does not start with `§`.
+Never edit, rename or delete a plan file already on main; write a new plan.
+Put no secrets, tokens or personal data in a plan, and no step outside its `Design:` part.
+Before merging a PR that adds or changes a file under `docs/superpowers/plans/`, read each such file against these lines, do not merge on a breach, and post what you checked as a PR comment.
 Open a simple bug fix's PR with a `Fixes: <path>` line naming the test, doc, spec or contract whose promise it restores.
 Never edit a design file in a code PR.

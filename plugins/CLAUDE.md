@@ -14,4 +14,5 @@
 - Lenses: one per roster role (basetobase/config/basetobase.json) except `groomer`, plus `builder.md`, beside `_challenge.md`. Nothing else goes in `lenses/`.
 - A lens's first line is `Lens: <name> — <role>`, the roster's name and role (`Lens: Builder — Plannability` for the builder). Its second is `Role id: <id>. Challenge ids: <PREFIX>-<n>.`, the roster's id and prefix.
 - The template's `## ` headings and its `Panel: <prefixes>. Why: <reason>` line are an interface shared with `.basetobase/patrol/granite-chief.md`, and the lenses cite the headings by exact text. Change them together.
+- rules.md's plan-file lines (the header and the `**Spec:**` forms) are an interface with basetobase/forwarder/src/plan-rules.ts, held by basetobase/forwarder/test/plan-rules.test.ts. Change them together.
 - CI job `plugin` runs `claude plugin validate --strict` on the marketplace and on each plugin. Run both before committing.
