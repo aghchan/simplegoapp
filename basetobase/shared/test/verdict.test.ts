@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  DETAIL_MAX,
   hazardDigits,
   parseVerdict,
   SUMMARY_MAX,
@@ -183,5 +184,5 @@ describe("hazardDigits", () => {
   it.each(["GOAL-x", "GOAL-", "FUN-1", 7])("gives undefined for %j", (id) =>
     expect(hazardDigits(id, "GOAL")).toBeUndefined());
   it("exports the limits parseVerdict enforces", () =>
-    expect([TITLE_MAX, SUMMARY_MAX]).toEqual([120, 1000]));
+    expect([TITLE_MAX, DETAIL_MAX, SUMMARY_MAX]).toEqual([120, 4000, 1000]));
 });
