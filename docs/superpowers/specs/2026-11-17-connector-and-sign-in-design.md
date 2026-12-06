@@ -835,7 +835,9 @@ host is only a port. Each part has a reason for every key it covers:
   disagree.
 - Userinfo in `auth_issuer` or `auth_jwks_url` is a credential in config,
   and Go's client sends it as Basic auth on every key-set fetch
-  (net/http/client.go:246, go1.24.7).
+  (src/net/http/client.go:246 at go1.25.0, the version go.mod names,
+  https://raw.githubusercontent.com/golang/go/go1.25.0/src/net/http/client.go,
+  read 2026-12-06).
 - A fragment is never sent in a request, so in `auth_jwks_url` it can
   only be a typo. A query there is refused too, though a key-set URL
   could carry one ("Decisions").
@@ -1843,12 +1845,12 @@ the sign-in requirement. thetraveler requires v0.6.0.
   fails. Accepts: one more startup panic per key, for a value that could
   never verify a token.
 - The absolute-URL rule applies whole to all three keys, its query ban
-  on `auth_jwks_url` included **(designer's call)**. Why: every other
-  part has a reason for each key (Infrastructure, "Absolute URL"), and
-  one rule gives one message per key and one list of cases (A13, A17)
-  (review BLD-26). Over: a rule per key that lets `auth_jwks_url` keep a
-  query. Accepts: a key-set URL that needs a query is refused at
-  startup; the default, `<auth_issuer>/oauth2/jwks`, has none.
+  on `auth_jwks_url` included **(designer's call)**. Why: one rule gives
+  one message per key and one list of cases (A13, A17); the reasons for
+  its parts are in Infrastructure, "Absolute URL" (review BLD-26). Over:
+  a rule per key that lets `auth_jwks_url` keep a query. Accepts: a
+  key-set URL that needs a query is refused at startup; the default,
+  `<auth_issuer>/oauth2/jwks`, has none.
 - With sign-in registered, a request on a public path is answered by the
   framework's own handlers, so no app route can answer it **(designer's
   call)**. Why: the middleware exempts those paths by path alone, so an app
@@ -2263,3 +2265,7 @@ Pre-check: 2 found, 2 fixed
 - BLD-26 The absolute-URL rule's port range and its ban on `?` and `#` apply to all three keys, but the stated reason covers only a query in `auth_issuer`: revised Infrastructure and dependencies
 - FUN-49 M15's 'passed them on in order' claim cannot fail: the routes it uses do not overlap: revised How we'll know it works
 - FUN-50 M5's control for the panic type is satisfied by unrelated log text: revised Security
+
+Round 13:
+Scope: the re-check of revision 14, which answers round 12's BLD-26, FUN-49 and FUN-50, by the full panel. Round 12's pre-check count is the pre-check of revision 13; its four lines are the patrol's FUN-48 and the panel's three.
+Pre-check: 3 found, 3 fixed
