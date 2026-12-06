@@ -427,3 +427,69 @@ func TestFindCallerErrorBudget(t *testing.T) {
 		t.Fatalf("depth 10: %v", ce)
 	}
 }
+
+type bomb string
+
+func (this *bomb) UnmarshalJSON([]byte) error { panic("decode bomb") }
+
+type bombIn struct {
+	Bomb bomb `json:"bomb"`
+}
+
+func TestDecodePanicRecovered(t *testing.T) {
+	c := newConnector(t,
+		NewTool(Spec{Name: "bomb", Title: "Bomb", Description: "panics while decoding", ReadOnly: true},
+			func(ctx context.Context, in bombIn) (emptyOut, error) { return emptyOut{}, nil }),
+		NewTool(Spec{Name: "fine", Title: "Fine", Description: "works", ReadOnly: true},
+			func(ctx context.Context, in msgIn) (emptyOut, error) { return emptyOut{}, nil }))
+	r := decodeCall(t, c.post("user-1", toolCall("bomb", `{"bomb":"x"}`)))
+	if !r.IsError || r.Text != "internal error" || r.ErrCode != 0 {
+		t.Fatalf("result: %+v", r)
+	}
+	l := onlyLine(t, c)
+	if l.level != "error" || l.kv["outcome"] != "panic" || l.kv["panic_type"] != "string" {
+		t.Fatalf("line = %+v", l)
+	}
+	if stack, _ := l.kv["stack"].(string); stack == "" {
+		t.Fatalf("no stack: %+v", l)
+	}
+	if n := totalSlots(c); n != 0 {
+		t.Fatalf("slots = %d", n)
+	}
+	if r := decodeCall(t, c.post("user-1", toolCall("fine", `{"mode":""}`))); r.IsError {
+		t.Fatalf("following call: %+v", r)
+	}
+}
+
+type countIn struct {
+	N int `json:"n"`
+}
+
+func TestDecodeErrorAfterSchema(t *testing.T) {
+	c := newConnector(t, NewTool(Spec{Name: "count", Title: "Count", Description: "takes an int", ReadOnly: true},
+		func(ctx context.Context, in countIn) (emptyOut, error) { return emptyOut{}, nil }))
+	r := decodeCall(t, c.post("user-1", toolCall("count", `{"n":3.0}`)))
+	if !r.IsError || !strings.Contains(r.Text, "cannot unmarshal") || r.ErrCode != 0 {
+		t.Fatalf("result: %+v", r)
+	}
+	l := onlyLine(t, c)
+	if l.level != "info" || l.kv["outcome"] != "invalid arguments" {
+		t.Fatalf("line = %+v", l)
+	}
+}
+
+type panicOut struct{}
+
+func (panicOut) MarshalJSON() ([]byte, error) { panic("marshal bomb") }
+
+func TestOutMarshalJSONPanic(t *testing.T) {
+	c := newConnector(t, NewTool(Spec{Name: "pm", Title: "PM", Description: "out panics", ReadOnly: true},
+		func(ctx context.Context, in msgIn) (panicOut, error) { return panicOut{}, nil }))
+	r := decodeCall(t, c.post("user-1", toolCall("pm", `{"mode":""}`)))
+	if !r.IsError || r.Text != "internal error" {
+		t.Fatalf("result: %+v", r)
+	}
+	if l := onlyLine(t, c); l.kv["outcome"] != "panic" {
+		t.Fatalf("line = %+v", l)
+	}
+}

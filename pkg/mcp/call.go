@@ -32,23 +32,10 @@ func (this *handler) toolHandler(tool Tool, resolved *jsonschema.Resolved) sdk.T
 			this.logCall(rc, name, identity.Subject, outcome, start, extra...)
 		}
 
-		args := req.Params.Arguments
-		if len(args) == 0 {
-			args = json.RawMessage(`{}`)
-		}
-		var v any
-		if err := json.Unmarshal(args, &v); err != nil {
-			logged("invalid arguments")
-			return toolError(err.Error()), nil
-		}
-		if err := resolved.Validate(&v); err != nil {
-			logged("invalid arguments")
-			return toolError(err.Error()), nil
-		}
-		call, err := tool.prepare(args)
-		if err != nil {
-			logged("invalid arguments")
-			return toolError(err.Error()), nil
+		call, res, outcome, extra := decode(tool, resolved, req.Params.Arguments)
+		if res != nil {
+			logged(outcome, extra...)
+			return res, nil
 		}
 
 		if !this.limits.takeSlot(identity.Subject) {
@@ -64,10 +51,42 @@ func (this *handler) toolHandler(tool Tool, resolved *jsonschema.Resolved) sdk.T
 		defer cancel()
 		defer context.AfterFunc(ctx, cancel)()
 
-		res, outcome, extra := run(callCtx, held)
+		res, outcome, extra = run(callCtx, held)
 		logged(outcome, extra...)
 		return res, nil
 	}
+}
+
+// decode checks the arguments against the schema and prepares the call. On
+// failure it returns the result to send and its log outcome. A panic in the
+// decode is answered like one in the handler.
+func decode(tool Tool, resolved *jsonschema.Resolved, args json.RawMessage) (call func(context.Context) (any, error), res *sdk.CallToolResult, outcome string, extra []any) {
+	defer func() {
+		if v := recover(); v != nil {
+			call = nil
+			res, outcome, extra = panicked(v)
+		}
+	}()
+	if len(args) == 0 {
+		args = json.RawMessage(`{}`)
+	}
+	var v any
+	if err := json.Unmarshal(args, &v); err != nil {
+		return nil, toolError(err.Error()), "invalid arguments", nil
+	}
+	if err := resolved.Validate(&v); err != nil {
+		return nil, toolError(err.Error()), "invalid arguments", nil
+	}
+	call, err := tool.prepare(args)
+	if err != nil {
+		return nil, toolError(err.Error()), "invalid arguments", nil
+	}
+	return call, nil, "", nil
+}
+
+// panicked is the answer and log fields for a recovered panic value.
+func panicked(v any) (*sdk.CallToolResult, string, []any) {
+	return toolError("internal error"), "panic", []any{"panic_type", fmt.Sprintf("%T", v), "stack", panicStack()}
 }
 
 // run calls the tool and shapes its result. A panic in the call or in the
@@ -75,9 +94,7 @@ func (this *handler) toolHandler(tool Tool, resolved *jsonschema.Resolved) sdk.T
 func run(ctx context.Context, call func(context.Context) (any, error)) (res *sdk.CallToolResult, outcome string, extra []any) {
 	defer func() {
 		if v := recover(); v != nil {
-			res = toolError("internal error")
-			outcome = "panic"
-			extra = []any{"panic_type", fmt.Sprintf("%T", v), "stack", panicStack()}
+			res, outcome, extra = panicked(v)
 		}
 	}()
 

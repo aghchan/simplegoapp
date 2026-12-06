@@ -48,6 +48,10 @@ and `Run()` serves it.
   `Headers`, `Queries`, `Schemes` or `MatcherFunc` conditions, for example
   `Host("a.example")` or `Schemes("https")`, and such a route answers the
   requests that meet it instead of the connector, with sign-in still applied.
+  The check can also miss a route that answers under another method only: in
+  gorilla/mux v1.8.1 a later route whose path matches the probe clears an
+  earlier method mismatch before failing on another condition, so `GET /mcp`
+  followed by `/{x}` with `Host("a.example")` is not reported.
 - Injected fields, on controllers and tool sets alike, must be exported. An
   unexported one panics with `field <Name> of <Type> is unexported; injected
   fields must be exported`.

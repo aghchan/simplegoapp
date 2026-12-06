@@ -34,22 +34,18 @@ type handler struct {
 // NewHandler serves tools as a stateless, JSON-response MCP endpoint. It
 // panics on a mistake in tools, so a bad declaration stops startup.
 func NewHandler(log logger.Logger, info Info, tools []Tool) http.Handler {
-	schemas := checkTools(tools)
+	schemas, resolvedSchemas := checkTools(tools)
 
 	this := &handler{log: log, limits: newLimits()}
 	server := sdk.NewServer(&sdk.Implementation{Name: info.Name, Version: info.Version}, nil)
 	for i, tool := range tools {
-		resolved, err := schemas[i].Resolve(nil)
-		if err != nil {
-			panic(fmt.Sprintf("app.MCP tool %s In has no JSON schema: %v", tool.spec.Name, err))
-		}
 		server.AddTool(&sdk.Tool{
 			Name:        tool.spec.Name,
 			Title:       tool.spec.Title,
 			Description: tool.spec.Description,
 			InputSchema: schemas[i],
 			Annotations: annotations(tool.spec),
-		}, this.toolHandler(tool, resolved))
+		}, this.toolHandler(tool, resolvedSchemas[i]))
 	}
 	this.sdk = sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, &sdk.StreamableHTTPOptions{
 		Stateless:                  true,
@@ -59,13 +55,15 @@ func NewHandler(log logger.Logger, info Info, tools []Tool) http.Handler {
 	return this
 }
 
-// checkTools panics at the first mistake and returns each tool's input schema.
-func checkTools(tools []Tool) []*jsonschema.Schema {
+// checkTools panics at the first mistake and returns each tool's input schema
+// and its resolved form.
+func checkTools(tools []Tool) ([]*jsonschema.Schema, []*jsonschema.Resolved) {
 	if len(tools) > maxTools {
 		panic(fmt.Sprintf("app.MCP has %d tools; at most %d are allowed", len(tools), maxTools))
 	}
 	seen := map[string]bool{}
 	schemas := make([]*jsonschema.Schema, 0, len(tools))
+	resolvedSchemas := make([]*jsonschema.Resolved, 0, len(tools))
 	for _, tool := range tools {
 		spec := tool.spec
 		switch {
@@ -93,12 +91,14 @@ func checkTools(tools []Tool) []*jsonschema.Schema {
 		if err != nil {
 			panic(fmt.Sprintf("app.MCP tool %s In has no JSON schema: %v", spec.Name, err))
 		}
-		if _, err := schema.Resolve(nil); err != nil {
+		resolved, err := schema.Resolve(nil)
+		if err != nil {
 			panic(fmt.Sprintf("app.MCP tool %s In has no JSON schema: %v", spec.Name, err))
 		}
 		schemas = append(schemas, schema)
+		resolvedSchemas = append(resolvedSchemas, resolved)
 	}
-	return schemas
+	return schemas, resolvedSchemas
 }
 
 func annotations(spec Spec) *sdk.ToolAnnotations {

@@ -103,14 +103,15 @@ because a real server closes the body when its handler returns.
   Claude, cut at 1 KiB on a rune boundary. `%w` wraps, and a wrapped
   `Errorf` is found along the `Unwrap` tree (at most 64 errors are visited, so a
   self-wrapping error cannot hang a call), so only its own message is sent.
-- Any other error, a failed marshal of `Out`, or a panic reaches Claude as
-  `internal error`. A value returned beside an error is dropped. A result
+- Any other error, a failed marshal of `Out`, or a panic (decoding the
+  arguments included) reaches Claude as `internal error`. A value returned beside an error is dropped. A result
   over 256 KiB is `result too large`.
 - One `tool call` line per call: `tool`, `subject`, `outcome`, `duration_ms`
   (int64) and `request_id`. `error_types` joins `outcome=error`;
   `panic_type` and `stack` join `outcome=panic`. Outcomes: `ok`,
-  `invalid arguments`, `busy`, `caller error` (Info), `error`, `panic`,
-  `result too large` (Error).
+  `invalid arguments`, `busy`, `caller error`, `error`, `panic`,
+  `result too large`. `ok`, `invalid arguments`, `busy` and `caller error` are
+  logged at Info; `error`, `panic` and `result too large` at Error.
 - `error_types` and `panic_type` carry types only, and the stack carries
   function, file and line, no argument words. No line holds a token, header,
   argument, result or error text.
