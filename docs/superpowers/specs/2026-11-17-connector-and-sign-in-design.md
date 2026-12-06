@@ -385,7 +385,12 @@ raised (app/CLAUDE.md), `takeMCP` raises the second-entry one and
 
 **`mount`** (in `app/router.go`, called by `NewApp`)
 - Is: `mount(router *mux.Router, signIn auth.Service) http.Handler`. It
-  has no result today (`PR #26` app/router.go:157).
+  has no result today (`PR #26` app/router.go:157). It is not the closure
+  an app passes to `app.Spec(controller, mount)` (app/router.go:25-33),
+  which this design calls an **`app.Spec` mount**. `newRouter` calls that
+  closure with the app router itself, a `*mux.Router` (`type Router =
+  mux.Router`, app/router.go:18; the call at :95), so an `app.Spec` mount
+  can change the router's fields, such as `MethodNotAllowedHandler`.
 - Inputs: the router `newRouter` returns, and the `auth.Service`
   singleton, or nil when none is registered. Its signature is the same in
   §2 and §3.
@@ -1148,8 +1153,9 @@ account.
     `Host("a.example")`, with `Queries("x", "1")` and with
     `Headers("X-A", "1")`, each requested with that host, query or header;
     `/{slug}` on `Host("a.example").Subrouter()`, requested with that host;
-    a `MatcherFunc` route that matches every request; a mount that sets
-    the router's `MethodNotAllowedHandler` to one that writes `418`; and
+    a `MatcherFunc` route that matches every request; an `app.Spec`
+    mount that sets the router's `MethodNotAllowedHandler` to one that
+    writes `418`; and
     `/health` with `Methods("HEAD", "OPTIONS")`, also requested with
     `HEAD` and with an `OPTIONS` that is not a preflight, each of which
     gets the `405` problem.
@@ -1161,15 +1167,15 @@ account.
   `MatcherFunc` route; `GET /.well-known/oauth-protected-resource/other`
   for the `{rest:.*}` route; and `GET /x` with `Host: a.example` for the
   `Host` subrouter. A registration that answers only `/health`, and the
-  `418` mount, cannot be reached on that path while sign-in is
+  `418` `app.Spec` mount, cannot be reached on that path while sign-in is
   registered, so its control runs in the same app without
   `auth.Service`: `GET /health` for the `/health` path pair; `GET /health`
   with the host, query or header for the `Host`, `Queries` and `Headers`
   routes; `HEAD /health` for `Methods("HEAD", "OPTIONS")`; and `POST
-  /health`, which gets `418`, for the `418` mount.
+  /health`, which gets `418`, for the `418` `app.Spec` mount.
 
   Encoded paths, with no token, on the `/{slug}` `POST` app and on an
-  `app.Spec` app whose mount calls `router.UseEncodedPath()` and adds
+  app whose `app.Spec` mount calls `router.UseEncodedPath()` and adds
   `/{slug}` with `POST`: `GET /%68ealth` gets the framework's `200` and
   `POST /%68ealth` the `405` problem, with the app's counter at 0. The
   encoded metadata variant `GET /.well-known/oauth-protected-resource%2F`
@@ -1361,8 +1367,10 @@ the SDK's client)
   - a connector path of `/health` or a metadata path: the public-path
     message, naming the path
   - a path an `app.Spec` route already serves, `/mcp` beside a
-    `GET`-only `/mcp` path pair, and a `GET`-only `/mcp` route on an app
-    whose mount sets `router.MethodNotAllowedHandler = nil`: the clash
+    `GET`-only `/mcp` path pair, and a `GET`-only `/mcp` route added by
+    an `app.Spec` mount that also sets `router.MethodNotAllowedHandler =
+    nil`, for which `Match` returns false with `MatchErr`
+    `mux.ErrMethodMismatch` (the clash rule's second arm): the clash
     message, naming the path
   - no tool set
   - an empty `Info.Name`, and an empty `Info.Version`
@@ -2215,3 +2223,7 @@ Pre-check on revision 12: 3 found, 2 fixed, 1 declined (it read Round
 the pre-check's own findings, as in every round).
 
 Sign-off, 2026-12-06: the owner approved the design, the designer's calls as a whole and the round cap applied here.
+
+Round 12:
+Scope: the re-check of revisions 12 and 13 by the full panel, and the Base to Base patrol on PR #34, which read revision 12: its GOAL-1 (no Quorum line) is answered by this re-check, which reads every change since revision 11, round 11's revisions included; its Mainline FUN-1, numbered FUN-48 here, is revised in revision 13.
+- FUN-48 M14 clash test relies on a mount that sets MethodNotAllowedHandler = nil, which no section describes: revised API contract
