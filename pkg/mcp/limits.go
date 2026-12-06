@@ -3,11 +3,14 @@ package mcp
 import "sync"
 
 const (
-	maxSlots           = 32
-	maxSlotsPerSubject = 8
+	maxSlots             = 32
+	maxSlotsPerSubject   = 8
+	maxReaders           = 64
+	maxReadersPerSubject = 8
 )
 
-// limits counts the calls a handler is running. Only tools/call takes part.
+// limits counts the tool calls a handler is running (slots, tools/call only)
+// and the request bodies it is reading (reader places, every request).
 type limits struct {
 	mu        sync.Mutex
 	slots     int
@@ -40,6 +43,30 @@ func (this *limits) releaseSlot(subject string) {
 	this.slots--
 	if this.slotsBy[subject]--; this.slotsBy[subject] <= 0 {
 		delete(this.slotsBy, subject)
+	}
+}
+
+// takeReader is false when the handler holds 64 reader places or subject
+// holds 8.
+func (this *limits) takeReader(subject string) bool {
+	this.mu.Lock()
+	defer this.mu.Unlock()
+	if this.readers >= maxReaders || this.readersBy[subject] >= maxReadersPerSubject {
+		return false
+	}
+	this.readers++
+	this.readersBy[subject]++
+	return true
+}
+
+// releaseReader returns a place taken by takeReader and deletes the subject's
+// entry at zero.
+func (this *limits) releaseReader(subject string) {
+	this.mu.Lock()
+	defer this.mu.Unlock()
+	this.readers--
+	if this.readersBy[subject]--; this.readersBy[subject] <= 0 {
+		delete(this.readersBy, subject)
 	}
 }
 

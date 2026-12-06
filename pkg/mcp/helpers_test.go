@@ -80,7 +80,7 @@ type connector struct {
 	log   *recordingLogger
 }
 
-func newConnector(t *testing.T, tools ...Tool) *connector {
+func newConnector(t testing.TB, tools ...Tool) *connector {
 	t.Helper()
 	iss := authtest.NewIssuer(t)
 	log := &recordingLogger{}

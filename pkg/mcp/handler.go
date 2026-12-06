@@ -1,18 +1,27 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"reflect"
 	"regexp"
 
+	"github.com/aghchan/simplegoapp/pkg/auth"
+	pkghttp "github.com/aghchan/simplegoapp/pkg/http"
+	"github.com/aghchan/simplegoapp/pkg/http/apierror"
 	"github.com/aghchan/simplegoapp/pkg/logger"
 	"github.com/google/jsonschema-go/jsonschema"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const maxTools = 64
+const (
+	maxTools     = 64
+	maxBodyBytes = 262144
+)
 
 var toolNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
@@ -114,6 +123,53 @@ func requestContext(ctx context.Context) context.Context {
 	return ctx
 }
 
+// ServeHTTP refuses a request with no signed-in caller, reads the body under
+// a reader place, then hands the request to the SDK.
 func (this *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	identity, ok := auth.FromContext(r.Context())
+	if !ok {
+		this.log.Error("mcp: request with no signed-in caller", "request_id", r.Context().Value(pkghttp.RequestIDKey))
+		refuse(w, r, apierror.Internal("internal server error"))
+		return
+	}
+	if !this.limits.takeReader(identity.Subject) {
+		w.Header().Set("Retry-After", "1")
+		refuse(w, r, apierror.Unavailable("connector busy"))
+		return
+	}
+	body, err := this.readBody(w, r, identity.Subject)
+	if err != nil {
+		refuse(w, r, err)
+		return
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	r.ContentLength = int64(len(body))
 	this.sdk.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestContextKey{}, r.Context())))
+}
+
+// refuse answers a request whose body is left unread, or read only in part,
+// and closes the connection after it. Without the close, net/http would try to
+// discard up to 256 KiB of the rest of the body before sending the answer, so a
+// slow sender would hold it back.
+func refuse(w http.ResponseWriter, r *http.Request, err error) {
+	w.Header().Set("Connection", "close")
+	apierror.Write(w, r, err)
+}
+
+// readBody reads at most maxBodyBytes of r's body. The subject's reader place
+// is released when the read ends, however it ends.
+func (this *handler) readBody(w http.ResponseWriter, r *http.Request, subject string) ([]byte, error) {
+	defer this.limits.releaseReader(subject)
+	if r.ContentLength > maxBodyBytes {
+		return nil, apierror.TooLarge("request body too large")
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	var tooLarge *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooLarge):
+		return nil, apierror.TooLarge("request body too large")
+	case err != nil:
+		return nil, apierror.Invalid("request body could not be read")
+	}
+	return body, nil
 }

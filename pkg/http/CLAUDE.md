@@ -8,6 +8,10 @@ body) → `this.Problem(w, r, err)` for every failure (typed `apierror` values
 keep their status; unknown errors are logged with request ID and masked as
 500). Never write JSON or call http.Error directly.
 
+`apierror.Unavailable` (503 `unavailable`) and `apierror.TooLarge` (413
+`payload_too_large`) refuse a request on load and on size; a header such as
+`Retry-After` is set by the caller before `apierror.Write`.
+
 ## Pitfalls
 
 - `RegisterCodec` at startup only — the registry is unsynchronized.

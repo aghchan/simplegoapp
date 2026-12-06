@@ -39,10 +39,63 @@ Stateless with JSON responses, no `outputSchema`, and the SDK's DNS-rebinding
 (localhost) check off: every connector needs a bearer token behind `pkg/auth`,
 and a request for a foreign Host is answered like any other.
 
+## Requests
+
+`ServeHTTP` runs in front of the SDK, in this order:
+
+1. **Identity.** No `auth.FromContext` identity: `500` problem `internal`,
+   detail `internal server error`, logged at Error as
+   `mcp: request with no signed-in caller` with `request_id`. `app.MCP`
+   always has sign-in in front, so only a hand-wired `NewHandler` can fail
+   this, and it takes no reader place.
+2. **A reader place:** 64 per handler, 8 per subject. Every request takes
+   one, `initialize`, `ping` and `tools/list` included. None free: `503`
+   problem `unavailable`, detail `connector busy`, header `Retry-After: 1`,
+   before any of the body is read. The place is held from the token check
+   until the body read ends, however it ends (complete, too large, client
+   gone, the server's read timeout, a panic), even past the 10 s cut. It is
+   never held while the SDK or a tool runs.
+3. **The body,** read whole, at most 256 KiB (262,144 bytes). A declared
+   `Content-Length` over that is refused unread; a chunked body stops at
+   256 KiB + 1 byte. Either way: `413` problem `payload_too_large`, detail
+   `request body too large`. Any other read failure: `400` problem
+   `invalid`, detail `request body could not be read`.
+
+These refusals set `Connection: close` (`refuse`). Without it net/http tries
+to discard up to 256 KiB of the unread body before it sends the answer, so a
+slow sender would hold back its own `503`.
+
+The SDK then answers in plain text, not problem+json: `400` for a body that
+is not JSON-RPC, an `Accept` without both `application/json` and
+`text/event-stream`, or an unsupported `MCP-Protocol-Version`; `415` for a
+`Content-Type` other than `application/json`. These are the transport's
+answers, not this package's contract.
+
+## Bounds
+
+| Bound | Value |
+|---|---|
+| Connector request body | 256 KiB |
+| Tool result JSON | 256 KiB |
+| Running tool calls | 32 per instance, 8 per subject |
+| Connector bodies being read | 64 per instance, 8 per subject |
+| Tools per endpoint | 64 |
+| `mcp.Errorf` message | 1 KiB |
+| Bearer token | 8 KiB |
+| Key-set response | 64 KiB |
+| Key fetches | 1 started per 10 s per instance |
+
+The last three are `pkg/auth`'s. The counts are per handler, so per
+instance; `limits` holds them under one mutex.
+
 ## Tests
 
 They run behind `pkg/auth`'s middleware with `authtest` tokens
 (`newConnector`, `post`). Counters are package-level `atomic.Int32`.
+Slow bodies go through a real `httptest.NewServer` (`slowPost`, a pipe per
+request), since only a listener shows how net/http ends a read; waits poll
+`limits.snapshot()` with `eventually`. The cut is tested with a recorder,
+because a real server closes the body when its handler returns.
 
 ## Errors and logs
 
