@@ -2284,3 +2284,5 @@ Quorum: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear on revision 15
 Round 15:
 Scope: Granite Chief noted on revision 15, outside its lens, two points. Round 14 skipped the pre-check, which the standard skips only after two returns that are not JSON (design-shapes design:283-285) and runs before every re-check (:292-293). And the note at the head of this record said every counted finding was fixed, though revision 12's pre-check declined one. Revision 16 rewords the note. The pre-check ran on revision 16, covering revision 15's lines too, and the full panel re-checked revision 16.
 Pre-check: 3 found, 3 fixed
+
+Quorum: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear on revision 16
