@@ -16,6 +16,7 @@ type settings struct {
 	jwksURL       string
 	metadataURL   string
 	metadataPaths []string
+	publicPaths   []string
 }
 
 func readConfig(config map[string]interface{}) settings {
@@ -81,6 +82,7 @@ func readConfig(config map[string]interface{}) settings {
 		jwksURL:       jwksURL,
 		metadataURL:   metadataURL,
 		metadataPaths: paths,
+		publicPaths:   append([]string{"/health"}, paths...),
 	}
 }
 

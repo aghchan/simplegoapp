@@ -294,3 +294,25 @@ func TestA13LoopbackDevelopment(t *testing.T) {
 		})
 	}
 }
+
+func TestA11PublicPathsList(t *testing.T) {
+	const root = "/.well-known/oauth-protected-resource"
+	tests := []struct {
+		resource string
+		want     []string
+	}{
+		{"https://a.example", []string{"/health", root}},
+		{"https://a.example/", []string{"/health", root}},
+		{"https://a.example:8443/v1/mcp", []string{"/health", root, root + "/v1/mcp"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.resource, func(t *testing.T) {
+			config := baseConfig()
+			config["auth_resource"] = tt.resource
+			got := NewService(config, logger.NewService()).PublicPaths()
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("PublicPaths = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

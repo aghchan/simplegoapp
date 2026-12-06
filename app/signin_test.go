@@ -6,6 +6,7 @@ import (
 	nethttp "net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -101,6 +102,15 @@ func buildApp(t *testing.T, iss *authtest.Issuer, resource string, signIn bool) 
 
 func buildAppWithRoutes(t *testing.T, iss *authtest.Issuer, resource string, signIn bool, routes []interface{}) (nethttp.Handler, *recordingLogger) {
 	t.Helper()
+	var services []interface{}
+	if signIn {
+		services = append(services, auth.NewService)
+	}
+	return buildAppWithServices(t, iss, resource, routes, services...)
+}
+
+func buildAppWithServices(t *testing.T, iss *authtest.Issuer, resource string, routes []interface{}, services ...interface{}) (nethttp.Handler, *recordingLogger) {
+	t.Helper()
 	t.Setenv("ENV", "")
 	t.Chdir(t.TempDir())
 
@@ -114,12 +124,9 @@ func buildAppWithRoutes(t *testing.T, iss *authtest.Issuer, resource string, sig
 	newLogger = func() logger.Logger { return rec }
 	t.Cleanup(func() { newLogger = orig })
 
-	services := []interface{}{func() postgres.Service { return fakePostgres{} }}
-	if signIn {
-		services = append(services, auth.NewService)
-	}
+	all := append([]interface{}{func() postgres.Service { return fakePostgres{} }}, services...)
 
-	return NewApp("localhost", 8080, routes, services, nil, &signInConfig{}).Handler(), rec
+	return NewApp("localhost", 8080, routes, all, nil, &signInConfig{}).Handler(), rec
 }
 
 func do(h nethttp.Handler, method, target string, header map[string]string) *httptest.ResponseRecorder {
@@ -194,6 +201,32 @@ func TestA11PublicPaths(t *testing.T) {
 	if code := problemCode(t, w); code != "method_not_allowed" {
 		t.Errorf("POST metadata code = %q", code)
 	}
+}
+
+func TestA11PublicPathsCopy(t *testing.T) {
+	resource := "https://a.example/v1/mcp"
+	iss := authtest.NewIssuer(t)
+	svc := auth.NewService(iss.Config(resource), logger.NewService())
+
+	p := svc.PublicPaths()
+	p[0] = "/x"
+	_ = append(p, "/y")
+
+	want := []string{"/health", wellKnown, wellKnown + "/v1/mcp"}
+	if got := svc.PublicPaths(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("PublicPaths = %v, want %v", got, want)
+	}
+
+	guarded := svc.Middleware()(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+		w.WriteHeader(nethttp.StatusOK)
+	}))
+	expectStatus(t, do(guarded, "GET", "/health", nil), 200, "middleware /health")
+	expectStatus(t, do(guarded, "GET", "/x", nil), 401, "middleware /x")
+
+	h, _ := buildAppWithServices(t, iss, resource, []interface{}{"/pair", &pairController{}}, func() auth.Service { return svc })
+	expectStatus(t, do(h, "GET", "/health", nil), 200, "app /health")
+	expectStatus(t, do(h, "GET", "/x", nil), 401, "app /x")
+	expectStatus(t, do(h, "GET", "/y", nil), 401, "app /y")
 }
 
 func TestA11MetadataPathsPerResource(t *testing.T) {

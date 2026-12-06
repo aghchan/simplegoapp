@@ -20,9 +20,10 @@ func FromContext(ctx context.Context) (Identity, bool) {
 	return id, ok
 }
 
+// Middleware leaves exactly PublicPaths() public.
 func (this *service) Middleware() pkghttp.Middleware {
-	public := map[string]bool{"/health": true}
-	for _, p := range this.metadataPaths {
+	public := map[string]bool{}
+	for _, p := range this.publicPaths {
 		public[p] = true
 	}
 

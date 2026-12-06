@@ -54,11 +54,12 @@ https://workos.com/docs/authkit/mcp.
 ## Contracts
 
 `Middleware()` guards every route except the public ones. The public paths are
-exactly `/health`, `/.well-known/oauth-protected-resource` and, when
-`auth_resource` has a path P, `/.well-known/oauth-protected-resource<P>`,
-compared against `r.URL.Path` with no normalization: `/health/`, `/HEALTH` and
-`/x/../health` are guarded. Public requests skip the `Authorization` header
-entirely.
+`PublicPaths()`, a fresh copy on every call: exactly `/health`,
+`/.well-known/oauth-protected-resource` and, when `auth_resource` has a path P,
+`/.well-known/oauth-protected-resource<P>`. `Middleware()` and the app's
+public-path dispatch each match `r.URL.Path` against it exactly, with no
+normalization: `/health/`, `/HEALTH` and `/x/../health` are guarded. Public
+requests skip the `Authorization` header entirely.
 
 Checks, in order:
 

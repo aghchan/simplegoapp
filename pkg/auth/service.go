@@ -39,6 +39,9 @@ type Service interface {
 	ResourceMetadata() ResourceMetadata
 	// MetadataPaths are the public paths serving the metadata document.
 	MetadataPaths() []string
+	// PublicPaths are the paths sign-in leaves public: /health, then
+	// MetadataPaths(); a fresh copy.
+	PublicPaths() []string
 }
 
 type service struct {
@@ -77,4 +80,8 @@ func (this *service) ResourceMetadata() ResourceMetadata {
 
 func (this *service) MetadataPaths() []string {
 	return append([]string(nil), this.metadataPaths...)
+}
+
+func (this *service) PublicPaths() []string {
+	return append([]string(nil), this.publicPaths...)
 }
