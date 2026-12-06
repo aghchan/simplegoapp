@@ -21,10 +21,12 @@ can wire everything automatically.
 ├── app/
 │   ├── app.go                 # Framework core: DI container, config loading, server lifecycle
 │   ├── router.go              # Route registration, controller injection, health check
-│   └── controller/<name>/     # HTTP controllers, one package per resource
+│   ├── controller/<name>/     # HTTP controllers, one package per resource
+│   └── tool/<name>/           # Connector tool sets (app.MCP), one package per set
 ├── domain/<name>/             # Business-logic services (application-specific)
 └── pkg/<name>/                # Infrastructure & integration services (reusable)
     ├── auth/                  # Sign-in: bearer-token verification
+    ├── mcp/                   # Connector: serves tool sets as an MCP endpoint
     ├── logger/                # zap-backed structured logger
     ├── http/                  # Controller base type, outbound HTTP helpers, websockets
     ├── postgres/              # gorm-backed Postgres service + migrations
@@ -41,6 +43,8 @@ can wire everything automatically.
   and on each other.
 - `app/controller/` holds HTTP handlers only. Controllers call domain services;
   they should not contain business logic themselves.
+- `app/tool/` holds connector tool sets, which call domain services as
+  controllers do.
 - `main.go` is the single composition root — the only place where the full
   dependency graph, routes, config shape, and DB models are declared.
 
@@ -308,6 +312,57 @@ equal to `auth_resource`, and turn public sign-up on.
 is. Every record a handler reads or writes must be checked against
 `Identity.Subject`. See [pkg/auth/CLAUDE.md](../pkg/auth/CLAUDE.md).
 
+### Connector tools (pkg/mcp, app.MCP)
+
+An app can serve tools to Claude as an MCP connector. A tool set is a struct
+in `app/tool/<name>/` whose `Tools()` declares each tool with
+`mcp.NewTool(mcp.Spec{...}, this.method)`. Register it in main.go's routes
+(`notestool` is `app/tool/notes`, imported under an alias as controllers are):
+
+```go
+routes := []interface{}{
+    // ...
+    app.MCP("/mcp", mcp.Info{Name: "myapp", Version: "1.0.0"}, &notestool.Tools{}),
+}
+```
+
+`app.MCP` requires `auth.NewService` in the service slice and serves
+`POST <path>` behind sign-in. An app has at most one entry; its path starts
+with `/`, is not `/health` or a metadata path, and is answered by no other
+route. Tool sets are pointers to structs whose exported fields are injected
+like a controller's. Each registration mistake panics at startup with a named
+message (see [app/CLAUDE.md](../app/CLAUDE.md) and
+[pkg/mcp/CLAUDE.md](../pkg/mcp/CLAUDE.md)). App code never imports the MCP
+SDK; only `pkg/mcp` does.
+
+A tool set follows five rules ([app/tool/CLAUDE.md](../app/tool/CLAUDE.md)):
+
+- it injects `domain/` services by field;
+- it never imports `api/`, `pkg/http` or `apierror`;
+- it checks argument lengths and ranges itself;
+- it returns `mcp.Errorf` for a mistake in the caller's request, whose text
+  reaches Claude (cut at 1 KiB), and a plain error otherwise, which reaches
+  Claude as `internal error` and is logged by type only;
+- it checks that each record belongs to the caller (below).
+
+**Schema and context.** `In` and `Out` are structs. `In`'s JSON schema is
+inferred from the type: a `json` tag names a field, a `jsonschema` tag
+describes it, a pointer field is optional, and unknown fields are refused at
+every level. Arguments are checked before the handler runs; the schema
+carries no length or range limits. The handler gets the request's context,
+with the 10 s deadline, and must return when it is done.
+
+**Ownership rule for tools.** A tool reads the caller with
+`auth.FromContext(ctx)` and checks every record it reads or writes against
+`Identity.Subject`, as a handler does; `ok == false` means refuse.
+
+**Bounds a caller can hit.** A call that finds no free slot (32 running calls
+per instance, 8 per subject) gets `connector busy, try again`, and a result
+whose JSON is over 256 KiB gets `result too large`; both are tool results with
+`isError: true`. A request body over 256 KiB gets `413`, and a request that
+finds no reader place free (64 per instance, 8 per subject) gets `503`
+`connector busy` with `Retry-After: 1`.
+
 ### Verb-convention controllers (websockets and out-of-contract routes)
 
 Verb-convention controllers follow a convention-over-configuration model
@@ -554,6 +609,20 @@ change:
    fields.
 3. Add verb-named methods (`GET`, `POST`, ...) or `SOCKET`.
 4. Add `"/path", &controller.MyController{}` to `routes` in `main.go`.
+
+**A new connector tool**
+
+1. Create `app/tool/<name>/` with a struct whose exported fields are the
+   domain services it needs (see `app/tool/CLAUDE.md`).
+2. Declare each tool in its `Tools()` with `mcp.NewTool(mcp.Spec{Name, Title,
+   Description, ...}, this.method)`, taking an `In` struct and returning an
+   `Out` struct.
+3. In the handler, check argument lengths and ranges, check each record
+   against `auth.FromContext(ctx)`'s `Subject`, return `mcp.Errorf` for the
+   caller's mistakes, and return when `ctx` is done.
+4. Add the set to the `app.MCP(path, info, ...)` entry in `routes` in
+   `main.go`, creating the entry if there is none, with `auth.NewService` in
+   the service slice.
 
 **A new third-party integration**
 

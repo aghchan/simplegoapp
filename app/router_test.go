@@ -160,3 +160,26 @@ func TestRouterMissesReturnProblems(t *testing.T) {
 		t.Fatalf("wrong method: expected 405 problem, got %d %q", w.Code, w.Header().Get("Content-Type"))
 	}
 }
+
+type hiddenFieldController struct {
+	http.Controller
+	svc alpha
+}
+
+func (this hiddenFieldController) GET(w http.ResponseWriter, req *http.Request) { _ = this.svc }
+
+func TestR1UnexportedFieldPanics(t *testing.T) {
+	defer func() {
+		got := recover()
+		want := "field svc of app.hiddenFieldController is unexported; injected fields must be exported"
+		if got != want {
+			t.Fatalf("panic = %v, want %q", got, want)
+		}
+	}()
+
+	newRouter(logger.NewService(),
+		map[reflect.Type]reflect.Value{
+			typeOf[alpha](): reflect.ValueOf(&alphaImpl{}),
+		},
+		[]interface{}{"/a", &hiddenFieldController{}})
+}

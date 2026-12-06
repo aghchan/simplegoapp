@@ -14,7 +14,7 @@ Owner's one-time setup: claude.ai → Customize → Plugins → Add → Add mark
 - `go test ./... -count=1` — datastore integration tests self-skip without their
   Docker containers (start commands are printed in the skip messages)
 
-## The two golden flows
+## The three golden flows
 
 - **New public endpoint:** edit `api/v1/openapi.yml` → `make api` → implement
   the generated `ServerInterface` on a controller → register with `app.Spec`
@@ -22,6 +22,9 @@ Owner's one-time setup: claude.ai → Customize → Plugins → Add → Add mark
 - **New service:** `Service` interface + unexported `service` struct +
   `NewService` constructor whose params declare its dependencies → add the
   constructor to the service slice in main.go. See domain/CLAUDE.md.
+- **New connector tool:** a tool set in `app/tool/<name>/` → `mcp.NewTool`
+  per tool → register with `app.MCP` in main.go's routes, beside
+  `auth.NewService`. Never import the SDK. See app/tool/CLAUDE.md.
 
 ## Architecture rules
 

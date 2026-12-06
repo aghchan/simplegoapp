@@ -1,0 +1,841 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	nethttp "net/http"
+	"net/http/httptest"
+	"os"
+	"reflect"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/aghchan/simplegoapp/pkg/auth"
+	"github.com/aghchan/simplegoapp/pkg/auth/authtest"
+	pkghttp "github.com/aghchan/simplegoapp/pkg/http"
+	"github.com/aghchan/simplegoapp/pkg/logger"
+	"github.com/aghchan/simplegoapp/pkg/mcp"
+	"github.com/aghchan/simplegoapp/pkg/postgres"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+type kvLine struct {
+	level, msg string
+	kv         map[string]any
+}
+
+// kvLogger records each line's level, message and key/value pairs.
+type kvLogger struct {
+	mu   sync.Mutex
+	logs []kvLine
+}
+
+func (this *kvLogger) record(level, msg string, kvs []interface{}) {
+	kv := map[string]any{}
+	for i := 0; i+1 < len(kvs); i += 2 {
+		kv[fmt.Sprint(kvs[i])] = kvs[i+1]
+	}
+	this.mu.Lock()
+	defer this.mu.Unlock()
+	this.logs = append(this.logs, kvLine{level: level, msg: msg, kv: kv})
+}
+
+func (this *kvLogger) Info(msg string, kvs ...interface{})  { this.record("info", msg, kvs) }
+func (this *kvLogger) Warn(msg string, kvs ...interface{})  { this.record("warn", msg, kvs) }
+func (this *kvLogger) Error(msg string, kvs ...interface{}) { this.record("error", msg, kvs) }
+func (this *kvLogger) Fatal(msg string, kvs ...interface{}) { this.record("fatal", msg, kvs) }
+
+func (this *kvLogger) lines() []kvLine {
+	this.mu.Lock()
+	defer this.mu.Unlock()
+	return append([]kvLine(nil), this.logs...)
+}
+
+func (this *kvLogger) find(msg string) []kvLine {
+	var out []kvLine
+	for _, l := range this.lines() {
+		if l.msg == msg {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// text is every level, message, key and %v value, one log line per text line.
+func (this *kvLogger) text() string {
+	var b strings.Builder
+	for _, l := range this.lines() {
+		fmt.Fprintf(&b, "%s %s", l.level, l.msg)
+		for k, v := range l.kv {
+			fmt.Fprintf(&b, " %s=%v", k, v)
+		}
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+// buildConnectorApp is buildAppWithServices with resource a16Resource and a
+// kvLogger.
+func buildConnectorApp(t *testing.T, iss *authtest.Issuer, routes []interface{}, services ...interface{}) (nethttp.Handler, *kvLogger) {
+	t.Helper()
+	t.Setenv("ENV", "")
+	t.Chdir(t.TempDir())
+
+	yml := fmt.Sprintf("auth:\n  provider: workos\n  issuer: %q\n  resource: %q\n", iss.URL(), a16Resource)
+	if err := os.WriteFile("local.yml", []byte(yml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	log := &kvLogger{}
+	orig := newLogger
+	newLogger = func() logger.Logger { return log }
+	t.Cleanup(func() { newLogger = orig })
+
+	all := append([]interface{}{func() postgres.Service { return fakePostgres{} }}, services...)
+
+	return NewApp("localhost", 8080, routes, all, nil, &signInConfig{}).Handler(), log
+}
+
+// mcpPost sends body with the two MCP headers; an empty token sends none.
+func mcpPost(h nethttp.Handler, target, body, token string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(nethttp.MethodPost, target, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	return w
+}
+
+func callBody(tool, args string) string {
+	return `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + tool + `","arguments":` + args + `}}`
+}
+
+var whoamiCall = callBody("whoami", "{}")
+
+type toolResult struct {
+	IsError    bool
+	Text       string
+	Structured json.RawMessage
+}
+
+func decodeToolResult(t *testing.T, w *httptest.ResponseRecorder) toolResult {
+	t.Helper()
+	var env struct {
+		Result struct {
+			IsError bool `json:"isError"`
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+			StructuredContent json.RawMessage `json:"structuredContent"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
+		t.Fatalf("body is not JSON-RPC: %v: %s", err, w.Body.String())
+	}
+	r := toolResult{IsError: env.Result.IsError, Structured: env.Result.StructuredContent}
+	if len(env.Result.Content) > 0 {
+		r.Text = env.Result.Content[0].Text
+	}
+	return r
+}
+
+func panicOf(f func()) (got any) {
+	defer func() { got = recover() }()
+	f()
+	return nil
+}
+
+func pick[T any](fixed bool, bad, good T) T {
+	if fixed {
+		return good
+	}
+	return bad
+}
+
+var (
+	testInfo = mcp.Info{Name: "test-connector", Version: "1.0.0"}
+	// toolHits counts whoami runs; tool sets cannot hold a counter because
+	// injectFields fills every field.
+	toolHits atomic.Int32
+)
+
+type whoamiIn struct{}
+
+type whoamiOut struct {
+	Subject string `json:"subject"`
+}
+
+func whoamiTool() mcp.Tool {
+	return mcp.NewTool(mcp.Spec{Name: "whoami", Title: "Who am I", Description: "Returns the caller's subject", ReadOnly: true},
+		func(ctx context.Context, in whoamiIn) (whoamiOut, error) {
+			toolHits.Add(1)
+			id, _ := auth.FromContext(ctx)
+			return whoamiOut{Subject: id.Subject}, nil
+		})
+}
+
+type whoamiTools struct{ Log logger.Logger }
+
+func (this *whoamiTools) Tools() []mcp.Tool { return []mcp.Tool{whoamiTool()} }
+
+type valueTools struct{}
+
+func (this valueTools) Tools() []mcp.Tool { return []mcp.Tool{whoamiTool()} }
+
+type hiddenTools struct{ svc alpha }
+
+func (this *hiddenTools) Tools() []mcp.Tool {
+	_ = this.svc
+	return []mcp.Tool{whoamiTool()}
+}
+
+type exportedTools struct{ Svc alpha }
+
+func (this *exportedTools) Tools() []mcp.Tool { return []mcp.Tool{whoamiTool()} }
+
+// caseTools is what caseToolSet declares; each M14 row sets it.
+var caseTools []mcp.Tool
+
+type caseToolSet struct{}
+
+func (this *caseToolSet) Tools() []mcp.Tool { return caseTools }
+
+type caseIn struct {
+	Text string `json:"text"`
+}
+
+type caseOut struct {
+	Text string `json:"text"`
+}
+
+func caseSpec(mut func(*mcp.Spec)) mcp.Spec {
+	s := mcp.Spec{Name: "echo", Title: "Echo", Description: "Echoes"}
+	if mut != nil {
+		mut(&s)
+	}
+	return s
+}
+
+func caseTool(spec mcp.Spec) mcp.Tool {
+	return mcp.NewTool(spec, func(ctx context.Context, in caseIn) (caseOut, error) { return caseOut(in), nil })
+}
+
+func caseToolsN(n int) []mcp.Tool {
+	var tools []mcp.Tool
+	for i := 0; i < n; i++ {
+		tools = append(tools, caseTool(caseSpec(func(s *mcp.Spec) { s.Name = fmt.Sprintf("t%d", i) })))
+	}
+	return tools
+}
+
+func TestTakeMCP(t *testing.T) {
+	ctrl := &getHitController{}
+	plain := []interface{}{"/a", ctrl}
+	entry, rest := takeMCP(plain)
+	if entry != nil || !reflect.DeepEqual(rest, plain) {
+		t.Fatalf("no entry: entry = %v, rest = %v", entry, rest)
+	}
+
+	sc := &specCtrl{}
+	tools := &whoamiTools{}
+	routes := []interface{}{"/a", ctrl, MCP("/mcp", testInfo, tools), Spec(sc, func(*Router) {})}
+	entry, rest = takeMCP(routes)
+	if entry == nil || entry.path != "/mcp" || entry.info != testInfo || len(entry.toolSets) != 1 || entry.toolSets[0] != tools {
+		t.Fatalf("entry = %+v", entry)
+	}
+	if len(rest) != 3 || rest[0] != "/a" || rest[1] != ctrl {
+		t.Fatalf("rest = %v", rest)
+	}
+	if spec, ok := rest[2].(specRoute); !ok || spec.controller != sc {
+		t.Fatalf("rest[2] = %#v", rest[2])
+	}
+	if _, ok := routes[2].(mcpRoute); !ok || len(routes) != 4 {
+		t.Fatalf("takeMCP changed its argument: %v", routes)
+	}
+}
+
+func TestM14RegistrationPanics(t *testing.T) {
+	exported := &exportedTools{}
+	whoami := func(path string) []interface{} {
+		return []interface{}{MCP(path, testInfo, &whoamiTools{})}
+	}
+	clash := func(mount func(path string) interface{}) func(fixed bool) []interface{} {
+		return func(fixed bool) []interface{} {
+			return append([]interface{}{mount(pick(fixed, "/mcp", "/other"))}, whoami("/mcp")...)
+		}
+	}
+	echoWith := func(mut func(*mcp.Spec)) func(fixed bool) []mcp.Tool {
+		return func(fixed bool) []mcp.Tool {
+			if fixed {
+				return []mcp.Tool{caseTool(caseSpec(nil))}
+			}
+			return []mcp.Tool{caseTool(caseSpec(mut))}
+		}
+	}
+
+	type row struct {
+		name     string
+		want     string
+		routes   func(fixed bool) []interface{}
+		services func(fixed bool) []interface{}
+		tools    func(fixed bool) []mcp.Tool
+		check    func(t *testing.T)
+	}
+	rows := []row{
+		{name: "no sign-in", want: "app.MCP requires auth.NewService in the service list",
+			routes: func(bool) []interface{} { return whoami("/mcp") },
+			services: func(fixed bool) []interface{} {
+				return pick(fixed, nil, []interface{}{auth.NewService})
+			}},
+		{name: "second entry", want: "app.MCP registered twice",
+			routes: func(fixed bool) []interface{} {
+				return pick(fixed, append(whoami("/mcp"), whoami("/mcp2")...), whoami("/mcp"))
+			}},
+		{name: "no slash", want: "app.MCP path mcp must start with /",
+			routes: func(fixed bool) []interface{} { return whoami(pick(fixed, "mcp", "/mcp")) }},
+	}
+	for _, p := range []string{"/health", wellKnown, wellKnown + "/v1/mcp"} {
+		rows = append(rows, row{name: "public path " + p, want: "app.MCP path " + p + " is a public path",
+			routes: func(fixed bool) []interface{} { return whoami(pick(fixed, p, "/mcp")) }})
+	}
+	clashMessage := "app.MCP path /mcp is already answered by a route on the router"
+	rows = append(rows,
+		row{name: "clash spec", want: clashMessage,
+			routes: clash(func(path string) interface{} {
+				return specMount(func(r *Router) { r.HandleFunc(path, hit).Methods("POST") })
+			})},
+		row{name: "clash GET pair", want: clashMessage,
+			routes: func(fixed bool) []interface{} {
+				return append([]interface{}{pick(fixed, "/mcp", "/other"), &getHitController{}}, whoami("/mcp")...)
+			}},
+		row{name: "clash nil 405 handler", want: clashMessage,
+			routes: clash(func(path string) interface{} {
+				return specMount(func(r *Router) {
+					r.MethodNotAllowedHandler = nil
+					r.HandleFunc(path, hit).Methods("GET")
+				})
+			})},
+		row{name: "no tool set", want: "app.MCP has no tool set",
+			routes: func(fixed bool) []interface{} {
+				return []interface{}{MCP("/mcp", testInfo, pick[[]mcp.ToolSet](fixed, nil, []mcp.ToolSet{&whoamiTools{}})...)}
+			}},
+		row{name: "empty Name", want: "app.MCP Info.Name is empty",
+			routes: func(fixed bool) []interface{} {
+				return []interface{}{MCP("/mcp", pick(fixed, mcp.Info{Version: "1.0.0"}, testInfo), &whoamiTools{})}
+			}},
+		row{name: "empty Version", want: "app.MCP Info.Version is empty",
+			routes: func(fixed bool) []interface{} {
+				return []interface{}{MCP("/mcp", pick(fixed, mcp.Info{Name: "test-connector"}, testInfo), &whoamiTools{})}
+			}},
+		row{name: "struct value", want: "app.MCP tool set app.valueTools is not a pointer to a struct",
+			routes: func(fixed bool) []interface{} {
+				return []interface{}{MCP("/mcp", testInfo, pick[mcp.ToolSet](fixed, valueTools{}, &valueTools{}))}
+			}},
+		row{name: "typed nil", want: "app.MCP tool set *app.whoamiTools is not a pointer to a struct",
+			routes: func(fixed bool) []interface{} {
+				return []interface{}{MCP("/mcp", testInfo, pick[mcp.ToolSet](fixed, (*whoamiTools)(nil), &whoamiTools{}))}
+			}},
+		row{name: "unexported field", want: "field svc of app.hiddenTools is unexported; injected fields must be exported",
+			routes: func(fixed bool) []interface{} {
+				return []interface{}{MCP("/mcp", testInfo, pick[mcp.ToolSet](fixed, &hiddenTools{}, exported))}
+			},
+			services: func(bool) []interface{} {
+				return []interface{}{auth.NewService, func() alpha { return &alphaImpl{} }}
+			},
+			check: func(t *testing.T) {
+				if exported.Svc == nil {
+					t.Fatal("exportedTools.Svc was not injected")
+				}
+			}},
+		row{name: "bad name", want: "app.MCP tool name Bad-Name does not match ^[a-z][a-z0-9_]{0,63}$",
+			tools: func(fixed bool) []mcp.Tool {
+				return []mcp.Tool{caseTool(caseSpec(func(s *mcp.Spec) { s.Name = pick(fixed, "Bad-Name", "bad_name") }))}
+			}},
+		row{name: "used twice", want: "app.MCP tool name echo is used twice",
+			routes: func(fixed bool) []interface{} {
+				sets := []mcp.ToolSet{&caseToolSet{}, &caseToolSet{}}
+				return []interface{}{MCP("/mcp", testInfo, pick(fixed, sets, sets[:1])...)}
+			},
+			tools: func(bool) []mcp.Tool { return []mcp.Tool{caseTool(caseSpec(nil))} }},
+		row{name: "empty Title", want: "app.MCP tool echo has an empty Title",
+			tools: echoWith(func(s *mcp.Spec) { s.Title = "" })},
+		row{name: "empty Description", want: "app.MCP tool echo has an empty Description",
+			tools: echoWith(func(s *mcp.Spec) { s.Description = "" })},
+		row{name: "ReadOnly and Destructive", want: "app.MCP tool echo is ReadOnly and Destructive",
+			tools: echoWith(func(s *mcp.Spec) { s.ReadOnly, s.Destructive = true, true })},
+		row{name: "ReadOnly and Idempotent", want: "app.MCP tool echo is ReadOnly and Idempotent",
+			tools: echoWith(func(s *mcp.Spec) { s.ReadOnly, s.Idempotent = true, true })},
+		row{name: "nil handler", want: "app.MCP tool echo has a nil handler",
+			tools: func(fixed bool) []mcp.Tool {
+				return []mcp.Tool{pick(fixed, mcp.NewTool[caseIn, caseOut](caseSpec(nil), nil), caseTool(caseSpec(nil)))}
+			}},
+		row{name: "65 tools", want: "app.MCP has 65 tools; at most 64 are allowed",
+			tools: func(fixed bool) []mcp.Tool { return caseToolsN(pick(fixed, 65, 64)) }},
+		row{name: "In string", want: "app.MCP tool echo In is not a struct",
+			tools: func(fixed bool) []mcp.Tool {
+				bad := mcp.NewTool(caseSpec(nil), func(ctx context.Context, in string) (caseOut, error) { return caseOut{}, nil })
+				return []mcp.Tool{pick(fixed, bad, caseTool(caseSpec(nil)))}
+			}},
+		row{name: "Out string", want: "app.MCP tool echo Out is not a struct",
+			tools: func(fixed bool) []mcp.Tool {
+				bad := mcp.NewTool(caseSpec(nil), func(ctx context.Context, in caseIn) (string, error) { return "", nil })
+				return []mcp.Tool{pick(fixed, bad, caseTool(caseSpec(nil)))}
+			}},
+	)
+
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			for _, fixed := range []bool{false, true} {
+				routes := []interface{}{MCP("/mcp", testInfo, &caseToolSet{})}
+				if r.routes != nil {
+					routes = r.routes(fixed)
+				}
+				services := []interface{}{auth.NewService}
+				if r.services != nil {
+					services = r.services(fixed)
+				}
+				if r.tools != nil {
+					caseTools = r.tools(fixed)
+				}
+
+				got := panicOf(func() { buildConnectorApp(t, authtest.NewIssuer(t), routes, services...) })
+				if !fixed && got != r.want {
+					t.Fatalf("panic = %#v, want %q", got, r.want)
+				}
+				if fixed && got != nil {
+					t.Fatalf("the fixed app did not start: %v", got)
+				}
+			}
+			if r.check != nil {
+				r.check(t)
+			}
+		})
+	}
+}
+
+func TestM14ClashCheckLimit(t *testing.T) {
+	appHits.Store(0)
+	toolHits.Store(0)
+	iss := authtest.NewIssuer(t)
+	h, _ := buildConnectorApp(t, iss, []interface{}{
+		specMount(func(r *Router) { r.HandleFunc("/mcp", hit).Methods("POST").Host("a.example") }),
+		MCP("/mcp", testInfo, &whoamiTools{}),
+	}, auth.NewService)
+	token := validToken(iss, a16Resource, nil)
+
+	expectStatus(t, mcpPost(h, "http://a.example/mcp", whoamiCall, token), 200, "POST /mcp on a.example")
+	if a, c := appHits.Load(), toolHits.Load(); a != 1 || c != 0 {
+		t.Fatalf("a.example: app route ran %d times, connector %d; want 1 and 0", a, c)
+	}
+
+	w := mcpPost(h, "/mcp", whoamiCall, token)
+	expectStatus(t, w, 200, "POST /mcp")
+	if a, c := appHits.Load(), toolHits.Load(); a != 1 || c != 1 {
+		t.Fatalf("other host: app route ran %d times, connector %d; want 1 and 1", a, c)
+	}
+	if r := decodeToolResult(t, w); r.IsError || string(r.Structured) != `{"subject":"user-1"}` {
+		t.Fatalf("whoami = %+v", r)
+	}
+}
+
+type bearerTransport struct{ token string }
+
+func (this bearerTransport) RoundTrip(r *nethttp.Request) (*nethttp.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+this.token)
+	return nethttp.DefaultTransport.RoundTrip(r)
+}
+
+func TestM15ConnectorEndToEnd(t *testing.T) {
+	iss := authtest.NewIssuer(t)
+	tools := &whoamiTools{}
+	h, _ := buildConnectorApp(t, iss, []interface{}{
+		"/pair", &pairController{},
+		MCP("/mcp", testInfo, tools),
+	}, auth.NewService)
+
+	w := mcpPost(h, "/mcp", whoamiCall, "")
+	expectStatus(t, w, 401, "no token")
+	var problem struct {
+		Code   string `json:"code"`
+		Detail string `json:"detail"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &problem); err != nil || problem.Code != "unauthorized" || problem.Detail != "authentication required" {
+		t.Fatalf("no token: body = %s (%v)", w.Body.String(), err)
+	}
+	wantHeader := `Bearer resource_metadata="https://a.example/.well-known/oauth-protected-resource/v1/mcp"`
+	if got := w.Header().Get("WWW-Authenticate"); got != wantHeader {
+		t.Fatalf("WWW-Authenticate = %q, want %q", got, wantHeader)
+	}
+
+	w = do(h, "OPTIONS", "/mcp", map[string]string{
+		"Origin":                        "https://client.example",
+		"Access-Control-Request-Method": "POST",
+	})
+	expectStatus(t, w, 204, "preflight without a token")
+
+	if tools.Log == nil {
+		t.Fatal("whoamiTools.Log was not injected")
+	}
+
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	client := sdk.NewClient(&sdk.Implementation{Name: "m15", Version: "1.0.0"}, nil)
+	session, err := client.Connect(ctx, &sdk.StreamableClientTransport{
+		Endpoint:   srv.URL + "/mcp",
+		HTTPClient: &nethttp.Client{Transport: bearerTransport{token: validToken(iss, a16Resource, nil)}},
+	}, nil)
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	defer func() { _ = session.Close() }()
+
+	list, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	if len(list.Tools) != 1 || list.Tools[0].Name != "whoami" {
+		t.Fatalf("tools = %+v", list.Tools)
+	}
+
+	res, err := session.CallTool(ctx, &sdk.CallToolParams{Name: "whoami", Arguments: map[string]any{}})
+	if err != nil {
+		t.Fatalf("CallTool: %v", err)
+	}
+	if res.IsError || !reflect.DeepEqual(res.StructuredContent, map[string]any{"subject": "user-1"}) {
+		t.Fatalf("CallTool = isError %v, structured %#v", res.IsError, res.StructuredContent)
+	}
+}
+
+type pairXController struct{}
+
+func (this pairXController) GET(w pkghttp.ResponseWriter, r *pkghttp.Request) {
+	w.Header().Set("X-Route", "pair")
+	w.WriteHeader(nethttp.StatusOK)
+}
+
+func xOtherSpec() interface{} {
+	return specMount(func(r *Router) {
+		r.HandleFunc("/x/other", func(w nethttp.ResponseWriter, r *nethttp.Request) {
+			w.Header().Set("X-Route", "spec")
+			w.WriteHeader(nethttp.StatusOK)
+		}).Methods("GET")
+	})
+}
+
+func TestM15RoutesPassedOnInOrder(t *testing.T) {
+	rows := []struct {
+		name   string
+		routes func() []interface{}
+		want   string
+	}{
+		{"pair first", func() []interface{} {
+			return []interface{}{"/x/{slug}", &pairXController{}, MCP("/mcp", testInfo, &whoamiTools{}), xOtherSpec()}
+		}, "pair"},
+		{"spec first", func() []interface{} {
+			return []interface{}{xOtherSpec(), MCP("/mcp", testInfo, &whoamiTools{}), "/x/{slug}", &pairXController{}}
+		}, "spec"},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			toolHits.Store(0)
+			iss := authtest.NewIssuer(t)
+			h, _ := buildConnectorApp(t, iss, row.routes(), auth.NewService)
+			token := validToken(iss, a16Resource, nil)
+
+			w := do(h, "GET", "/x/other", bearer(token))
+			expectStatus(t, w, 200, "GET /x/other")
+			if got := w.Header().Get("X-Route"); got != row.want {
+				t.Errorf("X-Route = %q, want %q", got, row.want)
+			}
+
+			w = mcpPost(h, "/mcp", whoamiCall, token)
+			expectStatus(t, w, 200, "whoami")
+			if n := toolHits.Load(); n != 1 || w.Header().Get("X-Route") != "" {
+				t.Errorf("connector ran %d times, X-Route %q; want 1 and none", n, w.Header().Get("X-Route"))
+			}
+		})
+	}
+}
+
+func TestM7WrongMethod(t *testing.T) {
+	iss := authtest.NewIssuer(t)
+	h, _ := buildConnectorApp(t, iss, []interface{}{MCP("/mcp", testInfo, &whoamiTools{})}, auth.NewService)
+	token := bearer(validToken(iss, a16Resource, nil))
+
+	for _, method := range []string{"GET", "DELETE"} {
+		want405(t, do(h, method, "/mcp", token), method+" /mcp")
+	}
+}
+
+func TestA18ConnectorOnlyApp(t *testing.T) {
+	toolHits.Store(0)
+	iss := authtest.NewIssuer(t)
+	h, log := buildConnectorApp(t, iss, []interface{}{MCP("/{x}", testInfo, &whoamiTools{})}, auth.NewService)
+	want := metadataDocument(iss, a16Resource)
+
+	w := do(h, "GET", "/health", nil)
+	expectStatus(t, w, 200, "GET /health")
+	if w.Body.Len() != 0 {
+		t.Errorf("GET /health: body = %q, want empty", w.Body.String())
+	}
+	for _, p := range []string{wellKnown, wellKnown + "/v1/mcp"} {
+		w := do(h, "GET", p, nil)
+		expectStatus(t, w, 200, "GET "+p)
+		if ct := w.Header().Get("Content-Type"); ct != "application/json" {
+			t.Errorf("GET %s: Content-Type = %q", p, ct)
+		}
+		if w.Body.String() != want {
+			t.Errorf("GET %s: body = %q", p, w.Body.String())
+		}
+	}
+	for _, p := range []string{"/health", wellKnown, wellKnown + "/v1/mcp"} {
+		want405(t, mcpPost(h, p, whoamiCall, ""), "POST "+p)
+	}
+	want405(t, do(h, "HEAD", "/health", nil), "HEAD /health")
+	want405(t, do(h, "OPTIONS", "/health", nil), "OPTIONS /health")
+
+	if n := toolHits.Load(); n != 0 {
+		t.Fatalf("the connector ran %d times on public paths", n)
+	}
+	if lines := log.find("mcp: request with no signed-in caller"); len(lines) != 0 {
+		t.Fatalf("the connector saw a request with no caller: %v", lines)
+	}
+
+	w = mcpPost(h, "/abc", whoamiCall, validToken(iss, a16Resource, nil))
+	expectStatus(t, w, 200, "POST /abc")
+	if n := toolHits.Load(); n != 1 {
+		t.Fatalf("POST /abc: the connector ran %d times, want 1", n)
+	}
+}
+
+var errNotFound = errors.New("not found")
+
+// driverError has the shape of a Postgres driver error, which quotes the
+// argument it refused.
+type driverError struct{ Message string }
+
+func (this driverError) Error() string {
+	return `ERROR: invalid input syntax for type uuid: "` + this.Message + `"`
+}
+
+type markerIn struct {
+	Marker string `json:"marker"`
+	Index  int    `json:"index"`
+}
+
+type markerOut struct {
+	Result string `json:"result"`
+}
+
+type markerTools struct{}
+
+func (this *markerTools) Tools() []mcp.Tool {
+	tool := func(name string, fn func(in markerIn) (markerOut, error)) mcp.Tool {
+		return mcp.NewTool(mcp.Spec{Name: name, Title: name, Description: "Carries L2's markers", ReadOnly: true},
+			func(ctx context.Context, in markerIn) (markerOut, error) { return fn(in) })
+	}
+	return []mcp.Tool{
+		tool("marker_ok", func(in markerIn) (markerOut, error) { return markerOut{Result: "L2RESULTMARK"}, nil }),
+		tool("marker_fail", func(in markerIn) (markerOut, error) { return markerOut{}, errors.New("failed " + in.Marker) }),
+		tool("marker_panic", func(in markerIn) (markerOut, error) { panic("panic " + in.Marker) }),
+		tool("marker_index", func(in markerIn) (markerOut, error) {
+			_ = []int{1, 2, 3}[in.Index]
+			return markerOut{}, nil
+		}),
+		tool("marker_lookup", func(in markerIn) (markerOut, error) {
+			return markerOut{}, fmt.Errorf("lookup %s: %w", in.Marker, errNotFound)
+		}),
+		tool("marker_driver", func(in markerIn) (markerOut, error) { return markerOut{}, driverError{Message: in.Marker} }),
+	}
+}
+
+func TestL2NoMarkerInLogsOrBodies(t *testing.T) {
+	iss := authtest.NewIssuer(t)
+	app, log := buildConnectorApp(t, iss, []interface{}{MCP("/mcp", testInfo, &markerTools{})}, auth.NewService)
+	// A fixed request id: a random one could spell f1206.
+	h := nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+		r.Header.Set("X-Request-Id", "l2-request")
+		app.ServeHTTP(w, r)
+	})
+	token := validToken(iss, a16Resource, nil)
+	args := `{"marker":"L2ARGMARK","index":1}`
+	markers := []string{"L2ARGMARK", "L2RESULTMARK", "987654", "f1206", "0xf1206"}
+
+	calls := []struct {
+		tool, args, outcome, text string
+	}{
+		{"marker_ok", args, "ok", ""},
+		{"marker_ok", `{"marker":"L2ARGMARK","index":1,"extra":"L2ARGMARK"}`, "invalid arguments", ""},
+		{"marker_fail", args, "error", "internal error"},
+		{"marker_panic", args, "panic", "internal error"},
+		{"marker_index", `{"marker":"L2ARGMARK","index":987654}`, "panic", "internal error"},
+		{"marker_lookup", args, "error", "internal error"},
+		{"marker_driver", args, "error", "internal error"},
+	}
+	for i, c := range calls {
+		w := mcpPost(h, "/mcp", callBody(c.tool, c.args), token)
+		expectStatus(t, w, 200, c.tool)
+		r := decodeToolResult(t, w)
+		if i == 0 {
+			if r.IsError || !strings.Contains(w.Body.String(), "L2RESULTMARK") {
+				t.Fatalf("marker_ok did not return its result: %s", w.Body.String())
+			}
+			continue
+		}
+		if !r.IsError {
+			t.Errorf("%s %s: not an error result: %s", c.tool, c.args, w.Body.String())
+		}
+		if c.text != "" && r.Text != c.text {
+			t.Errorf("%s: text = %q, want %q", c.tool, r.Text, c.text)
+		}
+		if c.outcome == "invalid arguments" && !strings.Contains(r.Text, "extra") {
+			t.Errorf("schema failure does not name the key: %q", r.Text)
+		}
+		for _, m := range markers {
+			if strings.Contains(w.Body.String(), m) {
+				t.Errorf("%s: body holds %q: %s", c.tool, m, w.Body.String())
+			}
+		}
+	}
+
+	lines := log.find("tool call")
+	if len(lines) != len(calls) {
+		t.Fatalf("tool call lines = %d, want %d:\n%s", len(lines), len(calls), log.text())
+	}
+	for i, c := range calls {
+		if lines[i].kv["tool"] != c.tool || lines[i].kv["outcome"] != c.outcome || lines[i].kv["request_id"] != "l2-request" {
+			t.Errorf("line %d = %v, want tool %s, outcome %s", i, lines[i].kv, c.tool, c.outcome)
+		}
+	}
+	if got := lines[5].kv["error_types"]; got != "*fmt.wrapError, *errors.errorString" {
+		t.Errorf("marker_lookup error_types = %v", got)
+	}
+	if got := lines[6].kv["error_types"]; got != "app.driverError" {
+		t.Errorf("marker_driver error_types = %v", got)
+	}
+
+	text := log.text()
+	for _, m := range markers {
+		if strings.Contains(text, m) {
+			t.Errorf("log holds %q:\n%s", m, text)
+		}
+	}
+}
+
+type selfError struct{}
+
+func (this *selfError) Error() string { return "self" }
+func (this *selfError) Unwrap() error { return this }
+
+type errorTypeWithAVeryLongAsciiNameForTheFiveHundredTwelveByteCutCheckWXYZ struct{ next error }
+
+func (this *errorTypeWithAVeryLongAsciiNameForTheFiveHundredTwelveByteCutCheckWXYZ) Error() string {
+	return "long"
+}
+
+func (this *errorTypeWithAVeryLongAsciiNameForTheFiveHundredTwelveByteCutCheckWXYZ) Unwrap() error {
+	return this.next
+}
+
+func deepPanic(n int) {
+	if n == 0 {
+		panic("deep")
+	}
+	deepPanic(n - 1)
+	deepKeep++
+}
+
+var deepKeep int
+
+type boundsTools struct{}
+
+func (this *boundsTools) Tools() []mcp.Tool {
+	tool := func(name string, fn func() error) mcp.Tool {
+		return mcp.NewTool(mcp.Spec{Name: name, Title: name, Description: "Returns an error with an awkward shape", ReadOnly: true},
+			func(ctx context.Context, in whoamiIn) (whoamiOut, error) { return whoamiOut{}, fn() })
+	}
+	return []mcp.Tool{
+		tool("deep_chain", func() error {
+			var err error = io.EOF
+			for i := 0; i < 1000; i++ {
+				err = fmt.Errorf("w: %w", err)
+			}
+			return err
+		}),
+		tool("self_wrap", func() error { return &selfError{} }),
+		tool("joined", func() error { return errors.Join(io.EOF, io.ErrUnexpectedEOF) }),
+		tool("long_names", func() error {
+			var err error
+			for i := 0; i < 8; i++ {
+				err = &errorTypeWithAVeryLongAsciiNameForTheFiveHundredTwelveByteCutCheckWXYZ{next: err}
+			}
+			return err
+		}),
+		tool("deep_panic", func() error {
+			deepPanic(40)
+			return nil
+		}),
+	}
+}
+
+func TestL2ErrorTypesBounds(t *testing.T) {
+	iss := authtest.NewIssuer(t)
+	h, log := buildConnectorApp(t, iss, []interface{}{MCP("/mcp", testInfo, &boundsTools{})}, auth.NewService)
+	token := validToken(iss, a16Resource, nil)
+
+	call := func(tool, outcome string) kvLine {
+		t.Helper()
+		done := make(chan *httptest.ResponseRecorder, 1)
+		go func() { done <- mcpPost(h, "/mcp", callBody(tool, "{}"), token) }()
+		select {
+		case w := <-done:
+			expectStatus(t, w, 200, tool)
+			if r := decodeToolResult(t, w); !r.IsError || r.Text != "internal error" {
+				t.Fatalf("%s: result = %+v", tool, r)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: the call did not return", tool)
+		}
+		for _, l := range log.find("tool call") {
+			if l.kv["tool"] == tool {
+				if l.kv["outcome"] != outcome {
+					t.Fatalf("%s: outcome = %v, want %s", tool, l.kv["outcome"], outcome)
+				}
+				return l
+			}
+		}
+		t.Fatalf("%s: no tool call line:\n%s", tool, log.text())
+		return kvLine{}
+	}
+
+	if got, want := call("deep_chain", "error").kv["error_types"], strings.Repeat("*fmt.wrapError, ", 8)+"..."; got != want {
+		t.Errorf("deep_chain error_types = %v, want %q", got, want)
+	}
+	if got, want := call("self_wrap", "error").kv["error_types"], strings.Repeat("*app.selfError, ", 8)+"..."; got != want {
+		t.Errorf("self_wrap error_types = %v, want %q", got, want)
+	}
+	if got := call("joined", "error").kv["error_types"]; got != "*errors.joinError" {
+		t.Errorf("joined error_types = %v", got)
+	}
+	long, _ := call("long_names", "error").kv["error_types"].(string)
+	if len(long) != 512 || !strings.HasSuffix(long, "...") || !strings.HasPrefix(long, "*app.errorTypeWithAVeryLong") {
+		t.Errorf("long_names error_types (%d bytes) = %q", len(long), long)
+	}
+	stack, _ := call("deep_panic", "panic").kv["stack"].(string)
+	if n := len(strings.Split(stack, "\n")); n != 32 || !strings.Contains(stack, "deepPanic") {
+		t.Errorf("deep_panic stack has %d lines:\n%s", n, stack)
+	}
+}

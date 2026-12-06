@@ -3,12 +3,15 @@
 ## Expected flow
 
 Startup: main.go gets host and port from `app.ListenAddr` (reads `HOST` and
-`PORT`), then passes constructors → resolver.go topo-sorts (Kahn) and calls
-each once → router.go injects singletons into controller fields by type →
-`mount` returns the router, or, with `auth.NewService` registered, the
-public-path dispatch that answers `/health` and the metadata paths itself →
-`Handler()` wraps that (`App.inner`) in the middleware chain, and `Run()`
-serves it.
+`PORT`), then passes routes and constructors → `takeMCP` first takes the
+`app.MCP` entry, if any, out of the routes slice → resolver.go topo-sorts
+(Kahn) and calls each constructor once → router.go injects singletons into
+controller fields by type → after the router is built, `mountConnector`
+checks the entry, injects its tool sets, and adds `POST <path>` serving
+`mcp.NewHandler` → `mount` returns the router, or, with `auth.NewService`
+registered, the public-path dispatch that answers `/health` and the metadata
+paths itself → `Handler()` wraps that (`App.inner`) in the middleware chain,
+and `Run()` serves it.
 
 ## Resolver rules (resolver.go)
 
@@ -26,10 +29,27 @@ serves it.
 
 ## Router rules (router.go)
 
-- Two registration styles in the routes slice: `app.Spec(ctrl, mount)` for
-  generated APIs (exempt from the verb-method rule), and `"path", &Ctrl{}`
+- Three entry kinds in the routes slice: `app.Spec(ctrl, mount)` for
+  generated APIs (exempt from the verb-method rule), `"path", &Ctrl{}`
   pairs whose exported fields are injected and verb-named methods
-  (GET/POST/PUT/DELETE/SOCKET) become routes.
+  (GET/POST/PUT/DELETE/SOCKET) become routes, and `app.MCP(path, info,
+  toolSets...)`, the connector.
+- `app.MCP`: at most one entry, and it requires `auth.NewService`. Its path
+  starts with `/` and is never a public path. Tool sets are pointers to
+  structs, injected like controllers (app/tool/CLAUDE.md). Its mistakes
+  panic at startup: in router.go (`takeMCP` raises `app.MCP registered
+  twice`, `mountConnector` the rest), or in `mcp.NewHandler` for a per-tool
+  mistake (pkg/mcp/CLAUDE.md).
+- The connector clash check (`app.MCP path <path> is already answered by a
+  route on the router`) probes the router with a `POST` carrying only the
+  path, and counts a route that answers it under any method. So it sees
+  only the routes such a request meets: a route with a `Host`, `Headers`,
+  `Queries`, `Schemes` or `MatcherFunc` condition is not seen, and it
+  answers the requests that meet that condition instead of the connector,
+  with sign-in still applied.
+- Injected fields, on controllers and tool sets alike, must be exported. An
+  unexported one panics with `field <Name> of <Type> is unexported; injected
+  fields must be exported`.
 - Pass the SAME controller pointer to Spec and to HandlerWithOptions inside
   the mount closure — injection targets the Spec argument.
 - While sign-in is registered, an app route on `/health` or a metadata path is
@@ -48,4 +68,6 @@ serves it.
 
 End-to-end tests use `NewApp` with a fake `postgres.Service` and a `local.yml`
 written after `t.Chdir`. They swap `newLogger` for a recording logger and call
-`Handler()`; tokens come from `authtest`.
+`Handler()`; tokens come from `authtest`. Connector tests (connector_test.go)
+build with `buildConnectorApp`, which records key/value log lines in a
+`kvLogger`, and send MCP requests with `mcpPost`.

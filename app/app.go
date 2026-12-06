@@ -39,6 +39,7 @@ func NewApp(
 	models []interface{},
 	config ...interface{},
 ) app {
+	entry, routes := takeMCP(routes)
 	log := newLogger()
 
 	configs := make(map[string]interface{})
@@ -72,6 +73,7 @@ func NewApp(
 	}
 
 	router := newRouter(log, singletons, routes)
+	mountConnector(router, entry, signIn, log, singletons)
 
 	app := &App{
 		logger:   log,
