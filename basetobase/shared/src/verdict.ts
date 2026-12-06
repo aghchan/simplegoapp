@@ -4,7 +4,7 @@ import type { Hazard, Verdict } from "./types.ts";
 export class VerdictError extends Error {}
 
 export const TITLE_MAX = 120;
-const DETAIL_MAX = 4000;
+export const DETAIL_MAX = 4000;
 export const SUMMARY_MAX = 1000;
 
 // Messages name the field and the rule, never the submitted value: agent output is untrusted and

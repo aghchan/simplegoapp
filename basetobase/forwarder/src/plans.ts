@@ -4,6 +4,7 @@ import type { RoleId } from "../../shared/src/config.ts";
 import type { AgentBrief } from "../../shared/src/types.ts";
 import { SUMMARY_MAX, TITLE_MAX, hazardDigits, parseVerdict } from "../../shared/src/verdict.ts";
 import { errnoCode } from "./errno.ts";
+import { cut } from "./fit.ts";
 import {
   DETAIL_PATH_MAX,
   LOG_PATH_MAX,
@@ -170,10 +171,6 @@ export type PlanBrief = { role: RoleId; prefix: string; headSha: string };
 const RAISED_BY =
   "Raised by the forwarder's plan check (basetobase/forwarder/src/plans.ts), not by the agent. The form is in plugins/standard/rules.md.";
 
-function cutTo(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max - 1)}\u2026` : text;
-}
-
 // The larger of two digit strings without leading zeros: the longer, then the greater.
 function larger(a: string, b: string): string {
   if (a.length !== b.length) return a.length > b.length ? a : b;
@@ -193,8 +190,8 @@ function hazardFor(id: string, finding: Finding) {
   const shown = shownPath(finding.path);
   return {
     id,
-    title: cutTo(`Plan file: ${shown}`, TITLE_MAX),
-    detail: `${finding.reason} Path: ${cutTo(shown, DETAIL_PATH_MAX)}. ${RAISED_BY}`,
+    title: cut(`Plan file: ${shown}`, TITLE_MAX),
+    detail: `${finding.reason} Path: ${cut(shown, DETAIL_PATH_MAX)}. ${RAISED_BY}`,
   };
 }
 
@@ -223,17 +220,12 @@ export function withPlanHazards(verdict: unknown, findings: Finding[], brief: Pl
     const more = findings.length - shown;
     added.push({
       id: `${brief.prefix}-${highest}`,
-      title: cutTo(`Plan file: ${more} more`, TITLE_MAX),
+      title: cut(`Plan file: ${more} more`, TITLE_MAX),
       detail: `${more} more plan files fail the plan check; the job log lists up to ${MAX_LOGGED_FINDINGS}. ${RAISED_BY}`,
     });
   }
   const sentence = ` Plan check: ${added.length} plan file hazard(s) added by the forwarder.`;
-  let summary = parsed.summary;
-  if (summary.length + sentence.length > SUMMARY_MAX) {
-    summary = summary.slice(0, SUMMARY_MAX - sentence.length - 1);
-    if (/[\ud800-\udbff]$/.test(summary)) summary = summary.slice(0, -1);
-    summary += "\u2026";
-  }
+  const summary = cut(parsed.summary, SUMMARY_MAX - sentence.length);
   return {
     ...(verdict as object),
     status: "hazards",

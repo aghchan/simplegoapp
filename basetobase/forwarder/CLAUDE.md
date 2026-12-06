@@ -12,6 +12,7 @@
 - 20 min after spawn: failure `claude ran past 20 min`, exit 1.
 - SIGINT/SIGTERM: failure `job cancelled`, exit 1, each step ≤2 s. A second signal exits at once.
 - The workflow step `exec`s node so runner signals reach it.
+- Before reporting, `fitVerdict` (src/fit.ts) cuts an over-long summary (1 000), hazard title (120) or hazard detail (4 000), the bounds Dispatch's `parseVerdict` enforces, to the bound with a closing `…`, and logs each cut by field and lengths, never its text. Anything else the parser refuses still fails the agent: a paragraph too long never costs an agent its review.
 - Plan check (`checkPlans`, src/plans.ts; rules in src/plan-rules.ts): runs before claude, for Granite Chief only (`PLAN_ROLE`); fails the agent as `plan check failed: …`, and only ever adds `Plan file:` hazards to the agent's verdict.
 - The agent job's cache guard lives in `cache-guard/` (see `cache-guard/CLAUDE.md`).
 - Never log the nonce or tokens. Client errors carry method, path and Dispatch's answer, never the query string.
