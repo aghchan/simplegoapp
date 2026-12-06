@@ -1,7 +1,7 @@
 # Claude connector, hosted sign-in and deploy readiness — Design
 
 - Size: full
-- Status: in review
+- Status: approved 2026-12-06
 - From: https://claude.ai/code/session_012U8BKMDCPmZpReTXvAzVWm
 
 ## What we're building
@@ -2213,3 +2213,5 @@ Round cap (designer, 2026-12-05, applying the owner's 2026-12-04 rule for the ot
 Pre-check on revision 12: 3 found, 2 fixed, 1 declined (it read Round
 11's pre-check count as covering the panel's challenges; that count is
 the pre-check's own findings, as in every round).
+
+Sign-off, 2026-12-06: the owner approved the design, the designer's calls as a whole and the round cap applied here.
