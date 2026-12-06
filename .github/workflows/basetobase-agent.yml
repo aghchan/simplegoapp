@@ -29,6 +29,8 @@ permissions:
 concurrency:
   group: basetobase-agent-${{ inputs.run_id }}-${{ inputs.agent_id }}
   cancel-in-progress: false
+# The agent runs pull request code; a cache it saved in main's scope would be restored by trusted builds.
+cache-mode: none
 jobs:
   agent:
     name: ${{ inputs.agent_id }}
@@ -55,13 +57,15 @@ jobs:
         with:
           path: b2b
           persist-credentials: false
+      - name: Check the cache mode
+        uses: ./b2b/basetobase/forwarder/cache-guard
       - uses: actions/checkout@v6
         with:
           path: repo
           ref: ${{ inputs.sha }}
           fetch-depth: 0
           persist-credentials: false
-      # The agent runs pull request code; a cache it saved would be restored by trusted builds.
+      # The workflow already denies the cache; these flags keep setup-go and setup-node from trying one.
       - uses: actions/setup-go@v6
         with:
           go-version-file: repo/go.mod

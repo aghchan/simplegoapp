@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { parseVerdict, VerdictError } from "../src/verdict.ts";
+import {
+  hazardDigits,
+  parseVerdict,
+  SUMMARY_MAX,
+  TITLE_MAX,
+  VerdictError,
+} from "../src/verdict.ts";
 
 const exp = { role: "mainline", prefix: "FUN", headSha: "abc" } as const;
 const ok = { role: "mainline", headSha: "abc", status: "clear", hazards: [], summary: "Works." };
@@ -166,4 +172,16 @@ describe("parseVerdict", () => {
       expect(rejection(raw)).toHaveProperty("message", expect.not.stringContaining(submitted));
     }
   });
+});
+
+describe("hazardDigits", () => {
+  it("gives an id's digit string", () => {
+    expect(hazardDigits("GOAL-007", "GOAL")).toBe("007");
+    const digits = "12345678901234567890123";
+    expect(hazardDigits(`GOAL-${digits}`, "GOAL")).toBe(digits);
+  });
+  it.each(["GOAL-x", "GOAL-", "FUN-1", 7])("gives undefined for %j", (id) =>
+    expect(hazardDigits(id, "GOAL")).toBeUndefined());
+  it("exports the limits parseVerdict enforces", () =>
+    expect([TITLE_MAX, SUMMARY_MAX]).toEqual([120, 1000]));
 });

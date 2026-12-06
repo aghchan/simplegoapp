@@ -4,6 +4,15 @@ import shipped from "../../config/basetobase.json" with { type: "json" };
 import trailNameFile from "../../config/trail-names.json" with { type: "json" };
 import { config, loadConfig, rosterEntry, withEnabledRoles } from "../src/config.ts";
 
+const ci = readFileSync(
+  new URL("../../../.github/workflows/basetobase-ci.yml", import.meta.url),
+  "utf8",
+);
+const pathsOf = (event: string) => {
+  const block = ci.match(new RegExp(`^  ${event}:\\n(?:    .*\\n)*?    paths: \\[(.*)\\]$`, "m"));
+  return [...(block?.[1] ?? "").matchAll(/'([^']*)'/g)].map((match) => match[1]);
+};
+
 const raw = { ...shipped, trailNames: trailNameFile.trailNames };
 
 describe("loadConfig", () => {
@@ -37,14 +46,6 @@ describe("loadConfig", () => {
   it("keeps basetobase-ci off a pull request of refresh files only, and on main's push", () => {
     // GitHub holds a run its own bot's pull request triggers for approval; the refresh job runs
     // basetobase-ci's checks itself, so its PRs start none.
-    const ci = readFileSync(
-      new URL("../../../.github/workflows/basetobase-ci.yml", import.meta.url),
-      "utf8",
-    );
-    const pathsOf = (event: string) => {
-      const block = ci.match(new RegExp(`^  ${event}:\\n(?:    .*\\n)*?    paths: \\[(.*)\\]$`, "m"));
-      return [...(block?.[1] ?? "").matchAll(/'([^']*)'/g)].map((match) => match[1]);
-    };
     const pr = pathsOf("pull_request");
     const push = pathsOf("push");
     expect(pr.slice(0, 1)).toEqual(["basetobase/**"]);
@@ -53,6 +54,10 @@ describe("loadConfig", () => {
       expect(push).not.toContain(`!${glob}`);
     }
     expect(push).toContain("basetobase/**");
+  });
+  it("runs basetobase-ci on every rules.md change", () => {
+    expect(pathsOf("push")).toContain("plugins/standard/rules.md");
+    expect(pathsOf("pull_request")).toContain("plugins/standard/rules.md");
   });
   it("enables Granite Chief and Mainline", () =>
     expect(config.enabledRoles).toEqual(["granite-chief", "mainline"]));
