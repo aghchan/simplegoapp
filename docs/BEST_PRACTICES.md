@@ -332,8 +332,10 @@ with `/`, is not `/health` or a metadata path, and is answered by no other
 route. Tool sets are pointers to structs whose exported fields are injected
 like a controller's. Each registration mistake panics at startup with a named
 message (see [app/CLAUDE.md](../app/CLAUDE.md) and
-[pkg/mcp/CLAUDE.md](../pkg/mcp/CLAUDE.md)). App code never imports the MCP
-SDK; only `pkg/mcp` does.
+[pkg/mcp/CLAUDE.md](../pkg/mcp/CLAUDE.md)), except a route the clash check
+cannot see, which starts and shadows the connector (see app/CLAUDE.md, the
+clash check's limit). App code never imports the MCP SDK; only `pkg/mcp`
+does.
 
 A tool set follows five rules ([app/tool/CLAUDE.md](../app/tool/CLAUDE.md)):
 

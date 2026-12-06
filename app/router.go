@@ -202,9 +202,11 @@ func newRouter(
 // mountConnector checks the app.MCP entry, injects its tool sets and adds
 // POST <path> serving their tools. A nil entry adds nothing.
 //
-// The clash check probes the router with a POST carrying only the path, so a
-// route with a Host, Headers, Queries, Schemes or MatcherFunc condition is
-// not seen; it answers the requests that meet it instead of the connector.
+// The clash check probes the router with a bare POST carrying only the path,
+// over plain http. A route is not seen when the probe fails one of its Host,
+// Headers, Queries, Schemes or MatcherFunc conditions, such as
+// Host("a.example") or Schemes("https"); such a route answers the requests
+// that meet it instead of the connector, with sign-in still applied.
 func mountConnector(
 	router *mux.Router,
 	entry *mcpRoute,

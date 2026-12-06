@@ -65,7 +65,9 @@ slice: `app.MCP(path, info, &<name>.Tools{})`, `<name>` being the import
 name (as for controllers, an alias such as `notestool`). An app has at most
 one `app.MCP` entry; more sets go in the same entry. Its path starts with `/`,
 is not a public path, and no other route may answer it. Mistakes panic at
-startup with named messages (app/CLAUDE.md, pkg/mcp/CLAUDE.md).
+startup with named messages (app/CLAUDE.md, pkg/mcp/CLAUDE.md), except a
+route the clash check cannot see, which starts and shadows the connector (see
+app/CLAUDE.md, the clash check's limit).
 
 ## Rules
 

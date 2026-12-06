@@ -41,12 +41,13 @@ and `Run()` serves it.
   twice`, `mountConnector` the rest), or in `mcp.NewHandler` for a per-tool
   mistake (pkg/mcp/CLAUDE.md).
 - The connector clash check (`app.MCP path <path> is already answered by a
-  route on the router`) probes the router with a `POST` carrying only the
-  path, and counts a route that answers it under any method. So it sees
-  only the routes such a request meets: a route with a `Host`, `Headers`,
-  `Queries`, `Schemes` or `MatcherFunc` condition is not seen, and it
-  answers the requests that meet that condition instead of the connector,
-  with sign-in still applied.
+  route on the router`) probes the router with a bare `POST` carrying only
+  the path, over plain http, and counts a route that answers it under any
+  method. So it sees only the routes whose conditions that probe happens to
+  meet. A route is not seen when the probe fails one of its `Host`,
+  `Headers`, `Queries`, `Schemes` or `MatcherFunc` conditions, for example
+  `Host("a.example")` or `Schemes("https")`, and such a route answers the
+  requests that meet it instead of the connector, with sign-in still applied.
 - Injected fields, on controllers and tool sets alike, must be exported. An
   unexported one panics with `field <Name> of <Type> is unexported; injected
   fields must be exported`.
