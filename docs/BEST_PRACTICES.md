@@ -409,6 +409,8 @@ service with a `Service` interface:
   send that can only address the authenticated user.
 - `google/uuid` → `pkg/id` — a single `New() string` returning UUIDv7, whose
   lexical order is creation order (keyset pagination relies on this).
+- `modelcontextprotocol/go-sdk` and `google/jsonschema-go` → `pkg/mcp` —
+  `NewTool`, `NewHandler`, `Errorf`; app code never imports the SDK.
 
 When leaking a third-party type is unavoidable, re-export it with a **type
 alias** so consumers still only import the wrapper package:

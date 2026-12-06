@@ -1,0 +1,118 @@
+package mcp
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"reflect"
+	"regexp"
+
+	"github.com/aghchan/simplegoapp/pkg/logger"
+	"github.com/google/jsonschema-go/jsonschema"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+const maxTools = 64
+
+var toolNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+
+type handler struct {
+	log logger.Logger
+	sdk http.Handler
+}
+
+// NewHandler serves tools as a stateless, JSON-response MCP endpoint. It
+// panics on a mistake in tools, so a bad declaration stops startup.
+func NewHandler(log logger.Logger, info Info, tools []Tool) http.Handler {
+	schemas := checkTools(tools)
+
+	this := &handler{log: log}
+	server := sdk.NewServer(&sdk.Implementation{Name: info.Name, Version: info.Version}, nil)
+	for i, tool := range tools {
+		resolved, err := schemas[i].Resolve(nil)
+		if err != nil {
+			panic(fmt.Sprintf("app.MCP tool %s In has no JSON schema: %v", tool.spec.Name, err))
+		}
+		server.AddTool(&sdk.Tool{
+			Name:        tool.spec.Name,
+			Title:       tool.spec.Title,
+			Description: tool.spec.Description,
+			InputSchema: schemas[i],
+			Annotations: annotations(tool.spec),
+		}, this.toolHandler(tool, resolved))
+	}
+	this.sdk = sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, &sdk.StreamableHTTPOptions{
+		Stateless:                  true,
+		JSONResponse:               true,
+		DisableLocalhostProtection: true,
+	})
+	return this
+}
+
+// checkTools panics at the first mistake and returns each tool's input schema.
+func checkTools(tools []Tool) []*jsonschema.Schema {
+	if len(tools) > maxTools {
+		panic(fmt.Sprintf("app.MCP has %d tools; at most %d are allowed", len(tools), maxTools))
+	}
+	seen := map[string]bool{}
+	schemas := make([]*jsonschema.Schema, 0, len(tools))
+	for _, tool := range tools {
+		spec := tool.spec
+		switch {
+		case !toolNamePattern.MatchString(spec.Name):
+			panic(fmt.Sprintf("app.MCP tool name %s does not match %s", spec.Name, toolNamePattern))
+		case seen[spec.Name]:
+			panic(fmt.Sprintf("app.MCP tool name %s is used twice", spec.Name))
+		case spec.Title == "":
+			panic(fmt.Sprintf("app.MCP tool %s has an empty Title", spec.Name))
+		case spec.Description == "":
+			panic(fmt.Sprintf("app.MCP tool %s has an empty Description", spec.Name))
+		case spec.ReadOnly && spec.Destructive:
+			panic(fmt.Sprintf("app.MCP tool %s is ReadOnly and Destructive", spec.Name))
+		case spec.ReadOnly && spec.Idempotent:
+			panic(fmt.Sprintf("app.MCP tool %s is ReadOnly and Idempotent", spec.Name))
+		case tool.prepare == nil:
+			panic(fmt.Sprintf("app.MCP tool %s has a nil handler", spec.Name))
+		case tool.in.Kind() != reflect.Struct:
+			panic(fmt.Sprintf("app.MCP tool %s In is not a struct", spec.Name))
+		case tool.out.Kind() != reflect.Struct:
+			panic(fmt.Sprintf("app.MCP tool %s Out is not a struct", spec.Name))
+		}
+		seen[spec.Name] = true
+		schema, err := inputSchema(tool.in)
+		if err != nil {
+			panic(fmt.Sprintf("app.MCP tool %s In has no JSON schema: %v", spec.Name, err))
+		}
+		if _, err := schema.Resolve(nil); err != nil {
+			panic(fmt.Sprintf("app.MCP tool %s In has no JSON schema: %v", spec.Name, err))
+		}
+		schemas = append(schemas, schema)
+	}
+	return schemas
+}
+
+func annotations(spec Spec) *sdk.ToolAnnotations {
+	openWorld := false
+	a := &sdk.ToolAnnotations{Title: spec.Title, ReadOnlyHint: spec.ReadOnly, OpenWorldHint: &openWorld}
+	if !spec.ReadOnly {
+		a.DestructiveHint = &spec.Destructive
+		a.IdempotentHint = spec.Idempotent
+	}
+	return a
+}
+
+type requestContextKey struct{}
+
+// requestContext is the request's own context carried by ServeHTTP, or ctx
+// when there is none. The SDK drops the request's deadline in stateless JSON
+// mode, so the tool call derives its context from this one.
+func requestContext(ctx context.Context) context.Context {
+	if rc, ok := ctx.Value(requestContextKey{}).(context.Context); ok {
+		return rc
+	}
+	return ctx
+}
+
+func (this *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	this.sdk.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestContextKey{}, r.Context())))
+}

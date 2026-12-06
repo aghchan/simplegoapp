@@ -1,0 +1,45 @@
+# pkg/mcp
+
+Serves an app's declared tools as an MCP endpoint over `modelcontextprotocol/go-sdk`.
+Only this package imports the SDK and `google/jsonschema-go`.
+
+## Expected flow
+
+`app.MCP` → `NewHandler(logger, Info, tools)` → the SDK's stateless JSON
+handler. `NewHandler` checks every tool and panics at startup on a mistake
+(`checkTools`); each tool is registered through the SDK's low-level
+`AddTool`, so this package owns validation and the result.
+
+## The `Spec` rules
+
+- `Name` matches `^[a-z][a-z0-9_]{0,63}$` and is unique; at most 64 tools.
+- `Title` and `Description` are required.
+- `Destructive` and `Idempotent` are set only without `ReadOnly`.
+- `In` and `Out` are structs, and `In` must be describable by jsonschema-go
+  (no recursive types, `map[int]…`, `func` or `chan` fields).
+
+## The schema rules
+
+A `json` tag names a field and a `jsonschema` tag describes it. A pointer
+field is optional (`inputSchema` drops it from `required` at every level).
+Unknown fields are refused at every level, and arguments are validated before
+the handler runs, so a handler never sees a bad shape. There are no length or
+range limits; a handler checks them.
+
+## The context
+
+A handler gets the request's context with its 10 s deadline. The SDK drops
+the deadline in stateless JSON mode, so `ServeHTTP` carries `r.Context()`
+under `requestContextKey{}` and the tool call derives from it. A handler must
+return when `ctx` is done.
+
+## Transport
+
+Stateless with JSON responses, no `outputSchema`, and the SDK's DNS-rebinding
+(localhost) check off: every connector needs a bearer token behind `pkg/auth`,
+and a request for a foreign Host is answered like any other.
+
+## Tests
+
+They run behind `pkg/auth`'s middleware with `authtest` tokens
+(`newConnector`, `post`). Counters are package-level `atomic.Int32`.
