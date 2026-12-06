@@ -2276,10 +2276,11 @@ Quorum: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear on revision 14
 
 Round 14:
 Scope: the Base to Base patrol on PR #34 read revision 14. Granite Chief was clear. Its Mainline FUN-1, numbered FUN-51 here, is defended below. Revision 15 adds the note on `Pre-check:` lines at the head of this record, and the full panel re-checked revision 15.
-Pre-check: skipped
-- FUN-51 Round 13 records 'Pre-check: 3 found, 3 fixed' but lists none of the 3 findings: defended: the standard records the pre-check as a count only (design-shapes design, Record), because its findings are fixed before the panel reads the revision; the `- <id>` lines under every round, rounds 10 and 11 included, are the panel's and the patrol's challenges, never the pre-check's; revision 15 states this once at the head of "Design review"
+Pre-check: skipped (not run, which is outside the standard's case for a skip; it ran on revision 16 in round 15)
+- FUN-51 Round 13 records 'Pre-check: 3 found, 3 fixed' but lists none of the 3 findings: defended: the standard records the pre-check as a count only (design-shapes design:249-252), because its findings are fixed or declined before the panel reads the revision; the `- <id>` lines under every round, rounds 10 and 11 included, are the panel's and the patrol's challenges, never the pre-check's; revision 15 states this once at the head of "Design review"
 
 Quorum: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear on revision 15
 
 Round 15:
 Scope: Granite Chief noted on revision 15, outside its lens, two points. Round 14 skipped the pre-check, which the standard skips only after two returns that are not JSON (design-shapes design:283-285) and runs before every re-check (:292-293). And the note at the head of this record said every counted finding was fixed, though revision 12's pre-check declined one. Revision 16 rewords the note. The pre-check ran on revision 16, covering revision 15's lines too, and the full panel re-checked revision 16.
+Pre-check: 3 found, 3 fixed
