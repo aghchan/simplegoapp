@@ -420,3 +420,74 @@ func TestL1NoTokenInLogsOrBodies(t *testing.T) {
 		}
 	}
 }
+
+func TestA11MetadataPathsExact(t *testing.T) {
+	rows := []struct {
+		resource string
+		served   []string
+		notFound string
+		suffix   string
+	}{
+		{"https://a.example/v1//mcp", []string{wellKnown + "/v1//mcp"}, wellKnown + "/v1/mcp", ""},
+		{"https://a.example/v1/{x", []string{wellKnown + "/v1/{x"}, "", ""},
+		{"https://a.example/v1/a%20b", []string{wellKnown + "/v1/a%20b"}, "", `/v1/a%20b"`},
+		{"https://a.example/v1/a%2Fb", []string{wellKnown + "/v1/a%2Fb", wellKnown + "/v1/a/b"}, "", `/v1/a%2Fb"`},
+	}
+
+	for _, row := range rows {
+		t.Run(row.resource, func(t *testing.T) {
+			h, _, iss := newSignInApp(t, row.resource, true)
+			want := `{"resource":"` + row.resource + `","authorization_servers":["` + iss.URL() + `"],"bearer_methods_supported":["header"]}`
+
+			for _, p := range row.served {
+				w := do(h, "GET", p, nil)
+				expectStatus(t, w, 200, p)
+				if ct := w.Header().Get("Content-Type"); ct != "application/json" {
+					t.Errorf("%s: Content-Type = %q", p, ct)
+				}
+				if w.Body.String() != want {
+					t.Errorf("%s: body = %q, want %q", p, w.Body.String(), want)
+				}
+			}
+			if row.notFound != "" {
+				expectStatus(t, do(h, "GET", row.notFound, nil), 401, row.notFound)
+			}
+			if row.suffix != "" {
+				got := do(h, "GET", "/pair", nil).Header().Get("WWW-Authenticate")
+				if !strings.HasSuffix(got, row.suffix) {
+					t.Errorf("WWW-Authenticate = %q, want suffix %q", got, row.suffix)
+				}
+			}
+		})
+	}
+}
+
+func TestA11DispatchEdgeRequests(t *testing.T) {
+	resource := "https://a.example/v1/mcp"
+	h, _, iss := newSignInApp(t, resource, true)
+	want := `{"resource":"` + resource + `","authorization_servers":["` + iss.URL() + `"],"bearer_methods_supported":["header"]}`
+
+	w := do(h, "GET", wellKnown+"/v1/mcp?x=1", nil)
+	expectStatus(t, w, 200, "metadata with a query")
+	if w.Body.String() != want {
+		t.Errorf("metadata with a query: body = %q", w.Body.String())
+	}
+
+	junk := bearer("junk")
+	w = do(h, "GET", "/health", junk)
+	expectStatus(t, w, 200, "/health with a junk token")
+	if w.Body.Len() != 0 {
+		t.Errorf("/health body = %q, want empty", w.Body.String())
+	}
+	w = do(h, "GET", wellKnown, junk)
+	expectStatus(t, w, 200, "metadata with a junk token")
+	if w.Body.String() != want {
+		t.Errorf("metadata with a junk token: body = %q", w.Body.String())
+	}
+
+	w = do(h, "OPTIONS", wellKnown, map[string]string{
+		"Origin":                        "https://client.example",
+		"Access-Control-Request-Method": "GET",
+	})
+	expectStatus(t, w, 204, "preflight on metadata")
+}

@@ -297,7 +297,9 @@ type Config struct {
 Handlers read the caller with `auth.FromContext(r.Context())`, which returns
 the verified `auth.Identity{Subject}`; `ok == false` means no verified caller,
 so the handler refuses. Never combine sign-in with
-`pkghttp.SetAuthMiddleware`: `NewApp` panics when both are set.
+`pkghttp.SetAuthMiddleware`: `NewApp` panics when both are set. While sign-in is
+registered, an app route on `/health` or a metadata path is never reached (see
+`app/CLAUDE.md`).
 
 WorkOS settings: enable Client ID Metadata Document, add a Resource Indicator
 equal to `auth_resource`, and turn public sign-up on.

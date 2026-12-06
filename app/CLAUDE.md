@@ -5,8 +5,10 @@
 Startup: main.go gets host and port from `app.ListenAddr` (reads `HOST` and
 `PORT`), then passes constructors → resolver.go topo-sorts (Kahn) and calls
 each once → router.go injects singletons into controller fields by type →
-`mount` adds the sign-in metadata routes when `auth.NewService` is registered →
-`Handler()` wraps the router in the middleware chain, and `Run()` serves it.
+`mount` returns the router, or, with `auth.NewService` registered, the
+public-path dispatch that answers `/health` and the metadata paths itself →
+`Handler()` wraps that (`App.inner`) in the middleware chain, and `Run()`
+serves it.
 
 ## Resolver rules (resolver.go)
 
@@ -30,6 +32,10 @@ each once → router.go injects singletons into controller fields by type →
   (GET/POST/PUT/DELETE/SOCKET) become routes.
 - Pass the SAME controller pointer to Spec and to HandlerWithOptions inside
   the mount closure — injection targets the Spec argument.
+- While sign-in is registered, an app route on `/health` or a metadata path is
+  never reached. The dispatch answers `GET` there with the framework's handler,
+  and any other method with the `405` problem. Nothing at startup reports such
+  a route.
 - All registration mistakes panic at startup with named messages; keep it
   that way when editing.
 - Middleware chain order in app.go Handler() is load-bearing (logging outside

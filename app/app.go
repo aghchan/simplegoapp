@@ -6,8 +6,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/gorilla/mux"
-
 	"github.com/aghchan/simplegoapp/pkg/auth"
 	pkghttp "github.com/aghchan/simplegoapp/pkg/http"
 	"github.com/aghchan/simplegoapp/pkg/logger"
@@ -27,7 +25,7 @@ type App struct {
 	port     int
 	logger   logger.Logger
 	postgres postgres.Service
-	router   *mux.Router
+	inner    http.Handler
 	signIn   auth.Service
 }
 
@@ -74,14 +72,13 @@ func NewApp(
 	}
 
 	router := newRouter(log, singletons, routes)
-	mount(router, signIn)
 
 	app := &App{
 		logger:   log,
 		host:     host,
 		port:     port,
 		postgres: postgresService.Interface().(postgres.Service),
-		router:   router,
+		inner:    mount(router, signIn),
 		signIn:   signIn,
 	}
 
@@ -94,9 +91,9 @@ func (this *App) runMigrations(models []interface{}) {
 	this.postgres.RunMigrations(models)
 }
 
-// Handler is the router wrapped in the middleware chain. The auth slot holds
-// the sign-in service's middleware when one is registered, else the
-// SetAuthMiddleware hook.
+// Handler is the router, or with sign-in the public-path dispatch in front of
+// it, wrapped in the middleware chain. The auth slot holds the sign-in
+// service's middleware when one is registered, else the SetAuthMiddleware hook.
 func (this *App) Handler() http.Handler {
 	authMW := pkghttp.Auth()
 	if this.signIn != nil {
@@ -104,7 +101,7 @@ func (this *App) Handler() http.Handler {
 	}
 
 	return pkghttp.Chain(
-		this.router,
+		this.inner,
 		pkghttp.RequestID,
 		pkghttp.RequestLogger(this.logger),
 		pkghttp.Recover(this.logger),
