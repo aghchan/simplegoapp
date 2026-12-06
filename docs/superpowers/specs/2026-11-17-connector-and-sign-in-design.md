@@ -281,6 +281,12 @@ func Errorf(format string, args ...any) error
 func NewHandler(logger logger.Logger, info Info, tools []Tool) http.Handler
 ```
 
+- An **`app.Spec` mount** is the closure an app passes to the existing,
+  unchanged `app.Spec(controller, mount func(router *Router))`
+  (app/router.go:25-33). `newRouter` calls it with the app router itself,
+  a `*mux.Router` (`type Router = mux.Router`, app/router.go:18; the call
+  at :95), so it can change the router's fields, such as
+  `MethodNotAllowedHandler`. It is not the framework's **`mount`**.
 - `ListenAddr` returns `HOST` and `PORT` when set and not empty, else the
   defaults. `PORT` must be decimal digits only, from 1 to 65535. Anything
   else panics with `PORT must be a port number from 1 to 65535, got
@@ -385,12 +391,8 @@ raised (app/CLAUDE.md), `takeMCP` raises the second-entry one and
 
 **`mount`** (in `app/router.go`, called by `NewApp`)
 - Is: `mount(router *mux.Router, signIn auth.Service) http.Handler`. It
-  has no result today (`PR #26` app/router.go:157). It is not the closure
-  an app passes to `app.Spec(controller, mount)` (app/router.go:25-33),
-  which this design calls an **`app.Spec` mount**. `newRouter` calls that
-  closure with the app router itself, a `*mux.Router` (`type Router =
-  mux.Router`, app/router.go:18; the call at :95), so an `app.Spec` mount
-  can change the router's fields, such as `MethodNotAllowedHandler`.
+  has no result today (`PR #26` app/router.go:157). It is not an
+  **`app.Spec` mount** ("Go surface").
 - Inputs: the router `newRouter` returns, and the `auth.Service`
   singleton, or nil when none is registered. Its signature is the same in
   §2 and §3.
@@ -2226,4 +2228,5 @@ Sign-off, 2026-12-06: the owner approved the design, the designer's calls as a w
 
 Round 12:
 Scope: the re-check of revisions 12 and 13 by the full panel, and the Base to Base patrol on PR #34, which read revision 12: its GOAL-1 (no Quorum line) is answered by this re-check, which reads every change since revision 11, round 11's revisions included; its Mainline FUN-1, numbered FUN-48 here, is revised in revision 13.
+Pre-check: 2 found, 2 fixed
 - FUN-48 M14 clash test relies on a mount that sets MethodNotAllowedHandler = nil, which no section describes: revised API contract
