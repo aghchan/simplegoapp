@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -34,6 +35,9 @@ func readConfig(config map[string]interface{}) settings {
 	if issuer == "" {
 		panic("auth: auth_issuer must be set")
 	}
+	if !isAbsoluteURL(issuer) {
+		panic("auth: auth_issuer must be an absolute URL")
+	}
 	if strings.HasSuffix(issuer, "/") {
 		panic("auth: auth_issuer must not end in /")
 	}
@@ -41,13 +45,15 @@ func readConfig(config map[string]interface{}) settings {
 	if resource == "" {
 		panic("auth: auth_resource must be set")
 	}
-	u, err := url.Parse(resource)
-	if err != nil || u.Scheme == "" || u.Host == "" {
+	if !isAbsoluteURL(resource) {
 		panic("auth: auth_resource must be an absolute URL")
 	}
+	u, _ := url.Parse(resource)
 
 	if jwksURL == "" {
 		jwksURL = issuer + "/oauth2/jwks"
+	} else if !isAbsoluteURL(jwksURL) {
+		panic("auth: auth_jwks_url must be an absolute URL")
 	}
 
 	if os.Getenv("ENV") == "PRODUCTION" {
@@ -76,4 +82,24 @@ func readConfig(config map[string]interface{}) settings {
 		metadataURL:   metadataURL,
 		metadataPaths: paths,
 	}
+}
+
+func isAbsoluteURL(value string) bool {
+	if !strings.HasPrefix(value, "http://") && !strings.HasPrefix(value, "https://") {
+		return false
+	}
+	if strings.ContainsAny(value, "?#") {
+		return false
+	}
+	u, err := url.Parse(value)
+	if err != nil || u.User != nil || u.Hostname() == "" {
+		return false
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return false
+		}
+	}
+	return true
 }

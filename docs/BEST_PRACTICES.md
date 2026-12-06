@@ -276,8 +276,11 @@ public` and nothing changes.
 Four config keys, none a secret, so they are committed in `config.yml` and
 set in `local.yml`: `auth_provider` (`workos`), `auth_issuer`,
 `auth_resource` (this API's absolute URL, the token audience) and the
-optional `auth_jwks_url` (default `<auth_issuer>/oauth2/jwks`). In production
-(`ENV=PRODUCTION`) the URLs must start with `https://` or startup panics.
+optional `auth_jwks_url` (default `<auth_issuer>/oauth2/jwks`).
+`auth_issuer`, `auth_resource` and a set `auth_jwks_url` must be absolute
+URLs: a lower-case `http://` or `https://`, a host, a port from 1 to 65535 if
+any, and no userinfo, `?` or `#`. In production (`ENV=PRODUCTION`) they must
+also start with `https://`. Otherwise startup panics.
 An app declares the keys in its config struct under these `config:` names:
 
 ```go

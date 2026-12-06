@@ -29,12 +29,21 @@ type Config struct {
 | key | required | default | meaning |
 |---|---|---|---|
 | `auth_provider` | yes | none | `workos`; empty or unknown panics |
-| `auth_issuer` | yes | none | the authorization server's issuer URL, no trailing `/` |
+| `auth_issuer` | yes | none | the authorization server's issuer: an absolute URL, no trailing `/` |
 | `auth_resource` | yes | none | this API's absolute URL: the token audience and the metadata `resource` |
-| `auth_jwks_url` | no | `<auth_issuer>/oauth2/jwks` | where the signing key set is fetched |
+| `auth_jwks_url` | no | `<auth_issuer>/oauth2/jwks` | where the signing key set is fetched; when set, an absolute URL |
 
-In production (`ENV=PRODUCTION`) `auth_issuer`, `auth_resource` and
-`auth_jwks_url` must each start with `https://`, or construction panics.
+An absolute URL is a lower-case `http://` or `https://`, a host, a port from
+1 to 65535 if any, and no userinfo, `?` or `#`. Construction runs these checks
+in order and the first failure is the panic: `auth_provider` empty or
+unknown; `auth_issuer` empty, not absolute
+(`auth: auth_issuer must be an absolute URL`), ending in `/`;
+`auth_resource` empty, not absolute
+(`auth: auth_resource must be an absolute URL`); `auth_jwks_url` set and not
+absolute (`auth: auth_jwks_url must be an absolute URL`); then, in production
+(`ENV=PRODUCTION`), `auth_issuer`, `auth_resource` and `auth_jwks_url` in that
+order, a value not starting with `https://`
+(`auth: in production <key> must start with https://`).
 
 ## WorkOS environment
 
