@@ -2269,3 +2269,5 @@ Pre-check: 2 found, 2 fixed
 Round 13:
 Scope: the re-check of revision 14, which answers round 12's BLD-26, FUN-49 and FUN-50, by the full panel. Round 12's pre-check count is the pre-check of revision 13; its four lines are the patrol's FUN-48 and the panel's three.
 Pre-check: 3 found, 3 fixed
+
+Quorum: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear on revision 14
