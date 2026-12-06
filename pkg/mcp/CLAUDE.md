@@ -43,3 +43,22 @@ and a request for a foreign Host is answered like any other.
 
 They run behind `pkg/auth`'s middleware with `authtest` tokens
 (`newConnector`, `post`). Counters are package-level `atomic.Int32`.
+
+## Errors and logs
+
+- `mcp.Errorf` is for a mistake in the caller's request. Its text reaches
+  Claude, cut at 1 KiB on a rune boundary. `%w` wraps, and a wrapped
+  `Errorf` is found with `errors.As`, so only its own message is sent.
+- Any other error, a failed marshal of `Out`, or a panic reaches Claude as
+  `internal error`. A value returned beside an error is dropped. A result
+  over 256 KiB is `result too large`.
+- One `tool call` line per call: `tool`, `subject`, `outcome`, `duration_ms`
+  (int64) and `request_id`. `error_types` joins `outcome=error`;
+  `panic_type` and `stack` join `outcome=panic`. Outcomes: `ok`,
+  `invalid arguments`, `busy`, `caller error` (Info), `error`, `panic`,
+  `result too large` (Error).
+- `error_types` and `panic_type` carry types only, and the stack carries
+  function, file and line, no argument words. No line holds a token, header,
+  argument, result or error text.
+- An app that wants an error's text logs it in its own code, under its own
+  rules.
