@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
 
@@ -75,8 +74,7 @@ func run(ctx context.Context, call func(context.Context) (any, error)) (res *sdk
 
 	out, err := call(ctx)
 	if err != nil {
-		var ce *callerError
-		if errors.As(err, &ce) {
+		if ce := findCallerError(err); ce != nil {
 			return toolError(cut(ce.Error(), maxCallerErrorBytes)), "caller error", nil
 		}
 		return toolError("internal error"), "error", []any{"error_types", errorTypes(err)}

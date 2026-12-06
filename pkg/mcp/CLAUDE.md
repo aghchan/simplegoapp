@@ -48,7 +48,8 @@ They run behind `pkg/auth`'s middleware with `authtest` tokens
 
 - `mcp.Errorf` is for a mistake in the caller's request. Its text reaches
   Claude, cut at 1 KiB on a rune boundary. `%w` wraps, and a wrapped
-  `Errorf` is found with `errors.As`, so only its own message is sent.
+  `Errorf` is found along the `Unwrap` tree (at most 64 errors are visited, so a
+  self-wrapping error cannot hang a call), so only its own message is sent.
 - Any other error, a failed marshal of `Out`, or a panic reaches Claude as
   `internal error`. A value returned beside an error is dropped. A result
   over 256 KiB is `result too large`.

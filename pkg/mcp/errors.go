@@ -13,6 +13,7 @@ const (
 	maxErrorTypes       = 8
 	maxErrorTypesBytes  = 512
 	maxStackFrames      = 32
+	maxCallerSearch     = 64
 )
 
 // callerError marks an error whose text may reach the model.
@@ -74,4 +75,33 @@ func panicStack() string {
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+// findCallerError is the first *callerError along err's Unwrap tree, in the
+// order errors.As visits it, or nil. It looks at no more than 64 errors, so a
+// self-wrapping error cannot hang a call.
+func findCallerError(err error) *callerError {
+	budget := maxCallerSearch
+	return searchCallerError(err, &budget)
+}
+
+func searchCallerError(err error, budget *int) *callerError {
+	if err == nil || *budget == 0 {
+		return nil
+	}
+	*budget--
+	if ce, ok := err.(*callerError); ok {
+		return ce
+	}
+	switch u := err.(type) {
+	case interface{ Unwrap() error }:
+		return searchCallerError(u.Unwrap(), budget)
+	case interface{ Unwrap() []error }:
+		for _, inner := range u.Unwrap() {
+			if ce := searchCallerError(inner, budget); ce != nil {
+				return ce
+			}
+		}
+	}
+	return nil
 }

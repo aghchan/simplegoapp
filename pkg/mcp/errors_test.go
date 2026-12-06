@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	pkghttp "github.com/aghchan/simplegoapp/pkg/http"
@@ -382,5 +383,47 @@ func TestErrorfCutAtRuneBoundary(t *testing.T) {
 	r := decodeCall(t, c.post("user-1", toolCall("cutter", `{"mode":""}`)))
 	if r.Text != strings.Repeat("a", 1023) || !utf8.ValidString(r.Text) {
 		t.Fatalf("text len %d", len(r.Text))
+	}
+}
+
+func TestSelfWrappingErrorReturns(t *testing.T) {
+	c := newConnector(t, failTool("selfwrap", func(in msgIn) (emptyOut, error) {
+		return emptyOut{}, &selfError{}
+	}))
+	done := make(chan callResult, 1)
+	go func() { done <- decodeCall(t, c.post("user-1", toolCall("selfwrap", `{"mode":""}`))) }()
+	select {
+	case r := <-done:
+		if !r.IsError || r.Text != "internal error" || onlyLine(t, c).kv["outcome"] != "error" {
+			t.Fatalf("result %+v, log %s", r, c.log.text())
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("call with a self-wrapping error did not return")
+	}
+}
+
+func TestErrorfInJoin(t *testing.T) {
+	c := newConnector(t, failTool("joined", func(in msgIn) (emptyOut, error) {
+		return emptyOut{}, errors.Join(errors.New("a"), Errorf("trip not found"))
+	}))
+	r := decodeCall(t, c.post("user-1", toolCall("joined", `{"mode":""}`)))
+	if r.Text != "trip not found" || onlyLine(t, c).kv["outcome"] != "caller error" {
+		t.Fatalf("result %+v, log %s", r, c.log.text())
+	}
+}
+
+func TestFindCallerErrorBudget(t *testing.T) {
+	chain := func(depth int) error {
+		err := Errorf("deep")
+		for i := 0; i < depth; i++ {
+			err = fmt.Errorf("w: %w", err)
+		}
+		return err
+	}
+	if findCallerError(chain(100)) != nil {
+		t.Fatal("found a caller error past the budget")
+	}
+	if ce := findCallerError(chain(10)); ce == nil || ce.Error() != "deep" {
+		t.Fatalf("depth 10: %v", ce)
 	}
 }
