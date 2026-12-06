@@ -819,13 +819,29 @@ and set in its `local.yml`.
 **Absolute URL.** A value is an absolute URL when `url.Parse` succeeds;
 the value as written starts with `http://` or `https://` in lower case;
 `Hostname()` is not empty; `Port()` is empty or a decimal number from 1
-to 65535; and the value has no `?` and no `#`. So `HTTPS://auth.example`
-is not absolute, though `url.Parse` lower-cases its scheme, and neither
-is `https://:8080`, whose host is only a port. A query is refused because
-one in `auth_issuer` would break the default key-set URL,
-`<auth_issuer>/oauth2/jwks`. This rule is the one meant
-wherever this design says `auth_issuer`, `auth_resource` or
-`auth_jwks_url` is an absolute URL.
+to 65535; the URL has no userinfo (`User` is nil); and the value has no
+`?` and no `#`. So `HTTPS://auth.example` is not absolute, though
+`url.Parse` lower-cases its scheme, and neither is `https://:8080`, whose
+host is only a port. Each part has a reason for every key it covers:
+- A port outside 1-65535, which `url.Parse` accepts, names a URL nothing
+  can reach, so the key could never work; a startup panic names it
+  instead of every token failing at request time.
+- A query or a fragment in `auth_issuer` would break the default key-set
+  URL, `<auth_issuer>/oauth2/jwks`.
+- In `auth_resource`, a query, a fragment or userinfo is dropped from the
+  metadata URL `<M>`, which is built from the scheme, the host and the
+  escaped path only (`PR #26` pkg/auth/config.go:65-70), while the
+  token's `aud` must still contain the whole string, so the two would
+  disagree.
+- Userinfo in `auth_issuer` or `auth_jwks_url` is a credential in config,
+  and Go's client sends it as Basic auth on every key-set fetch
+  (net/http/client.go:246, go1.24.7).
+- A fragment is never sent in a request, so in `auth_jwks_url` it can
+  only be a typo. A query there is refused too, though a key-set URL
+  could carry one ("Decisions").
+
+This rule is the one meant wherever this design says `auth_issuer`,
+`auth_resource` or `auth_jwks_url` is an absolute URL.
 
 **Sign-in config checks.** `auth.NewService` runs these in this order, and
 the first that fails names the startup panic. The order is PR #26's
@@ -953,9 +969,10 @@ of any kind reaches the framework log from a tool call.
   such as a Postgres message that quotes an argument, never reaches the
   framework log. `pkg/mcp/CLAUDE.md` says that an app that wants an
   error's text logs it in its own code, under its own rules.
-- **Panics.** The log gets the tool name, the request id, the panic
-  value's type (for example `runtime.boundsError`, `string` or
-  `*errors.errorString`) and the stack. It never gets the value's text,
+- **Panics.** The log gets the tool name, the request id, one field,
+  `panic_type`, a string holding the panic value's type as `%T` prints it
+  (for example `runtime.boundsError`, `string` or `*errors.errorString`),
+  and the stack. It never gets the value's text,
   for any value, a `runtime.Error` included. The stack is function names
   with file:line, taken from `runtime.Callers` and `runtime.CallersFrames`,
   at most 32 frames. It is never `runtime/debug.Stack`, whose frames print
@@ -1113,8 +1130,9 @@ account.
   these `auth_resource` values panics with `auth: auth_resource must be an
   absolute URL`: `a.example`, `https://`, `localhost:8080`,
   `a.example:8443`, `http://[::1`, `a.example/`, `https://:8080`,
-  `https://a.example:99999`, `https://a.example?x=1` and
-  `https://a.example#f`. By the check order there, each of these panics
+  `https://a.example:99999`, `https://a.example?x=1`,
+  `https://a.example#f` and `https://u:p@a.example`. By the check order
+  there, each of these panics
   with the message shown:
   - with `ENV=PRODUCTION`, an `auth_resource` of `http://a`, which passes
     every other check: `auth: in production auth_resource must start
@@ -1126,8 +1144,8 @@ account.
     auth_resource must be an absolute URL`, since check 6 precedes check 8
   - outside production, an `auth_jwks_url` of `jwks.example/keys`,
     `localhost:8080/jwks`, `https://:8080`, `https://a.example:99999`,
-    `https://a.example?x=1` or `https://a.example#f`: `auth:
-    auth_jwks_url must be an absolute URL`
+    `https://a.example?x=1`, `https://a.example#f` or
+    `https://u@a.example`: `auth: auth_jwks_url must be an absolute URL`
 
   The controls start: an `auth_resource` of `https://a.example:8443`, and
   a set and valid `auth_jwks_url` of `https://auth.example/keys` or
@@ -1209,8 +1227,9 @@ account.
   - outside production, `HTTPS://auth.example`: `auth: auth_issuer must be
     an absolute URL`, since the rule reads the value as written
   - outside production, `https://:8080`, `https://auth.example:99999`,
-    `https://auth.example?x=1` and `https://auth.example#f`: `auth:
-    auth_issuer must be an absolute URL`
+    `https://auth.example?x=1`, `https://auth.example#f` and
+    `https://u:p@auth.example`: `auth: auth_issuer must be an absolute
+    URL`
 
   The controls, `https://auth.example` and `https://auth.example:8443`,
   start.
@@ -1304,13 +1323,12 @@ the SDK's client)
   `*fmt.wrapError, *errors.errorString`.
 - M5. `panic("MARKER-q7z1")`, `panic(errors.New("MARKER-q7z1"))` and
   `panic(nil)`: `isError: true`, `internal error`, and the next call
-  succeeds. The log has the tool name, the value's type and the stack.
-  The types are `string`, `*errors.errorString` and, for `panic(nil)`,
-  `*runtime.PanicNilError` (Go 1.21 and later). `MARKER-q7z1` appears
-  nowhere in the log; the control is that the value's type, `string` or
-  `*errors.errorString`, does appear. A panic from indexing a 3-element
-  slice with an integer argument of 987654: the log holds
-  `runtime.boundsError` and a stack of function names with file:line,
+  succeeds. The log has the tool name, `panic_type` and the stack.
+  `panic_type` is exactly `string`, `*errors.errorString` and, for
+  `panic(nil)`, `*runtime.PanicNilError` (Go 1.21 and later), and
+  `MARKER-q7z1` appears nowhere in the log. A panic from indexing a
+  3-element slice with an integer argument of 987654: `panic_type` is
+  exactly `runtime.boundsError`, the stack is function names with file:line,
   and neither `987654` nor its hex forms `f1206` and `0xf1206` appear
   anywhere in the log. The slot counters and maps are empty afterwards.
 - M6. An unknown tool: JSON-RPC error `-32602`. A body that is not JSON-RPC:
@@ -1393,9 +1411,13 @@ the SDK's client)
   A2's response on the connector path. A valid token: the handler returns
   the caller's subject. An `OPTIONS` preflight with
   `Access-Control-Request-Method: POST` to the connector without a token:
-  `204`. The routes slice holds an `app.Spec` route, the `app.MCP` entry
-  and a path pair, in that order; with a valid token both routes answer
-  as they do without the entry, so `takeMCP` passed them on in order.
+  `204`. The routes slice holds a `/x/{slug}` `GET` path pair, the
+  `app.MCP` entry and an `app.Spec` route for `GET /x/other`, in that
+  order. With a valid token, `GET /x/other` gets the path pair's answer,
+  since the router takes the first route that matches. A second app with
+  the two routes swapped, the entry still between them, gets the
+  `app.Spec` route's answer. So `takeMCP` passed the routes on in order.
+  Neither route answers the connector path.
 - M16. Reader places, with bodies sent slowly:
   - Subject A's 9th slow request gets `503 connector busy` with
     `Retry-After: 1`, and subject B's is read.
@@ -1820,6 +1842,13 @@ the sign-in requirement. thetraveler requires v0.6.0.
   accepting any string, which hides the typo until the first sign-in
   fails. Accepts: one more startup panic per key, for a value that could
   never verify a token.
+- The absolute-URL rule applies whole to all three keys, its query ban
+  on `auth_jwks_url` included **(designer's call)**. Why: every other
+  part has a reason for each key (Infrastructure, "Absolute URL"), and
+  one rule gives one message per key and one list of cases (A13, A17)
+  (review BLD-26). Over: a rule per key that lets `auth_jwks_url` keep a
+  query. Accepts: a key-set URL that needs a query is refused at
+  startup; the default, `<auth_issuer>/oauth2/jwks`, has none.
 - With sign-in registered, a request on a public path is answered by the
   framework's own handlers, so no app route can answer it **(designer's
   call)**. Why: the middleware exempts those paths by path alone, so an app
@@ -1937,7 +1966,8 @@ the sign-in requirement. thetraveler requires v0.6.0.
   field, `error_types`, with the walk and the value bounded as Security,
   "Logs and errors" states, and no message; an `mcp.Errorf` is logged as
   `caller error`, with no message; and a panic is logged as its value's
-  type and a stack of function names with file:line, never the value's
+  type, in one field, `panic_type`, and a stack of function names with
+  file:line, never the value's
   text, a `runtime.Error`'s included **(designer's call)**. Why: an
   error or panic value from app code can quote a tool argument, which
   goal 9 keeps out of error bodies and log lines, and a driver error
@@ -2026,8 +2056,8 @@ the sign-in requirement. thetraveler requires v0.6.0.
   and `pkg/mcp`.
 - Whether the metadata handler is hand-written or the SDK's helper; the
   bytes are fixed above.
-- Log field names beyond the five listed under "Security" and
-  `error_types`.
+- Log field names beyond the five listed under "Security",
+  `error_types` and `panic_type`.
 - The wording of the new `CLAUDE.md` files and doc sections.
 - The shape of B1.
 
@@ -2230,3 +2260,6 @@ Round 12:
 Scope: the re-check of revisions 12 and 13 by the full panel, and the Base to Base patrol on PR #34, which read revision 12: its GOAL-1 (no Quorum line) is answered by this re-check, which reads every change since revision 11, round 11's revisions included; its Mainline FUN-1, numbered FUN-48 here, is revised in revision 13.
 Pre-check: 2 found, 2 fixed
 - FUN-48 M14 clash test relies on a mount that sets MethodNotAllowedHandler = nil, which no section describes: revised API contract
+- BLD-26 The absolute-URL rule's port range and its ban on `?` and `#` apply to all three keys, but the stated reason covers only a query in `auth_issuer`: revised Infrastructure and dependencies
+- FUN-49 M15's 'passed them on in order' claim cannot fail: the routes it uses do not overlap: revised How we'll know it works
+- FUN-50 M5's control for the panic type is satisfied by unrelated log text: revised Security
