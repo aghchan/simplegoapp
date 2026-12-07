@@ -2,8 +2,8 @@
   "version": 0.6,
   "generator": "Overpass API 0.7.62.11 87bfad18",
   "osm3s": {
-    "timestamp_osm_base": "2026-11-02T21:01:02Z",
-    "timestamp_areas_base": "2026-11-02T17:07:35Z",
+    "timestamp_osm_base": "2026-12-07T23:23:06Z",
+    "timestamp_areas_base": "2026-12-07T19:15:57Z",
     "copyright": "The data included in this document is from www.openstreetmap.org. The data is made available under ODbL."
   },
   "elements": [
@@ -27,6 +27,7 @@
   "id": 261447174,
   "tags": {
     "name": "Solace",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -36,6 +37,7 @@
   "id": 261447175,
   "tags": {
     "name": "Supreme",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -45,6 +47,7 @@
   "id": 261447176,
   "tags": {
     "name": "Orion",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -54,6 +57,7 @@
   "id": 261447177,
   "tags": {
     "name": "Nugget",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -63,6 +67,7 @@
   "id": 261448814,
   "tags": {
     "name": "Hillside",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -72,6 +77,7 @@
   "id": 261448815,
   "tags": {
     "name": "Walker",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -81,6 +87,7 @@
   "id": 261448816,
   "tags": {
     "name": "Dakota",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -90,7 +97,8 @@
   "id": 261448817,
   "tags": {
     "name": "Solace",
-    "piste:difficulty": "advanced",
+    "operator": "Deer Valley Resort",
+    "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
 },
@@ -99,6 +107,7 @@
   "id": 261448818,
   "tags": {
     "name": "Ore Cart",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -108,6 +117,7 @@
   "id": 261448819,
   "tags": {
     "name": "Domingo",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -133,6 +143,7 @@
   "id": 261448822,
   "tags": {
     "name": "Conviction",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -142,6 +153,7 @@
   "id": 261448823,
   "tags": {
     "name": "Buckeye",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -151,6 +163,7 @@
   "id": 261448824,
   "tags": {
     "name": "Empire Bowl",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -160,6 +173,7 @@
   "id": 261448825,
   "tags": {
     "name": "Webster",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -169,6 +183,7 @@
   "id": 261448826,
   "tags": {
     "name": "Argus",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -179,6 +194,7 @@
   "tags": {
     "gladed": "yes",
     "name": "Centennial",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -188,6 +204,7 @@
   "id": 261448828,
   "tags": {
     "name": "Pearl",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -197,6 +214,7 @@
   "id": 261448830,
   "tags": {
     "name": "Magnet",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -206,6 +224,7 @@
   "id": 261449725,
   "tags": {
     "name": "Lucky Jack",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -225,6 +244,7 @@
   "id": 261449727,
   "tags": {
     "name": "Daly Chute 8",
+    "operator": "Deer Valley Resort",
     "patrolled": "yes",
     "piste:difficulty": "expert",
     "piste:grooming": "mogul",
@@ -236,6 +256,7 @@
   "id": 261449728,
   "tags": {
     "name": "Bandana",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -245,6 +266,7 @@
   "id": 261449729,
   "tags": {
     "name": "Daly Chute 6",
+    "operator": "Deer Valley Resort",
     "patrolled": "yes",
     "piste:difficulty": "expert",
     "piste:grooming": "mogul",
@@ -264,7 +286,8 @@
   "type": "way",
   "id": 261450431,
   "tags": {
-    "name": "Cresent",
+    "name": "Crescent",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -274,6 +297,7 @@
   "id": 261450432,
   "tags": {
     "name": "Fairview",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -283,6 +307,7 @@
   "id": 261450433,
   "tags": {
     "name": "Deer Hollow",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -292,6 +317,7 @@
   "id": 261450434,
   "tags": {
     "name": "Jordanelle",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -301,6 +327,7 @@
   "id": 261450435,
   "tags": {
     "name": "Mountaineer",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -310,6 +337,7 @@
   "id": 261450436,
   "tags": {
     "name": "Silver Hill",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -319,6 +347,7 @@
   "id": 261450437,
   "tags": {
     "name": "Dynamic",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -328,6 +357,7 @@
   "id": 261451464,
   "tags": {
     "name": "Sunrise",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -337,6 +367,7 @@
   "id": 261451465,
   "tags": {
     "name": "Wide West",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -346,6 +377,7 @@
   "id": 261451466,
   "tags": {
     "name": "Big Stick",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -355,6 +387,7 @@
   "id": 261451467,
   "tags": {
     "name": "White Owl",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -364,6 +397,7 @@
   "id": 261451468,
   "tags": {
     "name": "Champion",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -373,6 +407,7 @@
   "id": 261451469,
   "tags": {
     "name": "Rosebud",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -382,6 +417,7 @@
   "id": 261451473,
   "tags": {
     "name": "Rising Star",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -391,6 +427,7 @@
   "id": 261451477,
   "tags": {
     "name": "Navigator",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -400,6 +437,7 @@
   "id": 261451481,
   "tags": {
     "name": "Last Chance",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -409,6 +447,7 @@
   "id": 261451487,
   "tags": {
     "name": "Silver Link",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -418,6 +457,7 @@
   "id": 261451490,
   "tags": {
     "name": "Little Kate",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -427,6 +467,7 @@
   "id": 261451493,
   "tags": {
     "name": "Roamer",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -436,6 +477,7 @@
   "id": 261451496,
   "tags": {
     "name": "Silver Dollar",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -445,6 +487,7 @@
   "id": 261451499,
   "tags": {
     "name": "Solid Muldoon",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -454,6 +497,7 @@
   "id": 261451503,
   "tags": {
     "name": "Little Stick",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -463,6 +507,7 @@
   "id": 261451506,
   "tags": {
     "name": "Lucky Bill",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -472,6 +517,7 @@
   "id": 261451508,
   "tags": {
     "name": "Know You Don't",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -481,6 +527,7 @@
   "id": 261451511,
   "tags": {
     "name": "Little Stick",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -490,6 +537,7 @@
   "id": 261451517,
   "tags": {
     "name": "Kimberly",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -499,6 +547,7 @@
   "id": 261451520,
   "tags": {
     "name": "Success",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -508,6 +557,7 @@
   "id": 261451521,
   "tags": {
     "name": "Dew Drop",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -517,6 +567,7 @@
   "id": 261451776,
   "tags": {
     "name": "Sultan Connection",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -526,6 +577,7 @@
   "id": 261451777,
   "tags": {
     "name": "McHenry",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -535,6 +587,7 @@
   "id": 261611764,
   "tags": {
     "name": "Trainer",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -544,6 +597,7 @@
   "id": 261611765,
   "tags": {
     "name": "Birdseye",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -553,6 +607,7 @@
   "id": 261611766,
   "tags": {
     "name": "Gilt Edge",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -562,6 +617,7 @@
   "id": 261611767,
   "tags": {
     "name": "Ontario",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -571,6 +627,7 @@
   "id": 261611770,
   "tags": {
     "name": "Sunset",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -580,6 +637,7 @@
   "id": 261611771,
   "tags": {
     "name": "Homeward Bound",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -589,6 +647,7 @@
   "id": 261612415,
   "tags": {
     "name": "Little Reb",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -607,6 +666,7 @@
   "id": 261612417,
   "tags": {
     "name": "Nabob",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -617,6 +677,7 @@
   "tags": {
     "gladed": "yes",
     "name": "Sunset Glade",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -626,6 +687,7 @@
   "id": 261612419,
   "tags": {
     "name": "Emerald",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -635,6 +697,7 @@
   "id": 261612420,
   "tags": {
     "name": "North Star",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -644,6 +707,7 @@
   "id": 261613507,
   "tags": {
     "name": "Rattler",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -653,6 +717,7 @@
   "id": 261613508,
   "tags": {
     "name": "Wizard",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -662,6 +727,7 @@
   "id": 261613510,
   "tags": {
     "name": "Legal Tender",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -671,6 +737,7 @@
   "id": 261613511,
   "tags": {
     "name": "Keno",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -680,6 +747,7 @@
   "id": 261613818,
   "tags": {
     "name": "Reward",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -689,6 +757,7 @@
   "id": 261613820,
   "tags": {
     "name": "Tycoon",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -698,6 +767,7 @@
   "id": 261871743,
   "tags": {
     "name": "Hidden Treasure",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -707,6 +777,7 @@
   "id": 261871744,
   "tags": {
     "name": "Hidden Treasure",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -716,6 +787,7 @@
   "id": 261871745,
   "tags": {
     "name": "Gnat's Eye",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -725,6 +797,7 @@
   "id": 261871747,
   "tags": {
     "name": "Lucky Star",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -734,6 +807,7 @@
   "id": 261871748,
   "tags": {
     "name": "Hawkeye",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -743,6 +817,7 @@
   "id": 261871749,
   "tags": {
     "name": "Lost Boulder",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -752,6 +827,7 @@
   "id": 261872551,
   "tags": {
     "name": "Sidewinder",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -760,7 +836,8 @@
   "type": "way",
   "id": 261872554,
   "tags": {
-    "name": "Blue Bell",
+    "name": "Bluebell",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -770,6 +847,7 @@
   "id": 261872556,
   "tags": {
     "name": "Mountain Daisy",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -779,7 +857,8 @@
   "id": 261872558,
   "tags": {
     "name": "Silver Buck",
-    "piste:difficulty": "easy",
+    "operator": "Deer Valley Resort",
+    "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
 },
@@ -795,8 +874,9 @@
   "type": "way",
   "id": 261872562,
   "tags": {
-    "name": "Blue Bell",
-    "piste:difficulty": "easy",
+    "name": "Bluebell",
+    "operator": "Deer Valley Resort",
+    "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
 },
@@ -805,6 +885,7 @@
   "id": 261872565,
   "tags": {
     "name": "Silver Buck",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -814,6 +895,7 @@
   "id": 261872568,
   "tags": {
     "name": "Lily",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -831,6 +913,7 @@
   "id": 261873484,
   "tags": {
     "name": "Peeler",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -840,6 +923,7 @@
   "id": 261873485,
   "tags": {
     "name": "Gemini",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -849,6 +933,7 @@
   "id": 261873486,
   "tags": {
     "name": "Lower Lily",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -858,6 +943,7 @@
   "id": 261873487,
   "tags": {
     "name": "Star Gazer",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -867,6 +953,7 @@
   "id": 261873488,
   "tags": {
     "name": "Square Deal",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -876,6 +963,7 @@
   "id": 261873489,
   "tags": {
     "name": "Three Ply",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -885,6 +973,7 @@
   "id": 261873490,
   "tags": {
     "name": "Woodside",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -894,6 +983,7 @@
   "id": 261873491,
   "tags": {
     "name": "Banner",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -903,6 +993,7 @@
   "id": 261873492,
   "tags": {
     "name": "Custer",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -920,7 +1011,8 @@
   "id": 261874740,
   "tags": {
     "name": "Stein's Way",
-    "piste:difficulty": "intermediate",
+    "operator": "Deer Valley Resort",
+    "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
 },
@@ -929,6 +1021,7 @@
   "id": 261874741,
   "tags": {
     "name": "Finis",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -938,6 +1031,7 @@
   "id": 261874742,
   "tags": {
     "name": "Perseverance",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -947,6 +1041,7 @@
   "id": 261874743,
   "tags": {
     "name": "Trump",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -956,6 +1051,7 @@
   "id": 261874744,
   "tags": {
     "name": "Edgar's Alley",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -965,6 +1061,7 @@
   "id": 261875261,
   "tags": {
     "name": "Star",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -974,6 +1071,7 @@
   "id": 261875262,
   "tags": {
     "name": "Paradise",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -983,6 +1081,7 @@
   "id": 261875263,
   "tags": {
     "name": "Narrow Gauge",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -992,6 +1091,7 @@
   "id": 261875264,
   "tags": {
     "name": "Morning Star",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -1001,6 +1101,7 @@
   "id": 261875265,
   "tags": {
     "name": "Fortune Teller",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -1010,6 +1111,7 @@
   "id": 261875266,
   "tags": {
     "name": "Free Thinker",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -1019,6 +1121,7 @@
   "id": 261875267,
   "tags": {
     "name": "Orient Express",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -1028,6 +1131,7 @@
   "id": 261875950,
   "tags": {
     "name": "Perseverance Bowl",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -1037,6 +1141,7 @@
   "id": 261875951,
   "tags": {
     "name": "Mayflower Chutes",
+    "operator": "Deer Valley Resort",
     "patrolled": "yes",
     "piste:difficulty": "expert",
     "piste:type": "downhill"
@@ -1047,8 +1152,9 @@
   "id": 261875952,
   "tags": {
     "name": "Mayflower Bowl",
+    "operator": "Deer Valley Resort",
     "patrolled": "yes",
-    "piste:difficulty": "expert",
+    "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
 },
@@ -1057,6 +1163,7 @@
   "id": 261875953,
   "tags": {
     "name": "Ruins Of Pompeii",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -1067,6 +1174,7 @@
   "tags": {
     "gladed": "yes",
     "name": "Triangle Trees",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -1076,6 +1184,7 @@
   "id": 261875955,
   "tags": {
     "name": "Peerless",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -1085,6 +1194,7 @@
   "id": 261875956,
   "tags": {
     "name": "Blue Ledge",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -1094,6 +1204,7 @@
   "id": 261875957,
   "tags": {
     "name": "Evergreen",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -1103,6 +1214,7 @@
   "id": 261875958,
   "tags": {
     "name": "Grizzly",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -1112,6 +1224,7 @@
   "id": 261875959,
   "tags": {
     "name": "Thunderer",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -1121,6 +1234,7 @@
   "id": 261876127,
   "tags": {
     "name": "Lady Morgan Bowl",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -1130,6 +1244,7 @@
   "id": 369100741,
   "tags": {
     "name": "Jordanelle",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -1141,6 +1256,7 @@
     "bridge": "yes",
     "layer": "1",
     "name": "Jordanelle",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -1150,6 +1266,7 @@
   "id": 777199441,
   "tags": {
     "name": "Ontario Bowl",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:grooming": "backcountry",
     "piste:type": "downhill"
@@ -1161,6 +1278,7 @@
   "tags": {
     "area": "yes",
     "name": "Ontario Bowl",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:grooming": "backcountry",
     "piste:type": "downhill"
@@ -1253,7 +1371,8 @@
   "id": 875650366,
   "tags": {
     "name": "Deer Hollow",
-    "piste:difficulty": "intermediate",
+    "operator": "Deer Valley Resort",
+    "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
 },
@@ -1270,7 +1389,8 @@
   "type": "way",
   "id": 880826844,
   "tags": {
-    "name": "Little Bdll",
+    "name": "Little Bell",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -1293,6 +1413,7 @@
   "id": 1077733742,
   "tags": {
     "name": "Woodside",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -1304,6 +1425,7 @@
     "bridge": "yes",
     "layer": "1",
     "name": "Woodside",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -1313,6 +1435,7 @@
   "id": 1079358014,
   "tags": {
     "name": "Ontario",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -1329,6 +1452,7 @@
     "layer": "1",
     "motor_vehicle": "private",
     "name": "Trump",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill",
     "surface": "unpaved"
@@ -1355,7 +1479,8 @@
   "id": 1079561217,
   "tags": {
     "name": "Silver Buck",
-    "piste:difficulty": "easy",
+    "operator": "Deer Valley Resort",
+    "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
 },
@@ -1366,7 +1491,8 @@
     "bridge": "yes",
     "layer": "1",
     "name": "Silver Buck",
-    "piste:difficulty": "easy",
+    "operator": "Deer Valley Resort",
+    "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
 },
@@ -1375,6 +1501,7 @@
   "id": 1079561237,
   "tags": {
     "name": "Silver Dollar",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -1386,6 +1513,7 @@
     "bridge": "yes",
     "layer": "1",
     "name": "Silver Dollar",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -1403,6 +1531,7 @@
   "id": 1103600507,
   "tags": {
     "name": "Webster",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -1421,6 +1550,7 @@
   "id": 1103600513,
   "tags": {
     "name": "Pearl",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -1445,6 +1575,7 @@
   "id": 1125360073,
   "tags": {
     "name": "Gnat's Eye",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -1454,6 +1585,7 @@
   "id": 1137714995,
   "tags": {
     "name": "Cascade",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -1465,7 +1597,8 @@
     "bridge": "yes",
     "layer": "1",
     "name": "Deer Hollow",
-    "piste:difficulty": "intermediate",
+    "operator": "Deer Valley Resort",
+    "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
 },
@@ -1474,7 +1607,8 @@
   "id": 1139600303,
   "tags": {
     "name": "Deer Hollow",
-    "piste:difficulty": "intermediate",
+    "operator": "Deer Valley Resort",
+    "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
 },
@@ -1483,6 +1617,7 @@
   "id": 1225236375,
   "tags": {
     "name": "Lucky Bud",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -1493,6 +1628,7 @@
   "tags": {
     "gladed": "yes",
     "name": "Yes You Do",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -1502,7 +1638,8 @@
   "id": 1225236377,
   "tags": {
     "gladed": "yes",
-    "name": "Kabob",
+    "name": "Kebob",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -1513,6 +1650,7 @@
   "tags": {
     "gladed": "yes",
     "name": "Black Forest",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -1522,7 +1660,8 @@
   "id": 1225236379,
   "tags": {
     "gladed": "yes",
-    "name": "Guardsman Glades",
+    "name": "Guardsman Glade",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -1533,6 +1672,7 @@
   "tags": {
     "gladed": "yes",
     "name": "Quincy Knoll",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -1543,6 +1683,7 @@
   "tags": {
     "gladed": "yes",
     "name": "X-Files",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -1551,7 +1692,8 @@
   "type": "way",
   "id": 1225236382,
   "tags": {
-    "name": "Anchor Treess",
+    "name": "Anchor Trees",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -1562,6 +1704,7 @@
   "tags": {
     "gladed": "yes",
     "name": "Zebra Trees",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -1572,6 +1715,7 @@
   "tags": {
     "gladed": "yes",
     "name": "Margus",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -1581,6 +1725,7 @@
   "id": 1313893100,
   "tags": {
     "name": "Prospect",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -1598,6 +1743,7 @@
   "id": 1313893102,
   "tags": {
     "name": "Mayflower Link",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -1607,6 +1753,7 @@
   "id": 1313893103,
   "tags": {
     "name": "Road to Sultan",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -1616,6 +1763,7 @@
   "id": 1313893104,
   "tags": {
     "name": "Lady of the Lake",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -1625,6 +1773,7 @@
   "id": 1313893107,
   "tags": {
     "name": "McHenry",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -1634,6 +1783,7 @@
   "id": 1313893109,
   "tags": {
     "name": "Overlooked",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -1643,6 +1793,7 @@
   "id": 1313893110,
   "tags": {
     "name": "Lone Tree",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -1652,6 +1803,7 @@
   "id": 1313893111,
   "tags": {
     "name": "Yaup",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -1661,6 +1813,7 @@
   "id": 1313893112,
   "tags": {
     "name": "Waterloo",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -1670,6 +1823,7 @@
   "id": 1313893114,
   "tags": {
     "name": "Corner Stone",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -1678,7 +1832,8 @@
   "type": "way",
   "id": 1314309584,
   "tags": {
-    "name": "Miner's Delight",
+    "name": "Miners Delight",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -1688,6 +1843,7 @@
   "id": 1317321437,
   "tags": {
     "name": "Green Monster",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -1729,6 +1885,7 @@
   "id": 1333611164,
   "tags": {
     "name": "Age of Reason",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -1738,6 +1895,7 @@
   "id": 1333611165,
   "tags": {
     "name": "Carbenite",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -1746,7 +1904,8 @@
   "type": "way",
   "id": 1333611166,
   "tags": {
-    "name": "Lakeshore",
+    "name": "Lake Shore",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -1756,6 +1915,7 @@
   "id": 1383473524,
   "tags": {
     "name": "Minnow",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -1765,6 +1925,7 @@
   "id": 1383473526,
   "tags": {
     "name": "Viola",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -1774,6 +1935,7 @@
   "id": 1383473527,
   "tags": {
     "name": "Uno",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -1783,6 +1945,7 @@
   "id": 1383473528,
   "tags": {
     "name": "Nettie",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -1792,6 +1955,7 @@
   "id": 1383473531,
   "tags": {
     "name": "Tug of War",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -1801,6 +1965,7 @@
   "id": 1383473532,
   "tags": {
     "name": "Magnolia",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -1810,6 +1975,7 @@
   "id": 1383473533,
   "tags": {
     "name": "Magnolia",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -1819,6 +1985,7 @@
   "id": 1383473534,
   "tags": {
     "name": "U Bet",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -1828,6 +1995,7 @@
   "id": 1383473538,
   "tags": {
     "name": "Northern Light",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -1837,6 +2005,7 @@
   "id": 1383473539,
   "tags": {
     "name": "Dream Meadow",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -1846,6 +2015,7 @@
   "id": 1383473540,
   "tags": {
     "name": "Dream",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -1855,6 +2025,7 @@
   "id": 1383474482,
   "tags": {
     "name": "Pioche Access",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -1863,7 +2034,8 @@
   "type": "way",
   "id": 1383474483,
   "tags": {
-    "name": "Niagra",
+    "name": "Niagara",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -1873,6 +2045,7 @@
   "id": 1383474484,
   "tags": {
     "name": "Divide",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -1882,6 +2055,7 @@
   "id": 1383474485,
   "tags": {
     "name": "Ampheon",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -1891,6 +2065,7 @@
   "id": 1383474489,
   "tags": {
     "name": "Good Luck",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -1900,6 +2075,7 @@
   "id": 1383474490,
   "tags": {
     "name": "Sure Thing",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -1909,6 +2085,7 @@
   "id": 1383474491,
   "tags": {
     "name": "Primrose",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -1917,7 +2094,8 @@
   "type": "way",
   "id": 1383474492,
   "tags": {
-    "name": "To The Max",
+    "name": "To the Max",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -1927,6 +2105,7 @@
   "id": 1383474493,
   "tags": {
     "name": "Evening Star",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -1936,6 +2115,7 @@
   "id": 1383474494,
   "tags": {
     "name": "Torpedo",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -1945,6 +2125,7 @@
   "id": 1383474495,
   "tags": {
     "name": "Dart",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -1954,6 +2135,7 @@
   "id": 1383474496,
   "tags": {
     "name": "Matchless",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -1963,6 +2145,7 @@
   "id": 1383474497,
   "tags": {
     "name": "Caledonia",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -1972,6 +2155,7 @@
   "id": 1383474498,
   "tags": {
     "name": "Mountain Monarch",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -1981,6 +2165,7 @@
   "id": 1383474499,
   "tags": {
     "name": "Klondyke",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -1990,6 +2175,7 @@
   "id": 1383474500,
   "tags": {
     "name": "Pinafore",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -1999,6 +2185,7 @@
   "id": 1383474501,
   "tags": {
     "name": "Redemption",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -2008,6 +2195,7 @@
   "id": 1383474502,
   "tags": {
     "name": "Fallon",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -2017,6 +2205,7 @@
   "id": 1383474503,
   "tags": {
     "name": "Free Will",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -2026,6 +2215,7 @@
   "id": 1383474504,
   "tags": {
     "name": "Reliance",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -2035,6 +2225,7 @@
   "id": 1383474505,
   "tags": {
     "name": "Pinto",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -2044,6 +2235,7 @@
   "id": 1383474508,
   "tags": {
     "name": "Pay Rock",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -2052,7 +2244,8 @@
   "type": "way",
   "id": 1383474509,
   "tags": {
-    "name": "Persistence",
+    "name": "Persistance",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -2062,6 +2255,7 @@
   "id": 1383474510,
   "tags": {
     "name": "Joker",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -2071,6 +2265,7 @@
   "id": 1383474511,
   "tags": {
     "name": "Exchange",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -2079,7 +2274,8 @@
   "type": "way",
   "id": 1383474512,
   "tags": {
-    "name": "Ham Bug",
+    "name": "Humbug",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -2089,6 +2285,7 @@
   "id": 1383474793,
   "tags": {
     "name": "Rebellion",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -2098,6 +2295,7 @@
   "id": 1383474794,
   "tags": {
     "name": "Glencoe",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -2107,6 +2305,7 @@
   "id": 1383474795,
   "tags": {
     "name": "Welcome Stranger",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -2116,6 +2315,7 @@
   "id": 1383474796,
   "tags": {
     "name": "Seldom Seen",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -2124,7 +2324,8 @@
   "type": "way",
   "id": 1383474798,
   "tags": {
-    "name": "Non-Descript",
+    "name": "Nondescript",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -2134,6 +2335,7 @@
   "id": 1383474802,
   "tags": {
     "name": "Deep Enuf",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -2143,6 +2345,7 @@
   "id": 1383474803,
   "tags": {
     "name": "Cataract",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -2152,6 +2355,7 @@
   "id": 1383474804,
   "tags": {
     "name": "Hellcat",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -2161,6 +2365,7 @@
   "id": 1383474805,
   "tags": {
     "name": "Catch All",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -2170,6 +2375,7 @@
   "id": 1383474806,
   "tags": {
     "name": "Nemesis",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -2179,6 +2385,7 @@
   "id": 1383474807,
   "tags": {
     "name": "Ophelia",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -2188,6 +2395,7 @@
   "id": 1383474808,
   "tags": {
     "name": "Papa Joe",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -2197,6 +2405,7 @@
   "id": 1383474809,
   "tags": {
     "name": "Spitfire",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -2206,6 +2415,7 @@
   "id": 1385152838,
   "tags": {
     "name": "Daly Chute 4",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "expert",
     "piste:grooming": "mogul",
     "piste:type": "downhill"
@@ -2216,6 +2426,7 @@
   "id": 1385152839,
   "tags": {
     "name": "Daly Chute 7",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "expert",
     "piste:grooming": "mogul",
     "piste:type": "downhill"
@@ -2226,6 +2437,7 @@
   "id": 1385152840,
   "tags": {
     "name": "Daly Chute 5",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "expert",
     "piste:grooming": "mogul",
     "piste:type": "downhill"
@@ -2476,6 +2688,7 @@
   "id": 1410480430,
   "tags": {
     "name": "Custer",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -2486,6 +2699,7 @@
   "tags": {
     "layer": "-1",
     "name": "Custer",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill",
     "tunnel": "yes"
@@ -2496,7 +2710,8 @@
   "id": 1429373938,
   "tags": {
     "name": "Boulder Bumps",
-    "piste:difficulty": "advanced",
+    "operator": "Deer Valley Resort",
+    "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
 },
@@ -2547,6 +2762,7 @@
     "bridge": "yes",
     "layer": "1",
     "name": "Daylight",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -2556,6 +2772,7 @@
   "id": 1441676917,
   "tags": {
     "name": "Daylight",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -2565,6 +2782,7 @@
   "id": 1441676919,
   "tags": {
     "name": "Lady of the Lake",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -2576,6 +2794,7 @@
     "bridge": "yes",
     "layer": "1",
     "name": "Lady of the Lake",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -2585,6 +2804,7 @@
   "id": 1441700619,
   "tags": {
     "name": "Mayflower Link",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -2594,6 +2814,7 @@
   "id": 1441700620,
   "tags": {
     "name": "Mayflower Link",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -2603,6 +2824,7 @@
   "id": 1441700622,
   "tags": {
     "name": "Daylight",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -2612,6 +2834,7 @@
   "id": 1441700625,
   "tags": {
     "name": "Lady of the Lake",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -2630,6 +2853,7 @@
   "id": 1441700641,
   "tags": {
     "name": "All Right",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -2641,6 +2865,7 @@
     "bridge": "yes",
     "layer": "1",
     "name": "All Right",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -2650,6 +2875,7 @@
   "id": 1441700643,
   "tags": {
     "name": "All Right",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -2659,6 +2885,7 @@
   "id": 1442925568,
   "tags": {
     "name": "Olive Branch",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -2668,6 +2895,7 @@
   "id": 1442925569,
   "tags": {
     "name": "Dispute",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -2677,6 +2905,7 @@
   "id": 1442925570,
   "tags": {
     "name": "Lucky Find",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -2686,6 +2915,7 @@
   "id": 1442925571,
   "tags": {
     "name": "Straddle Bug",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -2695,6 +2925,7 @@
   "id": 1442925573,
   "tags": {
     "name": "Golden Age",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -2704,6 +2935,7 @@
   "id": 1442925575,
   "tags": {
     "name": "Crown Prince",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -2712,7 +2944,8 @@
   "type": "way",
   "id": 1442925576,
   "tags": {
-    "name": "Trillby",
+    "name": "Trilby",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -2816,6 +3049,7 @@
   "tags": {
     "name": "Lost Boulder",
     "oneway": "no",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -2958,6 +3192,7 @@
   "tags": {
     "name": "Trainer",
     "oneway": "no",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -3177,6 +3412,7 @@
   "id": 1466227988,
   "tags": {
     "name": "Bet Your Boots",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -3194,6 +3430,7 @@
   "id": 1466227990,
   "tags": {
     "name": "Clipper",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -3203,6 +3440,7 @@
   "id": 1466227991,
   "tags": {
     "name": "Clipper",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -3212,6 +3450,7 @@
   "id": 1466227992,
   "tags": {
     "name": "Road to Sultan",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -3229,6 +3468,7 @@
   "id": 1466227994,
   "tags": {
     "name": "Little Giant",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -3238,6 +3478,7 @@
   "id": 1466227996,
   "tags": {
     "name": "Sultan Connection",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -3255,6 +3496,7 @@
   "id": 1466228000,
   "tags": {
     "name": "June Bug",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -3303,6 +3545,7 @@
   "id": 1467192187,
   "tags": {
     "name": "Clipper",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -3343,6 +3586,7 @@
   "id": 1550169563,
   "tags": {
     "name": "Daly Chute 1",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "expert",
     "piste:type": "downhill"
   }
@@ -3352,6 +3596,7 @@
   "id": 1550169564,
   "tags": {
     "name": "Daly Chute 2",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "expert",
     "piste:type": "downhill"
   }
@@ -3361,6 +3606,7 @@
   "id": 1550169565,
   "tags": {
     "name": "Daly Chute 3",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "expert",
     "piste:type": "downhill"
   }
@@ -3370,6 +3616,7 @@
   "id": 1550169566,
   "tags": {
     "name": "Daly Bowl",
+    "operator": "Deer Valley Resort",
     "patrolled": "yes",
     "piste:difficulty": "expert",
     "piste:type": "downhill"
@@ -3379,7 +3626,8 @@
   "type": "way",
   "id": 1570216652,
   "tags": {
-    "name": "Olympia",
+    "name": "Eclipse",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -3389,6 +3637,7 @@
   "id": 1570216653,
   "tags": {
     "name": "Hill Yeah",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "easy",
     "piste:type": "downhill"
   }
@@ -3397,7 +3646,8 @@
   "type": "way",
   "id": 1570216654,
   "tags": {
-    "name": "Eclipse",
+    "name": "Roaring Lion",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -3406,7 +3656,8 @@
   "type": "way",
   "id": 1570216655,
   "tags": {
-    "name": "Roaring Lion",
+    "name": "Euclid",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill"
   }
@@ -3415,6 +3666,8 @@
   "type": "way",
   "id": 1570216656,
   "tags": {
+    "name": "Conflict",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -3423,7 +3676,8 @@
   "type": "way",
   "id": 1570216657,
   "tags": {
-    "name": "Conflict",
+    "name": "Olympia",
+    "operator": "Deer Valley Resort",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -3432,8 +3686,9 @@
   "type": "way",
   "id": 1570216658,
   "tags": {
-    "name": "Conflict",
-    "piste:difficulty": "intermediate",
+    "name": "Olympia",
+    "operator": "Deer Valley Resort",
+    "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
 }
