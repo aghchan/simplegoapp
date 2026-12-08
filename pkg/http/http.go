@@ -9,7 +9,9 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/http/httptrace"
 	"reflect"
+	"sync/atomic"
 	"time"
 
 	"github.com/aghchan/simplegoapp/pkg/http/apierror"
@@ -37,8 +39,24 @@ var (
 			return http.ErrUseLastResponse
 		},
 	}
-	errBodyTooLarge = errors.New("http: response body too large")
-	upgrader        = websocket.Upgrader{
+	// ErrTooLarge is returned when a response body, or its Content-Length,
+	// passes the caller's limit.
+	ErrTooLarge = errors.New("http: response body too large")
+	// ErrNotSent is returned by PostBytes when no byte of the request was
+	// written: a refused or failed dial, TLS, or ctx ending first.
+	ErrNotSent = errors.New("http: request not sent")
+	// errBodyTooLarge is ErrTooLarge, kept for GetBytes and its tests.
+	errBodyTooLarge = ErrTooLarge
+	// postDefaultTimeout bounds PostBytes only when its ctx has no deadline.
+	postDefaultTimeout = 10 * time.Second
+	// postClient has no fixed timeout: PostBytes ends at its ctx's deadline.
+	postClient = &http.Client{
+		Transport: httpClient.Transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	upgrader = websocket.Upgrader{
 		CheckOrigin: func(r *http.Request) bool {
 			return true
 		},
@@ -49,6 +67,7 @@ var (
 type (
 	ResponseWriter = http.ResponseWriter
 	Request        = http.Request
+	Header         = http.Header
 )
 
 func GET(url string, params map[string]interface{}, response interface{}) error {
@@ -124,7 +143,7 @@ func POST(url string, body, response interface{}) error {
 
 // GetBytes fetches url without following redirects and reads at most maxBytes
 // of the body. Every status returns with a nil error; a Content-Length or
-// body over maxBytes returns errBodyTooLarge.
+// body over maxBytes returns ErrTooLarge.
 func GetBytes(ctx context.Context, url string, maxBytes int64) (status int, body []byte, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -150,6 +169,65 @@ func GetBytes(ctx context.Context, url string, maxBytes int64) (status int, body
 	}
 
 	return resp.StatusCode, body, nil
+}
+
+// PostBytes posts body to url without following redirects and reads at most
+// maxBytes of the response. Every status returns with a nil error, and the
+// status and respHeader come back with every outcome after the request was
+// sent. Errors, told apart with errors.Is: ErrNotSent when no byte of the
+// request was written; ErrTooLarge when the body or its Content-Length passes
+// maxBytes; ctx's error when ctx ended after the write; else a plain error.
+// The call ends at ctx's deadline, or after 10s when ctx has none.
+func PostBytes(ctx context.Context, url string, header Header, body []byte, maxBytes int64) (status int, respHeader Header, respBody []byte, err error) {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, postDefaultTimeout)
+		defer cancel()
+	}
+
+	// WroteRequest fires on every write attempt on a live connection, whatever
+	// its error, and never before a connection is used: not firing is the safe
+	// reading of "nothing was sent".
+	var wrote atomic.Bool
+	trace := &httptrace.ClientTrace{
+		WroteRequest: func(httptrace.WroteRequestInfo) { wrote.Store(true) },
+	}
+	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, nil, fmt.Errorf("%w: %w", ErrNotSent, err)
+	}
+	for k, v := range header {
+		req.Header[k] = append([]string(nil), v...)
+	}
+
+	resp, err := postClient.Do(req)
+	if err != nil {
+		if !wrote.Load() {
+			return 0, nil, nil, fmt.Errorf("%w: %w", ErrNotSent, err)
+		}
+		if ctx.Err() != nil {
+			return 0, nil, nil, ctx.Err()
+		}
+		return 0, nil, nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.ContentLength > maxBytes {
+		return resp.StatusCode, resp.Header, nil, ErrTooLarge
+	}
+
+	respBody, err = io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		return resp.StatusCode, resp.Header, nil, err
+	}
+	if int64(len(respBody)) > maxBytes {
+		return resp.StatusCode, resp.Header, nil, ErrTooLarge
+	}
+
+	return resp.StatusCode, resp.Header, respBody, nil
 }
 
 type Controller struct {

@@ -21,6 +21,14 @@ keep their status; unknown errors are logged with request ID and masked as
   it, and honours `ctx`'s deadline under the shared 10 s timeout. Every status
   returns with a nil error, so check it. `GET` and `POST` still follow
   redirects.
+- `PostBytes(ctx, url, header, body, maxBytes)` is the bounded POST: no
+  redirects, a response capped at `maxBytes`, status and headers returned with
+  every outcome after the send. It ends at `ctx`'s deadline, and after 10 s
+  only when `ctx` has none. Four error kinds, told apart with `errors.Is`:
+  `ErrNotSent` (no byte written: refused dial, TLS, ctx ended first),
+  `ErrTooLarge`, `ctx.Err()` (ctx ended after the write), or a plain error.
+  Only `ErrNotSent` is safe to retry: nothing reached the server, while every
+  other failure may have been processed.
 - Add q-value-aware Accept negotiation BEFORE registering a second codec
   (known deferred item; first-match today).
 - Spec mounts must pass `ErrorHandlerFunc: pkghttp.SpecErrorHandler` or
