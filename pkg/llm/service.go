@@ -10,7 +10,12 @@ import (
 	"time"
 
 	"github.com/aghchan/simplegoapp/pkg/logger"
+	"github.com/aghchan/simplegoapp/pkg/pagectx"
 )
+
+// ErrFromPage is returned by Complete for a context a web page marked. A page
+// must not spend the provider's money; the caller reports the refusal.
+var ErrFromPage = pagectx.ErrFromPage
 
 type Role string
 
@@ -148,6 +153,10 @@ type service struct {
 }
 
 func (this *service) Complete(ctx context.Context, req Request) (string, error) {
+	if pagectx.Guard(ctx) != nil {
+		return "", ErrFromPage
+	}
+
 	// The deadline covers the provider's internal retries, not just one HTTP
 	// request. Without it a run of 429s would back off past the caller's own
 	// scheduler deadline, and being slow but working is a failure mode here,
