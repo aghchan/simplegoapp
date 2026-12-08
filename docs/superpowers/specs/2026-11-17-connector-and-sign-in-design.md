@@ -3124,38 +3124,64 @@ Pre-check: 3 found, 3 fixed
 Quorum: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear on revision 16
 
 Round 16:
-- BLD-27 A batch runs many calls under one reader place, so a subject's 8-slot cap is still reachable and the busy text has two sources
-- BLD-28 Owner decision line still ends the reader place at the end of the read; the contract holds it until ServeHTTP returns
-- BLD-29 Embedded-tag check: position relative to schema inference and termination on recursive types are open, and the 'In has no JSON schema' panic is not listed
-- BLD-30 Body-shape scan: behaviour on malformed JSON, trailing values and early exit is not stated
-- BLD-31 Text and size of the error shown when arguments pass the schema but fail to decode into `In`
-- GOAL-22 Decode-failure row returns the decoder's text, which quotes the argument, against goal 9
+- BLD-27 A batch runs many calls under one reader place, so a subject's 8-slot cap is still reachable and the busy text has two sources: revised API contract
+- BLD-28 Owner decision line still ends the reader place at the end of the read; the contract holds it until ServeHTTP returns: owner: a reader place is held until the answer is written
+- BLD-29 Embedded-tag check: position relative to schema inference and termination on recursive types are open, and the 'In has no JSON schema' panic is not listed: owner: the In shape checks run in one walk after schema inference, each with its startup panic
+- BLD-30 Body-shape scan: behaviour on malformed JSON, trailing values and early exit is not stated: owner: the scan counts structure whatever the syntax, and depth counts objects and arrays
+- BLD-31 Text and size of the error shown when arguments pass the schema but fail to decode into `In`: owner: pkg/mcp writes the decode-failure text itself; goal 9 excepts only a schema refusal's validator message, sent to its own caller
+- GOAL-22 Decode-failure row returns the decoder's text, which quotes the argument, against goal 9: owner: pkg/mcp writes the decode-failure text itself; goal 9 excepts only a schema refusal's validator message, sent to its own caller
 - GOAL-23 The memory bound that drives revision 17 has no goal, no measure of done and an unlisted non-goal
 - GOAL-24 The scanner, two new caps and the longer place hold are chosen without weighing a lower byte cap
-- QLT-23 "connector busy, try again" is said to come only from the instance's 32, but a batch reaches the per-subject 8
-- QLT-24 The embedded-tag walk duplicates the type-tree walk in pkg/mcp/tool.go, which the design does not name
-- QLT-25 The tag rule closes one schema/decoder divergence; `,string` and embedded non-struct fail just as silently
-- QLT-26 Embedded-tag walk: order against the schema check, skipped fields and custom decoders are unstated
-- QLT-27 The parse check leaves paths that mux parses but never serves
-- QLT-28 Body shape scan: input that is not valid JSON, and its order against the SDK's header checks, are unstated
-- QLT-29 A hand-written JSON scanner beside encoding/json, with no differential test
-- QLT-30 pkg/mcp re-implements the SDK's generic AddTool pipeline, and revision 17 grows it
-- SCL-16 A JSON-RPC batch multiplies one request's answer: one subject's 8 places passed 512 MiB, so 64 × 5.76 MiB bounds nothing
-- SCL-17 The 369 MiB bound is live data against 512 MiB; at GOGC=100 the heap may reach twice that, and no memory limit is set
-- SCL-18 Non-reading callers break first: one account passes 512 MiB at about 24 requests a second, and the fix is deferred
-- SCL-19 Hot path lists one JSON-RPC decode; the SDK decodes every connector body twice
+- QLT-23 "connector busy, try again" is said to come only from the instance's 32, but a batch reaches the per-subject 8: revised API contract
+- QLT-24 The embedded-tag walk duplicates the type-tree walk in pkg/mcp/tool.go, which the design does not name: owner: the In shape checks run in one walk after schema inference, each with its startup panic
+- QLT-25 The tag rule closes one schema/decoder divergence; `,string` and embedded non-struct fail just as silently: owner: the In shape checks run in one walk after schema inference, each with its startup panic
+- QLT-26 Embedded-tag walk: order against the schema check, skipped fields and custom decoders are unstated: owner: the In shape checks run in one walk after schema inference, each with its startup panic
+- QLT-27 The parse check leaves paths that mux parses but never serves: owner: a connector path that is not clean or holds % stops startup
+- QLT-28 Body shape scan: input that is not valid JSON, and its order against the SDK's header checks, are unstated: owner: the scan counts structure whatever the syntax, and depth counts objects and arrays
+- QLT-29 A hand-written JSON scanner beside encoding/json, with no differential test: revised Decisions
+- QLT-30 pkg/mcp re-implements the SDK's generic AddTool pipeline, and revision 17 grows it: revised Approaches, Decisions
+- SCL-16 A JSON-RPC batch multiplies one request's answer: one subject's 8 places passed 512 MiB, so 64 × 5.76 MiB bounds nothing: revised API contract
+- SCL-17 The 369 MiB bound is live data against 512 MiB; at GOGC=100 the heap may reach twice that, and no memory limit is set: revised Scaling
+- SCL-18 Non-reading callers break first: one account passes 512 MiB at about 24 requests a second, and the fix is deferred: revised API contract
+- SCL-19 Hot path lists one JSON-RPC decode; the SDK decodes every connector body twice: revised Scaling
 - INF-9 Own worst-case heap (432.5 MiB) nearly fills the assumed 512 MiB instance; no RSS figure, no headroom shown
-- INF-10 No row for an out-of-memory kill, and no memory limit or GOMEMLIMIT is named for a host
-- SEC-19 A JSON-RPC batch lets one signed-in caller's single request hold gigabytes, past the body caps, places and slots
-- SEC-20 A decode failure into In sends the decoder's text verbatim: Go type names and any UnmarshalJSON error reach Claude
-- SEC-21 The client's X-Request-Id is logged verbatim and unbounded on every tool-call line, against 'never logs a header'
-- SEC-22 A client-set 'Upgrade: websocket' header skips TimeoutMW, so a connector call has no 10 s cut and no deadline
-- FUN-52 A JSON-RPC batch runs up to 8 calls under one place, so the slot and place statements are wrong and no test covers it
-- FUN-53 Body shape leaves open whether a scalar adds a level of depth, and what the scan does with a body that is not JSON
-- FUN-54 M21 and M22 never put brackets, braces or escapes inside a string, so a scanner that fails open passes them
-- FUN-55 M1 lists no tool with ReadOnly and Destructive both false, the one case where an omitted hint flips its meaning
-- FUN-56 The rewritten error row's 'Out fails to marshal' half has no test id; M19 covers only a marshal panic
-- FUN-57 An In with no inferable schema panics with a message the design never lists, and the new embedded walk's order against it is open
-- FUN-58 Two more ways the schema and encoding/json read In differently stay open: an embedded non-struct, and a repeated JSON name
-- FUN-59 M20 asserts '1 reader while served' for three requests that run neither of the instruments M20 names
-- FUN-60 The 369 MiB bound rests on a throwaway measurement that no committed test or benchmark reproduces
+- INF-10 No row for an out-of-memory kill, and no memory limit or GOMEMLIMIT is named for a host: owner: goal 10, "Host memory" and the out-of-memory Failure row
+- SEC-19 A JSON-RPC batch lets one signed-in caller's single request hold gigabytes, past the body caps, places and slots: revised API contract
+- SEC-20 A decode failure into In sends the decoder's text verbatim: Go type names and any UnmarshalJSON error reach Claude: owner: pkg/mcp writes the decode-failure text itself; goal 9 excepts only a schema refusal's validator message, sent to its own caller
+- SEC-21 The client's X-Request-Id is logged verbatim and unbounded on every tool-call line, against 'never logs a header': revised Fit with existing features
+- SEC-22 A client-set 'Upgrade: websocket' header skips TimeoutMW, so a connector call has no 10 s cut and no deadline: revised API contract
+- FUN-52 A JSON-RPC batch runs up to 8 calls under one place, so the slot and place statements are wrong and no test covers it: revised API contract
+- FUN-53 Body shape leaves open whether a scalar adds a level of depth, and what the scan does with a body that is not JSON: owner: the scan counts structure whatever the syntax, and depth counts objects and arrays
+- FUN-54 M21 and M22 never put brackets, braces or escapes inside a string, so a scanner that fails open passes them: revised How we'll know it works
+- FUN-55 M1 lists no tool with ReadOnly and Destructive both false, the one case where an omitted hint flips its meaning: revised How we'll know it works
+- FUN-56 The rewritten error row's 'Out fails to marshal' half has no test id; M19 covers only a marshal panic: revised How we'll know it works
+- FUN-57 An In with no inferable schema panics with a message the design never lists, and the new embedded walk's order against it is open: owner: the In shape checks run in one walk after schema inference, each with its startup panic
+- FUN-58 Two more ways the schema and encoding/json read In differently stay open: an embedded non-struct, and a repeated JSON name: owner: the In shape checks run in one walk after schema inference, each with its startup panic
+- FUN-59 M20 asserts '1 reader while served' for three requests that run neither of the instruments M20 names: revised How we'll know it works
+- FUN-60 The 369 MiB bound rests on a throwaway measurement that no committed test or benchmark reproduces: revised How we'll know it works
+
+Round 17:
+- BLD-32 The shape walk skips a field tagged json:"-", but the embedded-field check and M14 need that same field to stop startup
+- BLD-33 Body scan: whitespace, surplus closers and a key's place are not defined, so the count of a pretty-printed body is open
+- QLT-31 The new package variable `cut` redeclares the existing `func cut` in pkg/mcp, which does not compile
+- QLT-32 `checkIn` replaces `dropPointerRequired` but does not enter custom-decoder types, so pointer fields inside them become required
+- QLT-33 pkg/mcp copies TimeoutMW's cut and buffer, and the Upgrade bypass is left in pkg/http; no shared extraction is weighed
+- QLT-34 pkg/http and app CLAUDE.md files are missing from the docs list for the RequestID rule and the TimeoutMW skip
+- QLT-35 The connector's 10 s now starts after sign-in; the design still says a key fetch gives up inside a request's 10 s
+- QLT-36 The duplicate-JSON-name rule's reason covers only same-depth fields, but its M14 case is a different-depth pair that behaves otherwise
+- INF-11 The 112 MiB headroom for the binary and kernel socket buffers is asserted with no figure, and non-reading clients' send-buffer bytes sit outside the places
+- INF-12 Goal 10 depends on a host setting that nothing checks, though every other production host rule has a startup check
+- GOAL-25 The RequestID change alters every existing app: a fourth goal 8 exception, with no listed test
+- GOAL-26 Goal 9 narrowed for schema refusals, but anti-goal 3 and the decode Decision still say the old thing
+- GOAL-27 Revision 18's registration checks map only to goal 6 (sign-in), so §3 ships scope no goal asks for
+- SEC-23 A failed decode into any, such as 1e400, still sends encoding/json's text: the whole literal and a Go type name
+- FUN-61 A valid message followed by other bytes is served with 200, not the SDK's 400 that Body shape and M21 state
+- FUN-62 The shape walk reads VisibleFields, which hides by Go name, so a field encoding/json decodes is unchecked and unsettable
+- FUN-63 The two-fields message names one <struct>, but M14's second case has its two fields declared by two structs
+- FUN-64 No test raises a panic on pkg/mcp's new SDK goroutine; a panic there after the cut is dropped unlogged
+- FUN-65 Tests read 'counters zero afterwards', but the SDK goroutine may drop its hold after ServeHTTP returns: 6 in 2,000
+- FUN-66 M23 fails under -race: with a 500 ms write timeout the 41st request got a place in 3 of 8 runs; bullet 3 lacks sizes
+- FUN-67 L1 tries X-Request-Id at 65 bytes and at 11; the 64-byte boundary the RequestID row sets is never tried
+- FUN-68 M18 tests one of the decode text's six types and no promoted-field path: 'a number' and 'FunBase.id' are untried
+- SCL-20 Request headers are outside every bound: ~1 MiB of short header lines holds 15.1 MiB, and 40 such requests pass 600 MiB
+- SCL-21 The 3.82 MiB peak holds only for the probe's In: a 24 KB body into a 320-byte all-optional element held 4.17-5.32 MiB
