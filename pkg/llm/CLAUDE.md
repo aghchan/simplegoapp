@@ -65,3 +65,7 @@ carries no vendor dependencies, and each vendor lives in its own
 - Provider errors are truncated before logging: `llm_base_url` is
   configurable, so a proxy's HTML error page would otherwise land verbatim in
   the caller's logs.
+- **`Complete` refuses a page's context.** A context marked by `pagectx.Mark`
+  (or derived from one) returns `ErrFromPage` before any provider request and
+  logs nothing; the refusal is the caller's to report. Any new paid method
+  follows `pkg/pagectx/CLAUDE.md`.
