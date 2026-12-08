@@ -1,7 +1,7 @@
 # Web sign-in and pages — Design
 
 - Size: full
-- Status: approved 2026-11-30
+- Status: in review
 - From: https://claude.ai/code/session_012U8BKMDCPmZpReTXvAzVWm
 - Split from the web sign-in, AI planning and decisions design at its
   revision 5, one design per delivery part (owner, 2026-11-27). Its
@@ -120,7 +120,7 @@ each of this design's parts needs.
 | `Handler()` (connector design §2) | Before the chain, on the unmodified request, it does two things. It computes the logged path ("Routes") and stores it with `pagectx.WithLogPath`. It runs `mux.Router.Match` for the public-route check (owner): a match on a page route or `/auth/web/callback`, method included, skips whichever layer fills the auth slot, pkg/auth's middleware or the `SetAuthMiddleware` hook (pkg/http/middleware.go:206-219). Any other request goes through that layer unchanged. `TimeoutMW`'s 10 s becomes an unexported duration in `app`, which `router.go` passes to `WebCallback`. | Apps with no pages and no web sign-in: unchanged. |
 | `router.go` | Gains the entry kinds `app.Page(path, controller)` and `app.WebSignIn(result)` (owner). A page controller is parsed by the same function as a path pair, so its exported fields are injected and its `GET` and `POST` methods become routes. A page controller with `PUT`, `DELETE` or `SOCKET` stops startup (owner). Page routes and the callback are mounted after every other route (owner): as for `app.MCP`, `NewApp` takes the `app.Page` and `app.WebSignIn` entries out of the routes slice and passes the rest to `newRouter` unchanged, so its signature and its callers (app/app.go:96, app/router_test.go) are untouched. The connector design's mount function then mounts the metadata routes, the connector, the pages and the callback, in that order, and returns the list of page routes and the callback, which `NewApp` keeps on `App` for `Handler()`. The path-pair parser becomes a helper that `newRouter` and the page mount both call. Every page request's context, and the sign-in callback's, is marked with `pagectx.Mark`. For a page `POST`, `router.go` parses the form before the controller runs (below). | `app.Spec` and path pairs unchanged. |
 | Logged paths in `pkg/http` | Each site reads `pagectx.LogPath` first ("Routes"). `RequestLogger` (pkg/http/middleware.go:109-116) falls back to `r.URL.Path` and `Controller`'s five log lines (pkg/http/http.go:124, 180, 196, 235, 247) to `req.RequestURI`, each as today. `apierror.Write` omits `instance` (pkg/http/apierror/apierror.go:61) when a logged path is set, since a template is not a URI. On such a request `Problem` logs a fixed phrase and the error's type, never its text. `Recover` (pkg/http/middleware.go:61-66), which sees a page's panic after `TimeoutMW` re-panics it (:168-175), logs a fixed phrase, the request id and the stack on such a request, and the panic value only when it is a `runtime.Error`, as `SignedIn`'s panic is logged. | Apps with no pages: every site as today. |
-| `pkg/http` | Gains `Controller.RenderPage(w, r, status, page *Page, data any)` and `NewPage(fs embed.FS, name string) *Page` (owner). Gains `PostBytes(ctx, url string, header Header, body []byte, maxBytes int64) (status int, respHeader Header, respBody []byte, err error)` and the alias `Header = http.Header` beside `ResponseWriter` and `Request` (pkg/http/http.go:38-41). It uses the transport and no-redirect rule of the connector design's `GetBytes`, with no fixed client timeout: the call ends at `ctx`'s deadline, and after 10 s only when `ctx` has none. Its errors are told apart with `errors.Is`: `ErrNotSent` when no byte of the request was written (a refused or failed dial, TLS, or `ctx` ending first), seen through `httptrace`'s `WroteRequest`; `ErrTooLarge` when the body or its `Content-Length` passes `maxBytes`; `ctx.Err()` when `ctx` ends after the request was written; any other error is a failure after the request was written. | Additive. |
+| `pkg/http` | Gains `Controller.RenderPage(w, r, status, page *Page, data any)` and `NewPage(fs embed.FS, name string) *Page` (owner). Gains `PostBytes(ctx, url string, header Header, body []byte, maxBytes int64) (status int, respHeader Header, respBody []byte, err error)` and the alias `Header = http.Header` beside `ResponseWriter` and `Request` (pkg/http/http.go:38-41). It uses the transport and no-redirect rule of the connector design's `GetBytes`, with no fixed client timeout: the call ends at `ctx`'s deadline, and after 10 s only when `ctx` has none. Its errors are told apart with `errors.Is`: `ErrNotSent` when no connection was made, so no byte of the request was written (a request that cannot be built, a refused or failed dial, TLS, or `ctx` ending first), seen through `httptrace`'s `GotConn`, which fires before any byte is written on HTTP/1.1 and on HTTP/2; `ErrTooLarge` when the body or its `Content-Length` passes `maxBytes`; `ctx.Err()` when `ctx` ends after a connection was made; any other error after a connection was made is a failure that may follow a write. `WroteRequest` is not used: under HTTP/2 it can fire after the call returns (Decisions). | Additive. |
 | New `pkg/pagectx` | A leaf package that imports only `context` and `errors`: `Mark` and `IsPage`, `WithLogPath` and `LogPath`, and one shared sentinel `ErrFromPage` with `Guard(ctx) error`, which returns it on a marked context or any context derived from one. `pkg/http`, `apierror`, `pkg/llm`, `pkg/weather` and `pkg/decide` read it without importing each other; each spending package declares `var ErrFromPage = pagectx.ErrFromPage`, so one `errors.Is` answers for all. | New. |
 | `pkg/llm` | `Complete` calls `pagectx.Guard` first and, on a marked context, returns `llm.ErrFromPage` (declared here as `var ErrFromPage = pagectx.ErrFromPage`) before any provider request. | Callers that mark no context, recruiter included, see no change. `llm.Service`'s method set is unchanged, so its fake (recruiter's domain/triage/relevance_test.go:20) still compiles. |
 | Root `CLAUDE.md`, `api/CLAUDE.md`, `docs/BEST_PRACTICES.md`, the standard's code-quality lens | The rules that pages change are rewritten together (owner): <ul><li>Root `CLAUDE.md`'s "Errors to clients are always RFC 9457 problem+json" becomes "Errors to API clients ...; a page renders its own HTML screens".</li><li>Its golden flow 1's "Never hand-register public routes" becomes "public API routes; pages use `app.Page`".</li><li>`api/CLAUDE.md:21` adds pages and the callback to the out-of-contract routes.</li><li>`docs/BEST_PRACTICES.md`'s spec-first section (lines 232-241) names the page exception; §1's layout (line 24) gains `page/<name>/` beside `controller/<name>/`, its handlers-only rule (line 41) names `app/page/` too, and §9's checklist (line 481) gains a step for a new page.</li><li>`plugins/standard/skills/system-design/lenses/corduroy.md:16-18` gains the same exception, and the handlers-only rule for `app/page/` beside `app/controller/`, with the plugin's version bump (plugins/CLAUDE.md).</li></ul>recruiter's copies stay; it has no pages. | Docs only. |
@@ -233,10 +233,15 @@ func Guard(ctx context.Context) error // ErrFromPage on a marked context, else n
 ```
 
 **Errors without a status** (designer's call): `PostBytes` returns
-`ErrNotSent` when nothing was written, `ErrTooLarge` for a body past
-`maxBytes`, `ctx.Err()` when `ctx` ends after the write, and a plain error
-for any other failure after the write. Each caller maps them to its own
-sentinels; the decisions design retries only `ErrNotSent`.
+`ErrNotSent` when no connection was made, so nothing was written;
+`ErrTooLarge` for a body past `maxBytes`; `ctx.Err()` when `ctx` ends after
+a connection was made; and a plain error for any other failure after a
+connection was made. When `ctx` ends before a connection, the error is
+`ErrNotSent` and also matches `ctx.Err()`. A failure after the connection
+but before the write is reported as possibly written, not as `ErrNotSent`:
+the safe side for a caller that retries only `ErrNotSent`. `ErrNotSent` can
+repeat on every retry, so a caller bounds its retries. Each caller maps
+them to its own sentinels; the decisions design retries only `ErrNotSent`.
 
 **Wiring web sign-in** (owner). An app with web sign-in registers
 `auth.NewService` in its service list and adds
@@ -939,6 +944,12 @@ an `app.WebSignIn` value defined in the test)
   - a refused connection gives `ErrNotSent`; a server that reads the
     request and closes without answering gives an error that is not
     `ErrNotSent`
+  - a URL that cannot be built into a request (`ftp://` scheme, no host)
+    gives `ErrNotSent`; a context cancelled before the call gives
+    `ErrNotSent` that also matches `context.Canceled`
+  - over HTTP/2, on a connection already open, a context deadline that
+    ends the call after the request was sent gives
+    `context.DeadlineExceeded` and not `ErrNotSent`
   - a 100 ms context deadline ends the call within 200 ms with
     `context.DeadlineExceeded`; with the 10 s default replaced by 100 ms,
     a 300 ms deadline and a server answering at 200 ms succeeds, and no
@@ -1134,6 +1145,17 @@ in the connector design).
 - `PostBytes` ends at `ctx`'s deadline, after 10 s only without one,
   returns the response headers, and tells `ErrNotSent` and `ErrTooLarge`
   apart from a failure after the write **(designer's call)**.
+- `PostBytes` decides `ErrNotSent` by `httptrace`'s `GotConn`: no
+  connection, no byte written. `GotConn` fires before any write, in
+  go1.25.0's `net/http/transport.go:1520-1531` (HTTP/1.1) and
+  `h2_bundle.go:7920` (HTTP/2). Over: `WroteRequest`, which HTTP/2 fires on
+  the stream goroutine `RoundTrip` starts (`h2_bundle.go:8616`,
+  `:8821-8836`), after `Do` can have returned, so a written request could
+  read as unsent and a retry could pay twice. Cost: a failure after the connection but
+  before the write (an HTTP/2 stream-slot wait, `REFUSED_STREAM` or
+  `GOAWAY` on every attempt, a reused connection's redial failing) is
+  reported as possibly written, and a safe retry is lost
+  **(designer's call)**.
 - One `ErrFromPage` lives in `pkg/pagectx` with `Guard`, which `Complete`,
   `Decide`, `FindPlace`, `Days` and `Chat` call first; each spending
   package aliases the sentinel **(designer's call)**.
