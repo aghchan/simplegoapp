@@ -101,12 +101,11 @@ thetraveler's acceptance, which deploys anyway (owner).
 9. No token, header, tool argument or tool result reaches a framework log
    line or error body, except that a schema refusal's message, the
    validator's, may quote the caller's own argument back to that caller
-   in the result **(proposed to the owner)**. Done: L1, L2.
+   in the result **(owner)**. Done: L1, L2.
 10. Connector requests hold at most 152.8 MiB of heap at any request rate,
     from any number of signed-in callers, so the heap the collector lets
     grow to stays at or under 326.7 MiB, inside a `GOMEMLIMIT` of 400 MiB
-    on a host of at least 512 MiB (Scaling, "Memory"; proposed to the
-    owner). Done: M20–M23, with B2 as its evidence.
+    on a host of at least 512 MiB (Scaling, "Memory"; owner). Done: M20–M23, with B2 as its evidence.
 
 **Non-goals**
 
@@ -368,7 +367,7 @@ raised (app/CLAUDE.md), `takeMCP` raises the second-entry one and
   check the app starts and no call ever reaches the connector: a
   signed-in call gets the router's `404`, or an app route's answer.
 - a connector path that mux's path cleaning changes, or that holds `%`,
-  checked right after the parse check (proposed to the owner): `app.MCP
+  checked right after the parse check (owner): `app.MCP
   path <path> must be a clean path with no %`. gorilla/mux v1.8.1 answers
   a request whose path its `cleanPath` changes with a `301` to the
   cleaned path (mux.go:175-190, 464-479), so a connector at `/a//b` or
@@ -422,7 +421,7 @@ raised (app/CLAUDE.md), `takeMCP` raises the second-entry one and
   `cycle detected for type <type>` and a `map[int]string` field
   `unsupported map key type int` (jsonschema/infer.go:131, 207).
 
-The `In` shape checks come next (proposed to the owner). `inputSchema`
+The `In` shape checks come next (owner). `inputSchema`
 walks `In`'s type once (**The shape walk**, below), and the first of these
 it meets, in `In` or in any struct the walk reaches, stops startup:
 
@@ -464,7 +463,7 @@ it meets, in `In` or in any struct the walk reaches, stops startup:
 it, as `reflect.Type` prints it, `<tag>` the field's whole `json` tag, and
 `<json>` the JSON name the two fields share.
 
-**The shape walk** (in `pkg/mcp/tool.go`, §3; proposed to the owner with
+**The shape walk** (in `pkg/mcp/tool.go`, §3; an owner ruling with
 the checks above). `inputSchema` (pkg/mcp/tool.go:62-69 at 4961b6d)
 infers the schema, then walks `In`'s type once with `checkIn`, which
 replaces `dropPointerRequired` (tool.go:71-114) and keeps its job of
@@ -709,7 +708,7 @@ envelope takes 7 values, so `arguments` can hold about 8,180: a trip
 day-plan of about 680 items of 12 values each. The caps are sized by
 memory (Scaling, "Memory").
 
-The scan counts structure whatever the syntax (proposed to the owner). A
+The scan counts structure whatever the syntax (owner). A
 string runs from a `"` to the next `"` that is not escaped, a backslash
 escaping the byte after it. The scan counts each `{` and `[`, each string
 not in a key's place, and each run of other bytes that follows a `[`, `,`
@@ -818,7 +817,7 @@ and keeps its own buffer, inside the reader place:
 | `initialize`, `ping`, `tools/list` | `200`, JSON-RPC result |
 | `tools/call`, handler returns a value | `200`, result with `structuredContent` and the same JSON as text |
 | `tools/call`, arguments fail the schema (missing, wrong type, unknown field at any level, `arguments` absent) | `200`, result with `isError: true` and the validator's message. The handler does not run and no slot is taken. |
-| `tools/call`, arguments pass the schema but fail to decode into `In` (such as `3.0` for an `int` field, which the schema's `integer` accepts) | `200`, result with `isError: true` and a text `pkg/mcp` writes itself (proposed to the owner). From a `*json.UnmarshalTypeError` on the error's chain: `invalid arguments: <path> must be <type>`, such as `invalid arguments: stop.kind must be an integer`, where `<path>` is the error's `Field`, the path of JSON names encoding/json records, with an embedded struct's Go field name for a promoted field (src/encoding/json/decode.go:729-738 at go1.25.0), and `<type>` is the JSON type the Go kind takes: `an integer`, `a number`, `a string`, `a boolean`, `an array` or `an object`, through pointers. A number out of the Go type's range, such as `300` for a `uint8`, gets the same text. With an empty `Field`, the text is `invalid arguments`. An `mcp.Errorf` on the chain, from an `In` field's own `UnmarshalJSON`, is sent as a handler's is, cut at 1 KiB. Anything else: `invalid arguments`. Never the decoder's own text, which quotes the literal and names Go types. Logged with outcome `invalid arguments`, as a schema failure is. The handler does not run and no slot is taken. |
+| `tools/call`, arguments pass the schema but fail to decode into `In` (such as `3.0` for an `int` field, which the schema's `integer` accepts) | `200`, result with `isError: true` and a text `pkg/mcp` writes itself (owner). From a `*json.UnmarshalTypeError` on the error's chain: `invalid arguments: <path> must be <type>`, such as `invalid arguments: stop.kind must be an integer`, where `<path>` is the error's `Field`, the path of JSON names encoding/json records, with an embedded struct's Go field name for a promoted field (src/encoding/json/decode.go:729-738 at go1.25.0), and `<type>` is the JSON type the Go kind takes: `an integer`, `a number`, `a string`, `a boolean`, `an array` or `an object`, through pointers. A number out of the Go type's range, such as `300` for a `uint8`, gets the same text. With an empty `Field`, the text is `invalid arguments`. An `mcp.Errorf` on the chain, from an `In` field's own `UnmarshalJSON`, is sent as a handler's is, cut at 1 KiB. Anything else: `invalid arguments`. Never the decoder's own text, which quotes the literal and names Go types. Logged with outcome `invalid arguments`, as a schema failure is. The handler does not run and no slot is taken. |
 | `tools/call`, a panic while the arguments are decoded: into `any`, in the schema check, or into `In`, where an `In` field's own `UnmarshalJSON` runs | `200`, `isError: true`, text `internal error`, logged as a panic in the handler is (Security, "Logs and errors"). The handler does not run, no slot is taken, and the process keeps serving. The decode runs on the SDK's goroutine, which `Recover` cannot reach (Failure and rollback), so `pkg/mcp` recovers it. |
 | `tools/call`, no free slot (the instance's 32 are taken; a request carries one call, and a caller holding 8 has no reader place left, so its next request gets the `503` below instead) | `200`, `isError: true`, text `connector busy, try again`. The handler does not run. |
 | `tools/call`, handler returns `mcp.Errorf(...)` | `200`, `isError: true`, text is that message, cut at 1 KiB |
@@ -882,7 +881,7 @@ state between requests. Users and their data are each app's tables.
 planning session, a peak of 2 requests a second. The framework parts are
 held to 10 times that peak, 20 requests a second, on one instance. The
 instance is assumed to have 512 MiB of memory, with `GOMEMLIMIT=400MiB`
-set (Infrastructure, "Host memory"; proposed to the owner).
+set (Infrastructure, "Host memory"; owner).
 
 | Bound | Value |
 |---|---|
@@ -1143,7 +1142,7 @@ database must accept TLS. A host that sleeps when idle starts up before the
 app sees the request, so a cold start does not count against the 10 s
 timeout.
 
-**Host memory** (proposed to the owner). A host that serves a connector
+**Host memory** (owner). A host that serves a connector
 has at least 512 MiB of memory and sets `GOMEMLIMIT=400MiB` in its
 environment, beside `ENV=PRODUCTION`. Go's runtime reads the variable at
 startup, so no config key is added. With it, the collector works harder
@@ -1343,7 +1342,7 @@ log line.
 - **`mcp.Errorf`.** The message is returned to the caller unmasked, cut at
   1 KiB. It is for messages about the caller's own request. The log
   records it as `caller error`, with no message.
-- **Argument decode failures** (proposed to the owner). Arguments that
+- **Argument decode failures** (owner). Arguments that
   pass the schema but fail to decode into `In` get a text `pkg/mcp`
   writes: a JSON field path and the JSON type wanted, an `mcp.Errorf`'s
   message, or `invalid arguments` (API contract, the response table).
@@ -1416,7 +1415,7 @@ to AuthKit, never to the app. The app never forwards a caller's token.
 | A host without `ENV=PRODUCTION` | Startup panics with `loading config file`, since `local.yml` is not deployed (owner). |
 | Callers sending bodies slowly, or slow handlers, fill the reader places | `503 connector busy` with `Retry-After: 1`. |
 | A client does not read its answer | Its reader place is held until the write ends, at most until the server's 15 s write timeout; then the write fails and the place is freed. One subject's 8 places fill first, and its further requests get `503 connector busy` while other subjects are served. |
-| The process is killed for using too much memory (proposed to the owner) | Every request in flight is lost, and its caller sees the connection drop. The host restarts the process, which starts with no keys held, so the first signed-in request fetches the key set, subject to the 10 s limit (Scaling, "Key set"). Requests in progress hold at most 152.8 MiB live (Scaling, "Memory"), so it takes a host under 512 MiB, or an app whose own heap passes what the host has left, which `GOMEMLIMIT` delays by making the collector work harder (Infrastructure, "Host memory"). |
+| The process is killed for using too much memory (owner) | Every request in flight is lost, and its caller sees the connection drop. The host restarts the process, which starts with no keys held, so the first signed-in request fetches the key set, subject to the 10 s limit (Scaling, "Key set"). Requests in progress hold at most 152.8 MiB live (Scaling, "Memory"), so it takes a host under 512 MiB, or an app whose own heap passes what the host has left, which `GOMEMLIMIT` delays by making the collector work harder (Infrastructure, "Host memory"). |
 | A bad release of the framework | An app goes back to the previous tag. There is no data to undo. |
 
 **Rollback limit.** An app that moved a secret to an `env:` tag cannot go
@@ -2279,8 +2278,7 @@ the sign-in requirement. thetraveler requires v0.6.0.
   dropped at zero, and every connector request takes one **(owner)**.
   Revisions 17 and 18 extend a place from the body's read to the end of
   the request, the answer's write included, a designer's call ("A reader
-  place is held until the answer is written", below) proposed to the
-  owner for sign-off. So a subject's running calls are limited by its 8
+  place is held until the answer is written", below) the owner approved on 2026-12-08. So a subject's running calls are limited by its 8
   places as well as its 8 slots.
 - The Postgres user and password are escaped in the DSN, and a logged
   connection error never shows the password **(owner)**.
@@ -2507,8 +2505,7 @@ the sign-in requirement. thetraveler requires v0.6.0.
   evidence; a host that serves a connector has at least 512 MiB and sets
   `GOMEMLIMIT`, which Go reads itself, documented in
   `docs/BEST_PRACTICES.md` §4 beside `ENV=PRODUCTION` with no new config
-  key; and an out-of-memory kill has a Failure row **(proposed to the
-  owner)**. Why: revision 17 held its bound, about 369 MiB live, against
+  key; and an out-of-memory kill has a Failure row **(owner)**. Why: revision 17 held its bound, about 369 MiB live, against
   the host's 512 MiB, while the collector lets the heap grow to about
   twice the live heap, and no goal, test or benchmark checked it (review
   SCL-17, INF-10, GOAL-23). Stated as the heap goal, the bound is 326.7
@@ -2523,8 +2520,7 @@ the sign-in requirement. thetraveler requires v0.6.0.
   in flight (Failure and rollback).
 - The body scan counts structure whatever the syntax, so a body over a
   cap gets `413` whether or not it is valid JSON, and depth counts
-  objects and arrays only, as the SDK's own limit does **(proposed to the
-  owner)**. Why: the caps bound what a body can make the SDK hold, and
+  objects and arrays only, as the SDK's own limit does **(owner)**. Why: the caps bound what a body can make the SDK hold, and
   the SDK's own depth check reads bytes the same way, valid or not
   (internal/json/json.go:46-83), so a body that is not JSON is bounded
   like one that is (API contract, "Body shape"; review BLD-30, QLT-28,
@@ -2543,7 +2539,7 @@ the sign-in requirement. thetraveler requires v0.6.0.
 - A decode failure's text is `pkg/mcp`'s own: from a
   `*json.UnmarshalTypeError`, only the JSON field path and the JSON type
   wanted; an `mcp.Errorf` on the error's chain as a handler's is sent;
-  anything else `invalid arguments` **(proposed to the owner)**. Why:
+  anything else `invalid arguments` **(owner)**. Why:
   encoding/json's text quotes the literal, such as `number ` and the
   number as sent, with no cut (src/encoding/json/decode.go:135-140,
   1005-1021 at go1.25.0), and an `In` field's own `UnmarshalJSON` can
@@ -2705,8 +2701,7 @@ the sign-in requirement. thetraveler requires v0.6.0.
   Accepts: the panic quotes mux's error text, which can change with
   mux's version, and M14 pins it for v1.8.1.
 - A connector path that mux's path cleaning changes, or that holds `%`,
-  stops startup, checked right after the parse check **(proposed to the
-  owner)**. Why: gorilla/mux v1.8.1 answers a request on a path its
+  stops startup, checked right after the parse check **(owner)**. Why: gorilla/mux v1.8.1 answers a request on a path its
   `cleanPath` changes with a `301` to the cleaned path (mux.go:175-190,
   464-479), and matches the decoded `r.URL.Path`, so a connector at
   `/a//b`, `/a/../b` or `/mcp%2F` starts and is never reached (API
@@ -2722,7 +2717,7 @@ the sign-in requirement. thetraveler requires v0.6.0.
   schema inference and replacing `dropPointerRequired`, which also stops
   startup on an embedded field that is not a struct or a pointer to one,
   a `,string` option, and two fields of one struct with one JSON name,
-  and lists the no-schema panic **(proposed to the owner)**. Why: in each
+  and lists the no-schema panic **(owner)**. Why: in each
   case jsonschema-go v0.4.3 and encoding/json read `In` differently.
   jsonschema-go lists an embedded struct's fields at its parent's level
   whatever its tag and gives an embedded field no property of its own
