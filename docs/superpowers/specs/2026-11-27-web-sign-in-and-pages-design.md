@@ -72,9 +72,11 @@ The first real sign-in through Google is thetraveler's acceptance (owner).
 2. Pages are public by construction, and every other path keeps the
    connector design's default deny. Done: W11–W13, W20, W22, W24.
 3. Pages render HTML safely. Done: W15.
-4. `pkghttp.PostBytes` and `pkg/pagectx`: a bounded POST, and the page
-   mark and logged path the sibling designs read, with `Complete`
-   refusing a marked context. Done: W22, W24, W28, W29.
+4. `pkghttp.PostBytes` and `pkg/pagectx`: a bounded POST that tells a
+   request that never reached the server from one that may have, for the
+   decisions design's retries, and the page mark and logged path the
+   sibling designs read, with `Complete` refusing a marked context. Done:
+   W22, W24, W28, W29.
 5. Existing callers see no change. Done: C1.
 6. No secret, cookie, authorization code, token or page capability
    reaches a framework log line or a response, on success or failure
@@ -108,19 +110,20 @@ The first real sign-in through Google is thetraveler's acceptance (owner).
 
 ## Fit with existing features
 
-This design builds on the connector design, which is approved and not yet
-built: `pkg/auth`, `Handler()`, default deny, `pkghttp.GetBytes`, the
-`env:` rule and the `router.go` entry kinds. "Delivery" names the part
-each of this design's parts needs.
+This design builds on the connector design, which is approved. Its §1
+and §2 are on main (#25, #26): `pkg/auth`, `Handler()`, default deny,
+`pkghttp.GetBytes` and the `env:` rule. Its §3, the `router.go` entry
+kinds, is not yet built. "Delivery" names the part each of this design's
+parts needs. Line numbers in this design are as on main at 3eeac61.
 
 **Changed**
 | Thing | Change | What existing callers see |
 |---|---|---|
 | `pkg/auth` (connector design) | Gains web sign-in, switched on when `auth_client_id` is set (config keys below). New on `auth.Service`: `BeginWebSignIn`, `WebSignInOn` and `WebCallback`. New: the `WebSignInResult` interface. `Middleware()` is unchanged. | Nothing unless the keys are set. |
 | `Handler()` (connector design §2) | Before the chain, on the unmodified request, it does two things. It computes the logged path ("Routes") and stores it with `pagectx.WithLogPath`. It runs `mux.Router.Match` for the public-route check (owner): a match on a page route or `/auth/web/callback`, method included, skips whichever layer fills the auth slot, pkg/auth's middleware or the `SetAuthMiddleware` hook (pkg/http/middleware.go:206-219). Any other request goes through that layer unchanged. `TimeoutMW`'s 10 s becomes an unexported duration in `app`, which `router.go` passes to `WebCallback`. | Apps with no pages and no web sign-in: unchanged. |
-| `router.go` | Gains the entry kinds `app.Page(path, controller)` and `app.WebSignIn(result)` (owner). A page controller is parsed by the same function as a path pair, so its exported fields are injected and its `GET` and `POST` methods become routes. A page controller with `PUT`, `DELETE` or `SOCKET` stops startup (owner). Page routes and the callback are mounted after every other route (owner): as for `app.MCP`, `NewApp` takes the `app.Page` and `app.WebSignIn` entries out of the routes slice and passes the rest to `newRouter` unchanged, so its signature and its callers (app/app.go:96, app/router_test.go) are untouched. The connector design's mount function then mounts the metadata routes, the connector, the pages and the callback, in that order, and returns the list of page routes and the callback, which `NewApp` keeps on `App` for `Handler()`. The path-pair parser becomes a helper that `newRouter` and the page mount both call. Every page request's context, and the sign-in callback's, is marked with `pagectx.Mark`. For a page `POST`, `router.go` parses the form before the controller runs (below). | `app.Spec` and path pairs unchanged. |
-| Logged paths in `pkg/http` | Each site reads `pagectx.LogPath` first ("Routes"). `RequestLogger` (pkg/http/middleware.go:109-116) falls back to `r.URL.Path` and `Controller`'s five log lines (pkg/http/http.go:124, 180, 196, 235, 247) to `req.RequestURI`, each as today. `apierror.Write` omits `instance` (pkg/http/apierror/apierror.go:61) when a logged path is set, since a template is not a URI. On such a request `Problem` logs a fixed phrase and the error's type, never its text. `Recover` (pkg/http/middleware.go:61-66), which sees a page's panic after `TimeoutMW` re-panics it (:168-175), logs a fixed phrase, the request id and the stack on such a request, and the panic value only when it is a `runtime.Error`, as `SignedIn`'s panic is logged. | Apps with no pages: every site as today. |
-| `pkg/http` | Gains `Controller.RenderPage(w, r, status, page *Page, data any)` and `NewPage(fs embed.FS, name string) *Page` (owner). Gains `PostBytes(ctx, url string, header Header, body []byte, maxBytes int64) (status int, respHeader Header, respBody []byte, err error)` and the alias `Header = http.Header` beside `ResponseWriter` and `Request` (pkg/http/http.go:38-41). It uses the transport and no-redirect rule of the connector design's `GetBytes`, with no fixed client timeout: the call ends at `ctx`'s deadline, and after 10 s only when `ctx` has none. Its errors are told apart with `errors.Is`: `ErrNotSent` when no connection was made, so no byte of the request was written (a request that cannot be built, a refused or failed dial, TLS, or `ctx` ending first), seen through `httptrace`'s `GotConn`, which fires before any byte is written on HTTP/1.1 and on HTTP/2; `ErrTooLarge` when the body or its `Content-Length` passes `maxBytes`; `ctx.Err()` when `ctx` ends after a connection was made; any other error after a connection was made is a failure that may follow a write. `WroteRequest` is not used: under HTTP/2 it can fire after the call returns (Decisions). | Additive. |
+| `router.go` | Gains the entry kinds `app.Page(path, controller)` and `app.WebSignIn(result)` (owner). A page controller is parsed by the same function as a path pair, so its exported fields are injected and its `GET` and `POST` methods become routes. A page controller with `PUT`, `DELETE` or `SOCKET` stops startup (owner). Page routes and the callback are mounted after every other route (owner): as for `app.MCP`, `NewApp` takes the `app.Page` and `app.WebSignIn` entries out of the routes slice and passes the rest to `newRouter` unchanged, so its signature and its callers (app/app.go:74, app/router_test.go) are untouched. The connector design's mount function then mounts the metadata routes, the connector, the pages and the callback, in that order, and returns the list of page routes and the callback, which `NewApp` keeps on `App` for `Handler()`. The path-pair parser becomes a helper that `newRouter` and the page mount both call. Every page request's context, and the sign-in callback's, is marked with `pagectx.Mark`. For a page `POST`, `router.go` parses the form before the controller runs (below). | `app.Spec` and path pairs unchanged. |
+| Logged paths in `pkg/http` | Each site reads `pagectx.LogPath` first ("Routes"). `RequestLogger` (pkg/http/middleware.go:109-116) falls back to `r.URL.Path` and `Controller`'s five log lines (pkg/http/http.go:165, 221, 237, 276, 288) to `req.RequestURI`, each as today. `apierror.Write` omits `instance` (pkg/http/apierror/apierror.go:64) when a logged path is set, since a template is not a URI. On such a request `Problem` logs a fixed phrase and the error's type, never its text. `Recover` (pkg/http/middleware.go:61-66), which sees a page's panic after `TimeoutMW` re-panics it (:168-175), logs a fixed phrase, the request id and the stack on such a request, and the panic value only when it is a `runtime.Error`, as `SignedIn`'s panic is logged. | Apps with no pages: every site as today. |
+| `pkg/http` | Gains `Controller.RenderPage(w, r, status, page *Page, data any)` and `NewPage(fs embed.FS, name string) *Page` (owner). Gains `PostBytes(ctx, url string, header Header, body []byte, maxBytes int64) (status int, respHeader Header, respBody []byte, err error)` and the alias `Header = http.Header` beside `ResponseWriter` and `Request` (pkg/http/http.go:50-51). It uses the transport and no-redirect rule of the connector design's `GetBytes`, with no fixed client timeout: the call ends at `ctx`'s deadline, and after 10 s only when `ctx` has none. `GetBytes` and `PostBytes` share one no-redirect rule and one bounded read: `GetBytes`'s oversize error becomes the exported `ErrTooLarge`, with the same text, and the shared read ends `GetBytes`'s `maxBytes+1` overflow at `math.MaxInt64`. Its errors are told apart with `errors.Is` ("Errors", API contract). | Additive: `GetBytes`'s callers can now match `ErrTooLarge`; nothing else of it changes. |
 | New `pkg/pagectx` | A leaf package that imports only `context` and `errors`: `Mark` and `IsPage`, `WithLogPath` and `LogPath`, and one shared sentinel `ErrFromPage` with `Guard(ctx) error`, which returns it on a marked context or any context derived from one. `pkg/http`, `apierror`, `pkg/llm`, `pkg/weather` and `pkg/decide` read it without importing each other; each spending package declares `var ErrFromPage = pagectx.ErrFromPage`, so one `errors.Is` answers for all. | New. |
 | `pkg/llm` | `Complete` calls `pagectx.Guard` first and, on a marked context, returns `llm.ErrFromPage` (declared here as `var ErrFromPage = pagectx.ErrFromPage`) before any provider request. | Callers that mark no context, recruiter included, see no change. `llm.Service`'s method set is unchanged, so its fake (recruiter's domain/triage/relevance_test.go:20) still compiles. |
 | Root `CLAUDE.md`, `api/CLAUDE.md`, `docs/BEST_PRACTICES.md`, the standard's code-quality lens | The rules that pages change are rewritten together (owner): <ul><li>Root `CLAUDE.md`'s "Errors to clients are always RFC 9457 problem+json" becomes "Errors to API clients ...; a page renders its own HTML screens".</li><li>Its golden flow 1's "Never hand-register public routes" becomes "public API routes; pages use `app.Page`".</li><li>`api/CLAUDE.md:21` adds pages and the callback to the out-of-contract routes.</li><li>`docs/BEST_PRACTICES.md`'s spec-first section (lines 232-241) names the page exception; §1's layout (line 24) gains `page/<name>/` beside `controller/<name>/`, its handlers-only rule (line 41) names `app/page/` too, and §9's checklist (line 481) gains a step for a new page.</li><li>`plugins/standard/skills/system-design/lenses/corduroy.md:16-18` gains the same exception, and the handlers-only rule for `app/page/` beside `app/controller/`, with the plugin's version bump (plugins/CLAUDE.md).</li></ul>recruiter's copies stay; it has no pages. | Docs only. |
@@ -165,12 +168,12 @@ code.
   random bits, since pages have no rate limit. `app/page/CLAUDE.md` says
   so. Every framework log line writes the logged path, and a problem omits
   `instance`, so neither holds the code. Pages never use `Controller.ParseParams`, which logs query values
-  (pkg/http/http.go:172-186).
+  (pkg/http/http.go:213-228).
 
 **Not duplicates.**
 - `pkg/gmail/authorize.go` runs Google OAuth for this app's own outbound
   Gmail calls. Web sign-in identifies a person to the app, through WorkOS.
-- `pkg/http.POST` (pkg/http/http.go:84) has no context, status or size
+- `pkg/http.POST` (pkg/http/http.go:95) has no context, status or size
   bound, and calls `log.Fatal` on a bad request. The code exchange and
   `pkg/decide` need all three, so they use the new `PostBytes`. `POST` is
   unchanged.
@@ -232,16 +235,34 @@ func Guard(ctx context.Context) error // ErrFromPage on a marked context, else n
 
 ```
 
-**Errors without a status** (designer's call): `PostBytes` returns
-`ErrNotSent` when no connection was made, so nothing was written;
-`ErrTooLarge` for a body past `maxBytes`; `ctx.Err()` when `ctx` ends after
-a connection was made; and a plain error for any other failure after a
-connection was made. When `ctx` ends before a connection, the error is
-`ErrNotSent` and also matches `ctx.Err()`. A failure after the connection
-but before the write is reported as possibly written, not as `ErrNotSent`:
-the safe side for a caller that retries only `ErrNotSent`. `ErrNotSent` can
-repeat on every retry, so a caller bounds its retries. Each caller maps
-them to its own sentinels; the decisions design retries only `ErrNotSent`.
+**Errors** (designer's call). Once the response headers have arrived,
+`status` and `respHeader` come back with every outcome, error or not; a
+failure before them returns `0` and a nil header. The errors, told apart
+with `errors.Is`, are decided in this order:
+- `ctx.Err()` when `ctx` has ended, whatever else failed. It never also
+  matches `ErrNotSent`: a retry on an ended `ctx` cannot succeed.
+- `ErrNotSent` when the transport asked for a connection and none was
+  made, so no byte of the request was written: a refused or failed dial,
+  DNS, or TLS. Two `httptrace` hooks of net/http's `*http.Transport` show
+  it. `GetConn` fires in `getConn` once the request has passed the
+  transport's own header, scheme and host checks (go1.25.0
+  `net/http/transport.go:598-634`, then `:1488-1489`). `GotConn` fires
+  before any byte is written, on HTTP/1.1 (`:1520-1533`) and on HTTP/2
+  (`h2_bundle.go:7920`). `GetConn` without `GotConn` is `ErrNotSent`.
+- `ErrTooLarge` when the body or its `Content-Length` passes `maxBytes`.
+- Any other error is plain, and a caller does not retry it. That is a
+  failure after a connection was made, which may follow a write; a request
+  that cannot be built or that the transport refuses before asking for a
+  connection (a bad URL, a scheme other than `http` or `https`, no host, a
+  bad header), a caller's mistake that a retry repeats; and a transport
+  that fires neither hook.
+
+A failure after the connection but before the write is plain, not
+`ErrNotSent`: the safe side for a caller that retries only `ErrNotSent`
+(Decisions). `ErrNotSent` can repeat on every retry. No caller in this
+design retries; the decisions design retries `ErrNotSent` at most twice,
+within its `decide_timeout_seconds` (that design, "Errors and retries",
+owner). Each caller maps these to its own sentinels.
 
 **Wiring web sign-in** (owner). An app with web sign-in registers
 `auth.NewService` in its service list and adds
@@ -304,14 +325,21 @@ duration. `WebCallback` panics on a budget under 8 s. `WebSignInOn` reports whet
       - The answer is decoded into a struct that holds only `user.id`
         (owner). The tokens, the email and the rest of the profile are
         never read, kept or logged.
-      - A `4xx` (the code is used, expired or unknown):
-        `Failed(expired, data)`.
-      - Any of these gives `Failed(unavailable, data)`, with the status
-        alone in the log line:
-        - a `5xx` or a timeout
-        - an answer over 64 KiB
-        - a body that is not JSON
-        - no non-empty `user.id`
+      - The outcome reads the status first, since `PostBytes` returns the
+        status beside an error once the headers arrived. The list is
+        closed:
+        - a `2xx` with no error and a JSON body holding a non-empty
+          `user.id`: step 7.
+        - a `4xx` (the code is used, expired or unknown), whatever its
+          body or an error reading it: `Failed(expired, data)`.
+        - anything else: `Failed(unavailable, data)`. That is a `1xx`,
+          `3xx` or `5xx`; a `2xx` whose answer is over 64 KiB, cut off,
+          not JSON or without a non-empty `user.id`; and every error with
+          no status: `ErrNotSent` (WorkOS refused or unreachable), the 5 s
+          deadline, and a failure after connecting.
+      - The log line holds the status when there is one and the error's
+        class when there is one, a fixed word: `not sent`, `ended`,
+        `too large` or `failed`. Never the error's text.
    7. Calls `SignedIn(ctx, Identity{Subject: user.id}, data)` with a
       context that ends 8 s after the callback started, built as
       `context.WithoutCancel(r.Context())` plus that deadline. It keeps
@@ -330,7 +358,7 @@ duration. `WebCallback` panics on a budget under 8 s. `WebSignInOn` reports whet
      it is a `runtime.Error`, and the answer goes to `/`.
    - **The deadlines come from `budget`.** The exchange has 5 s, `SignedIn`'s
      context ends at `budget` − 2 s and `Failed`'s at `budget` − 1 s: 8 s
-     and 9 s under `TimeoutMW`'s 10 s (app/app.go:116). The 8 s floor is
+     and 9 s under `TimeoutMW`'s 10 s (app/app.go:109). The 8 s floor is
      checked in the exported `WebCallback`. An unexported field on the
      service, set only by tests in package `auth`, replaces the
      three derived deadlines after that check (BLD-27's seam).
@@ -388,7 +416,10 @@ finish.
 times of the last 60 exchanges, under one mutex. A return may start an
 exchange when fewer than 4 are in flight and fewer than 60 started in the
 past 60 s (a sliding window); checking and recording happen under the
-lock. The in-flight count is released by a deferred call on every path. A
+lock. The in-flight count covers the `PostBytes` call only: step 5 takes
+it, and a deferred call in the function that makes the exchange releases
+it when the exchange returns, on every path, before `SignedIn` or `Failed`
+runs. A `SignedIn` or `Failed` that ignores its context holds no slot. A
 return refused by either bound does not count as started.
 
 **Local development** (owner). `Secure` cookies work on
@@ -396,7 +427,9 @@ return refused by either bound does not count as started.
 `app/page/CLAUDE.md` says so. A failed local flow logs why the cookie
 failed: missing, too large, tampered, old version or expired.
 
-**Pages.** `this.RenderPage` runs the template into a buffer first. Its
+**Pages.** `this.RenderPage` runs the template into a buffer first, a
+writer that fails any write past 1 MiB, which ends the template's run
+there (designer's call). Its
 `status` must be 200-599 and not 204 or 304, which carry no body; any
 other value is a programming error and panics with the page's name, as
 `NewPage` does (designer's call). On success it writes that status, these
@@ -496,8 +529,8 @@ raised in `router.go` while parsing the routes:
 - `WebSignInOn` true with no `app.WebSignIn` entry
 
 **The exchange limiter** is the only limiter: a sliding 60 s window
-under a mutex, with the in-flight count released by a deferred call on
-every path.
+under a mutex, with the in-flight count held for the `PostBytes` call
+only and released by a deferred call on every path.
 
 ## Data model and migrations
 
@@ -522,8 +555,9 @@ None. The flow cookie lives in the browser for 10 minutes.
 - Every request: one `mux.Router.Match` for the public check, and one path
   regexp per page route and the callback for the logged path. Both cost
   microseconds at this route count.
-- A page: the match, a form parse of up to 64 KiB, a render of up to 1 MiB
-  into a buffer, and `TimeoutMW`'s own buffer of the response.
+- A page: the match, a form parse of up to 64 KiB, a render into a
+  buffer that stops at 1 MiB, and `TimeoutMW`'s own buffer of the
+  response.
 - `Begin`: random bytes, one seal, a redirect. No outbound call.
 - The callback: one cookie open, at most one WorkOS call with a 5 s
   deadline, one app call within 8 s.
@@ -537,13 +571,14 @@ goroutines.
 - The flow cookie is at most 4 KiB read and 1,503 bytes written.
 
 **What breaks first.** The exchange limit: 60 exchanges started in any
-60 s per instance. Someone sending made-up codes can fill it, and real
+60 s per instance. Its 4 in flight bound WorkOS calls only; a hung
+`SignedIn` or `Failed` holds no slot. Someone sending made-up codes can fill it, and real
 sign-ins in that minute end as `unavailable` (owner, see "Security").
 
 ## Infrastructure and dependencies
 
 **Libraries.** None new to the framework. `Begin` uses
-`golang.org/x/oauth2` v0.36.0, already a direct requirement (go.mod:17,
+`golang.org/x/oauth2` v0.36.0, already a direct requirement (go.mod:19,
 used by pkg/gmail/authorize.go), for the PKCE verifier, the S256
 challenge and the authorize URL. The exchange is a `PostBytes`.
 
@@ -719,7 +754,11 @@ Tests replace these unexported fields:
   ms, 300 ms and 400 ms), used only by tests in package `auth`, since Go
   does not let package `app` set it
 - the transport and dialer in `pkghttp`, and `PostBytes`'s 10 s default
-  for a `ctx` with no deadline (100 ms in tests)
+  for a `ctx` with no deadline (100 ms in tests). `PostBytes`'s client is
+  unexported and its transport is always net/http's `*http.Transport`:
+  tests set a clone of an `httptest` server's, or one whose `DialContext`
+  is replaced, never another `RoundTripper` type. One that fires neither
+  hook gives plain errors, so it cannot fake `ErrNotSent`
 - `app`'s `TimeoutMW` duration
 Every bound is tested on both sides: at the limit, accepted, and one past
 it, refused (owner). Every declared-but-empty config key is tested to give
@@ -767,6 +806,12 @@ an `app.WebSignIn` value defined in the test)
   - it never answers; the hang ends within the deadline plus 100 ms
   - it answers `200` with `not json`, with no `user`, or with `"id": ""`
   - it answers 64 KiB plus one byte; exactly 64 KiB is decoded
+  - it is closed before the return, so the connection is refused:
+    `SignedIn` is not called, and the log line holds `not sent` and no
+    error text
+  - it reads the exchange body and closes the connection without
+    answering: the same outcome, with `failed` in the log line
+  - it answers `302` with a `Location`: unfollowed, the same outcome
 
   Codes:
   - Of 512 bytes: reaches WorkOS.
@@ -839,6 +884,9 @@ an `app.WebSignIn` value defined in the test)
     give the `500` problem. The log line holds the template's name and the
     fixed phrase, and no error text. None of the page's text is in the
     response. A page of exactly 1 MiB is sent.
+  - A template whose output would pass 10 MiB, through a template func
+    that counts its calls: the `500` problem, and the count shows the run
+    stopped once 1 MiB plus one byte was written.
 - W16. End to end in `app/`, the `Subject` that `SignedIn` received from
   the fake WorkOS's `user_01TEST` equals `auth.FromContext`'s `Subject` on
   an `app.Spec` route called with an `authtest` token whose `sub` is
@@ -868,6 +916,9 @@ an `app.WebSignIn` value defined in the test)
     of 500 ms: a `SignedIn` that ignores its context gives `504`, the
     cookie kept and `SignedIn` called once; a `Failed` that ignores its
     context gives `504`, the cookie kept and `Failed` called once.
+  - Four returns whose `SignedIn` ignores its context, each past its
+    exchange, then a fifth return: the fifth still reaches the fake
+    WorkOS.
 - W19. The exchange limit, against a fake WorkOS that hangs:
   - 4 concurrent returns make 4 WorkOS requests, and a fifth is
     `Failed(unavailable, data)` at once.
@@ -941,15 +992,32 @@ an `app.WebSignIn` value defined in the test)
     over it, give `ErrTooLarge`
   - a `302` comes back as its status and headers, unfollowed; a
     `Retry-After` header comes back in `respHeader`
+  - status and `respHeader` come back beside `ErrTooLarge`, beside a
+    deadline that ends the body read, and beside a body cut short
   - a refused connection gives `ErrNotSent`; a server that reads the
     request and closes without answering gives an error that is not
     `ErrNotSent`
-  - a URL that cannot be built into a request (`ftp://` scheme, no host)
-    gives `ErrNotSent`; a context cancelled before the call gives
-    `ErrNotSent` that also matches `context.Canceled`
-  - over HTTP/2, on a connection already open, a context deadline that
-    ends the call after the request was sent gives
+  - an https server whose certificate the transport does not trust gives
+    `ErrNotSent`, and its handler is never reached
+  - a TCP listener that never answers the TLS handshake, with a 100 ms
+    deadline, gives `context.DeadlineExceeded` and not `ErrNotSent`
+    within 200 ms
+  - a context cancelled before the call gives `context.Canceled` and not
+    `ErrNotSent`, over HTTP/1.1 and on a warmed HTTP/2 connection, and
+    the server is never reached
+  - an `ftp://` URL, a URL with no host and a transport that is not
+    net/http's (a stub `RoundTripper` that fails) each give an error that
+    is not `ErrNotSent`
+  - over HTTP/2 on a warmed connection, a body larger than the server's
+    flow-control window (8 MiB) to a handler that never reads, with a
+    40 ms deadline that lands mid-write: 50 tries under `-race`, each
     `context.DeadlineExceeded` and not `ErrNotSent`
+  - the order `GotConn` relies on: a `ClientTrace` added to `ctx` (net/http
+    composes it with `PostBytes`'s) whose `GotConn` waits 100 ms sees no
+    handler begun, over HTTP/1.1 and HTTP/2, on a new and a reused
+    connection
+  - every case runs against net/http's `*http.Transport`, cloned from an
+    `httptest` server's
   - a 100 ms context deadline ends the call within 200 ms with
     `context.DeadlineExceeded`; with the 10 s default replaced by 100 ms,
     a 300 ms deadline and a server answering at 200 ms succeeds, and no
@@ -1034,6 +1102,8 @@ in the connector design).
   (`GetBytes` and its no-redirect client). The weather, planning loop and
   decisions designs need this part.
   - `pkghttp.PostBytes` and `pkg/pagectx`.
+  - The no-redirect rule and bounded read `GetBytes` and `PostBytes`
+    share, and `ErrTooLarge` exported.
   - `Complete`'s page guard in `pkg/llm`.
   - Tests W28, W29, `pagectx.Guard`'s cases in W24, and C1.
 - **§2 Web sign-in and pages.** Needs the connector design's §3
@@ -1143,19 +1213,46 @@ in the connector design).
   `context.WithoutCancel(r.Context())` plus their deadlines
   **(designer's call)**.
 - `PostBytes` ends at `ctx`'s deadline, after 10 s only without one,
-  returns the response headers, and tells `ErrNotSent` and `ErrTooLarge`
-  apart from a failure after the write **(designer's call)**.
-- `PostBytes` decides `ErrNotSent` by `httptrace`'s `GotConn`: no
-  connection, no byte written. `GotConn` fires before any write, in
-  go1.25.0's `net/http/transport.go:1520-1531` (HTTP/1.1) and
-  `h2_bundle.go:7920` (HTTP/2). Over: `WroteRequest`, which HTTP/2 fires on
-  the stream goroutine `RoundTrip` starts (`h2_bundle.go:8616`,
-  `:8821-8836`), after `Do` can have returned, so a written request could
-  read as unsent and a retry could pay twice. Cost: a failure after the connection but
-  before the write (an HTTP/2 stream-slot wait, `REFUSED_STREAM` or
-  `GOAWAY` on every attempt, a reused connection's redial failing) is
-  reported as possibly written, and a safe retry is lost
+  returns the status and headers beside any error once they arrived, and
+  tells `ErrNotSent` and `ErrTooLarge` apart from a failure after a
+  connection was made **(designer's call)**.
+- `PostBytes` decides `ErrNotSent` by `httptrace`'s `GetConn` without
+  `GotConn`, after `ctx`: an ended `ctx` is `ctx.Err()` alone, a request
+  the transport refuses before asking for a connection is plain, and no
+  `GotConn` means no byte written. `GotConn` runs on the calling goroutine
+  before the request is handed to any writer (go1.25.0
+  `net/http/transport.go:1520-1533`; `h2_bundle.go:7920`, before
+  `cc.RoundTrip`). Over: `WroteRequest`, which HTTP/2 fires on the stream
+  goroutine `RoundTrip` starts (`h2_bundle.go:8616`, `:8821-8836`), with
+  no order against `Do`'s return. Under revision 9's rule a deadline that
+  lands mid-write read as unsent in 10-17 of 50 tries under `-race`; a
+  retry could pay twice. Over: deciding by the dial error's type alone,
+  which needs a taxonomy of dial, DNS and TLS errors. Cost: a failure
+  after the connection but before the write (an HTTP/2 stream-slot wait,
+  `REFUSED_STREAM` or `GOAWAY` on every attempt, a reused connection's
+  redial failing) is plain, and a safe retry is lost. That case has no
+  test: no seam reaches between net/http's `GotConn` and its write
   **(designer's call)**.
+- The order `PostBytes` relies on is net/http's. CI runs W28 on the Go
+  that `go.mod` names (`go-version-file`), and a bump of that line runs
+  it again on the new version. A consumer built with a newer Go is
+  untested there; if net/http moved `GotConn` past the write, the cost is
+  bounded by the decisions design's cap of two retries of a call of
+  about $0.005 **(designer's call)**.
+- A TLS failure is `ErrNotSent` though a bad certificate is permanent:
+  telling it from a handshake reset needs a TLS error taxonomy, and the
+  only retrying caller spends at most two retries and 3 s of waits inside
+  its own bound **(designer's call)**.
+- `GetBytes` and `PostBytes` share one no-redirect rule and one bounded
+  read; `ErrTooLarge` is `GetBytes`'s oversize error, exported. Over: a
+  second copy of each for `PostBytes` **(designer's call)**.
+- The exchange's in-flight slot covers the `PostBytes` call only, so 4
+  bounds WorkOS calls and a hung `SignedIn` holds none. Over: the whole
+  callback, where four handlers that ignore their context close web
+  sign-in **(designer's call)**.
+- `RenderPage` stops the template at 1 MiB plus one byte, so a page's
+  render holds at most that. Over: a size check after the run, which
+  bounds the render only by the page's data **(designer's call)**.
 - One `ErrFromPage` lives in `pkg/pagectx` with `Guard`, which `Complete`,
   `Decide`, `FindPlace`, `Days` and `Chat` call first; each spending
   package aliases the sentinel **(designer's call)**.
@@ -1308,3 +1405,23 @@ Round 8:
 Round 9:
 
 Quorum: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear on revision 9
+
+Round 10:
+- BLD-32 Exchange outcome list leaves transport errors and 3xx statuses unmapped
+- BLD-33 Test seam for PostBytes must stay a real *http.Transport; design says only 'the transport and dialer'
+- GOAL-22 ErrNotSent's not-sent/maybe-sent distinction serves no goal of this design, and revision 10 widens it
+- GOAL-23 An older Decisions bullet still states the pre-revision-10 meaning of ErrNotSent
+- QLT-36 ErrNotSent now also matches ctx.Err(); how a caller tells a retry from a deadline is unstated
+- QLT-37 ErrNotSent is the default when GotConn is silent, so a non-Transport RoundTripper or a test seam turns every failure into a safe retry
+- QLT-38 New exported ErrTooLarge beside GetBytes's existing errBodyTooLarge; GetBytes's outcome and the duplicated bounded read are not stated
+- QLT-39 Cited line numbers no longer match main, and the connector design is called "not yet built" though GetBytes is in main
+- QLT-40 An unbuildable request is returned as ErrNotSent, a permanent error that the only retrying caller retries
+- SCL-16 The exchange slot's hold is unstated: a deferred release in the callback holds it through SignedIn and Failed, which may not return
+- SCL-17 Where RenderPage enforces 1 MiB is unstated; a check after Execute leaves the render buffer, and Scaling's Memory line, unbounded
+- INF-25 PostBytes's retry bound is left to each caller, with no number and no owner
+- INF-26 The GotConn guarantee depends on stdlib internals, and no toolchain version or guard for consumers is stated
+- FUN-47 W28's HTTP/2 case cannot fail on the rejected WroteRequest implementation; it needs a deadline that lands mid-write
+- FUN-48 A ctx ended before the call gives ErrNotSent only on HTTP/1.1 or a cold pool; a pooled HTTP/2 conn gives ctx.Err() alone
+- FUN-49 ErrNotSent's TLS case and a deadline that ends during the dial or handshake have no test
+- FUN-50 'WorkOS down' has no test where no connection is made or WorkOS resets, and step 6 maps no PostBytes error that has no status
+- FUN-51 Whether status and respHeader come back beside an error is unstated; step 6's 4xx-versus-error order depends on it
