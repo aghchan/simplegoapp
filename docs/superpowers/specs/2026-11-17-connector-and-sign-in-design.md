@@ -1,7 +1,7 @@
 # Claude connector, hosted sign-in and deploy readiness — Design
 
 - Size: full
-- Status: approved 2026-12-06
+- Status: in review
 - From: https://claude.ai/code/session_012U8BKMDCPmZpReTXvAzVWm
 
 ## What we're building
@@ -84,8 +84,8 @@ thetraveler's acceptance, which deploys anyway (owner).
    for it, up to 5 s (owner). Done: K1–K10, G1.
 5. `pkg/mcp` serves tools declared in `main.go`, with injected services,
    validated input, annotations, bounded size, a per-caller share of the
-   running calls and of the bodies being read, and masked errors. Done:
-   M1–M13, M15, M16, R1.
+   running calls and of the requests in progress, and masked errors. Done:
+   M1–M13, M15–M22, R1.
 6. A connector never runs without sign-in (owner). Done: M14.
 7. Deploy readiness, with TLS to Postgres required in production (owner).
    Done: D1–D5.
@@ -182,8 +182,14 @@ allowed there. Its other keys already match `config.yml`'s.
 - `TimeoutMW` buffers every response and cuts a request at 10 s
   (app/app.go:116, pkg/http/middleware.go:154). The connector answers with
   one JSON body, never a stream, so it works behind it. A throwaway test
-  against go-sdk v1.8.0 confirmed this. The tool handler gets the
-  request's context, so it sees the 10 s deadline.
+  against go-sdk v1.8.0 confirmed this. The SDK does not hand a tool the
+  request's context: in stateless mode it runs the tool on a context that
+  keeps the request's values but not its deadline or cancellation
+  (internal/jsonrpc2/conn.go:231-234, 813-821; mcp/streamable.go:431).
+  So `pkg/mcp` passes `r.Context()` through the SDK as a context value,
+  which the SDK keeps, and derives the tool handler's context from it,
+  ending it also when the SDK's own context ends. The handler sees the
+  10 s deadline.
 - `CORS` answers a preflight before the auth slot (pkg/http/middleware.go:185),
   so preflights need no token.
 - `RequestLogger` logs method, path, status, duration and request id only
@@ -303,10 +309,12 @@ func NewHandler(logger logger.Logger, info Info, tools []Tool) http.Handler
   must be exported and have a provider.
 - `In` and `Out` are structs. `In`'s JSON schema is inferred from the type,
   nested structs included; a `json` tag names a field and a `jsonschema`
-  tag describes it. Unknown fields are refused at every level. A pointer
-  field is optional. The schema carries no length or range limits, so a
-  handler checks them, as a controller does (api/CLAUDE.md), and returns
-  `mcp.Errorf`.
+  tag describes it. An embedded struct's fields count as its parent's,
+  so its `json` tag may hold only options, such as `,omitempty`
+  ("Registration mistakes"). Unknown fields are refused at every level.
+  A pointer field is optional. The schema carries no length or range
+  limits, so a handler checks them, as a controller does (api/CLAUDE.md),
+  and returns `mcp.Errorf`.
 - A tool handler gets the request's context, with the 10 s deadline. It
   must return when that context is done.
 - `FromContext` returns the caller and `true` behind `pkg/auth`, and
@@ -326,6 +334,14 @@ raised (app/CLAUDE.md), `takeMCP` raises the second-entry one and
 - a second `app.MCP` entry (raised by `takeMCP`): `app.MCP registered
   twice`
 - a path not starting with `/`: `app.MCP path <path> must start with /`
+- a connector path that gorilla/mux cannot parse, such as `/mcp{`,
+  checked right after the `/` check and before the public-path check:
+  `app.MCP path <path> does not parse as a route: <error>`. mux v1.8.1
+  does not panic on such a path: `Path` records the error on the route
+  (route.go:363-366, read back by `GetError`, route.go:115-117), and a
+  route holding an error never matches (route.go:41-43). Without this
+  check the app starts and no call ever reaches the connector: a
+  signed-in call gets the router's `404`, or an app route's answer.
 - a connector path that is a public path, `/health` or a metadata path
   (**`PublicPaths()`**), checked before the router's matcher: `app.MCP
   path <path> is a public path`
@@ -364,9 +380,26 @@ raised (app/CLAUDE.md), `takeMCP` raises the second-entry one and
 - more than 64 tools: `app.MCP has <n> tools; at most 64 are allowed`
 - `In` or `Out` that is not a struct: `app.MCP tool <name> In is not a
   struct`, `app.MCP tool <name> Out is not a struct`
+- an embedded struct, or pointer to a struct, whose `json` tag has a name
+  or `-` before any comma, in `In` or in any struct `In`'s fields reach
+  through pointers, slices, arrays or maps, checked for each tool after
+  its `In` and `Out` checks: `app.MCP tool <name> In embeds <field> in
+  <struct> with json tag "<tag>"`. jsonschema-go v0.4.3 lists an
+  embedded struct's fields at its parent's level whatever its tag
+  (jsonschema/infer.go:253-290), while encoding/json reads a named tag as
+  one field of that name and `-` as no field
+  (src/encoding/json/encode.go:1163, 1194 at go1.25.0). So arguments
+  that pass the schema, such as `{"x":…}` for the embedded struct's field
+  `x`, never reach the handler: the embedded pointer stays nil, or the
+  embedded value zero. A tag holding only options, such as
+  `json:",omitempty"`, is read alike by both and is allowed.
 
 `<path>` is the connector path as registered, `<n>` the tool count,
 `<type>` the tool set's type and `<name>` the tool's `Spec.Name`.
+`<error>` is the text of the error mux records on a route built from
+`<path>`. `<field>` is the embedded field's name, `<struct>` the struct
+type that declares it, as `reflect.Type` prints it, and `<tag>` the
+field's whole `json` tag.
 
 **`PublicPaths()`** (in `pkg/auth`, a method of `auth.Service`)
 - Is: `PublicPaths() []string`, the paths sign-in leaves public.
@@ -545,10 +578,32 @@ so without a token the answer is `401`.
 **Connector endpoint.** It speaks MCP Streamable HTTP using the SDK's
 stateless mode with JSON responses, so no session id is read or set. The
 SDK's DNS-rebinding check is off (see "Security"). Every tool sends
-`title`, `readOnlyHint` and `openWorldHint: false`. When `ReadOnly` is
-false it also sends `idempotentHint` and `destructiveHint`.
+`title`, `readOnlyHint`, `idempotentHint` and `openWorldHint: false`.
+A `ReadOnly` tool sends `readOnlyHint: true` and `idempotentHint: false`
+(owner): go-sdk v1.8.0 always writes `idempotentHint`, with no
+`omitempty` since v1.7.0 (mcp/protocol.go:1949-1951, 1978, 1997-2010),
+and MCP reads it only when `readOnlyHint` is false (the SDK's comment at
+mcp/protocol.go:1975). A tool with `ReadOnly` false sends
+`readOnlyHint: false`, and `idempotentHint` and `destructiveHint` from
+its `Spec`. `MCPGODEBUG=hintomitempty=1` would drop `idempotentHint:
+false`, but `readOnlyHint: false` with it (mcp/protocol.go:1998-2007),
+so the framework does not set it.
 
 `pkg/mcp` reads the whole body, up to 256 KiB, before the SDK sees it.
+
+**Body shape.** After the read, and before the SDK sees the body, `pkg/mcp`
+scans it once, allocating nothing. It counts the JSON values (each object,
+array, string, number, `true`, `false` and `null`; an object's keys are not
+values) and the deepest nesting (the outermost value is depth 1). Over
+8,192 values, or deeper than 32: `413` problem, code `payload_too_large`,
+detail `request body too complex`, and the SDK never sees the body. The
+scan covers the whole body, not only `arguments`: the SDK decodes every
+request's `_meta` into `any` (mcp/shared.go:535-546, called at
+mcp/streamable.go:1513), and a batch's calls share one body. The SDK's own
+nesting limit is 1,000 (internal/json/json.go:21, 41). A `tools/call`
+envelope takes 7 values, so `arguments` can hold about 8,180: a trip
+day-plan of about 680 items of 12 values each. The caps are sized by
+memory (Scaling, "Memory").
 
 **Running tool calls** (owner):
 
@@ -557,24 +612,34 @@ false it also sends `idempotentHint` and `destructiveHint`.
   when the handler returns. If the response was already cut at 10 s, the
   slot is still held until the handler returns.
 - There are 32 slots per instance, and one signed-in subject holds at most
-  8 of them.
+  8 of them. A running call also holds its request's reader place (below),
+  so a subject with 8 running calls has no place left: its next request
+  gets the place's `503`, and `connector busy, try again` comes only from
+  the instance's 32.
 - `initialize`, `ping` and `tools/list` take none.
 - The release is deferred, so it runs whether the handler returns, errors
   or panics. A subject's count is deleted when it reaches zero (owner).
 - The subject is `auth.FromContext`'s. A request with no identity never
   reaches a tool: it is refused before its body is read (below) (owner).
 
-**Bodies being read.** A connector request holds a reader place from when
-the token check passes until its body read ends: 64 per instance, 8 per
-subject. With none free, the request gets `503` problem, code
-`unavailable`, detail `connector busy`, header `Retry-After: 1`, before any
-of its body is read. Every connector request takes one, `initialize`,
-`ping` and `tools/list` included (owner):
+**Requests in progress.** A connector request holds a reader place from
+when the token check passes until `pkg/mcp`'s `ServeHTTP` returns: 64 per
+instance, 8 per subject. With none free, the request gets `503` problem,
+code `unavailable`, detail `connector busy`, header `Retry-After: 1`,
+before any of its body is read. Every connector request takes one,
+`initialize`, `ping` and `tools/list` included (owner):
 
-- The release is deferred, so it runs however the read ends: completed,
-  over 256 KiB, a client that disconnects, the server's 15 s read timeout
-  (app/app.go:121), or a panic. A place is held until the read ends, even
-  when the response was already cut at 10 s.
+- The release is deferred, so it runs however the request ends: answered,
+  over 256 KiB, too complex, a client that disconnects, the server's 15 s
+  read timeout (app/app.go:121), or a panic.
+- `ServeHTTP` returns only after the SDK is done with every message in
+  the body: its stateless handler closes the request's session before it
+  returns (mcp/streamable.go:440), and the close waits for running
+  handlers (mcp/server.go:2147-2158, internal/jsonrpc2/conn.go:504-509).
+  So the place covers the read, the SDK's copies and decodes, the
+  arguments' decodes, the handler, the marshal of `Out` and the SDK's
+  encoding of the response into `TimeoutMW`'s buffer. When the response
+  was already cut at 10 s, the place is held until the handler returns.
 - A subject's count is deleted when it reaches zero.
 - A request with no identity is refused before its body is read: `500`
   problem, code `internal`, detail `internal server error`, logged as
@@ -586,14 +651,17 @@ of its body is read. Every connector request takes one, `initialize`,
 | `initialize`, `ping`, `tools/list` | `200`, JSON-RPC result |
 | `tools/call`, handler returns a value | `200`, result with `structuredContent` and the same JSON as text |
 | `tools/call`, arguments fail the schema (missing, wrong type, unknown field at any level, `arguments` absent) | `200`, result with `isError: true` and the validator's message. The handler does not run and no slot is taken. |
-| `tools/call`, no free slot, or the caller already holds 8 | `200`, `isError: true`, text `connector busy, try again`. The handler does not run. |
+| `tools/call`, arguments pass the schema but fail to decode into `In` (such as `3.0` for an `int` field, which the schema's `integer` accepts) | `200`, result with `isError: true` and the decoder's message, logged as a schema failure is. The handler does not run and no slot is taken. |
+| `tools/call`, a panic while the arguments are decoded: into `any`, in the schema check, or into `In`, where an `In` field's own `UnmarshalJSON` runs | `200`, `isError: true`, text `internal error`, logged as a panic in the handler is (Security, "Logs and errors"). The handler does not run, no slot is taken, and the process keeps serving. The decode runs on the SDK's goroutine, which `Recover` cannot reach (Failure and rollback), so `pkg/mcp` recovers it. |
+| `tools/call`, no free slot (the instance's 32 are taken; a caller holding 8 has no reader place left, so its next request gets the `503` below instead) | `200`, `isError: true`, text `connector busy, try again`. The handler does not run. |
 | `tools/call`, handler returns `mcp.Errorf(...)` | `200`, `isError: true`, text is that message, cut at 1 KiB |
-| `tools/call`, handler returns any other error, its `Out` fails to marshal, or it panics | `200`, `isError: true`, text `internal error`. Logged as in "Security". |
+| `tools/call`, handler returns any other error, its `Out` fails to marshal or panics while marshalling, or the handler panics | `200`, `isError: true`, text `internal error`. Logged as in "Security". |
 | `tools/call`, handler returns a value and an error | the error's row |
 | `tools/call`, the result's JSON over 256 KiB | `200`, `isError: true`, text `result too large` |
 | `tools/call`, unknown tool | `200`, JSON-RPC error `-32602` |
 | Any other MCP method | the SDK's default answer (an empty list for `resources/list`) |
 | Body over 256 KiB, with or without `Content-Length` | `413` problem, code `payload_too_large`, detail `request body too large` |
+| Body over 8,192 JSON values or nested deeper than 32 ("Body shape") | `413` problem, code `payload_too_large`, detail `request body too complex`. The SDK never sees the body, and `pkg/mcp` logs no tool call. |
 | No reader place free, or the caller already holds 8 | `503` problem, code `unavailable`, detail `connector busy`, header `Retry-After: 1` |
 | Any request with no identity in the context | `500` problem, code `internal`, detail `internal server error`, before the body is read. Logged as `mcp: request with no signed-in caller`. |
 | Body that is not a JSON-RPC message | `400`, the SDK's plain-text body |
@@ -649,10 +717,10 @@ instance is assumed to have 512 MiB of memory.
 
 | Bound | Value |
 |---|---|
-| Connector request body | 256 KiB |
+| Connector request body | 256 KiB, 8,192 JSON values, 32 deep |
 | Tool result JSON | 256 KiB |
 | Running tool calls | 32 per instance, 8 per subject |
-| Connector bodies being read | 64 per instance, 8 per subject |
+| Connector requests in progress (reader places) | 64 per instance, 8 per subject |
 | Tools per endpoint | 64 |
 | `mcp.Errorf` message | 1 KiB |
 | Bearer token | 8 KiB |
@@ -668,26 +736,81 @@ instance is assumed to have 512 MiB of memory.
   added for it (Decisions).
 - Sign-in: parsing, one signature check, no outbound call while the key
   is held.
-- Connector: one bounded body read, the SDK's per-request server session
-  (stateless mode), one JSON decode, one schema check, the handler, and
-  two encodes of the result (structured and text).
+- Connector: one bounded body read, one scan of the body for its values
+  and depth (0.66 ms for 256 KiB, nothing allocated), the SDK's two
+  further reads and copies of it ("Memory"), the SDK's per-request server
+  session (stateless mode),
+  its JSON-RPC decode, a decode of the arguments into `any`, one schema
+  check, a decode into `In`, the handler, and two encodes of the result
+  (structured and text).
 - The framework makes no query.
-- The connector's cost per request is not measured here; benchmark B1
-  records it. The dispatch's cost is stated above and not measured
-  (Decisions).
+- The connector's cost per request is not measured here, except with
+  256 KiB bodies ("Memory"); benchmark B1 records it. The
+  dispatch's cost is stated above and not measured (Decisions).
 
-**Memory.** A running tool call holds at most 256 KiB of body and about
-768 KiB of response: the result twice, once structured and once as text,
-inside a buffered response. Thirty-two running calls hold about 32 MiB.
+**Memory.** Reader places bound every connector request from its token
+check until `pkg/mcp` returns (API contract, "Requests in progress"), and
+the body-shape caps bound what one request can make the framework and the
+SDK hold ("Body shape"). The figures below were measured at 4961b6d, §3's
+branch, in a throwaway test that drove the connector behind sign-in and
+`TimeoutMW`, with a copy of `pkg/mcp` changed to hold the place and scan
+the body as "API contract" says.
 
-Requests still reading their body hold at most 256 KiB each, and at most
-64 read at once: 16 MiB. The two together hold about 48 MiB at any request
-rate, under the assumed 512 MiB.
+- **Reading.** `pkg/mcp` reads the body with `io.ReadAll`, which grows
+  its buffer as bytes arrive. A 256 KiB body ends in a buffer of 278,528
+  bytes, after 1,186,048 bytes allocated in all, and at most 499,712
+  bytes are live at once: the last two buffers, during the last copy. A
+  buffer sized from `Content-Length` would not help a chunked body, which
+  has none. The SDK then reads and copies the body twice more, each read
+  growing a buffer the same way (go-sdk v1.8.0, mcp/streamable.go:478 and
+  :1422).
+- **One request at its peak.** The most heap one request held at once,
+  sampled with `GOGC=1`:
+  - arguments at the caps, 4,095 one-key objects and a string filling the
+    256 KiB, decoded into a struct: 3.29 MiB;
+  - a 256 KiB string of quotes, echoed back as the result: 5.76 MiB, the
+    most of any shape measured. It holds the body's copies and the
+    result's: `Out` marshalled, copied as text, encoded by the SDK with
+    each quote escaped, and buffered by `TimeoutMW` as a 786,258-byte
+    response. With `GOMAXPROCS=1` such a call allocated 13.8 MB and took
+    13 to 18 ms;
+  - without the caps, 87,349 empty objects held 7.84 MiB and 32,756
+    one-key objects 14.44 MiB, and a `_meta` nested 994 deep grew the
+    goroutine's stack by 3.03 MiB on top of the heap.
+
+  These include the decoded `In` and `Out`. What a handler allocates
+  beyond them is the app's.
+- **At any request rate.** At most 64 requests hold places, so they hold
+  at most 64 × 5.76 MiB, about 369 MiB, of the framework's and the SDK's
+  data, plus what handlers allocate. Without the caps, 64 × 14.44 MiB
+  would be about 924 MiB.
+
+The worked figure against the assumed 512 MiB comes from the same test,
+with `GOMAXPROCS` of 1, 2 and 4, for 10 s each. At the 20 requests a
+second this section holds the framework to, half of them arguments at the
+caps and half echoed strings, the heap peaked at 12.4 to 14.1 MiB.
+Offered 1,000 requests a second from 16 subjects, which kept all 64
+places full and answered most requests `503`, the heap peaked at 245.6 to
+273.6 MiB with echoed strings, 201.4 to 255.9 MiB with arguments at the
+caps, and 173.3 to 247.5 MiB with half of each, and the process took at
+most 341.9 MiB from the OS. At 4961b6d as built, where the place ends
+with the read and there are no caps, 87,349 empty objects at 20 requests
+a second took the heap past 1.9 GiB with `GOMAXPROCS` of 1 or 2.
+
+One part is outside the places. After `ServeHTTP` returns, `TimeoutMW`
+holds the buffered response until it is written to the client
+(pkg/http/middleware.go:177), and a client that does not read holds it
+until the server's 15 s write timeout (app/app.go:120). That memory is
+bounded by the request rate, not by the places. In the same test, 300
+clients that never read, sending echoed strings at 20 requests a second
+over sockets with 16 KiB send buffers, held 432.5 MiB of heap; with the
+loopback's default buffers, which took each response whole, they held
+19.0 MiB.
 
 **Concurrency.**
 
 - Slots bound live tool-handler goroutines to 32. A handler that ignores
-  its context keeps its slot until it returns.
+  its context keeps its slot and its reader place until it returns.
 - The per-subject limits of 8 keep one account from taking every slot or
   every reader place. Several accounts together still can, which follows
   from open sign-up (owner).
@@ -746,11 +869,18 @@ rotated key by at most 10 s.
 
 **What breaks first.** Slow handlers. At 20 requests a second, handlers
 slower than 1.6 s fill the 32 slots, and further calls get `connector
-busy`. With fewer than four subjects calling, the per-subject limit is
-reached first. Memory does not run out first: running calls and bodies
-being read are both capped, at about 48 MiB together. Callers that send
-bodies slowly fill the 64 reader places, and further requests get `503
-connector busy`; one subject can hold 8 of them.
+busy, try again`. With fewer than four subjects calling, the per-subject
+limit is reached first: a running call also holds a reader place, so a
+subject's ninth request in progress gets `503 connector busy`. Next come
+the 64 reader places, which every request in progress holds: callers that
+send bodies slowly, slow handlers and a CPU that falls behind all fill
+them, and further requests get `503 connector busy`; one subject can hold
+8 of them. Memory does not run out first: requests holding places hold at
+most about 369 MiB of the framework's and the SDK's data, at any request
+rate ("Memory"). The exception is clients that never read their
+responses: each holds `TimeoutMW`'s buffer for up to 15 s, bounded only
+by the request rate, and at 20 requests a second over small socket
+buffers that reached 432.5 MiB ("Memory").
 
 No cache, queue or table is added.
 
@@ -942,7 +1072,8 @@ the query string is never read.
 
 **Input at the edge.**
 
-- The connector body is capped at 256 KiB.
+- The connector body is capped at 256 KiB, 8,192 JSON values and 32
+  levels of nesting.
 - Tool arguments are checked against the schema inferred from `In`, with
   unknown fields refused, before the handler runs.
 - Length and range limits are each handler's job (see "API contract").
@@ -1031,13 +1162,13 @@ to AuthKit, never to the app. The app never forwards a caller's token.
 | Key set hangs | The fetch gives up at 5 s. Requests whose key is held are not held up. |
 | Issuer rotates its keys | A token with an unknown `kid` starts a fetch, subject to the 10 s limit. |
 | AuthKit down for sign-in | Tokens already issued work until they expire. New sign-ins fail at AuthKit; the app does nothing. |
-| A tool handler panics | The call returns `internal error`, the panic is logged, and the process keeps running. `pkg/mcp` recovers inside the tool wrapper. `Recover` (pkg/http/middleware.go:48) cannot: go-sdk v1.8.0 runs each request on its own goroutine (internal/jsonrpc2/conn.go:684), and a panic there ended the process in a throwaway test. A goroutine the handler starts itself is the app's to guard. |
-| A tool handler runs past 10 s | `504` from the existing chain. The handler's context is done and its slot is held until it returns. |
+| A tool handler panics, or a panic is raised while a call's arguments are decoded (an `In` field's own `UnmarshalJSON` included) or its `Out` is marshalled | The call returns `internal error`, the panic is logged with `panic_type` and the stack, and the process keeps running. A panic in the decode takes no slot, and a handler's slot is released. `pkg/mcp` recovers inside the tool wrapper, around the decode and around the handler with the marshal. `Recover` (pkg/http/middleware.go:48) cannot: go-sdk v1.8.0 runs each request on its own goroutine (internal/jsonrpc2/conn.go:684), and a panic there ended the process in a throwaway test. A goroutine the handler starts itself is the app's to guard. |
+| A tool handler runs past 10 s | `504` from the existing chain. The handler's context is done and its slot and reader place are held until it returns. |
 | Slow handlers fill the slots | `connector busy, try again` as a tool error. |
 | Production config without TLS to Postgres | Startup panics with the `postgres_sslmode` message. |
 | A production Postgres user or password not set | Startup panics, naming the key (owner). |
 | A host without `ENV=PRODUCTION` | Startup panics with `loading config file`, since `local.yml` is not deployed (owner). |
-| Callers sending bodies slowly fill the reader places | `503 connector busy` with `Retry-After: 1`. |
+| Callers sending bodies slowly, or slow handlers, fill the reader places | `503 connector busy` with `Retry-After: 1`. |
 | A bad release of the framework | An app goes back to the previous tag. There is no data to undo. |
 
 **Rollback limit.** An app that moved a secret to an `env:` tag cannot go
@@ -1311,7 +1442,13 @@ account.
 the SDK's client)
 
 - M1. `initialize`, `ping`, then `tools/list`: each tool's name, title,
-  description, annotations and input schema, exactly.
+  description, annotations and input schema, exactly. A `ReadOnly` tool's
+  annotations are `{"idempotentHint":false,"openWorldHint":false,"readOnlyHint":true,"title":"<Title>"}`,
+  and those of a tool with `ReadOnly` false and `Destructive` and
+  `Idempotent` true are
+  `{"destructiveHint":true,"idempotentHint":true,"openWorldHint":false,"readOnlyHint":false,"title":"<Title>"}`,
+  in the order go-sdk v1.8.0 sends them; the test compares them as
+  decoded objects.
 - M2. `tools/call` with valid arguments: the handler's output as
   `structuredContent`, and text equal to its JSON.
 - M3. A missing field, a wrong type, an unknown field at the top and in a
@@ -1347,12 +1484,14 @@ the SDK's client)
   `pkghttp.TimeoutMW(100ms)`: `504` problem, code `timeout`. A counter shows
   the handler saw its context end and returned.
 - M10. Slots:
-  - Subject A starts 8 blocked calls. A's 9th call is `connector busy`.
-    Subject B's call gets `200`.
+  - Subject A starts 8 blocked calls. A's 9th request, a call or
+    `tools/list`, gets `503` problem, detail `connector busy`, with
+    `Retry-After: 1`: each running call holds a reader place. Subject B's
+    call gets `200`.
   - Subjects B, C and D fill the slots to 32, and subject E's call is
-    `connector busy`.
+    `connector busy, try again`.
   - One call is released, and E's next call gets `200`.
-  - `initialize`, `ping` and `tools/list` get `200` while all slots are
+  - E's `initialize`, `ping` and `tools/list` get `200` while all slots are
     full.
   - A request with no identity, through `NewHandler` with no sign-in in
     front: `500` problem, code `internal`, detail `internal server error`,
@@ -1360,9 +1499,10 @@ the SDK's client)
   - After every call has returned, errored or panicked, the counters are
     zero and the maps are empty.
 - M11. A slot outlives the cut. Behind `pkghttp.TimeoutMW(100ms)`, subject
-  A's 8 handlers ignore their context, and each request gets `504`. A's
-  next call is still `connector busy` until the handlers are released;
-  after that it gets `200`.
+  A's 8 handlers ignore their context, and each request gets `504`. The
+  slot and reader counters stay at 8, and A's next request still gets
+  `503 connector busy`, until the handlers are released; after that it
+  gets `200`.
 - M12. Through a real loopback listener (`httptest.NewServer`):
   - No `Accept`: `400`.
   - `Content-Type: text/plain`: `415`.
@@ -1386,6 +1526,8 @@ the SDK's client)
   - `app.MCP` without `auth.NewService`
   - a second `app.MCP` entry
   - a connector path of `mcp`, with no leading `/`
+  - a connector path of `/mcp{`: `app.MCP path /mcp{ does not parse as a
+    route: mux: unbalanced braces in "/mcp{"`
   - a connector path of `/health` or a metadata path: the public-path
     message, naming the path
   - a path an `app.Spec` route already serves, `/mcp` beside a
@@ -1404,6 +1546,12 @@ the SDK's client)
   - a nil handler
   - 65 tools: `app.MCP has 65 tools; at most 64 are allowed`
   - an `In` that is not a struct, and an `Out` that is not a struct
+  - an `In` that embeds a pointer to a struct under `json:"base"`, one
+    that embeds the struct value under `json:"-"`, and one whose nested
+    struct field embeds it under `json:"base"`: the embedded-field
+    message, naming the field, the struct that declares it and the tag.
+    The control: an `In` that embeds it under `json:",omitempty"` starts,
+    and an argument for the embedded struct's field reaches the handler.
 
   The clash check's limit: a `POST` `/mcp` route with `Host("a.example")`
   beside a connector at `/mcp` starts. With a valid token, `POST /mcp`
@@ -1435,6 +1583,41 @@ the SDK's client)
     (behind `pkghttp.TimeoutMW(100ms)`) holds its place until the read
     ends.
   - A request with no identity takes no place.
+- M17. A panic while decoding the arguments: a tool whose `In` has a
+  field whose `UnmarshalJSON` panics with a string gets `isError: true`,
+  `internal error`, and a panic's log line, with `panic_type` `string`
+  and the stack. No slot is held afterwards, and a call to another tool
+  on the same connector then succeeds.
+- M18. Arguments that pass the schema but not the decode into `In`:
+  `{"n":3.0}` for an `int` field `n`, which the schema's `integer`
+  accepts. The call gets `isError: true` with the decoder's message
+  (`cannot unmarshal`), and the log line is a schema failure's.
+- M19. An `Out` whose `MarshalJSON` panics: `isError: true`, `internal
+  error`, and the log line is a panic's.
+- M20. A reader place covers the whole request and is released once. A
+  tool's `In` has a field whose `UnmarshalJSON` records the reader and
+  slot counters, and its handler records them too:
+  - A call that succeeds: the decode sees 1 reader and 0 slots, the
+    handler 1 and 1, and after the response both are 0.
+  - A call whose decode panics (M17's tool), a call that fails the
+    schema, and `tools/list`: 1 reader while served, 0 after.
+  - A batch of two calls, with no `MCP-Protocol-Version` header: the
+    second call's decode still sees 1 reader.
+  - Behind `pkghttp.TimeoutMW(100ms)`, a handler that ignores its context
+    for 400 ms: after the `504` both counters are still 1, and once it
+    returns both are 0.
+  - After each of these, the subject's reader count is gone from the map
+    and the total is 0, never below it.
+- M21. The value cap. A body of exactly 8,192 JSON values reaches the
+  handler. One of 8,193 gets `413` problem, code `payload_too_large`,
+  detail `request body too complex`: the handler does not run, no tool
+  call is logged, and the reader counters are zero afterwards. So do
+  8,193 values with the extra ones in `_meta`, 8,193 spread over a batch
+  of two calls, and the 87,349-empty-object body. The scan of a 256 KiB
+  body allocates nothing (`testing.AllocsPerRun` is 0).
+- M22. The depth cap. Arguments that make the body 32 deep reach the
+  handler. One level more gets M21's `413`, also when the extra level is
+  in `_meta`.
 - R1. In `router_test.go`: a controller with an unexported field panics
   with `field <Name> of <Type> is unexported; injected fields must be
   exported`.
@@ -1623,14 +1806,17 @@ evidence only).
   - Tests A1–A17, K1–K10, G1, L1 and C1.
 - **§3 Connector**, tagged v0.6.0.
   - `pkg/mcp`, and in `router.go` the `app.MCP` entry kind, `takeMCP`
-    and `mountConnector`, with every connector registration panic.
-    `mount`'s signature does not change.
+    and `mountConnector`, with every connector registration panic, the
+    path mux cannot parse and the tagged embedded struct in `In`
+    included, the reader place held until `ServeHTTP` returns, and the
+    body scan with its 8,192-value and 32-level caps. `mount`'s
+    signature does not change.
   - `apierror.TooLarge`.
   - The named panic in `injectFields`.
   - The SDK.
   - The docs, the connector entry kind in `app/CLAUDE.md` with the clash
     check's limit, `app/tool/CLAUDE.md` and the golden flow.
-  - Tests M1–M16, R1, L2, B1 and A18.
+  - Tests M1–M22, R1, L2, B1 and A18.
 
 §2 does not need §1. §3 needs §2 for `Handler()`, `auth.FromContext` and
 the sign-in requirement. thetraveler requires v0.6.0.
@@ -1694,6 +1880,9 @@ the sign-in requirement. thetraveler requires v0.6.0.
   be stored decoded, which is goal 8's third exception **(owner)**.
 - The new `413` and no-identity `500` bodies read `request body too large`
   and `internal server error` **(owner)**.
+- A `ReadOnly` tool sends `idempotentHint: false` beside `readOnlyHint:
+  true`, as go-sdk v1.8.0 writes it, rather than the framework rewriting
+  the SDK's `tools/list` answer **(owner)**.
 - WorkOS AuthKit is the hosted service **(designer's call)**. Why: its
   guide covers MCP directly, it supports Client ID Metadata Documents,
   it puts the connector URL in `aud`, it publishes a key set, and
@@ -1799,11 +1988,39 @@ the sign-in requirement. thetraveler requires v0.6.0.
 - Reader places: 64 per instance and 8 per subject **(designer's call)**.
   Why: the per-subject half keeps the owner's slot ruling true, that one
   account cannot lock the owner out (review GOAL-15), and the instance
-  cap holds bodies being read to 16 MiB at any request rate (Scaling,
-  "Memory"; review SCL-10). Over: a reader pool without the per-subject
-  half, which would reopen that lockout. Accepts: one subject's ninth
-  request gets `503` while places are free, and several accounts
-  together can still fill all 64 (M16; Scaling, "Concurrency").
+  cap, held for the whole request, holds requests in progress to at most
+  about 369 MiB of the framework's and the SDK's data at any request rate
+  (Scaling, "Memory"; review SCL-10). Over: a reader pool without the
+  per-subject half, which would reopen that lockout. Accepts: one
+  subject's ninth request gets `503` while places are free, and several
+  accounts together can still fill all 64 (M16; Scaling, "Concurrency").
+- A reader place is held until `ServeHTTP` returns, and a body over 8,192
+  JSON values or deeper than 32 gets `413` before the SDK sees it
+  **(designer's call)**. Why: the memory bound must hold for any
+  arguments a signed-in caller sends, at any request rate. Held to the
+  end, the 64 places bound every copy and decode the framework and the
+  SDK make of a request, the result and its encoding included, and the
+  caps hold one request's peak to 5.76 MiB, so at most about 369 MiB at
+  once; offered 1,000 requests a second, the heap peaked at 173.3 to
+  273.6 MiB (Scaling, "Memory"; M20–M22). Without the caps one request
+  held 14.44 MiB, about 924 MiB for 64. 8,192 values leave room for a
+  trip day-plan of about 680 items ("Body shape"); at 16,384, a flood of
+  arguments at the cap reached 472.2 MiB of heap, from their garbage.
+  The 32 levels keep stacks small: 994 levels, under the SDK's 1,000,
+  grew a goroutine's stack by 3.03 MiB. Over: releasing the place when a
+  call takes a slot or is answered, which leaves the request's copies,
+  from then until `ServeHTTP` returns, held by neither a place nor a slot
+  (even with the slot held to the end, the heap reached 813.5 MiB at
+  1,000 requests a second with `GOMAXPROCS=1` and a 4,096-value cap); and
+  a scan of `arguments` alone, which leaves `_meta` and batches unbounded.
+  Accepts: a running call holds a place as well as a slot, so a subject's
+  ninth request in progress gets `503` rather than `connector busy, try
+  again`, and slow handlers fill places too (M10, M11); a larger input
+  must be split across calls; and a client that does not read its
+  responses still holds `TimeoutMW`'s buffer for up to 15 s, bounded only
+  by the request rate. That buffer is `pkg/http`'s and serves every route,
+  not only the connector; bounding it is a follow-up design for
+  `pkg/http`, outside this one.
 - `.basetobase/ci/local.yml` sets `sslmode: disable` **(designer's call)**.
   Why: the file must track every key in `config.yml`
   (.basetobase/CLAUDE.md:14), CI's Postgres has no TLS, and CI does not
@@ -1913,6 +2130,30 @@ the sign-in requirement. thetraveler requires v0.6.0.
   `MatcherFunc` condition is not seen and answers the requests that meet
   it instead of the connector, with sign-in still applied (review
   QLT-19, FUN-41; M14).
+- A connector path that gorilla/mux cannot parse stops startup, checked
+  right after the `/` check **(designer's call)**. Why: mux v1.8.1
+  records the parse error on the route instead of panicking, and a route
+  holding an error never matches (route.go:41-43, 363-366), so an app
+  with `app.MCP("/mcp{", …)` starts and no call ever reaches its
+  connector (API contract, "Registration mistakes"; M14). A path that
+  cannot be parsed can never be served, so it is refused before the
+  public-path and clash checks read it. Over: leaving the route as mux
+  built it, which shows the mistake only at the first real call.
+  Accepts: the panic quotes mux's error text, which can change with
+  mux's version, and M14 pins it for v1.8.1.
+- An embedded struct in `In` whose `json` tag has a name or `-` stops
+  startup **(designer's call)**. Why: jsonschema-go v0.4.3 lists an
+  embedded struct's fields at its parent's level whatever its tag
+  (jsonschema/infer.go:253-290), while encoding/json reads that tag as
+  one named field or as no field (src/encoding/json/encode.go:1163, 1194
+  at go1.25.0), so arguments that pass the schema never reach the
+  handler, and nothing says so (API contract, "Registration mistakes";
+  M14). Over: decoding `In` by the schema's reading of the fields, which
+  means a decoder of our own beside encoding/json; and a rule in
+  `pkg/mcp/CLAUDE.md` alone, which lets the mistake start and fail
+  silently. Accepts: an app that wants a nested object declares a named
+  field, not a tagged embedded one, and an embedded struct's tag may hold
+  only options such as `,omitempty`.
 - The **Public-path dispatch** and the absolute-URL checks on
   `auth_issuer`, `auth_resource` and `auth_jwks_url` ship in §2, before
   v0.5.0 is tagged **(designer's call)**. Why: v0.5.0 is
@@ -1954,9 +2195,10 @@ the sign-in requirement. thetraveler requires v0.6.0.
 - The other bounds: 256 KiB body and result, 64 tools, 1 KiB `Errorf`,
   8 KiB token, 64 KiB key set, 30 s skew and a 5 s fetch deadline
   **(designer's call)**. Why: each caps what a caller, the issuer or a
-  tool set can make an instance hold or wait for, sized so that running
-  calls and bodies being read hold about 48 MiB, under the assumed
-  512 MiB (Scaling, "Memory"), and so that a key fetch gives up inside a
+  tool set can make an instance hold or wait for, sized so that, with
+  the body-shape caps, requests in progress hold at most about 369 MiB
+  of the framework's and the SDK's data, under the assumed 512 MiB
+  (Scaling, "Memory"), and so that a key fetch gives up inside a
   request's 10 s (Scaling, "Key set"); the 30 s skew absorbs clock drift
   between AuthKit and the host. Over: no caps beyond the 15 s read
   timeout and the 10 s cut, which lets memory and key-set downloads grow
