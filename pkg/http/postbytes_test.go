@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -269,8 +270,46 @@ func TestPostBytesBodyCutMidway(t *testing.T) {
 
 func TestPostBytesMalformedURL(t *testing.T) {
 	_, _, _, err := PostBytes(context.Background(), "http://exa\x7fmple.com/", nil, nil, 1024)
-	if err == nil || errors.Is(err, ErrNotSent) {
-		t.Fatalf("err = %v, want a non-ErrNotSent error", err)
+	if !errors.Is(err, ErrNotSent) {
+		t.Fatalf("err = %v, want ErrNotSent", err)
+	}
+
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+	}))
+	defer srv.Close()
+	for _, u := range []string{"ftp://" + srv.Listener.Addr().String() + "/x", "http:///x"} {
+		_, _, _, err := PostBytes(context.Background(), u, nil, nil, 1024)
+		if !errors.Is(err, ErrNotSent) {
+			t.Fatalf("%s: err = %v, want ErrNotSent", u, err)
+		}
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("server got %d requests", hits.Load())
+	}
+}
+
+func TestPostBytesCancelledWithCause(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(errors.New("my cause"))
+	_, _, _, err := PostBytes(ctx, "http://127.0.0.1:1", nil, []byte("x"), 1024)
+	if !errors.Is(err, ErrNotSent) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want ErrNotSent and Canceled", err)
+	}
+}
+
+func TestPostBytesMaxInt64Limit(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		io.WriteString(w, "0123456789")
+	}))
+	defer srv.Close()
+
+	_, _, body, err := PostBytes(context.Background(), srv.URL, nil, nil, math.MaxInt64)
+	if err != nil || string(body) != "0123456789" {
+		t.Fatalf("body=%q err=%v", body, err)
 	}
 }
 
@@ -296,6 +335,9 @@ func TestPostBytesHTTP2DeadlineNotErrNotSent(t *testing.T) {
 	var protoMajor atomic.Int32
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		protoMajor.Store(int32(r.ProtoMajor))
+		if r.URL.Path == "/warm" {
+			return
+		}
 		<-r.Context().Done()
 	}))
 	srv.EnableHTTP2 = true
@@ -308,6 +350,15 @@ func TestPostBytesHTTP2DeadlineNotErrNotSent(t *testing.T) {
 		postClient.Transport.(*http.Transport).CloseIdleConnections()
 		postClient.Transport = old
 	})
+
+	// Warm the pool so the timed posts never wait on a dial or handshake,
+	// where ErrNotSent is the right answer.
+	if status, _, _, err := PostBytes(context.Background(), srv.URL+"/warm", nil, nil, 1024); err != nil || status != 200 {
+		t.Fatalf("warm-up: status=%d err=%v", status, err)
+	}
+	if protoMajor.Load() != 2 {
+		t.Fatalf("warm-up handler saw ProtoMajor %d, want 2", protoMajor.Load())
+	}
 
 	body := make([]byte, 8<<20)
 	for i := 0; i < 50; i++ {

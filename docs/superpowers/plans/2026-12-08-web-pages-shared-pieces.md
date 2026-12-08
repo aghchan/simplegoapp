@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.25 (`go 1.25.0` in go.mod), `net/http`, `net/http/httptrace`, `net/http/httptest`. No module changes.
 
-**Spec:** `docs/superpowers/specs/2026-11-27-web-sign-in-and-pages-design.md` §1, approved 2026-11-30, as on main at 3eeac61
+**Spec:** `docs/superpowers/specs/2026-11-27-web-sign-in-and-pages-design.md` §1 (approved 2026-11-30, as on main at 3eeac61)
 
 The binding text is in these parts of the design:
 - API contract: the Go surface block's `package http` and `package pagectx` parts, and "Errors without a status".
