@@ -175,7 +175,7 @@ func GetBytes(ctx context.Context, url string, maxBytes int64) (status int, body
 // maxBytes of the response. Every status returns with a nil error, and the
 // status and respHeader come back with every outcome after the request was
 // sent. Errors, told apart with errors.Is: ErrNotSent when no byte of the
-// request was written; ErrTooLarge when the body or its Content-Length passes
+// request was written, meaning no connection was obtained (a refused or failed dial, TLS, or ctx ending first); ErrTooLarge when the body or its Content-Length passes
 // maxBytes; ctx's error when ctx ended after the write; else a plain error.
 // The call ends at ctx's deadline, or after 10s when ctx has none.
 func PostBytes(ctx context.Context, url string, header Header, body []byte, maxBytes int64) (status int, respHeader Header, respBody []byte, err error) {
@@ -185,16 +185,18 @@ func PostBytes(ctx context.Context, url string, header Header, body []byte, maxB
 		defer cancel()
 	}
 
-	// WroteRequest fires on every write attempt on a live connection, whatever
-	// its error, and never before a connection is used: not firing is the safe
-	// reading of "nothing was sent".
-	var wrote atomic.Bool
+	// GotConn fires before any byte is written, on HTTP/1.1 (in getConn) and
+	// on HTTP/2 (right before the connection's RoundTrip), and again on each
+	// internal retry. WroteRequest is not safe here: over HTTP/2 it fires on
+	// the stream goroutine and RoundTrip can return ctx.Err() before it does.
+	// So ErrNotSent means no connection was ever obtained.
+	var connected atomic.Bool
 	trace := &httptrace.ClientTrace{
-		WroteRequest: func(httptrace.WroteRequestInfo) { wrote.Store(true) },
+		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
 	}
 	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return 0, nil, nil, fmt.Errorf("%w: %w", ErrNotSent, err)
+		return 0, nil, nil, err
 	}
 	for k, v := range header {
 		req.Header[k] = append([]string(nil), v...)
@@ -202,7 +204,7 @@ func PostBytes(ctx context.Context, url string, header Header, body []byte, maxB
 
 	resp, err := postClient.Do(req)
 	if err != nil {
-		if !wrote.Load() {
+		if !connected.Load() {
 			return 0, nil, nil, fmt.Errorf("%w: %w", ErrNotSent, err)
 		}
 		if ctx.Err() != nil {

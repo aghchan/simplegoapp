@@ -25,10 +25,12 @@ keep their status; unknown errors are logged with request ID and masked as
   redirects, a response capped at `maxBytes`, status and headers returned with
   every outcome after the send. It ends at `ctx`'s deadline, and after 10 s
   only when `ctx` has none. Four error kinds, told apart with `errors.Is`:
-  `ErrNotSent` (no byte written: refused dial, TLS, ctx ended first),
+  `ErrNotSent` (no connection obtained, on HTTP/1.1 and HTTP/2 alike: refused
+  dial, TLS, ctx ended first; a ctx ending after the connection is `ctx.Err()`),
   `ErrTooLarge`, `ctx.Err()` (ctx ended after the write), or a plain error.
-  Only `ErrNotSent` is safe to retry: nothing reached the server, while every
-  other failure may have been processed.
+  Only `ErrNotSent` is safe to retry: no connection existed, so nothing reached
+  the server, while every other failure may have been processed. A malformed
+  URL is returned as is, not as `ErrNotSent`.
 - Add q-value-aware Accept negotiation BEFORE registering a second codec
   (known deferred item; first-match today).
 - Spec mounts must pass `ErrorHandlerFunc: pkghttp.SpecErrorHandler` or

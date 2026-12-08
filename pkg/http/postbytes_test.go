@@ -149,8 +149,8 @@ func TestW28ContextDeadline(t *testing.T) {
 	defer cancel()
 	start := time.Now()
 	_, _, _, err := PostBytes(ctx, srv.URL, nil, nil, 1024)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("err = %v, want DeadlineExceeded", err)
+	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrNotSent) {
+		t.Fatalf("err = %v, want DeadlineExceeded and not ErrNotSent", err)
 	}
 	if d := time.Since(start); d > 200*time.Millisecond {
 		t.Fatalf("took %v, want <= 200ms", d)
@@ -178,8 +178,8 @@ func TestW28DefaultTimeout(t *testing.T) {
 		defer srv.Close()
 		start := time.Now()
 		_, _, _, err := PostBytes(context.Background(), srv.URL, nil, nil, 1024)
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("err = %v, want DeadlineExceeded", err)
+		if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrNotSent) {
+			t.Fatalf("err = %v, want DeadlineExceeded and not ErrNotSent", err)
 		}
 		if d := time.Since(start); d > 200*time.Millisecond {
 			t.Fatalf("took %v, want <= 200ms", d)
@@ -264,5 +264,61 @@ func TestPostBytesBodyCutMidway(t *testing.T) {
 	status, _, _, err := PostBytes(context.Background(), "http://"+l.Addr().String(), nil, nil, 1024)
 	if status != 200 || err == nil || errors.Is(err, ErrNotSent) || errors.Is(err, ErrTooLarge) {
 		t.Fatalf("status=%d err=%v", status, err)
+	}
+}
+
+func TestPostBytesMalformedURL(t *testing.T) {
+	_, _, _, err := PostBytes(context.Background(), "http://exa\x7fmple.com/", nil, nil, 1024)
+	if err == nil || errors.Is(err, ErrNotSent) {
+		t.Fatalf("err = %v, want a non-ErrNotSent error", err)
+	}
+}
+
+func TestPostBytesBodyReadAfterDeadline(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(http.StatusOK)
+		io.WriteString(w, "0123456789")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	status, _, _, err := PostBytes(ctx, srv.URL, nil, nil, 1024)
+	if status != 200 || !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrNotSent) {
+		t.Fatalf("status=%d err=%v", status, err)
+	}
+}
+
+func TestPostBytesHTTP2DeadlineNotErrNotSent(t *testing.T) {
+	var protoMajor atomic.Int32
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		protoMajor.Store(int32(r.ProtoMajor))
+		<-r.Context().Done()
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+
+	old := postClient.Transport
+	postClient.Transport = srv.Client().Transport.(*http.Transport).Clone()
+	t.Cleanup(func() {
+		postClient.Transport.(*http.Transport).CloseIdleConnections()
+		postClient.Transport = old
+	})
+
+	body := make([]byte, 8<<20)
+	for i := 0; i < 50; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+		_, _, _, err := PostBytes(ctx, srv.URL, nil, body, 1024)
+		cancel()
+		if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrNotSent) {
+			t.Fatalf("iteration %d: err = %v, want DeadlineExceeded and not ErrNotSent", i, err)
+		}
+	}
+	if protoMajor.Load() != 2 {
+		t.Fatalf("handler saw ProtoMajor %d, want 2", protoMajor.Load())
 	}
 }
