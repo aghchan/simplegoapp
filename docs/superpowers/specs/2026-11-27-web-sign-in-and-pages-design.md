@@ -69,9 +69,11 @@ The first real sign-in through Google is thetraveler's acceptance (owner).
 1. A page link starts a Google sign-in through WorkOS, and the app gets
    the caller's `Identity` at most once, with the page's own data. Done:
    W1–W10, W14, W16–W19, W21, W23, W25–W27.
-2. A page is public on every request the router sends to it, with no
-   setting per page, and every other path keeps the connector design's
-   default deny. An earlier route that takes a page's path stops startup
+2. A page is public, with no setting per page, on every request the
+   router sends to it whose decoded path is clean and matches the
+   page's own regexp ("Routes", "Public only on an exact match"), and
+   every other path, an unclean or escaped-slash path at a page
+   included, keeps the connector design's default deny. An earlier route that takes a page's path stops startup
    when the page probe's one request shows it. One the probe does not
    show keeps its own rule on the paths it takes, so those paths answer
    as that route does and nothing becomes public ("Registration
@@ -2366,5 +2368,8 @@ Round 30:
 - FUN-100 'That test finds every hidden page' holds only for whole hiding: a page partly hidden by a token-gated route passes the one-request test: revised API contract
 
 Round 31:
-- GOAL-47 Goal 2 'public by construction' is not what revision 31 delivers: a page can stay hidden with no startup report, and the stated miss rests on an unchecked advice line
-- QLT-76 The revised test advice selects earlier routes 'under the same fixed prefix', but a route with a variable in the prefix also hides part of a page
+- GOAL-47 Goal 2 'public by construction' is not what revision 31 delivers: a page can stay hidden with no startup report, and the stated miss rests on an unchecked advice line: revised Goals, non-goals, anti-goals
+- QLT-76 The revised test advice selects earlier routes 'under the same fixed prefix', but a route with a variable in the prefix also hides part of a page: revised API contract
+
+Round 32:
+- BLD-64 Goal 2 says a page is public on every request the router sends to it; Handler() and Routes make some of those requests non-public
