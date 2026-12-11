@@ -144,7 +144,7 @@ parts needs. Line numbers in this design are as on main at 3eeac61.
 | New `pkg/pagectx` | A leaf package that imports only `context` and `errors`: `Mark`, `WithLogPath` and `LogPath` (§2; `WithLogPath` with an empty path returns its context unchanged, so `LogPath`'s `ok` means a logged path is set), and one shared sentinel `ErrFromPage` with `Guard(ctx) error`, which returns it on a marked context or any context derived from one. `pkg/http`, `apierror`, `pkg/llm`, `pkg/weather` and `pkg/decide` read it without importing each other; each spending package declares `var ErrFromPage = pagectx.ErrFromPage`, so one `errors.Is` answers for all. | New. |
 | `pkg/llm` | `Complete` calls `pagectx.Guard` first and, on a marked context, returns `llm.ErrFromPage` (declared here as `var ErrFromPage = pagectx.ErrFromPage`) before any provider request. | Callers that mark no context, recruiter included, see no change. `llm.Service`'s method set is unchanged, so its fake (recruiter's domain/triage/relevance_test.go:20) still compiles. |
 | Root `CLAUDE.md`, `api/CLAUDE.md`, `docs/BEST_PRACTICES.md`, the standard's code-quality lens | The rules that pages change are rewritten together (owner): <ul><li>Root `CLAUDE.md`'s "Errors to clients are always RFC 9457 problem+json" becomes "Errors to API clients ...; a page renders its own HTML screens".</li><li>Its golden flow 1's "Never hand-register public routes" becomes "public API routes; pages use `app.Page`".</li><li>`api/CLAUDE.md:21` adds pages and the callback to the out-of-contract routes.</li><li>`docs/BEST_PRACTICES.md`'s "Spec-first APIs" section (line 248) names the page exception; §1's layout (line 24) gains `page/<name>/` beside `controller/<name>/`, its handlers-only rule (line 42) names `app/page/` too, and "9. Checklist: Adding a New Feature" (line 527) gains a step for a new page.</li><li>`plugins/standard/skills/system-design/lenses/corduroy.md:16-18` gains the same exception, and the handlers-only rule for `app/page/` beside `app/controller/`, with the plugin's version bump (plugins/CLAUDE.md).</li></ul>recruiter's copies stay; it has no pages. | Docs only. |
-| `pkg/http/CLAUDE.md`, `app/CLAUDE.md` | Page and web sign-in patterns. New: `app/page/CLAUDE.md`. | Docs only. |
+| `pkg/http/CLAUDE.md`, `app/CLAUDE.md` | Page and web sign-in patterns. `app/CLAUDE.md`'s line "All registration mistakes panic at startup" gains one exception, written beside its `/health` note: an earlier route whose patterned path equals or covers a page's is not reported, and that page is never reached. New: `app/page/CLAUDE.md`. | Docs only. |
 
 **Pages.** A page package lives in `app/page/<name>/`, beside
 `app/controller/` and `app/tool/`. It holds a controller that embeds
@@ -748,23 +748,28 @@ which need the router, the services or the connector entry:
     and accepts its encoded form, so `GET /q/{x:[^?]+}` before a page at
     `/q/{x:[^?]+}` escapes on the default router and stops startup
     under a `UseEncodedPath` mount
-  - most patterns reject their own template text, so an earlier route
-    with the page's own patterned template, or a wider one, escapes on
-    both mounts and serves every path the page would:
+  - a pattern that rejects the page's template text escapes even when
+    it covers every path the page serves. `[0-9]+` and `[0-9a-z]+`
+    reject `{n:[0-9]+}` and its encoded form, so
     `GET /files/{id:[0-9]+}`, or `GET /files/{id:[0-9a-z]+}`, before a
-    page at `/files/{n:[0-9]+}` starts, and the page is never reached
+    page at `/files/{n:[0-9]+}` starts on both mounts, and the page is
+    never reached
 
-  The probe exists because a page no browser can reach is a
-  registration mistake, and each one stops startup (app/CLAUDE.md); a
-  hidden page also fails the success table's "Pages are public". It
-  catches the mistakes a static path or an unpatterned variable makes,
-  and the classes above are its stated limit, each pinned by a W12 or
-  W13 case so the text stays true. An exact comparison of path regexps
-  was weighed and left out: it misses the wider pattern, and it refuses
-  a route that a `Headers` or `MatcherFunc` call narrows, which the
-  router serves correctly. `app/page/CLAUDE.md` says to put no patterned
-  route ahead of a page at the same path, and to test that each page
-  answers without a token.
+  So the probe stops startup for the mistakes one request can show: a
+  static path, an unpatterned variable, and a pattern that accepts the
+  probe's text. An earlier route whose pattern rejects that text is a
+  stated miss, which startup does not report, and `app/CLAUDE.md`'s
+  line "All registration mistakes panic at startup" gains that
+  exception beside its `/health` one (Fit with existing features). Each
+  class has a W12 or W13 case, a row in tables those tests already
+  have, so that the limit stated here stays true when `mux` changes. An
+  exact comparison of path regexps was weighed
+  and left out: it misses the wider pattern, and it refuses a route
+  that a `Headers` or `MatcherFunc` call narrows, which the router
+  serves correctly. `app/page/CLAUDE.md` says to give no `app.Spec` or
+  path-pair route a patterned path that equals or covers a page's, and
+  to test that each page answers without a token; that test finds every
+  hidden page.
   After an escape the earlier route serves the paths it matches and the
   page serves the rest, which may be nothing; the logged path masks both
   (W12, W13). The
@@ -2310,9 +2315,15 @@ Round 26:
 - FUN-97 An app.Spec route with the same patterned template as a page escapes the probe on both mounts; 'path and method equal … stops startup' is false: revised API contract
 
 Round 27:
-- BLD-61 W13's '/about POST page' case says only the POST probe finds it; the exact check now finds it first
-- BLD-62 The order of mountPages' checks is unstated, so W13's per-rule messages cannot be written for inputs that trip two rules
-- GOAL-45 Delivery section 2 does not list the exact path-regexp and method check revision 27 adds
-- QLT-69 'The first is exact and catches the page an earlier route hides whole' is false: a wider earlier pattern hides a page whole and escapes both checks
-- QLT-70 The exact check refuses a Headers/Queries/Schemes/MatcherFunc-narrowed route at the page's path and method; the cost is stated, the choice is not justified
-- FUN-98 The exact check now catches W13's /a!b and /x[1] pairs first, so no test fails if the probe drops RawPath
+- BLD-61 W13's '/about POST page' case says only the POST probe finds it; the exact check now finds it first: revised API contract
+- BLD-62 The order of mountPages' checks is unstated, so W13's per-rule messages cannot be written for inputs that trip two rules: revised API contract
+- GOAL-45 Delivery section 2 does not list the exact path-regexp and method check revision 27 adds: revised API contract
+- QLT-69 'The first is exact and catches the page an earlier route hides whole' is false: a wider earlier pattern hides a page whole and escapes both checks: revised API contract
+- QLT-70 The exact check refuses a Headers/Queries/Schemes/MatcherFunc-narrowed route at the page's path and method; the cost is stated, the choice is not justified: revised API contract
+- FUN-98 The exact check now catches W13's /a!b and /x[1] pairs first, so no test fails if the probe drops RawPath: revised API contract
+
+Round 28:
+- GOAL-46 The probe's reason, 'a hidden page fails Pages are public', applies most to the patterned pages it misses; revision 28 spends a class and three tests documenting them
+- QLT-71 The probe's stated reason ('each one stops startup') is contradicted by the stated misses beside it, and app/CLAUDE.md's rule is left unreconciled
+- QLT-72 app/page/CLAUDE.md advice 'put no patterned route ahead of a page at the same path' cannot be followed: pages are always mounted last
+- QLT-73 Two sentences misstate the probe's reach: 'a static path or an unpatterned variable' and 'or a wider one, escapes on both mounts'
