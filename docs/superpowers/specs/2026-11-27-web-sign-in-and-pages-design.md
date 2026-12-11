@@ -544,8 +544,8 @@ call):
   decoded path that `mux.Router.Match` and `publicPathDispatch` read.
   `router.go` never sets `UseEncodedPath`; an `app.Spec` mount may (the
   connector design's A16 does), and the rule holds either way. A page's
-  fixed text holds only characters that no client and no `net/url`
-  escapes in a path ("Registration mistakes"), so a path whose escaped
+  fixed text holds no `%` and only characters the server keeps as sent
+  ("Registration mistakes"), so a path whose escaped
   form a page matches starts with that page's fixed prefix once decoded
   too. `router.go`'s
   `logPath(routes []loggedRoute, path string) string`
@@ -635,7 +635,7 @@ which need the router, the services or the connector entry:
   (the rule reads `sample`, whose `x`s pass). `net/url` keeps a request
   path's escaped form as sent only when each byte is unreserved
   (`A`–`Z`, `a`–`z`, `0`–`9`, `-`, `.`, `_`, `~`), `/`, `%` or one of
-  `! $ & ' ( ) * + , ; = : @ [ ]` (`validEncoded`, net/url/url.go:738).
+  `! $ & ' ( ) * + , ; = : @ [ ]` (`validEncoded`, net/url/url.go:735-756).
   Those pass, except `%`, which would let a page's escaped and decoded
   forms disagree. A `%`, a space, `" # < > ? \ ^ |`, a backtick,
   a control character or a non-ASCII letter stops startup. Under a mount
@@ -687,9 +687,10 @@ which need the router, the services or the connector entry:
   connector's route carry a flag a mount left on, so the flag itself is
   refused, not only routes an app wrote. A route with no path, or with
   an error, is skipped: it has no such redirect. The message names the
-  first such route's path regexp in the walk's order, the order routes
-  were made (`^/health[/]?$` when a mount set the flag and made no
-  route), and says that `StrictSlash` is refused in an app with a page
+  first such route's path regexp in `router.Walk`'s order, which enters
+  a subrouter before the routes made after it (`^/health[/]?$` when a
+  mount set the flag and made no route, since `/health` is made last),
+  and says that `StrictSlash` is refused in an app with a page
   or the callback. Such a route answers its path with the slash
   toggled by a `301` whose `Location` copies the path and the query
   (regexp.go:349-359). Under a page's prefix that copies a capability
@@ -714,8 +715,14 @@ which need the router, the services or the connector entry:
 - a page that an earlier route would serve: before mounting each page,
   `mountPages` makes the `router.Match` call the connector design's clash
   check makes, for each of the page's methods, with a request built as
-  `&http.Request{Method: m, URL: &url.URL{Path: template}}` so no template
-  fails to parse. A match with no `MatchErr` panics. So a page whose path
+  `&http.Request{Method: m, URL: &url.URL{Path: template, RawPath: raw}}`
+  so no template fails to parse. `raw` is the template with each byte
+  outside the character rule's allowed set percent-encoded, braces
+  included. It decodes to the template and is valid, so `EscapedPath`
+  returns it, and a route made under `UseEncodedPath`, which matches
+  that form, sees the fixed text's `! ' ( ) * [ ]` as written; with
+  `Path` alone `net/url` would escape them and an identical earlier
+  route would escape the probe. A match with no `MatchErr` panics. So a page whose path
   and method equal an `app.Spec` or path-pair route stops startup, and so
   does a `GET /about` page beside an API `GET /{slug}`, or a static
   `/invite/new` page listed after `/invite/{code}`, which the router would
@@ -1217,6 +1224,9 @@ an `app.WebSignIn` value defined in the test)
     `GET /orders/` mount in an app with an `app.WebSignIn` entry and no
     page
   - pages at `/a/{x:[0-9]+}` and `/a/{y:[0-9]+}`
+  - under an `app.Spec` mount that sets `UseEncodedPath`, a page at
+    `/a!b/{x}` beside that mount's `GET /a!b/{id}`, and a page at
+    `/x[1]/{x}` beside its `GET /x[1]/{id}`
   - a `GET /about` page beside an `app.Spec` `GET /{slug}` mounted on
     `PathPrefix("/").Subrouter()`, as the connector design's A16 does, and
     a static `/invite/new` page listed after a page at `/invite/{code}`
@@ -1236,7 +1246,7 @@ an `app.WebSignIn` value defined in the test)
     `/a/{y:[a-z]+}`; pages at `/p/{x:[0-9%]+}` and `/s/{x:[a-z ]+}`, which
     the stated request form probes without a parse panic; and a page at
     `/q/{x:[^?]+}` beside an `app.Spec` `GET /q/{x:[^?]+}`, which that form
-    leaves unclashed (the stated miss); and, in an app with no page and
+    leaves unclashed on the default router (the stated miss); and, in an app with no page and
     no callback, a mount that sets `StrictSlash(true)` and adds
     `GET /orders/`, whose route still redirects `/orders`
 - W14. The fake WorkOS returns user `id` `user_01TEST`; `SignedIn` receives
@@ -1906,7 +1916,8 @@ in the connector design).
 - `RenderPage`'s status is 200-599 without 204 and 304, else a panic;
   duplicate page templates, a page an earlier route would serve and a
   route that would serve the callback stop startup (`Match` probes on the
-  template text, incomplete for patterned variables);
+  template text, sent decoded and escaped, incomplete for patterned
+  variables);
   a page checks its own inputs **(designer's call)**.
 - `FailReason`'s values are constants; `pkghttp.Header` aliases
   `http.Header` **(designer's call)**.
@@ -2215,12 +2226,16 @@ Round 21:
 - FUN-91 Under SkipClean, goal 6's 404 for every unclean path is false, served routes lose instance, and W22's case cannot fail: revised Fit with existing features
 
 Round 22:
-- INF-27 HKDF-SHA256 has no named implementation or version, yet Libraries says 'None new'
-- INF-28 No monthly cost total is computed from the Scaling load and the unit prices
-- GOAL-37 Allowlist now matches net/url, but still refuses `! ' ( ) *`, which browsers send bare and nothing leaks
-- GOAL-43 Anti-goal 'a redirect that shows a capability' has no exception, yet goal 6 and Security accept a hidden-router redirect that can
-- QLT-65 The StrictSlash walk always finds the framework's own /health route, so W11's 'adds no route' case panics and the reset is dead code
-- BLD-60 The StrictSlash walk panics on `/health` in any app whose mount turns the flag on, so W11's 'adds no route' case cannot start
-- FUN-92 W11's no-route StrictSlash mount cannot start: newRouter makes /health after it, and the walk panics on it
-- FUN-93 A hidden router with no StrictSlash still 301s the invite code into Location; Security names only StrictSlash
-- FUN-94 W13 tests the character rule's refused side only for %, space, !, ( ) and non-ASCII: ?, #, ', * and controls lack cases
+- INF-27 HKDF-SHA256 has no named implementation or version, yet Libraries says 'None new': revised Infrastructure and dependencies
+- INF-28 No monthly cost total is computed from the Scaling load and the unit prices: revised Infrastructure and dependencies
+- GOAL-37 Allowlist now matches net/url, but still refuses `! ' ( ) *`, which browsers send bare and nothing leaks: revised API contract
+- GOAL-43 Anti-goal 'a redirect that shows a capability' has no exception, yet goal 6 and Security accept a hidden-router redirect that can: revised Goals, non-goals, anti-goals
+- QLT-65 The StrictSlash walk always finds the framework's own /health route, so W11's 'adds no route' case panics and the reset is dead code: revised Fit with existing features
+- BLD-60 The StrictSlash walk panics on `/health` in any app whose mount turns the flag on, so W11's 'adds no route' case cannot start: revised Fit with existing features
+- FUN-92 W11's no-route StrictSlash mount cannot start: newRouter makes /health after it, and the walk panics on it: revised How we'll know it works
+- FUN-93 A hidden router with no StrictSlash still 301s the invite code into Location; Security names only StrictSlash: revised Security
+- FUN-94 W13 tests the character rule's refused side only for %, space, !, ( ) and non-ASCII: ?, #, ', * and controls lack cases: revised How we'll know it works
+
+Round 23:
+- QLT-66 The strict-route message is said to name the first route 'in the order routes were made'; Walk is depth-first, so a subrouter's later route is named first
+- FUN-95 Under UseEncodedPath the page probe escapes the newly allowed ! ' ( ) * [ ], so an identical earlier route passes startup
