@@ -712,8 +712,24 @@ which need the router, the services or the connector entry:
   clash and `/a/{x:[0-9]+}` and `/a/{y:[a-z]+}` do not. An error from that
   call (a pattern that does not compile) is the path-form mistake, and its
   message names the page's path and the error
-- a page that an earlier route would serve: before mounting each page,
-  `mountPages` makes the `router.Match` call the connector design's clash
+- a page that an earlier route would serve. Two checks run before each
+  page is mounted. The first is exact and catches the page an earlier
+  route hides whole: the walk that refuses `StrictSlash` routes also
+  records each route's path regexp (`GetPathRegexp`) and methods
+  (`GetMethods`), skipping a route with no path, and a page stops
+  startup when a recorded route's path regexp equals the page's own
+  (the throwaway-route regexp `takePages` built) and that route has one
+  of the page's methods or no method matcher at all. Names vanish in
+  the regexp and patterns stay, and it is the same text on the default
+  router and under `UseEncodedPath`, so `GET /files/{id:[0-9]+}` before
+  a page at `/files/{n:[0-9]+}` panics on both mounts, and
+  `POST /files/{id:[0-9]+}` before that `GET` page does not. The check
+  reads no other matcher: a route with the page's path and method that
+  a `Host`, `Headers`, `Queries`, `Schemes` or `MatcherFunc` call
+  narrows is refused too, and the app gives one of the two another
+  path. The message names the page's path, the method and the earlier
+  route's path regexp. The second check catches wider routes: `mountPages`
+  makes the `router.Match` call the connector design's clash
   check makes, for each of the page's methods, with a request built as
   `&http.Request{Method: m, URL: &url.URL{Path: template, RawPath: raw}}`
   so no template fails to parse. `raw` is the template with each byte
@@ -722,31 +738,36 @@ which need the router, the services or the connector entry:
   returns it, and a route made under `UseEncodedPath`, which matches
   that form, sees the fixed text's `! ' ( ) * [ ]` as written; with
   `Path` alone `net/url` would escape them and an identical earlier
-  route would escape the probe. A match with no `MatchErr` panics. So a page whose path
-  and method equal an `app.Spec` or path-pair route stops startup, and so
-  does a `GET /about` page beside an API `GET /{slug}`, or a static
+  route would escape the probe. A match with no `MatchErr` panics. So a `GET /about` page beside an
+  API `GET /{slug}` stops startup, and so does a page at `/invite/{code}`
+  beside an API `GET /invite/{id}`, or a static
   `/invite/new` page listed after `/invite/{code}`, which the router would
   never reach. The rule differs from the connector design's on purpose: a
   method mismatch is no clash, since a page may share its path with an API
   route of another method (W12). The page and callback probes are two
   short calls in `mountPages`, not a helper shared with the connector
   design's probe, which its §3 builds. The probe is not complete. It
-  tests one path, so an earlier route clashes exactly when its regexp
-  matches that path: the template's own text on the default router
+  tests one path, so an earlier route whose path regexp differs from the
+  page's clashes exactly when its regexp matches that path: the template's own text on the default router
   (`{code}` where the variable is) and the probe's percent-encoded form
   under a `UseEncodedPath` mount (`%7Bcode%7D`). An earlier route whose
   variable has a pattern therefore clashes when the pattern accepts the
   text it is tested against, and escapes when it rejects it:
-  - `.+` and `[^/]+` accept both forms, so `GET /q/{x:.+}` before a page
-    at `/q/{x:.+}`, and `GET /invite/{id:[^/]+}` before a page at
-    `/invite/{code}`, stop startup on both mounts
+  - `.+` and `[^/]+` accept `{name}`, `{code}` and their encoded forms,
+    so `GET /files/{path:.+}` before a page at `/files/{name}`, and
+    `GET /invite/{id:[^/]+}` before a page at `/invite/{code}`, stop
+    startup on both mounts
   - `[0-9a-f]{32}` rejects both forms, so `GET /invite/{id:[0-9a-f]{32}}`
     before a page at `/invite/{code}` escapes on both mounts
-  - `[^?]+` rejects the template text `{x:[^?]+}`, which holds a `?`,
-    and accepts its encoded form, so `GET /q/{x:[^?]+}` before a page at
-    `/q/{x:[^?]+}` escapes on the default router and stops startup
-    under a `UseEncodedPath` mount
+  - `[a-zA-Z0-9%]+` rejects the template text `{y}` and accepts its
+    encoded form `%7By%7D`, so `GET /q/{x:[a-zA-Z0-9%]+}` before a page
+    at `/q/{y}` escapes on the default router and stops startup under a
+    `UseEncodedPath` mount
 
+  The classes are stated and tested because goal 2 makes pages public by
+  construction: what startup refuses decides which handler a tokenless
+  request reaches, so a builder and an app author must be able to
+  predict it, and a `mux` upgrade that moves the line must fail a test.
   After an escape the earlier route serves the paths it matches and the
   page serves the rest; the logged path masks both (W12, W13). The
   earlier route keeps its own rule: an `app.Spec` or path-pair route
@@ -1193,8 +1214,8 @@ an `app.WebSignIn` value defined in the test)
   - A page at `/invite/{code}` with the connector at `/mcp`: `/mcp`
     reaches the connector, and `/invite/abc` the page.
   - Pages go last: beside a page at `/invite/{code}`, an `app.Spec` mount
-    adds a route matched by a `MatcherFunc` that requires the header
-    `X-Test: 1`. `GET /invite/abc` with that header and no token answers
+    adds a route with no path, matched by a `MatcherFunc` alone that
+    requires the header `X-Test: 1`. `GET /invite/abc` with that header and no token answers
     `401`, and with a token reaches the spec handler; without the header
     it reaches the page. Mounted first, the page would serve both.
   - Beside a page at `/invite/{code}`, an `app.Spec`
@@ -1246,14 +1267,26 @@ an `app.WebSignIn` value defined in the test)
     `GET /orders/` mount in an app with an `app.WebSignIn` entry and no
     page
   - pages at `/a/{x:[0-9]+}` and `/a/{y:[0-9]+}`
-  - on the default router and under a `UseEncodedPath` mount alike, a
-    page at `/q/{x:.+}` beside an `app.Spec` `GET /q/{x:.+}`, and a page
-    at `/invite/{code}` beside an `app.Spec` `GET /invite/{id:[^/]+}`,
-    whose patterns accept the text the probe sends
+  - the exact check, on the default router and under a `UseEncodedPath`
+    mount alike: a page at `/files/{n:[0-9]+}` beside an `app.Spec`
+    `GET /files/{id:[0-9]+}`; a page at `/q/{x:[^/]+}` beside
+    `GET /q/{x:[^/]+}`; a page at `/q/{x:[^?]+}` beside
+    `GET /q/{x:[^?]+}`; a page at `/q/{x:.+}` beside `GET /q/{x:.+}`; a
+    `GET` page at `/files/{n:[0-9]+}` beside a route at
+    `/files/{id:[0-9]+}` with no method matcher; that page beside
+    `GET /files/{id:[0-9]+}` narrowed by `Headers("X-Test", "1")`; and a
+    page at `/files/u/{n:[0-9]+}` beside `GET /u/{id:[0-9]+}` on a
+    `PathPrefix("/files").Subrouter()`. Each message names the page's
+    path, the method and the earlier route's path regexp
+  - the `Match` probe, on the default router and under a
+    `UseEncodedPath` mount alike: a page at `/files/{name}` beside an
+    `app.Spec` `GET /files/{path:.+}`, and a page at `/invite/{code}`
+    beside an `app.Spec` `GET /invite/{id:[^/]+}`, whose patterns accept
+    the text the probe sends
   - under an `app.Spec` mount that sets `UseEncodedPath`, a page at
     `/a!b/{x}` beside that mount's `GET /a!b/{id}`, and a page at
     `/x[1]/{x}` beside its `GET /x[1]/{id}`, and a page at
-    `/q/{x:[^?]+}` beside its `GET /q/{x:[^?]+}`, whose pattern accepts
+    `/q/{y}` beside its `GET /q/{x:[a-zA-Z0-9%]+}`, whose pattern accepts
     the probe's percent-encoded form
   - a `GET /about` page beside an `app.Spec` `GET /{slug}` mounted on
     `PathPrefix("/").Subrouter()`, as the connector design's A16 does, and
@@ -1274,10 +1307,11 @@ an `app.WebSignIn` value defined in the test)
     `/v1/{id}` beside the generated routes; pages at `/a/{x:[0-9]+}` and
     `/a/{y:[a-z]+}`; pages at `/a/{x:[0-9]+}` and `/a/{y:[0-9a-z]+}`,
     which overlap without being equal (a stated miss); pages at `/p/{x:[0-9%]+}` and `/s/{x:[a-z ]+}`, which
-    the stated request form probes without a parse panic; and a page at
-    `/q/{x:[^?]+}` beside an `app.Spec` `GET /q/{x:[^?]+}`, which that form
-    leaves unclashed on the default router (the stated miss; the same pair
-    under a `UseEncodedPath` mount is a panic case above); and, in an app with no page and
+    the stated request form probes without a parse panic; a `GET` page at `/files/{n:[0-9]+}` beside an `app.Spec`
+    `POST /files/{id:[0-9]+}`; and a page at
+    `/q/{y}` beside an `app.Spec` `GET /q/{x:[a-zA-Z0-9%]+}`, which the
+    probe leaves unclashed on the default router (the stated miss; the
+    same pair under a `UseEncodedPath` mount is a panic case above); and, in an app with no page and
     no callback, a mount that sets `StrictSlash(true)` and adds
     `GET /orders/`, whose route still redirects `/orders`
 - W14. The fake WorkOS returns user `id` `user_01TEST`; `SignedIn` receives
@@ -1946,10 +1980,12 @@ in the connector design).
   loop **(designer's call)**.
 - `RenderPage`'s status is 200-599 without 204 and 304, else a panic;
   duplicate page templates, a page an earlier route would serve and a
-  route that would serve the callback stop startup (`Match` probes on the
-  template text, sent decoded and escaped, incomplete for patterned
-  variables: a pattern that rejects the text the probe sends escapes,
-  and that text differs under a `UseEncodedPath` mount);
+  route that would serve the callback stop startup (an exact check of
+  path regexp and method against every walked route, then `Match`
+  probes on the template text, sent decoded and escaped, incomplete for
+  an earlier route with a different patterned variable: a pattern that
+  rejects the text the probe sends escapes, and that text differs under
+  a `UseEncodedPath` mount);
   a page checks its own inputs **(designer's call)**.
 - `FailReason`'s values are constants; `pkghttp.Header` aliases
   `http.Header` **(designer's call)**.
@@ -2276,5 +2312,9 @@ Round 24:
 - QLT-67 The probe's stated miss for patterned variables now holds only on the default router; under UseEncodedPath the same pair panics, unstated and untested: revised API contract
 
 Round 25:
-- QLT-68 'A patterned variable escapes on the default router' is false for patterns that accept the template's braces (`.+`); the pair panics on both mounts and W13 omits it
-- FUN-96 'An escape, on either mount, leaves the page behind a token-gated route' is false when the earlier route is a page, and no test pins it
+- QLT-68 'A patterned variable escapes on the default router' is false for patterns that accept the template's braces (`.+`); the pair panics on both mounts and W13 omits it: revised API contract
+- FUN-96 'An escape, on either mount, leaves the page behind a token-gated route' is false when the earlier route is a page, and no test pins it: revised API contract
+
+Round 26:
+- GOAL-44 Revision 26 spends a rule, three pattern classes and three tests on a probe the design calls incomplete, for a case no app here has
+- FUN-97 An app.Spec route with the same patterned template as a page escapes the probe on both mounts; 'path and method equal … stops startup' is false
