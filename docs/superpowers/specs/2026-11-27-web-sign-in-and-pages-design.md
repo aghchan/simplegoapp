@@ -76,8 +76,8 @@ The first real sign-in through Google is thetraveler's acceptance (owner).
    rule (goal 1). Every other path keeps the connector design's default
    deny, among them an unclean path at a page or the callback and one
    whose decoded form the route's regexp does not match
-   (`/invite/a%2Fb`), which leaves `/health` and the metadata paths open as
-   that design does. An earlier route that takes a page's path stops startup
+   (`/invite/a%2Fb`). That deny leaves `/health` and the metadata paths
+   open, as the connector design does. An earlier route that takes a page's path stops startup
    when the page probe's one request shows it. One the probe does not
    show keeps its own rule on the paths it takes, so those paths answer
    as that route does and nothing becomes public ("Registration
@@ -2017,7 +2017,10 @@ in the connector design).
   callback, and `mount`'s dispatch answers `/health` and the metadata
   paths before it. The public check compares the matched route by
   identity and also needs the decoded path to match, so a route the router
-  serves first, and an encoded slash, are never public. Pages are mounted
+  serves first, and an encoded slash in a variable (`/invite/a%2Fb`),
+  are never public. An escaped byte in the fixed text (`/invite%2Fabc`)
+  is the route's own request: public on the default router, and no
+  route's under a `UseEncodedPath` mount. Pages are mounted
   by their own loop in `mountPages`, not through `newRouter`'s path-pair
   loop **(designer's call)**.
 - `RenderPage`'s status is 200-599 without 204 and 304, else a panic;
@@ -2393,4 +2396,8 @@ Round 33:
 - GOAL-48 Goal 2 says every path but a matching page keeps default deny; the callback is public too: revised Goals, non-goals, anti-goals
 
 Round 34:
-- FUN-101 Goal 2 denies escaped-slash paths at the callback, but on the default router /auth/web%2Fcallback is public and untested
+- FUN-101 Goal 2 denies escaped-slash paths at the callback, but on the default router /auth/web%2Fcallback is public and untested: revised API contract
+
+Round 35:
+- BLD-65 Decisions summary still says an encoded slash is never public, against the revision-35 rule
+- GOAL-49 Decisions bullet still says an encoded slash is never public, against revision 35's goal 2
