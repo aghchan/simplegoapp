@@ -144,7 +144,7 @@ parts needs. Line numbers in this design are as on main at 3eeac61.
 | New `pkg/pagectx` | A leaf package that imports only `context` and `errors`: `Mark`, `WithLogPath` and `LogPath` (§2; `WithLogPath` with an empty path returns its context unchanged, so `LogPath`'s `ok` means a logged path is set), and one shared sentinel `ErrFromPage` with `Guard(ctx) error`, which returns it on a marked context or any context derived from one. `pkg/http`, `apierror`, `pkg/llm`, `pkg/weather` and `pkg/decide` read it without importing each other; each spending package declares `var ErrFromPage = pagectx.ErrFromPage`, so one `errors.Is` answers for all. | New. |
 | `pkg/llm` | `Complete` calls `pagectx.Guard` first and, on a marked context, returns `llm.ErrFromPage` (declared here as `var ErrFromPage = pagectx.ErrFromPage`) before any provider request. | Callers that mark no context, recruiter included, see no change. `llm.Service`'s method set is unchanged, so its fake (recruiter's domain/triage/relevance_test.go:20) still compiles. |
 | Root `CLAUDE.md`, `api/CLAUDE.md`, `docs/BEST_PRACTICES.md`, the standard's code-quality lens | The rules that pages change are rewritten together (owner): <ul><li>Root `CLAUDE.md`'s "Errors to clients are always RFC 9457 problem+json" becomes "Errors to API clients ...; a page renders its own HTML screens".</li><li>Its golden flow 1's "Never hand-register public routes" becomes "public API routes; pages use `app.Page`".</li><li>`api/CLAUDE.md:21` adds pages and the callback to the out-of-contract routes.</li><li>`docs/BEST_PRACTICES.md`'s "Spec-first APIs" section (line 248) names the page exception; §1's layout (line 24) gains `page/<name>/` beside `controller/<name>/`, its handlers-only rule (line 42) names `app/page/` too, and "9. Checklist: Adding a New Feature" (line 527) gains a step for a new page.</li><li>`plugins/standard/skills/system-design/lenses/corduroy.md:16-18` gains the same exception, and the handlers-only rule for `app/page/` beside `app/controller/`, with the plugin's version bump (plugins/CLAUDE.md).</li></ul>recruiter's copies stay; it has no pages. | Docs only. |
-| `pkg/http/CLAUDE.md`, `app/CLAUDE.md` | Page and web sign-in patterns. `app/CLAUDE.md`'s line "All registration mistakes panic at startup" gains one exception, written beside its `/health` note: an earlier route whose patterned path equals or covers a page's is not reported, and that page is never reached. New: `app/page/CLAUDE.md`. | Docs only. |
+| `pkg/http/CLAUDE.md`, `app/CLAUDE.md` | Page and web sign-in patterns. `app/CLAUDE.md`'s line "All registration mistakes panic at startup" gains one exception, written beside its `/health` note: an earlier route, an earlier page included, whose pattern rejects the text the page probe tests (`[0-9]+` or `[0-9a-z]+` before a page at `/files/{n:[0-9]+}`) is not reported, and it serves every path it matches in place of the page. New: `app/page/CLAUDE.md`. | Docs only. |
 
 **Pages.** A page package lives in `app/page/<name>/`, beside
 `app/controller/` and `app/tool/`. It holds a controller that embeds
@@ -649,8 +649,8 @@ which need the router, the services or the connector entry:
   route there, and `logPath`, reading the decoded path, still masks it.
   A link the app builds with `net/url` escapes `! ' ( ) * [ ]`, so
   `app/page/CLAUDE.md` says to write the links of a page holding one by
-  hand. A page that some app cannot reach is a registration mistake, as
-  each one stops startup (app/CLAUDE.md), and the check runs in every
+  hand. A page that some app cannot reach is a registration mistake this
+  check can see, so it stops startup, and the check runs in every
   app, since `mountPages` cannot read that flag
 - a page path whose `sample` is unclean (`//invite/{code}`, `/a/./b`,
   `/a/../b/{x}`, `/a/{x}/.`): every path its route matches would be
@@ -766,10 +766,12 @@ which need the router, the services or the connector entry:
   exact comparison of path regexps was weighed
   and left out: it misses the wider pattern, and it refuses a route
   that a `Headers` or `MatcherFunc` call narrows, which the router
-  serves correctly. `app/page/CLAUDE.md` says to give no `app.Spec` or
-  path-pair route a patterned path that equals or covers a page's, and
-  to test that each page answers without a token; that test finds every
-  hidden page.
+  serves correctly. `app/page/CLAUDE.md` says to give no earlier route (an
+  `app.Spec` route, a path-pair route or a page listed first) a
+  patterned path that equals or covers a page's, and to test that each
+  page's own response comes back without a token. That test finds every
+  hidden page: one behind a token-gated route answers `401`, and one
+  behind an earlier page answers with that page's body.
   After an escape the earlier route serves the paths it matches and the
   page serves the rest, which may be nothing; the logged path masks both
   (W12, W13). The
@@ -1228,7 +1230,9 @@ an `app.WebSignIn` value defined in the test)
     `/invite/{code}`.
   - Pages at `/a/{x:[0-9]+}` then `/a/{y:[0-9a-z]+}` start without a
     panic: `GET /a/12` without a token reaches the first page and
-    `GET /a/ab` the second.
+    `GET /a/ab` the second. Listed the other way, `/a/{y:[0-9a-z]+}`
+    then `/a/{x:[0-9]+}`, they start too, `GET /a/12` reaches the
+    first page, and the second is never reached.
   - Beside a page at `/files/{n:[0-9]+}`, an `app.Spec`
     `GET /files/{id:[0-9]+}`: the app starts, `GET /files/12` without a
     token answers `401` and with one reaches the spec handler, and the
@@ -1301,7 +1305,9 @@ an `app.WebSignIn` value defined in the test)
     default router and under a `UseEncodedPath` mount; a page at
     `/v1/{id}` beside the generated routes; pages at `/a/{x:[0-9]+}` and
     `/a/{y:[a-z]+}`; pages at `/a/{x:[0-9]+}` and `/a/{y:[0-9a-z]+}`,
-    which overlap without being equal (a stated miss); a page at
+    which overlap without being equal (a stated miss), in either
+    order, on the default router and under a `UseEncodedPath` mount; a
+    page at
     `/files/{n:[0-9]+}` beside an `app.Spec` `GET /files/{id:[0-9]+}`,
     and that page beside `GET /files/{id:[0-9a-z]+}`, on the default
     router and under a `UseEncodedPath` mount (stated misses); pages at `/p/{x:[0-9%]+}` and `/s/{x:[a-z ]+}`, which
@@ -1814,8 +1820,8 @@ in the connector design).
   registered, in any app, and a link the app builds with `net/url`
   escapes `! ' ( ) * [ ]`, which `app/page/CLAUDE.md` notes.
   Advice alone would leave a page that passes every test in one app and
-  serves nothing in another, where every other registration mistake
-  stops startup **(designer's call)**.
+  serves nothing in another, where every other registration mistake a
+  check can see stops startup **(designer's call)**.
 - Reserved paths: a page path equal to `/health` or to a metadata path is
   refused as text. A page whose regexp matches the connector path is
   refused whatever its methods. The callback has its own probe. Over: a
@@ -2323,7 +2329,13 @@ Round 27:
 - FUN-98 The exact check now catches W13's /a!b and /x[1] pairs first, so no test fails if the probe drops RawPath: revised API contract
 
 Round 28:
-- GOAL-46 The probe's reason, 'a hidden page fails Pages are public', applies most to the patterned pages it misses; revision 28 spends a class and three tests documenting them
-- QLT-71 The probe's stated reason ('each one stops startup') is contradicted by the stated misses beside it, and app/CLAUDE.md's rule is left unreconciled
-- QLT-72 app/page/CLAUDE.md advice 'put no patterned route ahead of a page at the same path' cannot be followed: pages are always mounted last
-- QLT-73 Two sentences misstate the probe's reach: 'a static path or an unpatterned variable' and 'or a wider one, escapes on both mounts'
+- GOAL-46 The probe's reason, 'a hidden page fails Pages are public', applies most to the patterned pages it misses; revision 28 spends a class and three tests documenting them: defended: the miss cases are rows in tables W12 and W13 already have, and they keep the stated limit true
+- QLT-71 The probe's stated reason ('each one stops startup') is contradicted by the stated misses beside it, and app/CLAUDE.md's rule is left unreconciled: revised Fit with existing features
+- QLT-72 app/page/CLAUDE.md advice 'put no patterned route ahead of a page at the same path' cannot be followed: pages are always mounted last: revised API contract
+- QLT-73 Two sentences misstate the probe's reach: 'a static path or an unpatterned variable' and 'or a wider one, escapes on both mounts': revised API contract
+
+Round 29:
+- BLD-63 The app/CLAUDE.md exception is worded wider than the probe's miss: 'equals or covers' includes pairs the probe stops
+- QLT-74 The app/CLAUDE.md exception says an earlier route that 'equals or covers' a page's path is not reported; the design's own cases show most such routes are reported
+- QLT-75 Line 653 still cites app/CLAUDE.md as saying every registration mistake stops startup, which the new exception contradicts
+- FUN-99 'that test finds every hidden page' is false: a later page that an earlier, wider page hides whole still answers 200 without a token, from the wrong page
