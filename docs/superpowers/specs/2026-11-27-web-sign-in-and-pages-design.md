@@ -730,19 +730,30 @@ which need the router, the services or the connector entry:
   method mismatch is no clash, since a page may share its path with an API
   route of another method (W12). The page and callback probes are two
   short calls in `mountPages`, not a helper shared with the connector
-  design's probe, which its §3 builds. The probe is not complete: an
-  earlier route whose variable has a pattern (`/invite/{id:[0-9a-f]{32}}`)
-  does not match the template text's braces, so it escapes, and the page
-  is reached only by the paths that route refuses; the logged path masks
-  both (W12, W13). What a pattern is tested against differs by mount: the
-  default router matches it against the template's own text (`{code}`),
-  and a `UseEncodedPath` mount against the probe's percent-encoded form
-  (`%7Bcode%7D`). So a pattern that accepts that form clashes there and
-  stops startup: `GET /q/{x:[^?]+}` before a page at `/q/{x:[^?]+}`
-  panics under a `UseEncodedPath` mount and escapes on the default
-  router, where the template's own `?` fails the pattern. An escape, on
-  either mount, leaves the page behind a token-gated route, so nothing
-  becomes public
+  design's probe, which its §3 builds. The probe is not complete. It
+  tests one path, so an earlier route clashes exactly when its regexp
+  matches that path: the template's own text on the default router
+  (`{code}` where the variable is) and the probe's percent-encoded form
+  under a `UseEncodedPath` mount (`%7Bcode%7D`). An earlier route whose
+  variable has a pattern therefore clashes when the pattern accepts the
+  text it is tested against, and escapes when it rejects it:
+  - `.+` and `[^/]+` accept both forms, so `GET /q/{x:.+}` before a page
+    at `/q/{x:.+}`, and `GET /invite/{id:[^/]+}` before a page at
+    `/invite/{code}`, stop startup on both mounts
+  - `[0-9a-f]{32}` rejects both forms, so `GET /invite/{id:[0-9a-f]{32}}`
+    before a page at `/invite/{code}` escapes on both mounts
+  - `[^?]+` rejects the template text `{x:[^?]+}`, which holds a `?`,
+    and accepts its encoded form, so `GET /q/{x:[^?]+}` before a page at
+    `/q/{x:[^?]+}` escapes on the default router and stops startup
+    under a `UseEncodedPath` mount
+
+  After an escape the earlier route serves the paths it matches and the
+  page serves the rest; the logged path masks both (W12, W13). The
+  earlier route keeps its own rule: an `app.Spec` or path-pair route
+  still needs its token, so nothing becomes public, and an earlier page
+  is public already and serves the overlap in place of the later page
+  (pages at `/a/{x:[0-9]+}` then `/a/{y:[0-9a-z]+}`: `/a/12` reaches the
+  first, `/a/ab` the second)
 - a page path whose first segment, the text between its first and second
   `/`, holds a `{` (`/{slug}`, `/{kind:[a-z]+}/x`, `/invite-{code}`).
   Such a page's prefix would be `/`: every path would lie under it, so no
@@ -1191,6 +1202,9 @@ an `app.WebSignIn` value defined in the test)
     answers `401`, since the earlier route wins the match and is not
     public, and `GET /invite/abc` reaches the page. Both show
     `/invite/{code}`.
+  - Pages at `/a/{x:[0-9]+}` then `/a/{y:[0-9a-z]+}` start without a
+    panic: `GET /a/12` without a token reaches the first page and
+    `GET /a/ab` the second.
 - W13. Each registration mistake under "Registration mistakes" panics with
   its message. The cases include:
   - page controllers with `PUT`, `DELETE` and `SOCKET` methods
@@ -1232,6 +1246,10 @@ an `app.WebSignIn` value defined in the test)
     `GET /orders/` mount in an app with an `app.WebSignIn` entry and no
     page
   - pages at `/a/{x:[0-9]+}` and `/a/{y:[0-9]+}`
+  - on the default router and under a `UseEncodedPath` mount alike, a
+    page at `/q/{x:.+}` beside an `app.Spec` `GET /q/{x:.+}`, and a page
+    at `/invite/{code}` beside an `app.Spec` `GET /invite/{id:[^/]+}`,
+    whose patterns accept the text the probe sends
   - under an `app.Spec` mount that sets `UseEncodedPath`, a page at
     `/a!b/{x}` beside that mount's `GET /a!b/{id}`, and a page at
     `/x[1]/{x}` beside its `GET /x[1]/{id}`, and a page at
@@ -1251,9 +1269,11 @@ an `app.WebSignIn` value defined in the test)
     `/$&,:;=/{x}`, `/a!b` and `/'()*[]/{x}`;
     pages at `/a/{x}/b` and `/a..b/{x}`; a page at
     `/invite/{code}` beside an `app.Spec`
-    `GET /invite/{id:[0-9a-f]{32}}`, the probe's stated miss; a page at
+    `GET /invite/{id:[0-9a-f]{32}}`, the probe's stated miss, on the
+    default router and under a `UseEncodedPath` mount; a page at
     `/v1/{id}` beside the generated routes; pages at `/a/{x:[0-9]+}` and
-    `/a/{y:[a-z]+}`; pages at `/p/{x:[0-9%]+}` and `/s/{x:[a-z ]+}`, which
+    `/a/{y:[a-z]+}`; pages at `/a/{x:[0-9]+}` and `/a/{y:[0-9a-z]+}`,
+    which overlap without being equal (a stated miss); pages at `/p/{x:[0-9%]+}` and `/s/{x:[a-z ]+}`, which
     the stated request form probes without a parse panic; and a page at
     `/q/{x:[^?]+}` beside an `app.Spec` `GET /q/{x:[^?]+}`, which that form
     leaves unclashed on the default router (the stated miss; the same pair
@@ -1928,7 +1948,8 @@ in the connector design).
   duplicate page templates, a page an earlier route would serve and a
   route that would serve the callback stop startup (`Match` probes on the
   template text, sent decoded and escaped, incomplete for patterned
-  variables, whose misses differ under a `UseEncodedPath` mount);
+  variables: a pattern that rejects the text the probe sends escapes,
+  and that text differs under a `UseEncodedPath` mount);
   a page checks its own inputs **(designer's call)**.
 - `FailReason`'s values are constants; `pkghttp.Header` aliases
   `http.Header` **(designer's call)**.
@@ -2252,4 +2273,8 @@ Round 23:
 - FUN-95 Under UseEncodedPath the page probe escapes the newly allowed ! ' ( ) * [ ], so an identical earlier route passes startup: revised API contract
 
 Round 24:
-- QLT-67 The probe's stated miss for patterned variables now holds only on the default router; under UseEncodedPath the same pair panics, unstated and untested
+- QLT-67 The probe's stated miss for patterned variables now holds only on the default router; under UseEncodedPath the same pair panics, unstated and untested: revised API contract
+
+Round 25:
+- QLT-68 'A patterned variable escapes on the default router' is false for patterns that accept the template's braces (`.+`); the pair panics on both mounts and W13 omits it
+- FUN-96 'An escape, on either mount, leaves the page behind a token-gated route' is false when the earlier route is a page, and no test pins it
