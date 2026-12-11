@@ -734,7 +734,15 @@ which need the router, the services or the connector entry:
   earlier route whose variable has a pattern (`/invite/{id:[0-9a-f]{32}}`)
   does not match the template text's braces, so it escapes, and the page
   is reached only by the paths that route refuses; the logged path masks
-  both (W12, W13)
+  both (W12, W13). What a pattern is tested against differs by mount: the
+  default router matches it against the template's own text (`{code}`),
+  and a `UseEncodedPath` mount against the probe's percent-encoded form
+  (`%7Bcode%7D`). So a pattern that accepts that form clashes there and
+  stops startup: `GET /q/{x:[^?]+}` before a page at `/q/{x:[^?]+}`
+  panics under a `UseEncodedPath` mount and escapes on the default
+  router, where the template's own `?` fails the pattern. An escape, on
+  either mount, leaves the page behind a token-gated route, so nothing
+  becomes public
 - a page path whose first segment, the text between its first and second
   `/`, holds a `{` (`/{slug}`, `/{kind:[a-z]+}/x`, `/invite-{code}`).
   Such a page's prefix would be `/`: every path would lie under it, so no
@@ -1226,7 +1234,9 @@ an `app.WebSignIn` value defined in the test)
   - pages at `/a/{x:[0-9]+}` and `/a/{y:[0-9]+}`
   - under an `app.Spec` mount that sets `UseEncodedPath`, a page at
     `/a!b/{x}` beside that mount's `GET /a!b/{id}`, and a page at
-    `/x[1]/{x}` beside its `GET /x[1]/{id}`
+    `/x[1]/{x}` beside its `GET /x[1]/{id}`, and a page at
+    `/q/{x:[^?]+}` beside its `GET /q/{x:[^?]+}`, whose pattern accepts
+    the probe's percent-encoded form
   - a `GET /about` page beside an `app.Spec` `GET /{slug}` mounted on
     `PathPrefix("/").Subrouter()`, as the connector design's A16 does, and
     a static `/invite/new` page listed after a page at `/invite/{code}`
@@ -1246,7 +1256,8 @@ an `app.WebSignIn` value defined in the test)
     `/a/{y:[a-z]+}`; pages at `/p/{x:[0-9%]+}` and `/s/{x:[a-z ]+}`, which
     the stated request form probes without a parse panic; and a page at
     `/q/{x:[^?]+}` beside an `app.Spec` `GET /q/{x:[^?]+}`, which that form
-    leaves unclashed on the default router (the stated miss); and, in an app with no page and
+    leaves unclashed on the default router (the stated miss; the same pair
+    under a `UseEncodedPath` mount is a panic case above); and, in an app with no page and
     no callback, a mount that sets `StrictSlash(true)` and adds
     `GET /orders/`, whose route still redirects `/orders`
 - W14. The fake WorkOS returns user `id` `user_01TEST`; `SignedIn` receives
@@ -1917,7 +1928,7 @@ in the connector design).
   duplicate page templates, a page an earlier route would serve and a
   route that would serve the callback stop startup (`Match` probes on the
   template text, sent decoded and escaped, incomplete for patterned
-  variables);
+  variables, whose misses differ under a `UseEncodedPath` mount);
   a page checks its own inputs **(designer's call)**.
 - `FailReason`'s values are constants; `pkghttp.Header` aliases
   `http.Header` **(designer's call)**.
@@ -2237,5 +2248,8 @@ Round 22:
 - FUN-94 W13 tests the character rule's refused side only for %, space, !, ( ) and non-ASCII: ?, #, ', * and controls lack cases: revised How we'll know it works
 
 Round 23:
-- QLT-66 The strict-route message is said to name the first route 'in the order routes were made'; Walk is depth-first, so a subrouter's later route is named first
-- FUN-95 Under UseEncodedPath the page probe escapes the newly allowed ! ' ( ) * [ ], so an identical earlier route passes startup
+- QLT-66 The strict-route message is said to name the first route 'in the order routes were made'; Walk is depth-first, so a subrouter's later route is named first: revised API contract
+- FUN-95 Under UseEncodedPath the page probe escapes the newly allowed ! ' ( ) * [ ], so an identical earlier route passes startup: revised API contract
+
+Round 24:
+- QLT-67 The probe's stated miss for patterned variables now holds only on the default router; under UseEncodedPath the same pair panics, unstated and untested
