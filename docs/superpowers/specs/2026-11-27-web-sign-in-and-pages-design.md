@@ -59,7 +59,7 @@ The framework cannot do it today:
 | A forged, cross-site or expired start or return is refused before any call to WorkOS; a replayed code is refused by WorkOS | OAuth 2.0 `state` and PKCE (RFC 6749 §10.12, RFC 7636); Fetch Metadata (`Sec-Fetch-Site`) | W3, W4, W7, W23 |
 | The person who signs in on the web is the subject the connector sees for the same WorkOS user | WorkOS user ID in both | W14, W16 |
 | Pages are public, everything else stays signed-in only, and a page's capability never reaches a log or a problem, except a path that matches no page route and lies outside every templated page's prefix, which keeps its address (owner) | the connector design's default deny | W11, W12, W22 |
-| Existing callers see no change | the framework today | C1 |
+| Existing callers see no change | the framework today | C1, W28 |
 
 The first real sign-in through Google is thetraveler's acceptance (owner).
 
@@ -78,7 +78,9 @@ The first real sign-in through Google is thetraveler's acceptance (owner).
    shares with `GetBytes`, and the page mark and logged path the
    sibling designs read, with `Complete` refusing a marked context. Done:
    W22, W24, W28, W29.
-5. Existing callers see no change. Done: C1.
+5. Existing callers see no change: a `GetBytes` call with a `maxBytes`
+   from 0 to below `math.MaxInt64` behaves as on main, and no caller on
+   main passes another (pkg/auth/keys.go:86). Done: C1, W28.
 6. No secret, cookie, authorization code, token or page capability
    reaches a framework log line or a response, on success or failure
    paths, panics included, except a path that matches no page route and
@@ -124,7 +126,7 @@ parts needs. Line numbers in this design are as on main at 3eeac61.
 | `Handler()` (connector design §2) | Before the chain, on the unmodified request, it does two things. It computes the logged path ("Routes") and stores it with `pagectx.WithLogPath`. It runs `mux.Router.Match` for the public-route check (owner): a match on a page route or `/auth/web/callback`, method included, skips whichever layer fills the auth slot, pkg/auth's middleware or the `SetAuthMiddleware` hook (pkg/http/middleware.go:206-219). Any other request goes through that layer unchanged. `TimeoutMW`'s 10 s becomes an unexported duration in `app`, which `router.go` passes to `WebCallback`. | Apps with no pages and no web sign-in: unchanged. |
 | `router.go` | Gains the entry kinds `app.Page(path, controller)` and `app.WebSignIn(result)` (owner). A page controller is parsed by the same function as a path pair, so its exported fields are injected and its `GET` and `POST` methods become routes. A page controller with `PUT`, `DELETE` or `SOCKET` stops startup (owner). Page routes and the callback are mounted after every other route (owner): as for `app.MCP`, `NewApp` takes the `app.Page` and `app.WebSignIn` entries out of the routes slice and passes the rest to `newRouter` unchanged, so its signature and its callers (app/app.go:74, app/router_test.go) are untouched. The connector design's mount function then mounts the metadata routes, the connector, the pages and the callback, in that order, and returns the list of page routes and the callback, which `NewApp` keeps on `App` for `Handler()`. The path-pair parser becomes a helper that `newRouter` and the page mount both call. Every page request's context, and the sign-in callback's, is marked with `pagectx.Mark`. For a page `POST`, `router.go` parses the form before the controller runs (below). | `app.Spec` and path pairs unchanged. |
 | Logged paths in `pkg/http` | Each site reads `pagectx.LogPath` first ("Routes"). `RequestLogger` (pkg/http/middleware.go:109-116) falls back to `r.URL.Path` and `Controller`'s five log lines (pkg/http/http.go:165, 221, 237, 276, 288) to `req.RequestURI`, each as today. `apierror.Write` omits `instance` (pkg/http/apierror/apierror.go:64) when a logged path is set, since a template is not a URI. On such a request `Problem` logs a fixed phrase and the error's type, never its text. `Recover` (pkg/http/middleware.go:61-66), which sees a page's panic after `TimeoutMW` re-panics it (:168-175), logs a fixed phrase, the request id and the stack on such a request, and the panic value only when it is a `runtime.Error`, as `SignedIn`'s panic is logged. | Apps with no pages: every site as today. |
-| `pkg/http` | Gains `Controller.RenderPage(w, r, status, page *Page, data any)` and `NewPage(fs embed.FS, name string) *Page` (owner). Gains `PostBytes(ctx, url string, header Header, body []byte, maxBytes int64) (status int, respHeader Header, respBody []byte, err error)` and the alias `Header = http.Header` beside `ResponseWriter` and `Request` (pkg/http/http.go:50-51). It uses the transport and no-redirect rule of the connector design's `GetBytes`, with no fixed client timeout: the call ends at `ctx`'s deadline, and after 10 s only when `ctx` has none. `GetBytes` and `PostBytes` share one no-redirect rule and one bounded read: `GetBytes`'s oversize error becomes the exported `ErrTooLarge`, with the same text, and the shared read ends `GetBytes`'s `maxBytes+1` overflow at `math.MaxInt64`. Its errors are told apart with `errors.Is` ("Errors", API contract). | Additive: `GetBytes`'s callers can now match `ErrTooLarge`; nothing else of it changes. |
+| `pkg/http` | Gains `Controller.RenderPage(w, r, status, page *Page, data any)` and `NewPage(fs embed.FS, name string) *Page` (owner). Gains `PostBytes(ctx, url string, header Header, body []byte, maxBytes int64) (status int, respHeader Header, respBody []byte, err error)` and the alias `Header = http.Header` beside `ResponseWriter` and `Request` (pkg/http/http.go:50-51). It uses the transport and no-redirect rule of the connector design's `GetBytes`, with no fixed client timeout: the call ends at `ctx`'s deadline, and after 10 s only when `ctx` has none. `GetBytes` and `PostBytes` share one no-redirect rule and one bounded read: `GetBytes`'s oversize error becomes the exported `ErrTooLarge`, with the same text, and the unexported `errBodyTooLarge` stays as a second name for it (`errBodyTooLarge = ErrTooLarge`), so pkg/http/http_test.go:58 and :79 pass unedited. The shared read ends `GetBytes`'s `maxBytes+1` overflow at `math.MaxInt64` and counts a `maxBytes` below 0 as 0. Its errors are told apart with `errors.Is` ("Errors", API contract). | `GetBytes` changes in three ways. Its callers can now match `ErrTooLarge`. A `maxBytes` of `math.MaxInt64` returns the whole body, where main returns an empty one with no error (pkg/http/http.go:144). A `maxBytes` below 0 reads only an empty body, where main refuses every body (:140). A call with a `maxBytes` from 0 to below `math.MaxInt64` behaves as on main, and the one caller on main passes 65,536 (pkg/auth/keys.go:20, :86). |
 | New `pkg/pagectx` | A leaf package that imports only `context` and `errors`: `Mark` and `IsPage`, `WithLogPath` and `LogPath`, and one shared sentinel `ErrFromPage` with `Guard(ctx) error`, which returns it on a marked context or any context derived from one. `pkg/http`, `apierror`, `pkg/llm`, `pkg/weather` and `pkg/decide` read it without importing each other; each spending package declares `var ErrFromPage = pagectx.ErrFromPage`, so one `errors.Is` answers for all. | New. |
 | `pkg/llm` | `Complete` calls `pagectx.Guard` first and, on a marked context, returns `llm.ErrFromPage` (declared here as `var ErrFromPage = pagectx.ErrFromPage`) before any provider request. | Callers that mark no context, recruiter included, see no change. `llm.Service`'s method set is unchanged, so its fake (recruiter's domain/triage/relevance_test.go:20) still compiles. |
 | Root `CLAUDE.md`, `api/CLAUDE.md`, `docs/BEST_PRACTICES.md`, the standard's code-quality lens | The rules that pages change are rewritten together (owner): <ul><li>Root `CLAUDE.md`'s "Errors to clients are always RFC 9457 problem+json" becomes "Errors to API clients ...; a page renders its own HTML screens".</li><li>Its golden flow 1's "Never hand-register public routes" becomes "public API routes; pages use `app.Page`".</li><li>`api/CLAUDE.md:21` adds pages and the callback to the out-of-contract routes.</li><li>`docs/BEST_PRACTICES.md`'s "Spec-first APIs" section (line 248) names the page exception; §1's layout (line 24) gains `page/<name>/` beside `controller/<name>/`, its handlers-only rule (line 42) names `app/page/` too, and "9. Checklist: Adding a New Feature" (line 527) gains a step for a new page.</li><li>`plugins/standard/skills/system-design/lenses/corduroy.md:16-18` gains the same exception, and the handlers-only rule for `app/page/` beside `app/controller/`, with the plugin's version bump (plugins/CLAUDE.md).</li></ul>recruiter's copies stay; it has no pages. | Docs only. |
@@ -241,8 +243,8 @@ func Guard(ctx context.Context) error // ErrFromPage on a marked context, else n
 failure before them returns `0` and a nil header. `ctx` below is the
 call's context: the caller's, with the 10 s default added when it has no
 deadline, so the default's end is `context.DeadlineExceeded` too.
-`maxBytes` is the most body bytes read; below 0 it counts as 0, so only an
-empty body is read. `PostBytes` sends the caller's header as given and
+`maxBytes` is the most body bytes read, by `PostBytes` and `GetBytes`
+alike; below 0 it counts as 0, so only an empty body is read. `PostBytes` sends the caller's header as given and
 adds no `Content-Type` of its own. The errors, told apart with
 `errors.Is`, are decided in this order:
 - `ctx.Err()` when `ctx` has ended, whatever else failed. It never also
@@ -255,6 +257,8 @@ adds no `Content-Type` of its own. The errors, told apart with
   `net/http/transport.go:598-634`, then `:1488-1489`). `GotConn` fires
   before any byte is written, on HTTP/1.1 (`:1520-1533`) and on HTTP/2
   (`h2_bundle.go:7920`). `GetConn` without `GotConn` is `ErrNotSent`.
+  The hooks' state belongs to one call: each call adds its own
+  `ClientTrace` to its own context, and calls share no state.
   net/http may try more than one connection in one call; a `GotConn` on
   any attempt makes the error plain.
 - `ErrTooLarge` when the body or its `Content-Length` passes `maxBytes`.
@@ -317,9 +321,9 @@ duration. `WebCallback` panics on a budget under 8 s. `WebSignInOn` reports whet
       `Failed(expired, "")`, and the cookie is left as it is. A return
       that does not prove it belongs to this browser cannot end the
       browser's flow, and nothing below runs.
-   3. If WorkOS returned `error`: `Failed(denied, data)`. The log line holds
-      the `error` value only when it is 1-64 bytes of `[a-z_]`, else
-      `other`. `error_description` is never read.
+   3. If the query holds an `error` parameter, an empty one included:
+      `Failed(denied, data)`. The log line holds the `error` value only
+      when it is 1-64 bytes of `[a-z_]`, else `other`. `error_description` is never read.
    4. The query must hold exactly one `code`, of 1-512 bytes. Otherwise:
       `Failed(expired, data)`, with no WorkOS call.
    5. The exchange limit: at most 4 exchanges in flight and 60 started in
@@ -735,7 +739,8 @@ keeps the connector design's rules.
 | Sign-in | WorkOS | the user's email and profile (connector design); this server reads only the user ID |
 
 **Logs.**
-- Web sign-in: outcome, reason and, on a WorkOS failure, the status.
+- Web sign-in: outcome, reason and, on a WorkOS failure, the status and
+  the error's class word (`not sent`, `ended`, `too large` or `failed`).
 - Every request: the logged path, not the raw path, where a page route or
   the callback is involved.
 - Never logged: template error text, codes, cookies, tokens,
@@ -805,7 +810,8 @@ an `app.WebSignIn` value defined in the test)
   answer is `303` to the returned path, with `Referrer-Policy:
   no-referrer`, and the cookie is cleared. A cookie sealed with a different
   verifier gives `Failed(expired, data)`.
-- W3. A `state` that differs from the cookie's, a missing `state` and two
+- W3. A `state` that differs from the cookie's, the cookie's `state` plus
+  one character, its first 42 characters, a missing `state` and two
   `state` values: each `Failed(expired, "")`, with the cookie kept and no
   WorkOS request.
 - W4. Each of these gives `Failed(expired, "")`, with the cookie cleared,
@@ -820,7 +826,9 @@ an `app.WebSignIn` value defined in the test)
     exactly still opens
 - W5. `error=access_denied` with the right `state`: `Failed(denied, data)`,
   cookie cleared, and the log holds `access_denied`. An `error` of
-  `<marker>` or of 65 bytes logs `other`. With a wrong `state`:
+  64 bytes of `[a-z_]` logs the value; one of `<marker>` or of 65 bytes
+  logs `other`; an empty `error=` gives `Failed(denied, data)` and logs
+  `other`. With a wrong `state`:
   `Failed(expired, "")`, cookie kept. None makes a WorkOS request.
 - W6. Each of these gives `Failed(unavailable, data)`, with the cookie
   cleared:
@@ -846,7 +854,7 @@ an `app.WebSignIn` value defined in the test)
   `ended`.
 
   Codes:
-  - Of 512 bytes: reaches WorkOS.
+  - Of 1 byte and of 512 bytes: each reaches WorkOS.
   - Missing, empty, of 513 bytes, or repeated: `Failed(expired, data)`,
     with no request.
 - W7. The same return twice, against a fake WorkOS whose codes are
@@ -858,8 +866,9 @@ an `app.WebSignIn` value defined in the test)
 - W8. The return path rule:
   - Replaced by `/`, with the log line: `https://evil.example/`,
     `//evil.example`, `\\evil`, `x`, `/\t/evil.example`, `/\r\n/evil`,
-    `/%09/evil.example`, `/%2F/evil.example`, `/%5Cevil` and `/%zz`.
-  - Kept: `/trips/abc?x=1` and `/invite/a%20b`.
+    `/%09/evil.example`, `/%2F/evil.example`, `/%5Cevil`, `/%zz`, `/%7F`
+    and `/a b`.
+  - Kept: `/trips/abc?x=1`, `/invite/a%20b` and `/~`.
 - W9. `Begin` data:
   - 1,024 bytes, all `<`, round-trip into `SignedIn` exactly. So does
     1,024 bytes of invalid UTF-8, and the cookie stays under 1,504 bytes.
@@ -906,9 +915,9 @@ an `app.WebSignIn` value defined in the test)
 - W14. The fake WorkOS returns user `id` `user_01TEST`; `SignedIn` receives
   that exact string as `Subject`.
 - W15. `RenderPage`:
-  - It sends the five headers exactly, with the given status: 200, 404
-    and 410 each come back as sent.
-  - A status of 0, 99, 204, 304 and 600 panics with the page's name, and
+  - It sends the five headers exactly, with the given status: 200, 404,
+    410 and 599 each come back as sent.
+  - A status of 0, 99, 199, 204, 304 and 600 panics with the page's name, and
     no body is sent.
   - A value of `<script>alert(1)</script>` is rendered escaped.
   - A template that does not parse panics at `NewPage` with its name.
@@ -1044,6 +1053,11 @@ an `app.WebSignIn` value defined in the test)
   - an `ftp://` URL, a URL with no host and a transport that is not
     net/http's (a stub `RoundTripper` that fails, set on the same
     unexported client) each give an error that is not `ErrNotSent`
+  - a URL that does not parse (`http://a b/`) and a header value holding
+    `\n` each give an error that is not `ErrNotSent`, with `GetConn`
+    never fired and the server never reached
+  - a nil header and a 3-byte body: the server sees no `Content-Type`
+    and a `Content-Length` of 3
   - with `DialContext` replaced: a fresh connection whose first write
     fails with nothing written gives a plain error, with `GotConn` once
     and the handler not reached; on a warmed HTTP/1.1 connection, a POST
@@ -1054,8 +1068,8 @@ an `app.WebSignIn` value defined in the test)
     listener that never answers the handshake, and a server that never
     answers, each end within 200 ms with `context.DeadlineExceeded` and
     not `ErrNotSent`, status `0` and a nil header
-  - `maxBytes` 0 reads an empty body and gives `ErrTooLarge` for one
-    byte; -1 does the same
+  - for `GetBytes` and `PostBytes` alike, `maxBytes` 0 reads an empty
+    body and gives `ErrTooLarge` for one byte; -1 does the same
   - `GetBytes` and `PostBytes` with `maxBytes` `math.MaxInt64` each return
     a 100-byte body whole; a `GetBytes` body over `maxBytes`, and a
     `Content-Length` over it, each match `errors.Is(err, ErrTooLarge)`
@@ -1064,6 +1078,10 @@ an `app.WebSignIn` value defined in the test)
     flow-control window (8 MiB) to a handler that never reads, with a
     40 ms deadline that lands mid-write: 50 tries under `-race`, each
     `context.DeadlineExceeded` and not `ErrNotSent`
+  - two calls at once, under `-race`: call A goes to a handler that reads
+    the body and waits; while it waits, call B to a refused port gives
+    `ErrNotSent`; the handler then hangs up, and A gives an error that is
+    not `ErrNotSent`
   - the order `GotConn` relies on: a `ClientTrace` added to `ctx` (net/http
     composes it with `PostBytes`'s) whose `GotConn` waits 100 ms sees no
     handler begun, over HTTP/1.1 and HTTP/2, on a new and a reused
@@ -1301,8 +1319,17 @@ in the connector design).
   only retrying caller spends at most two retries and 3 s of waits inside
   its own bound **(designer's call)**.
 - `GetBytes` and `PostBytes` share one no-redirect rule and one bounded
-  read; `ErrTooLarge` is `GetBytes`'s oversize error, exported. Over: a
-  second copy of each for `PostBytes` **(designer's call)**.
+  read; `ErrTooLarge` is `GetBytes`'s oversize error, exported, and
+  `errBodyTooLarge` stays as its unexported second name. Over: a second
+  copy of each for `PostBytes`; and renaming the error in main's two
+  tests, which C1 forbids **(designer's call)**.
+- The shared read counts a `maxBytes` below 0 as 0 for both functions,
+  so `GetBytes` at -1 reads an empty body where main refuses every
+  body. Over: the clamp in `PostBytes` alone, which keeps two reads'
+  rules apart for a value no caller passes **(designer's call)**.
+- An `error` parameter on the callback, an empty one included, ends the
+  flow as `denied`. Over: reading `code` past an empty `error`, which
+  WorkOS never sends **(designer's call)**.
 - The exchange's in-flight slot covers the `PostBytes` call only, so 4
   bounds WorkOS calls and a hung `SignedIn` holds none. Over: the whole
   callback, where four handlers that ignore their context close web
@@ -1341,6 +1368,9 @@ in the connector design).
   `router.go`.
 - Log field names beyond those listed under "Security".
 - The wording of the new `CLAUDE.md` files and doc sections.
+- Whether the page writer keeps the part of a write that crosses 1 MiB,
+  up to 1 MiB plus one byte, or refuses that write whole: either ends the
+  run within the bound, and W15 passes either.
 ## Design review
 
 Panel: BLD, GOAL, QLT, SCL, INF, SEC, FUN. Why: full design; it adds no screen, because pages are each app's.
@@ -1468,7 +1498,7 @@ Quorum: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear on revision 9
 
 Round 10:
 - BLD-32 Exchange outcome list leaves transport errors and 3xx statuses unmapped: revised API contract
-- BLD-33 Test seam for PostBytes must stay a real *http.Transport; design says only 'the transport and dialer'
+- BLD-33 Test seam for PostBytes must stay a real *http.Transport; design says only 'the transport and dialer': revised How we'll know it works
 - GOAL-22 ErrNotSent's not-sent/maybe-sent distinction serves no goal of this design, and revision 10 widens it: revised Goals, non-goals, anti-goals
 - GOAL-23 An older Decisions bullet still states the pre-revision-10 meaning of ErrNotSent: revised Decisions
 - QLT-36 ErrNotSent now also matches ctx.Err(); how a caller tells a retry from a deadline is unstated: revised API contract
@@ -1487,13 +1517,21 @@ Round 10:
 - FUN-51 Whether status and respHeader come back beside an error is unstated; step 6's 4xx-versus-error order depends on it: revised API contract
 
 Round 11:
-- BLD-34 The WorkOS exchange request's headers are not stated
-- GOAL-24 §1 ships a GetBytes change (exported ErrTooLarge, MaxInt64 overflow fix, shared read) that no goal names and no test measures
-- QLT-41 BEST_PRACTICES.md line citations in the rewrite row are wrong on main, after revision 11 promised main-accurate lines
-- SCL-18 The 1 MiB writer bounds the output, not the render: html/template escapes and fmt copies each value whole before its write
-- FUN-52 The DialContext seam reaches the GotConn-then-failure case the design calls untestable; a per-attempt rule passes W28
-- FUN-53 W28's every-case cloned *http.Transport rule forbids its own stub case and traps the untrusted-certificate case
-- FUN-54 When PostBytes's own 10 s default ends a call, the error is unstated: ctx.Err() names the caller's ctx, which never ends
-- FUN-55 Step 6's rule for a 4xx with a body error, and its 'ended' and 'too large' log words, have no test
+- BLD-34 The WorkOS exchange request's headers are not stated: revised API contract
+- GOAL-24 §1 ships a GetBytes change (exported ErrTooLarge, MaxInt64 overflow fix, shared read) that no goal names and no test measures: revised Goals, non-goals, anti-goals
+- QLT-41 BEST_PRACTICES.md line citations in the rewrite row are wrong on main, after revision 11 promised main-accurate lines: revised Fit with existing features
+- SCL-18 The 1 MiB writer bounds the output, not the render: html/template escapes and fmt copies each value whole before its write: revised Scaling
+- FUN-52 The DialContext seam reaches the GotConn-then-failure case the design calls untestable; a per-attempt rule passes W28: revised API contract
+- FUN-53 W28's every-case cloned *http.Transport rule forbids its own stub case and traps the untrusted-certificate case: revised How we'll know it works
+- FUN-54 When PostBytes's own 10 s default ends a call, the error is unstated: ctx.Err() names the caller's ctx, which never ends: revised API contract
+- FUN-55 Step 6's rule for a 4xx with a body error, and its 'ended' and 'too large' log words, have no test: revised How we'll know it works
 - FUN-56 GetBytes's new ErrTooLarge and its MaxInt64 overflow fix change GetBytes, and no test covers either
-- FUN-57 'A Failed that ignores its context holds no slot' has no test; W18's new case hangs only SignedIn
+- FUN-57 'A Failed that ignores its context holds no slot' has no test; W18's new case hangs only SignedIn: revised How we'll know it works
+
+Round 12:
+- GOAL-25 The pkg/http row says nothing of GetBytes changes except ErrTooLarge, yet the same row and W28 change its MaxInt64 and maxBytes<0 behaviour
+- QLT-42 GetBytes's oversize error is renamed, but main's tests match the old name and C1 says every existing test passes
+- QLT-43 The shared read's 'below 0 counts as 0' changes GetBytes for a negative maxBytes, but the Fit row says nothing else of it changes
+- FUN-58 W28 has no case for a URL that cannot be built, a bad header or a nil header, which the Errors list names
+- FUN-59 No W28 case runs two PostBytes calls at once; shared trace state passes W28 and marks a written request ErrNotSent
+- FUN-60 Five stated bounds are tested on one side only; a 100-599 status check passes W15 though the contract says 200-599
