@@ -56,7 +56,7 @@ The framework cannot do it today:
 | Requirement | Source | Tests |
 |---|---|---|
 | A page link starts Google sign-in at WorkOS, and the app learns at most once who signed in | WorkOS AuthKit authorization URL and code exchange | W1, W2, W18, W27 |
-| A forged, cross-site or expired start or return is refused before any call to WorkOS; a replayed code is refused by WorkOS | OAuth 2.0 `state` and PKCE (RFC 6749 §10.12, RFC 7636); Fetch Metadata (`Sec-Fetch-Site`) | W3, W4, W7, W23 |
+| A forged, cross-site or expired start or return is refused before any call to WorkOS; a replayed code is refused by WorkOS | OAuth 2.0 `state` and PKCE (RFC 6749 §10.12, RFC 7636); Fetch Metadata (`Sec-Fetch-Site`, `Sec-Fetch-Mode`, `Sec-Fetch-Dest`, `Sec-Fetch-User`) | W3, W4, W7, W23 |
 | The person who signs in on the web is the subject the connector sees for the same WorkOS user | WorkOS user ID in both | W14, W16 |
 | Pages are public, everything else stays signed-in only, and a page's capability never reaches a log or a problem, except a path that matches no page route and lies outside every templated page's prefix, which keeps its address (owner) | the connector design's default deny | W11, W12, W22 |
 | Existing callers see no change | the framework today | C1, W28 |
@@ -294,9 +294,14 @@ duration. `WebCallback` panics on a budget under 8 s. `WebSignInOn` reports whet
    - It returns `ErrWebSignInOff` with web sign-in off.
    - It returns `ErrDataTooLarge` when `data` passes 1 KiB.
    - It returns `ErrCrossSite` unless the request's `Sec-Fetch-Site` is
-     `same-origin` (owner). A missing header is refused too; browsers sent
-     it from 2023 on. So only a click on the app's own page starts a flow,
-     and a link on another site, a typed address or a bookmark does not.
+     `same-origin` (owner), and its `Sec-Fetch-Mode` is `navigate`, its
+     `Sec-Fetch-Dest` `document` and its `Sec-Fetch-User` `?1`, which a
+     browser sends only on a navigation its person started (designer's
+     call). A missing header is refused too; browsers sent all four from
+     2023 on (Firefox 90, Safari 16.4, Chrome 80). So only a click on the
+     app's own page starts a flow. An image or a stylesheet's `url()` on
+     that page, a meta refresh slipped into it, a link on another site, a
+     typed address and a bookmark do not.
      The page shows its link again.
    - Otherwise it makes a 32-byte random `state` and a 32-byte PKCE
      verifier, and sets the cookie `__Host-signin` (below). On the wire the
@@ -507,13 +512,19 @@ call):
 - **Pages go last.** They are mounted after every other route, so a
   templated page path such as `/{slug}` can never take a path that an
   `app.Spec` or path-pair route serves.
-- **The logged path.** `Handler()` computes it before the chain, from
-  `router.go`'s list of page routes and the callback, and stores it with
-  `pagectx.WithLogPath`:
-  - A request whose path matches a listed route's path regexp
-    (`Route.GetPathRegexp`), under any method, gets the route's template
-    (`/invite/{code}`, `/auth/web/callback`).
-  - A request that matches none, under a listed route that has a variable,
+- **The logged path.** `Handler()` computes it before the chain and
+  stores it with `pagectx.WithLogPath`. It finds the route the path
+  belongs to: of all the router's routes, in mount order
+  (`mux.Router.Walk`), the first whose path regexp
+  (`Route.GetPathRegexp`) matches the path, whatever the method. Since
+  pages are mounted last, an API route is found before a page that
+  shares its shape.
+  - A page route or the callback gets its template (`/invite/{code}`,
+    `/auth/web/callback`).
+  - Any other route gets no logged path, and every site logs it as
+    today: `/orders` beside a page at `/{slug}` keeps its address,
+    `instance` and error text.
+  - A request whose path matches no route, under a page route that has a variable,
     whose path starts with that route's fixed prefix (the part before its
     first `{`, such as `/invite/`), gets the prefix followed by `…`. So a
     mistyped invite link keeps its shape but not its code.
@@ -522,6 +533,8 @@ call):
   - A route with no variable never masks a miss. A page whose path starts
     with a variable (`/{slug}`) would mask every miss, so
     `app/page/CLAUDE.md` asks a capability page for a fixed first segment.
+    It also keeps a capability out of every API route's path, since an
+    API route logs its path as it always has.
 
 **Registration mistakes**, each a startup panic with a named message,
 raised in `router.go` while parsing the routes:
@@ -570,8 +583,8 @@ None. The flow cookie lives in the browser for 10 minutes.
 
 **Hot paths.**
 - Every request: one `mux.Router.Match` for the public check, and one path
-  regexp per page route and the callback for the logged path. Both cost
-  microseconds at this route count.
+  regexp per route, up to the first that matches, for the logged path.
+  Both cost microseconds at this route count.
 - A page: the match, a form parse of up to 64 KiB, a render into a
   buffer that stops at 1 MiB, and `TimeoutMW`'s own buffer of the
   response.
@@ -671,9 +684,11 @@ keeps the connector design's rules.
 **Web sign-in.**
 - **Login CSRF, both ways.**
   - Only a click on the app's own page can start a flow (`Sec-Fetch-Site:
-    same-origin`). So another site cannot send a person into a sign-in
-    with data it chose, even when Google and WorkOS finish it without a
-    screen.
+    same-origin`, with `Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest:
+    document` and `Sec-Fetch-User: ?1`). So neither another site nor an
+    image, a stylesheet's `url()` or a meta refresh on the app's own pages
+    can send a person into a sign-in with data it chose, even when Google
+    and WorkOS finish it without a screen.
   - The flow cookie ties a return to the browser that started it. `state`
     must match before anything else is read, and the cookie is `HttpOnly`
     and sealed. So a return can't be finished, or ended as `denied`, from a
@@ -754,7 +769,7 @@ instance.
 
 | Failure | Behaviour |
 |---|---|
-| A sign-in start from another site, a typed address or an old browser | `ErrCrossSite`; the page shows its link again. |
+| A sign-in start from another site, a typed address, a request that is not a click, or an old browser | `ErrCrossSite`; the page shows its link again. |
 | WorkOS down or slow during the exchange | `Failed(unavailable, data)` after at most 5 s; the app's page offers its link again. |
 | The exchange limit is reached | `Failed(unavailable, data)` at once. |
 | The person cancels at Google | `Failed(denied, data)`. |
@@ -794,7 +809,9 @@ its default.
 **Web sign-in** (package `auth`, and end to end in `app/` with a page and
 an `app.WebSignIn` value defined in the test)
 
-- W1. `Begin` with `Sec-Fetch-Site: same-origin` answers `302` to
+- W1. `Begin` with `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Mode:
+  navigate`, `Sec-Fetch-Dest: document` and `Sec-Fetch-User: ?1` answers
+  `302` to
   `<base>/user_management/authorize` with every parameter listed under
   "Web sign-in flow", `provider=GoogleOAuth` included, and
   `Referrer-Policy: no-referrer`. It sets `__Host-signin` with `Path=/`,
@@ -813,8 +830,9 @@ an `app.WebSignIn` value defined in the test)
   verifier gives `Failed(expired, data)`.
 - W3. A `state` that differs from the cookie's, the cookie's `state` plus
   one character, its first 42 characters, a missing `state` and two
-  `state` values: each `Failed(expired, "")`, with the cookie kept and no
-  WorkOS request.
+  `state` values, each sent three times: with the flow's valid `code`,
+  with no `code`, and with a 513-byte `code`. Each gives
+  `Failed(expired, "")`, with the cookie kept and no WorkOS request.
 - W4. Each of these gives `Failed(expired, "")`, with the cookie cleared,
   no WorkOS request, and the log line's reason:
   - no cookie: missing
@@ -1016,9 +1034,19 @@ an `app.WebSignIn` value defined in the test)
     has no `instance`.
   - On a non-page route with a query, `Controller`'s lines keep
     `RequestURI` and the request log keeps `r.URL.Path`.
+  - With a page at `/{slug}` and API routes `GET /orders` and
+    `GET /v1/orders/{id}`: a plain error from each gives a problem holding
+    `instance`, a `Problem` line holding the error text and `RequestURI`,
+    and a request log holding `r.URL.Path`; a `PUT /orders` logs
+    `/orders`. Beside a page at `/invite/{code}`, an API route
+    `GET /invite/{code}/accept` logs its own path.
 - W23. `Begin` checks the request's origin. With `Sec-Fetch-Site` of
   `cross-site`, `same-site` or `none`, and with no such header, it returns
-  `ErrCrossSite`, with no cookie and no redirect.
+  `ErrCrossSite`, with no cookie and no redirect. With `same-origin`, so
+  do: `Sec-Fetch-Mode: no-cors` with `Sec-Fetch-Dest: image`; `navigate`
+  and `document` without `Sec-Fetch-User`; `Sec-Fetch-Dest: iframe`; and
+  each of the other three headers missing. The four together start a
+  flow (W1).
 - W24. End to end, a page whose handler calls a test domain service that
   refuses on `pagectx.Guard` gets `ErrFromPage`. So do a `SignedIn` and a
   `Failed` whose domain service does the same, driven through the real
@@ -1029,7 +1057,10 @@ an `app.WebSignIn` value defined in the test)
   an unmarked one. `pagectx.IsPage` is true on a marked context, its child
   and a `context.WithoutCancel` child, and false on a bare one.
   `pagectx.LogPath` gives `ok` false on a bare context, and the stored path
-  with `ok` true after `WithLogPath` and on its child.
+  with `ok` true after `WithLogPath` and on its child. On `WithLogPath`
+  of a bare context, and on its child, `IsPage` is false and `Guard` nil;
+  on `Mark(WithLogPath(bare))`, the order `Handler()` and `router.go`
+  apply, `IsPage` is true and `LogPath` still returns the path.
 - W25. An `app.WebSignIn` value with an exported field of a registered
   service type: `SignedIn` reaches that service, so the field was injected.
 - W26. With web sign-in on and the connector registered, the five page
@@ -1042,8 +1073,8 @@ an `app.WebSignIn` value defined in the test)
 - W29. `Complete` (package `llm`), on a context marked by `pagectx.Mark`,
   on a child of one and on a `context.WithoutCancel` child, returns
   `ErrFromPage`, `errors.Is(err, pagectx.ErrFromPage)` holds, and the fake
-  provider gets no request. On an unmarked context it calls the provider
-  as today.
+  provider gets no request. On an unmarked context, and on one that holds
+  only a logged path, it calls the provider as today.
 - W28 (J10 in the combined design). `PostBytes` (package `http`):
   - exactly `maxBytes` is returned; one byte more, and a `Content-Length`
     over it, give `ErrTooLarge`
@@ -1273,9 +1304,18 @@ in the connector design).
 - Fixed problem details for the page form checks **(designer's call)**.
 - A page capability holds 128 random bits. The logged path is computed
   before the chain and kept in `pkg/pagectx`, and masks misses only under a
-  templated route. Off page paths each site logs as today. A problem omits
+  templated route. Off page paths each site logs as today: the route the
+  path belongs to, found by path alone in mount order, decides, so an API
+  route beside a page at `/{slug}` keeps its address. Over: matching only
+  the page routes' regexps and prefixes, which masks every API route under
+  a templated page's prefix. A problem omits
   `instance` on a page or callback path, and `Problem` logs a page's plain
   error by type only **(designer's call)**.
+- `Begin` checks `Sec-Fetch-Mode`, `Sec-Fetch-Dest` and `Sec-Fetch-User`
+  beside the owner's `Sec-Fetch-Site`, so only a click starts a flow, as
+  the owner's pick says. Over: `Sec-Fetch-Site` alone, which an image, a
+  stylesheet's `url()` or a meta refresh on the app's own page also
+  carries **(designer's call)**.
 - The public check skips whichever layer fills the auth slot
   **(designer's call)**.
 - The callback's request is marked as a page's is, so `SignedIn` and
@@ -1556,7 +1596,13 @@ Round 12:
 - FUN-60 Five stated bounds are tested on one side only; a 100-599 status check passes W15 though the contract says 200-599: revised How we'll know it works
 
 Round 13:
-- FUN-61 Goal 5 says GetBytes behaves as on main; no test holds its fixed 10 s timeout, and a shared client passes C1 and W28
-- FUN-62 pagectx.IsPage ships with no test and no caller; §1's tag also ships WithLogPath and LogPath untested
-- FUN-63 No test runs a page or Begin twice at once; a buffer on the shared *Page or a nonce on the sealer passes W15 and W21
-- FUN-64 Two owner-ruled callback steps are untested out of order: error beside a code, and a bad code while the limit is full
+- FUN-61 Goal 5 says GetBytes behaves as on main; no test holds its fixed 10 s timeout, and a shared client passes C1 and W28: revised Fit with existing features
+- FUN-62 pagectx.IsPage ships with no test and no caller; §1's tag also ships WithLogPath and LogPath untested: revised How we'll know it works
+- FUN-63 No test runs a page or Begin twice at once; a buffer on the shared *Page or a nonce on the sealer passes W15 and W21: revised How we'll know it works
+- FUN-64 Two owner-ruled callback steps are untested out of order: error beside a code, and a bad code while the limit is full: revised How we'll know it works
+
+Round 14:
+- FUN-65 W3 never pairs a wrong state with a missing or bad code; a code check run before the state compare passes and ends real flows
+- FUN-66 Under a /{slug} page, every API request gets a logged path: /orders logs /{slug}, /v1/x logs /…, and instance is dropped
+- FUN-67 W24 holds IsPage and Guard false only on a bare context; a key-presence IsPage passes and refuses on logged-path-only contexts
+- SEC-31 Sec-Fetch-Site alone admits non-click starts: a same-origin img or CSS url(), or an injected meta refresh, starts a flow
