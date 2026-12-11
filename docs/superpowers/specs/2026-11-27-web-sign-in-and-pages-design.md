@@ -769,9 +769,16 @@ which need the router, the services or the connector entry:
   serves correctly. `app/page/CLAUDE.md` says to give no earlier route (an
   `app.Spec` route, a path-pair route or a page listed first) a
   patterned path that equals or covers a page's, and to test that each
-  page's own response comes back without a token. That test finds every
-  hidden page: one behind a token-gated route answers `401`, and one
-  behind an earlier page answers with that page's body.
+  page's own response comes back without a token, on one path of each
+  form its variable takes, among them a path that any earlier route
+  under the same fixed prefix matches. One request finds a page hidden
+  whole: one behind a token-gated route answers `401`, and one behind an
+  earlier page answers with that page's body. A page hidden in part
+  passes a one-request test and needs the path in the overlap: beside
+  `GET /invite/{id:[0-9a-f]{32}}`, a test of `/invite/abc` reaches the
+  page while a 32-hex code answers `401` (W12). Startup reports neither
+  kind; an earlier route that takes part of a page's paths is also the
+  router's ordinary precedence, which an app may intend.
   After an escape the earlier route serves the paths it matches and the
   page serves the rest, which may be nothing; the logged path masks both
   (W12, W13). The
@@ -1231,8 +1238,9 @@ an `app.WebSignIn` value defined in the test)
   - Pages at `/a/{x:[0-9]+}` then `/a/{y:[0-9a-z]+}` start without a
     panic: `GET /a/12` without a token reaches the first page and
     `GET /a/ab` the second. Listed the other way, `/a/{y:[0-9a-z]+}`
-    then `/a/{x:[0-9]+}`, they start too, `GET /a/12` reaches the
-    first page, and the second is never reached.
+    then `/a/{x:[0-9]+}`, they start too, `GET /a/12` and `GET /a/ab`
+    without a token both answer with the first page's body, and the
+    second is never reached.
   - Beside a page at `/files/{n:[0-9]+}`, an `app.Spec`
     `GET /files/{id:[0-9]+}`: the app starts, `GET /files/12` without a
     token answers `401` and with one reaches the spec handler, and the
@@ -2335,7 +2343,10 @@ Round 28:
 - QLT-73 Two sentences misstate the probe's reach: 'a static path or an unpatterned variable' and 'or a wider one, escapes on both mounts': revised API contract
 
 Round 29:
-- BLD-63 The app/CLAUDE.md exception is worded wider than the probe's miss: 'equals or covers' includes pairs the probe stops
-- QLT-74 The app/CLAUDE.md exception says an earlier route that 'equals or covers' a page's path is not reported; the design's own cases show most such routes are reported
-- QLT-75 Line 653 still cites app/CLAUDE.md as saying every registration mistake stops startup, which the new exception contradicts
-- FUN-99 'that test finds every hidden page' is false: a later page that an earlier, wider page hides whole still answers 200 without a token, from the wrong page
+- BLD-63 The app/CLAUDE.md exception is worded wider than the probe's miss: 'equals or covers' includes pairs the probe stops: revised Fit with existing features
+- QLT-74 The app/CLAUDE.md exception says an earlier route that 'equals or covers' a page's path is not reported; the design's own cases show most such routes are reported: revised Fit with existing features
+- QLT-75 Line 653 still cites app/CLAUDE.md as saying every registration mistake stops startup, which the new exception contradicts: revised API contract
+- FUN-99 'that test finds every hidden page' is false: a later page that an earlier, wider page hides whole still answers 200 without a token, from the wrong page: revised API contract
+
+Round 30:
+- FUN-100 'That test finds every hidden page' holds only for whole hiding: a page partly hidden by a token-gated route passes the one-request test
