@@ -126,7 +126,7 @@ parts needs. Line numbers in this design are as on main at 3eeac61.
 | `Handler()` (connector design §2) | Before the chain, on the unmodified request, it does two things. It computes the logged path ("Routes") and stores it with `pagectx.WithLogPath`. It runs `mux.Router.Match` for the public-route check (owner): a match on a page route or `/auth/web/callback`, method included, skips whichever layer fills the auth slot, pkg/auth's middleware or the `SetAuthMiddleware` hook (pkg/http/middleware.go:206-219). Any other request goes through that layer unchanged. `TimeoutMW`'s 10 s becomes an unexported duration in `app`, which `router.go` passes to `WebCallback`. | Apps with no pages and no web sign-in: unchanged. |
 | `router.go` | Gains the entry kinds `app.Page(path, controller)` and `app.WebSignIn(result)` (owner). A page controller is parsed by the same function as a path pair, so its exported fields are injected and its `GET` and `POST` methods become routes. A page controller with `PUT`, `DELETE` or `SOCKET` stops startup (owner). Page routes and the callback are mounted after every other route (owner): as for `app.MCP`, `NewApp` takes the `app.Page` and `app.WebSignIn` entries out of the routes slice and passes the rest to `newRouter` unchanged, so its signature and its callers (app/app.go:74, app/router_test.go) are untouched. The connector design's mount function then mounts the metadata routes, the connector, the pages and the callback, in that order, and returns the list of page routes and the callback, which `NewApp` keeps on `App` for `Handler()`. The path-pair parser becomes a helper that `newRouter` and the page mount both call. Every page request's context, and the sign-in callback's, is marked with `pagectx.Mark`. For a page `POST`, `router.go` parses the form before the controller runs (below). | `app.Spec` and path pairs unchanged. |
 | Logged paths in `pkg/http` | Each site reads `pagectx.LogPath` first ("Routes"). `RequestLogger` (pkg/http/middleware.go:109-116) falls back to `r.URL.Path` and `Controller`'s five log lines (pkg/http/http.go:165, 221, 237, 276, 288) to `req.RequestURI`, each as today. `apierror.Write` omits `instance` (pkg/http/apierror/apierror.go:64) when a logged path is set, since a template is not a URI. On such a request `Problem` logs a fixed phrase and the error's type, never its text. `Recover` (pkg/http/middleware.go:61-66), which sees a page's panic after `TimeoutMW` re-panics it (:168-175), logs a fixed phrase, the request id and the stack on such a request, and the panic value only when it is a `runtime.Error`, as `SignedIn`'s panic is logged. | Apps with no pages: every site as today. |
-| `pkg/http` | Gains `Controller.RenderPage(w, r, status, page *Page, data any)` and `NewPage(fs embed.FS, name string) *Page` (owner). Gains `PostBytes(ctx, url string, header Header, body []byte, maxBytes int64) (status int, respHeader Header, respBody []byte, err error)` and the alias `Header = http.Header` beside `ResponseWriter` and `Request` (pkg/http/http.go:50-51). It uses the transport and no-redirect rule of the connector design's `GetBytes`, with no fixed client timeout: the call ends at `ctx`'s deadline, and after 10 s only when `ctx` has none. `GetBytes` and `PostBytes` share one no-redirect rule and one bounded read: `GetBytes`'s oversize error becomes the exported `ErrTooLarge`, with the same text, and the unexported `errBodyTooLarge` stays as a second name for it (`errBodyTooLarge = ErrTooLarge`), so pkg/http/http_test.go:58 and :79 pass unedited. The shared read ends `GetBytes`'s `maxBytes+1` overflow at `math.MaxInt64` and counts a `maxBytes` below 0 as 0. Its errors are told apart with `errors.Is` ("Errors", API contract). | `GetBytes` changes in three ways. Its callers can now match `ErrTooLarge`. A `maxBytes` of `math.MaxInt64` returns the whole body, where main returns an empty one with no error (pkg/http/http.go:144). A `maxBytes` below 0 reads only an empty body, where main refuses every body (:140). A call with a `maxBytes` from 0 to below `math.MaxInt64` behaves as on main, and the one caller on main passes 65,536 (pkg/auth/keys.go:20, :86). |
+| `pkg/http` | Gains `Controller.RenderPage(w, r, status, page *Page, data any)` and `NewPage(fs embed.FS, name string) *Page` (owner). Gains `PostBytes(ctx, url string, header Header, body []byte, maxBytes int64) (status int, respHeader Header, respBody []byte, err error)` and the alias `Header = http.Header` beside `ResponseWriter` and `Request` (pkg/http/http.go:50-51). It uses the transport and no-redirect rule of the connector design's `GetBytes`, with no fixed client timeout: the call ends at `ctx`'s deadline, and after 10 s only when `ctx` has none. `GetBytes` and `PostBytes` share one no-redirect `CheckRedirect` func and one bounded read, and nothing else: `GetBytes` keeps its own client with its fixed 10 s timeout (pkg/http/http.go:30-39), which ends a call at 10 s whatever `ctx` says. `GetBytes`'s oversize error becomes the exported `ErrTooLarge`, with the same text, and the unexported `errBodyTooLarge` stays as a second name for it (`errBodyTooLarge = ErrTooLarge`), so pkg/http/http_test.go:58 and :79 pass unedited. The shared read ends `GetBytes`'s `maxBytes+1` overflow at `math.MaxInt64` and counts a `maxBytes` below 0 as 0. Its errors are told apart with `errors.Is` ("Errors", API contract). | `GetBytes` changes in three ways. Its callers can now match `ErrTooLarge`. A `maxBytes` of `math.MaxInt64` returns the whole body, where main returns an empty one with no error (pkg/http/http.go:144). A `maxBytes` below 0 reads only an empty body, where main refuses every body (:140). A call with a `maxBytes` from 0 to below `math.MaxInt64` behaves as on main, and the one caller on main passes 65,536 (pkg/auth/keys.go:20, :86). |
 | New `pkg/pagectx` | A leaf package that imports only `context` and `errors`: `Mark` and `IsPage`, `WithLogPath` and `LogPath`, and one shared sentinel `ErrFromPage` with `Guard(ctx) error`, which returns it on a marked context or any context derived from one. `pkg/http`, `apierror`, `pkg/llm`, `pkg/weather` and `pkg/decide` read it without importing each other; each spending package declares `var ErrFromPage = pagectx.ErrFromPage`, so one `errors.Is` answers for all. | New. |
 | `pkg/llm` | `Complete` calls `pagectx.Guard` first and, on a marked context, returns `llm.ErrFromPage` (declared here as `var ErrFromPage = pagectx.ErrFromPage`) before any provider request. | Callers that mark no context, recruiter included, see no change. `llm.Service`'s method set is unchanged, so its fake (recruiter's domain/triage/relevance_test.go:20) still compiles. |
 | Root `CLAUDE.md`, `api/CLAUDE.md`, `docs/BEST_PRACTICES.md`, the standard's code-quality lens | The rules that pages change are rewritten together (owner): <ul><li>Root `CLAUDE.md`'s "Errors to clients are always RFC 9457 problem+json" becomes "Errors to API clients ...; a page renders its own HTML screens".</li><li>Its golden flow 1's "Never hand-register public routes" becomes "public API routes; pages use `app.Page`".</li><li>`api/CLAUDE.md:21` adds pages and the callback to the out-of-contract routes.</li><li>`docs/BEST_PRACTICES.md`'s "Spec-first APIs" section (line 248) names the page exception; §1's layout (line 24) gains `page/<name>/` beside `controller/<name>/`, its handlers-only rule (line 42) names `app/page/` too, and "9. Checklist: Adding a New Feature" (line 527) gains a step for a new page.</li><li>`plugins/standard/skills/system-design/lenses/corduroy.md:16-18` gains the same exception, and the handlers-only rule for `app/page/` beside `app/controller/`, with the plugin's version bump (plugins/CLAUDE.md).</li></ul>recruiter's copies stay; it has no pages. | Docs only. |
@@ -777,7 +777,8 @@ Tests replace these unexported fields:
   ms, 300 ms and 400 ms), used only by tests in package `auth`, since Go
   does not let package `app` set it
 - the transport and dialer in `pkghttp`, and `PostBytes`'s 10 s default
-  for a `ctx` with no deadline (100 ms in tests). `PostBytes`'s client is
+  for a `ctx` with no deadline (100 ms in tests), and `GetBytes`'s fixed
+  10 s client timeout (100 ms in tests). `PostBytes`'s client is
   unexported. In production its transport is unset, so net/http's
   `http.DefaultTransport`, the one `GetBytes` uses. Each W28 case names
   the transport it sets: a clone of an `httptest` server's, a clone of
@@ -828,7 +829,8 @@ an `app.WebSignIn` value defined in the test)
   cookie cleared, and the log holds `access_denied`. An `error` of
   64 bytes of `[a-z_]` logs the value; one of `<marker>` or of 65 bytes
   logs `other`; an empty `error=` gives `Failed(denied, data)` and logs
-  `other`. With a wrong `state`:
+  `other`. `error=access_denied`, and an empty `error=`, each beside a
+  valid 1-byte `code`: `Failed(denied, data)`. With a wrong `state`:
   `Failed(expired, "")`, cookie kept. None makes a WorkOS request.
 - W6. Each of these gives `Failed(unavailable, data)`, with the cookie
   cleared:
@@ -920,6 +922,8 @@ an `app.WebSignIn` value defined in the test)
   - A status of 0, 99, 199, 204, 304 and 600 panics with the page's name, and
     no body is sent.
   - A value of `<script>alert(1)</script>` is rendered escaped.
+  - 200 pairs of concurrent calls on one package-level `*Page`, under
+    `-race`, each with its own value: each body holds only its own value.
   - A template that does not parse panics at `NewPage` with its name.
   - A template that fails while running, and a page of 1 MiB plus one byte,
     give the `500` problem. The log line holds the template's name and the
@@ -969,6 +973,11 @@ an `app.WebSignIn` value defined in the test)
   - After the four reach their deadline, a sixth makes a request.
   - 60 returns in one test-clock minute make 60 requests and the 61st none.
     After the clock moves 60 s past the first start, the 61st makes one.
+  - With 4 exchanges hung, a return with a 513-byte `code` gives
+    `Failed(expired, data)`.
+  - 60 returns with a 513-byte `code` in one test-clock minute each give
+    `Failed(expired, data)` with no request; a valid return then reaches
+    the fake WorkOS.
 - W20. Page forms:
   - A 64 KiB form reaches the controller in `r.PostForm`.
   - 64 KiB plus one byte gives `413` with detail `request body too large`.
@@ -985,7 +994,8 @@ an `app.WebSignIn` value defined in the test)
     body, reads at most 64 KiB plus one byte.
   - No form value appears in a log line or a detail.
 - W21. Two seals of the same contents differ, and each holds a 12-byte
-  nonce.
+  nonce. 400 concurrent `Begin` calls under `-race` give cookies with 400
+  distinct nonces, each opening to its own `state`.
 - W22. The logged path, with a page at `/invite/{code}` and a marker as `{code}`
   and in a query value. No log line and no problem `instance` holds the
   marker in any of these:
@@ -1016,7 +1026,10 @@ an `app.WebSignIn` value defined in the test)
   holds. (That `Complete` refuses a marked context is W29; that `Chat`,
   `Decide` and weather do is their own designs' L22, J12 and F10.) `pagectx.Guard` returns
   `ErrFromPage` on a marked context, a child and a grandchild, and nil on
-  an unmarked one.
+  an unmarked one. `pagectx.IsPage` is true on a marked context, its child
+  and a `context.WithoutCancel` child, and false on a bare one.
+  `pagectx.LogPath` gives `ok` false on a bare context, and the stored path
+  with `ok` true after `WithLogPath` and on its child.
 - W25. An `app.WebSignIn` value with an exported field of a registered
   service type: `SignedIn` reaches that service, so the field was injected.
 - W26. With web sign-in on and the connector registered, the five page
@@ -1068,6 +1081,9 @@ an `app.WebSignIn` value defined in the test)
     listener that never answers the handshake, and a server that never
     answers, each end within 200 ms with `context.DeadlineExceeded` and
     not `ErrNotSent`, status `0` and a nil header
+  - `GetBytes` with its fixed timeout replaced by 100 ms, against a server
+    that never answers: with no `ctx` deadline and with a 1 s one, each
+    call ends within 200 ms
   - for `GetBytes` and `PostBytes` alike, `maxBytes` 0 reads an empty
     body and gives `ErrTooLarge` for one byte; -1 does the same
   - `GetBytes` and `PostBytes` with `maxBytes` `math.MaxInt64` each return
@@ -1175,7 +1191,8 @@ in the connector design).
   - The no-redirect rule and bounded read `GetBytes` and `PostBytes`
     share, and `ErrTooLarge` exported.
   - `Complete`'s page guard in `pkg/llm`.
-  - Tests W28, W29, `pagectx.Guard`'s cases in W24, and C1.
+  - Tests W28, W29, `pagectx`'s cases in W24 (`Guard`, `IsPage`,
+    `WithLogPath` and `LogPath`), and C1.
 - **§2 Web sign-in and pages.** Needs the connector design's §3
   (`apierror.TooLarge`, the entry-kind parsing and the mount function) and
   §1. It needs none of the AI or weather designs: thetraveler's invite
@@ -1321,8 +1338,10 @@ in the connector design).
 - `GetBytes` and `PostBytes` share one no-redirect rule and one bounded
   read; `ErrTooLarge` is `GetBytes`'s oversize error, exported, and
   `errBodyTooLarge` stays as its unexported second name. Over: a second
-  copy of each for `PostBytes`; and renaming the error in main's two
-  tests, which C1 forbids **(designer's call)**.
+  copy of each for `PostBytes`; renaming the error in main's two tests,
+  which C1 forbids; and one client for both, which would drop
+  `GetBytes`'s fixed 10 s timeout. `GetBytes` keeps its own client
+  **(designer's call)**.
 - The shared read counts a `maxBytes` below 0 as 0 for both functions,
   so `GetBytes` at -1 reads an empty body where main refuses every
   body. Over: the clamp in `PostBytes` alone, which keeps two reads'
@@ -1525,13 +1544,19 @@ Round 11:
 - FUN-53 W28's every-case cloned *http.Transport rule forbids its own stub case and traps the untrusted-certificate case: revised How we'll know it works
 - FUN-54 When PostBytes's own 10 s default ends a call, the error is unstated: ctx.Err() names the caller's ctx, which never ends: revised API contract
 - FUN-55 Step 6's rule for a 4xx with a body error, and its 'ended' and 'too large' log words, have no test: revised How we'll know it works
-- FUN-56 GetBytes's new ErrTooLarge and its MaxInt64 overflow fix change GetBytes, and no test covers either
+- FUN-56 GetBytes's new ErrTooLarge and its MaxInt64 overflow fix change GetBytes, and no test covers either: revised How we'll know it works
 - FUN-57 'A Failed that ignores its context holds no slot' has no test; W18's new case hangs only SignedIn: revised How we'll know it works
 
 Round 12:
-- GOAL-25 The pkg/http row says nothing of GetBytes changes except ErrTooLarge, yet the same row and W28 change its MaxInt64 and maxBytes<0 behaviour
-- QLT-42 GetBytes's oversize error is renamed, but main's tests match the old name and C1 says every existing test passes
-- QLT-43 The shared read's 'below 0 counts as 0' changes GetBytes for a negative maxBytes, but the Fit row says nothing else of it changes
-- FUN-58 W28 has no case for a URL that cannot be built, a bad header or a nil header, which the Errors list names
-- FUN-59 No W28 case runs two PostBytes calls at once; shared trace state passes W28 and marks a written request ErrNotSent
-- FUN-60 Five stated bounds are tested on one side only; a 100-599 status check passes W15 though the contract says 200-599
+- GOAL-25 The pkg/http row says nothing of GetBytes changes except ErrTooLarge, yet the same row and W28 change its MaxInt64 and maxBytes<0 behaviour: revised Fit with existing features
+- QLT-42 GetBytes's oversize error is renamed, but main's tests match the old name and C1 says every existing test passes: revised Fit with existing features
+- QLT-43 The shared read's 'below 0 counts as 0' changes GetBytes for a negative maxBytes, but the Fit row says nothing else of it changes: revised API contract
+- FUN-58 W28 has no case for a URL that cannot be built, a bad header or a nil header, which the Errors list names: revised How we'll know it works
+- FUN-59 No W28 case runs two PostBytes calls at once; shared trace state passes W28 and marks a written request ErrNotSent: revised API contract
+- FUN-60 Five stated bounds are tested on one side only; a 100-599 status check passes W15 though the contract says 200-599: revised How we'll know it works
+
+Round 13:
+- FUN-61 Goal 5 says GetBytes behaves as on main; no test holds its fixed 10 s timeout, and a shared client passes C1 and W28
+- FUN-62 pagectx.IsPage ships with no test and no caller; §1's tag also ships WithLogPath and LogPath untested
+- FUN-63 No test runs a page or Begin twice at once; a buffer on the shared *Page or a nonce on the sealer passes W15 and W21
+- FUN-64 Two owner-ruled callback steps are untested out of order: error beside a code, and a bad code while the limit is full
