@@ -71,9 +71,12 @@ The first real sign-in through Google is thetraveler's acceptance (owner).
    W1–W10, W14, W16–W19, W21, W23, W25–W27.
 2. A page is public, with no setting per page, on every request the
    router sends to it whose decoded path is clean and matches the
-   page's own regexp ("Routes", "Public only on an exact match"), and
-   every other path, an unclean or escaped-slash path at a page
-   included, keeps the connector design's default deny. An earlier route that takes a page's path stops startup
+   page's own regexp ("Routes", "Public only on an exact match"). The
+   sign-in callback, `/auth/web/callback`, is public under the same
+   rule (goal 1). Every other path, an unclean or escaped-slash path at
+   a page or the callback included, keeps the connector design's
+   default deny, which leaves `/health` and the metadata paths open as
+   that design does. An earlier route that takes a page's path stops startup
    when the page probe's one request shows it. One the probe does not
    show keeps its own rule on the paths it takes, so those paths answer
    as that route does and nothing becomes public ("Registration
@@ -2372,4 +2375,7 @@ Round 31:
 - QLT-76 The revised test advice selects earlier routes 'under the same fixed prefix', but a route with a variable in the prefix also hides part of a page: revised API contract
 
 Round 32:
-- BLD-64 Goal 2 says a page is public on every request the router sends to it; Handler() and Routes make some of those requests non-public
+- BLD-64 Goal 2 says a page is public on every request the router sends to it; Handler() and Routes make some of those requests non-public: revised Goals, non-goals, anti-goals
+
+Round 33:
+- GOAL-48 Goal 2 says every path but a matching page keeps default deny; the callback is public too
