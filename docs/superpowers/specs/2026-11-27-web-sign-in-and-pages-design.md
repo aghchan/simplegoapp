@@ -76,8 +76,9 @@ The first real sign-in through Google is thetraveler's acceptance (owner).
    request that never reached the server from one that may have, for the
    decisions design's retries, with the bounded read and `ErrTooLarge` it
    shares with `GetBytes`, and the page mark and logged path the
-   sibling designs read, with `Complete` refusing a marked context. Done:
-   W22, W24, W28, W29.
+   sibling designs read, with `Complete` refusing a marked context. Done,
+   all in §1: W24's `pagectx` cases, W28, W29. The logged path through
+   `Handler()` is goal 6's, in §2.
 5. Existing callers see no change: a `GetBytes` call with a `maxBytes`
    from 0 to below `math.MaxInt64` behaves as on main, and no caller on
    main passes another (pkg/auth/keys.go:86). Done: C1, W28.
@@ -86,9 +87,9 @@ The first real sign-in through Google is thetraveler's acceptance (owner).
    paths, panics included, except a path that matches no page route and
    lies outside every templated page's prefix, which keeps its address
    (owner). An app route at a page's path, or under a templated page's
-   prefix, is logged masked, as the page is. The router's `301` for an
-   unclean page path names the cleaned path in `Location`, sent only to
-   the client that sent the path (designer's call). Done: G1, W13, W22.
+   prefix, is logged masked, as the page is. An unclean page path gets a
+   `404` with no `Location` in place of the router's `301` (designer's
+   call). Done: G1, W13, W22.
 
 **Non-goals**
 
@@ -126,8 +127,8 @@ parts needs. Line numbers in this design are as on main at 3eeac61.
 | Thing | Change | What existing callers see |
 |---|---|---|
 | `pkg/auth` (connector design) | Gains web sign-in, switched on when `auth_client_id` is set (config keys below). New on `auth.Service`: `BeginWebSignIn`, `WebSignInOn` and `WebCallback`. New: the `WebSignInResult` interface. `Middleware()` is unchanged. | Nothing unless the keys are set. |
-| `Handler()` (connector design §2) | Before the chain, on the unmodified request, it does two things. It computes the logged path ("Routes") and stores it with `pagectx.WithLogPath`. It runs `mux.Router.Match` for the public-route check (owner): when the route `Match` returns is one of the page and callback routes `mountPages` mounted, compared by `*mux.Route` identity, method included, the request skips whichever layer fills the auth slot, pkg/auth's middleware or the `SetAuthMiddleware` hook (pkg/http/middleware.go:206-219). An earlier route that wins the match is never public, even at a page's path. Any other request goes through that layer unchanged. `TimeoutMW`'s 10 s becomes an unexported package variable in `app`, `timeoutBudget`, which `Handler()` gives `TimeoutMW` and `mountPages` passes to `WebCallback`. | Apps with no pages and no web sign-in: unchanged. |
-| `router.go` | Gains the entry kinds `app.Page(path, controller)` and `app.WebSignIn(result)` (owner). A page controller is parsed by the same function as a path pair, so its exported fields are injected and its `GET` and `POST` methods become routes. A page controller with `PUT`, `DELETE` or `SOCKET` stops startup (owner). Page routes and the callback are mounted after every other route (owner): as for `app.MCP`, `NewApp` takes the `app.Page` and `app.WebSignIn` entries out of the routes slice and passes the rest to `newRouter` unchanged, so its signature and its callers (app/app.go:74, app/router_test.go) are untouched. `router.go`'s `takePages(routes []interface{}) ([]*pageRoute, *webSignInRoute, []interface{})` takes them out, in order, beside the connector design's `takeMCP` and before `resolve`. After the connector design's `mountConnector`, `NewApp` calls `router.go`'s `mountPages`, which mounts the pages in slice order and then the callback on the router `newRouter` returned, and returns what `NewApp` keeps on `App` for `Handler()`: the logged-path list (`[]loggedRoute`, "The logged path") and the set of `*mux.Route` values it mounted, which the public check compares the matched route against. Its parameters, in order: `router *mux.Router`; the pages and the `app.WebSignIn` entry `takePages` returned, nil meaning none; `connector *mcpRoute`, the entry `takeMCP` returned, nil meaning none; `signIn auth.Service`, nil when none is registered; `log logger.Logger`; and `singletons map[reflect.Type]reflect.Value`, as `mountConnector`'s. The connector design's `mount` is unchanged: with sign-in registered, its dispatch still answers `/health` and the metadata paths before the router. The path-pair parser becomes a helper that `newRouter` and `mountPages` both call. Every page request's context, and the sign-in callback's, is marked with `pagectx.Mark`. For a page `POST`, `router.go` parses the form before the controller runs (below). | `app.Spec` and path pairs unchanged. In an app with pages, a route the app puts at a page's path under another method, or under a templated page's fixed prefix, logs the page's logged path; its problems omit `instance` and `Problem` logs its plain error by type only ("The logged path"). |
+| `Handler()` (connector design §2) | Before the chain, on the unmodified request, it does two things. It computes the logged path ("Routes") and stores it with `pagectx.WithLogPath`. For the public-route check (owner) it calls `App.isPublic`, which `mountPages` returned: that runs `mux.Router.Match`, and the request is public when the route returned is one of the page and callback routes `mountPages` mounted, compared by `*mux.Route` identity (a `map[*mux.Route]struct{}`), method included, and that route's path regexp also matches the decoded `r.URL.Path`, so an encoded slash is never public, even under an `app.Spec` mount that sets `UseEncodedPath`. A public request skips whichever layer fills the auth slot, pkg/auth's middleware or the `SetAuthMiddleware` hook (pkg/http/middleware.go:206-219). An earlier route that wins the match is never public, even at a page's path. Any other request goes through that layer unchanged. At the chain's inner end, a request whose path is unclean (the condition under which `mux` redirects, "The logged path") and whose logged path came from a page route gets the `404` problem `no such route`, with no `instance` and no `Location`, in place of the router's `301`, whose `Location` would hold the capability. `TimeoutMW`'s 10 s becomes an unexported package variable in `app`, `timeoutBudget`. `NewApp` copies it once into `App.budget`, which `Handler()` gives `TimeoutMW` and `mountPages` receives, so the two cannot disagree. | Apps with no pages and no web sign-in: unchanged. `App` gains three unexported fields: `logged`, `isPublic` and `budget`. |
+| `router.go` | Gains the entry kinds `app.Page(path, controller)` and `app.WebSignIn(result)` (owner). A page controller's exported fields are injected by `injectFields`, as a path pair's are, and its `GET` and `POST` methods become routes. A page controller with `PUT`, `DELETE` or `SOCKET` stops startup (owner). Page routes and the callback are mounted after every other route (owner): as for `app.MCP`, `NewApp` takes the `app.Page` and `app.WebSignIn` entries out of the routes slice and passes the rest to `newRouter` unchanged, so its signature and its callers (app/app.go:74, app/router_test.go) are untouched. `router.go`'s `takePages(routes []interface{}) ([]*pageRoute, *webSignInRoute, []interface{})` takes them out, in order, beside the connector design's `takeMCP` and before `resolve`. After the connector design's `mountConnector`, `NewApp` calls `router.go`'s `mountPages`, which mounts the pages in slice order and then the callback on the router `newRouter` returned, and returns what `NewApp` keeps on `App` for `Handler()`: the logged-path list (`[]loggedRoute`, "The logged path") and `isPublic func(*http.Request) bool`, which closes over the router, the set of `*mux.Route` values it mounted and their path regexps. Its parameters, in order: `router *mux.Router`; the pages and the `app.WebSignIn` entry `takePages` returned, nil meaning none; `connector *mcpRoute`, the entry `takeMCP` returned, nil meaning none; `signIn auth.Service`, nil when none is registered; `budget time.Duration`, `App.budget`; `log logger.Logger`; and `singletons map[reflect.Type]reflect.Value`, as `mountConnector`'s. The connector design's `mount` is unchanged: with sign-in registered, its dispatch still answers `/health` and the metadata paths before the router. `newRouter`'s path-pair loop is unchanged and pages never go through it: `mountPages` mounts each page with its own short loop, which looks up `GET` and `POST` by name and wraps each in the page mark and, for `POST`, the form parse, at the cost of a second short verb lookup (designer's call). Every page request's context, and the sign-in callback's, is marked with `pagectx.Mark`. For a page `POST`, `router.go` parses the form before the controller runs (below). | `app.Spec` and path pairs unchanged. In an app with pages, a route the app puts at a page's path under another method, or under a templated page's fixed prefix, logs the page's logged path; its problems omit `instance` and `Problem` logs its plain error by type only ("The logged path"). |
 | Logged paths in `pkg/http` | Each site reads `pagectx.LogPath` first ("Routes"). `RequestLogger` (pkg/http/middleware.go:109-116) falls back to `r.URL.Path` and `Controller`'s five log lines (pkg/http/http.go:165, 221, 237, 276, 288) to `req.RequestURI`, each as today. `apierror.Write` omits `instance` (pkg/http/apierror/apierror.go:64) when a logged path is set, since a template is not a URI. On such a request `Problem` logs a fixed phrase and the error's type, never its text. `Recover` (pkg/http/middleware.go:61-66), which sees a page's panic after `TimeoutMW` re-panics it (:168-175), logs a fixed phrase, the request id and the stack on such a request, and the panic value only when it is a `runtime.Error`, as `SignedIn`'s panic is logged. | Apps with no pages: every site as today. |
 | `pkg/http` | Gains `Controller.RenderPage(w, r, status, page *Page, data any)` and `NewPage(fs embed.FS, name string) *Page` (owner). Gains `PostBytes(ctx, url string, header Header, body []byte, maxBytes int64) (status int, respHeader Header, respBody []byte, err error)` and the alias `Header = http.Header` beside `ResponseWriter` and `Request` (pkg/http/http.go:50-51). It uses the transport and no-redirect rule of the connector design's `GetBytes`, with no fixed client timeout: the call ends at `ctx`'s deadline, and after 10 s only when `ctx` has none. `GetBytes` and `PostBytes` share one no-redirect `CheckRedirect` func and one bounded read, and nothing else: `GetBytes` keeps its own client with its fixed 10 s timeout (pkg/http/http.go:30-39), which ends a call at 10 s whatever `ctx` says. `GetBytes`'s oversize error becomes the exported `ErrTooLarge`, with the same text, and the unexported `errBodyTooLarge` stays as a second name for it (`errBodyTooLarge = ErrTooLarge`), so pkg/http/http_test.go:58 and :79 pass unedited. The shared read ends `GetBytes`'s `maxBytes+1` overflow at `math.MaxInt64` and counts a `maxBytes` below 0 as 0. Its errors are told apart with `errors.Is` ("Errors", API contract). | `GetBytes` changes in three ways. Its callers can now match `ErrTooLarge`. A `maxBytes` of `math.MaxInt64` returns the whole body, where main returns an empty one with no error (pkg/http/http.go:144). A `maxBytes` below 0 reads only an empty body, where main refuses every body (:140). A call with a `maxBytes` from 0 to below `math.MaxInt64` behaves as on main, and the one caller on main passes 65,536 (pkg/auth/keys.go:20, :86). |
 | New `pkg/pagectx` | A leaf package that imports only `context` and `errors`: `Mark` and `IsPage`, `WithLogPath` and `LogPath`, and one shared sentinel `ErrFromPage` with `Guard(ctx) error`, which returns it on a marked context or any context derived from one. `pkg/http`, `apierror`, `pkg/llm`, `pkg/weather` and `pkg/decide` read it without importing each other; each spending package declares `var ErrFromPage = pagectx.ErrFromPage`, so one `errors.Is` answers for all. | New. |
@@ -287,7 +288,7 @@ a server that honours the key makes that safe.
 `app.WebSignIn(&signin.Result{})` to its routes. `router.go` injects the
 value's exported fields, as for a controller, and `mountPages` mounts
 `GET /auth/web/callback` with `auth.Service.WebCallback(value, budget)`
-after every page, `budget` being `app`'s `timeoutBudget`. `WebCallback` panics on a budget under 8 s. `WebSignInOn` reports whether
+after every page, `budget` being `App.budget`. `WebCallback` panics on a budget under 8 s. `WebSignInOn` reports whether
 `auth_client_id` is set.
 
 **Web sign-in flow**
@@ -507,8 +508,14 @@ call):
   `mux.Router.Match` matches one of these routes, with its method.
   - A wrong method does not match.
   - A path whose decoded form differs from the route (`/invite/a%2Fb`), a
-    dot segment (`/invite/../x`) or a trailing slash does not match.
-  - So each of these gets the auth layer's `401` without a token.
+    dot segment (`/invite/../x`) or a trailing slash does not match, in
+    every app: the public check also needs the decoded path to match the
+    page's regexp, so an `app.Spec` mount that sets `UseEncodedPath`
+    cannot make `/invite/a%2Fb` public.
+  - So each of these gets the auth layer's `401` without a token, an
+    invite link with a doubled slash (`//invite/<code>`) included.
+  - Under a mount that sets `UseEncodedPath`, a page's variables arrive
+    escaped (`caf%C3%A9`); a page checks its own inputs (Security).
   - With web sign-in off, `/auth/web/callback` is not a route, so it gets
     `401` without a token.
 - **Pages go last.** They are mounted after every other route, so a page
@@ -520,10 +527,12 @@ call):
   decoded path that `mux.Router.Match` and `publicPathDispatch` read.
   `router.go` never sets `UseEncodedPath`; an `app.Spec` mount may (the
   connector design's A16 does), and the rule holds either way, since a
-  path whose escaped form a page matches starts with that page's fixed
-  prefix once decoded too. `router.go`'s
-  `logPath(routes []loggedRoute, path string) string` gives the logged
-  path, or `""` for none. A `loggedRoute` is a page route or the callback,
+  page's fixed text holds no `%` ("Registration mistakes"), so a path
+  whose escaped form a page matches starts with that page's fixed prefix
+  once decoded too. `router.go`'s
+  `logPath(routes []loggedRoute, path string) (logged string, page bool)`
+  gives the logged path, `""` for none, and whether it came from a listed
+  route. A `loggedRoute` is a page route or the callback,
   in mount order, holding its template, its path regexp (the route's own
   `Route.GetPathRegexp`, compiled once by `mountPages`; an error there is
   a startup panic, since every page route has a path), its fixed prefix,
@@ -551,8 +560,17 @@ call):
   - Anything else gets nothing from that form.
   - A route with no variable never masks a miss.
 
-  A request that gets nothing from either form has no logged path, and
-  every site logs as today, so a 404 keeps its address (owner).
+  A clean path that gets nothing has no logged path, and every site logs
+  as today, so a 404 keeps its address (owner). An unclean path that gets
+  nothing from either form, in an app with a page or the callback, gets
+  its cleaned form as its logged path, with `page` false:
+  `//invite/<code>/..` is under the prefix in neither form, and its
+  cleaned form, `/invite`, has lost the code. So no site logs or returns
+  an unclean path as sent, and the cleaned form holds a code only when it
+  lies, clean, outside every prefix, the owner's mistyped-link case. An
+  unclean path whose logged path came from a listed route gets the `404`
+  in place of the router's `301` (`Handler()` row); any other keeps the
+  `301`, whose `Location` is that cleaned form.
 
   The rule masks by path, not by the route that serves it, so a route the
   app puts at a page's path under another method, or under a templated
@@ -574,15 +592,20 @@ call):
 
 **Registration mistakes**, each a startup panic with a named message,
 raised in `router.go`. `takePages` raises those it can see in the slice
-alone: a page path's form and first segment, the methods, the `llm` and
+alone: a page path's form, `%` and first segment, the methods, the `llm` and
 `decide` fields, the `auth.WebSignInResult` type, two pages with one
 template and a second `app.WebSignIn` entry. `mountPages` raises the rest,
 which need the router, the services or the connector entry:
 
-- a page path not starting with `/`
-- a page path that equals `/health`, a metadata path (from
+- a page path not starting with `/`, or whose fixed text, outside its
+  variables' braces, holds a `%`: under a mount that sets
+  `UseEncodedPath`, its route would match only the escaped form while
+  `logPath` reads the decoded one
+- a page whose own path regexp matches `/health`, a metadata path (from
   `signIn.PublicPaths()`), the connector path (the `connector` entry's) or
-  `/auth/web/callback`, compared as text, whatever the page's methods
+  `/auth/web/callback`, whatever the page's methods: `/health` itself, and
+  templates that would serve those paths, such as `/.well-known/{x}` with
+  sign-in registered or `/api/{x}` beside a connector at `/api/mcp`
 - while web sign-in is on, any route that would serve `/auth/web/callback`:
   after the pages and before mounting the callback, `mountPages` probes
   `GET /auth/web/callback`, and a match with no `MatchErr` or with
@@ -597,7 +620,11 @@ which need the router, the services or the connector entry:
   `llm.Service`, `llm.ChatService` or `decide.Service`
 - an `app.WebSignIn` value that does not implement `auth.WebSignInResult`
 - two `app.Page` entries whose paths are the same template once variable
-  names are ignored (`/invite/{code}` and `/invite/{id}`)
+  names are ignored (`/invite/{code}` and `/invite/{id}`): `takePages`
+  compares the path regexps `mux` builds for each template on a throwaway
+  route (`mux.NewRouter().NewRoute().Path(t).GetPathRegexp()`), in which
+  names vanish and patterns stay, so `/a/{x:[0-9]+}` and `/a/{y:[0-9]+}`
+  clash and `/a/{x:[0-9]+}` and `/a/{y:[a-z]+}` do not
 - a page that an earlier route would serve: before mounting each page,
   `mountPages` makes the `router.Match` call the connector design's clash
   check makes, for each of the page's methods, with a request built as
@@ -651,12 +678,16 @@ None. The flow cookie lives in the browser for 10 minutes.
 | Page `POST` body / rendered page | 64 KiB / 1 MiB |
 
 **Hot paths.**
-- Every request: one `mux.Router.Match` for the public check, and one path
-  regexp per page route and the callback for the logged path, compiled
-  once by `mountPages` before serving and read without a lock, after a
-  scan for `//` and dot segments. At ten routes each costs microseconds,
-  and on a clean path the logged-path match allocates nothing (W22); an
-  unclean path costs one `path.Clean`.
+- Every request: one `mux.Router.Match`, one lookup in the mounted-route
+  set and, on a page match, one regexp for the public check; then
+  `logPath` runs each page route's and the callback's regexp, then the
+  prefixes, on the path as sent. The regexps are compiled once by
+  `mountPages` before serving and read without a lock. Only on a miss
+  does it scan for `//` and dot segments; an unclean path then costs one
+  `path.Clean`, a copy up to the path's length (at most about 1 MiB under
+  net/http's header cap), and a second pass, so at most two regexps per
+  route. At ten routes each costs microseconds, and `logPath` allocates
+  only on that second pass (W22).
 - A page: the match, a form parse of up to 64 KiB, a render into a
   buffer that stops at 1 MiB, and `TimeoutMW`'s own buffer of the
   response.
@@ -812,10 +843,9 @@ keeps the connector design's rules.
   by type only, and `Recover` logs a page's panic value only when it is a
   `runtime.Error`. The one exposure left: a mistyped link outside every
   page prefix (`/invited/<code>`, `/INVITE/<code>`) logs its raw path,
-  since 404s keep their address (owner). The router's `301` for an unclean
-  page path (`//invite/<code>`) holds the cleaned path in `Location`, which
-  goes back only to the client that sent it and holds nothing its request
-  line did not (designer's call).
+  since 404s keep their address (owner). An unclean page path
+  (`//invite/<code>`) gets a `404` with no `Location`, not the router's
+  `301`, whose `Location` would hold the capability (designer's call).
 - **Page inputs.** Pages are out of contract, so no schema bounds them.
   `app/page/CLAUDE.md` says a page checks each path variable, query value
   and form field for length and format before use, and shows its own
@@ -878,8 +908,8 @@ Tests replace these unexported fields:
   `RoundTripper`, which shows that a transport firing neither hook gives
   plain errors
 - `app`'s `timeoutBudget` package variable, as `newLogger` is: a test
-  that replaces it restores it with `t.Cleanup` and does not run in
-  parallel
+  that replaces it sets it before `NewApp`, which copies it once, restores
+  it with `t.Cleanup`, and does not run in parallel
 Every bound is tested on both sides: at the limit, accepted, and one past
 it, refused (owner). Every declared-but-empty config key is tested to give
 its default.
@@ -983,6 +1013,9 @@ an `app.WebSignIn` value defined in the test)
   - Answering `401`: an `app.Spec` route, `PUT` and `HEAD` on a page path,
     `POST` and `HEAD` on `/auth/web/callback` (with no WorkOS request),
     `/invite/a%2Fb`, `/invite/../x` and `/invite/abc/`.
+  - Under an `app.Spec` mount that sets `UseEncodedPath`, as A16's does:
+    `/invite/a%2Fb` still answers `401`, and `/invite/abc` reaches the
+    page.
   - With web sign-in off and no `app.WebSignIn` entry,
     `/auth/web/callback` answers `401`.
   - With no `auth.Service` and a `SetAuthMiddleware` hook that refuses
@@ -1029,6 +1062,10 @@ an `app.WebSignIn` value defined in the test)
     `/auth/{a}/{b}`
   - a `GET` and `POST` page at `/about` beside an `app.Spec`
     `POST /about`, which only the `POST` probe finds
+  - with sign-in registered, a page at `/.well-known/{x}`; a page at
+    `/api/{x}` beside a connector at `/api/mcp`
+  - a page at `/my%20invites/{code}`
+  - pages at `/a/{x:[0-9]+}` and `/a/{y:[0-9]+}`
   - a `GET /about` page beside an `app.Spec` `GET /{slug}` mounted on
     `PathPrefix("/").Subrouter()`, as the connector design's A16 does, and
     a static `/invite/new` page listed after a page at `/invite/{code}`
@@ -1038,8 +1075,12 @@ an `app.WebSignIn` value defined in the test)
     `/invite/new` page listed before it; a static page at `/invite`; a
     page at `/invite/{code}/done`; with web sign-in on, a page at
     `/auth/{x}`; a page at `/invite/{code}` beside an `app.Spec`
-    `GET /invite/{id:[0-9a-f]{32}}`, the probe's stated miss; and a page
-    at `/v1/{id}` beside the generated routes
+    `GET /invite/{id:[0-9a-f]{32}}`, the probe's stated miss; a page at
+    `/v1/{id}` beside the generated routes; pages at `/a/{x:[0-9]+}` and
+    `/a/{y:[a-z]+}`; pages at `/p/{x:[0-9%]+}` and `/s/{x:[a-z ]+}`, which
+    the stated request form probes without a parse panic; and a page at
+    `/q/{x:[^?]+}` beside an `app.Spec` `GET /q/{x:[^?]+}`, which that form
+    leaves unclashed (the stated miss)
 - W14. The fake WorkOS returns user `id` `user_01TEST`; `SignedIn` receives
   that exact string as `Subject`.
 - W15. `RenderPage`:
@@ -1070,9 +1111,10 @@ an `app.WebSignIn` value defined in the test)
   - In package `auth`: `WebCallback` with a budget of 10 s derives 5 s, 8 s
     and 9 s; a budget of exactly 8 s builds and derives 5 s, 6 s and 7 s;
     and a budget of 7 s panics.
-  - In package `app`: with `timeoutBudget` set to 9 s, `Handler()` gives
-    `TimeoutMW` 9 s and `mountPages` passes `WebCallback` 9 s, so the
-    callback derives 5 s, 7 s and 8 s.
+  - In package `app`: with `timeoutBudget` set to 9 s before `NewApp`,
+    `Handler()` gives `TimeoutMW` 9 s and `mountPages` passes
+    `WebCallback` 9 s, so the callback derives 5 s, 7 s and 8 s; setting
+    the variable to 20 s after `NewApp` changes neither.
   - A `SignedIn` that waits on its context: `303` via
     `Failed(unavailable, data)` within the deadline plus 100 ms.
   - A `SignedIn` that panics: `303` via `Failed(unavailable, data)`, the
@@ -1158,13 +1200,20 @@ an `app.WebSignIn` value defined in the test)
     `PUT /invite%2F<marker>` show `/invite/{code}` with no `instance`;
     `/invite/<marker>%2Fx` shows `/invite/…`.
   - `//invite/<marker>`, `/x/../invite/<marker>` and `/./invite/<marker>`
-    show `/invite/{code}`, on the `401` without a token and on the
-    router's `301` with one, whose `Location` is the cleaned path.
+    show `/invite/{code}`, on the `401` without a token and, with one, on
+    the `404` that replaces the router's `301`, with no `Location` and no
+    `instance`.
   - `/invite/<marker>/..`, `/invite/<marker>/../../orders` and
-    `/invite/<marker>%2F..` show `/invite/…`, on the `401` and the `301`,
-    with no `instance`. Under an `app.Spec` mount that sets
-    `UseEncodedPath`, as A16's does, the page serves
-    `GET /invite/<marker>%2F..`, which shows `/invite/…`.
+    `/invite/<marker>%2F..` show `/invite/…`, on the `401` and the `404`,
+    with no `instance` and no `Location`. `/invite/<marker>/../x` shows
+    `/invite/…` too, read as sent first.
+  - `//invite/<marker>/..`, `//invite/<marker>%2F..` and
+    `//invite/<marker>/../../orders` show their cleaned forms, `/invite`
+    and `/orders`, with no `instance` on the `401`, and with a token keep
+    the router's `301` to that cleaned form.
+  - Under an `app.Spec` mount that sets `UseEncodedPath`, as A16's does,
+    `GET /invite/<marker>%2F..` answers `401` without a token, and with
+    one the page serves it; both show `/invite/…`.
   - With a page at `/invite/x{code}`, `/invite/<marker>` shows
     `/invite/…`.
   - `/INVITE/<marker>` and `/invited/<marker>` keep their raw paths
@@ -1302,8 +1351,7 @@ an `app.WebSignIn` value defined in the test)
   echoing the markers. No marker appears in any log line, response or
   returned error, except the W22 cases that keep a raw path by the owner's
   404 ruling (`/nope/<marker>`, `/INVITE/<marker>`, `/invited/<marker>`
-  and `/invites/<marker>`) and the `Location` of the router's `301` on an
-  unclean page path, the client's own path (goal 6).
+  and `/invites/<marker>`).
 
 **Compatibility**
 
@@ -1378,8 +1426,9 @@ in the connector design).
   - `pkg/auth` web sign-in and the callback.
   - `app.Page`, `app.WebSignIn`, the form parsing, the page mark and the
     route order in `router.go`.
-  - `Handler()`'s logged path and public-route check, and the `TimeoutMW`
-    field passed to `WebCallback`.
+  - `Handler()`'s logged path, public-route check and unclean-path `404`,
+    and `App.budget`, copied from `timeoutBudget`, which `TimeoutMW` and
+    `WebCallback` share.
   - The logged path in `pagectx`, read by the request log, `Controller`'s
     log lines, `Problem` and `apierror.Write`.
   - `Controller.RenderPage` and `NewPage`.
@@ -1459,8 +1508,9 @@ in the connector design).
   first segment holds no
   variable, checked from each page's own template, so the owner's 404
   ruling keeps its meaning; a page at `/v1/{id}` still masks `/v1/`, left
-  to `app/page/CLAUDE.md`'s advice. The router's `301` keeps its
-  `Location`, the client's own path. Over: the route the
+  to `app/page/CLAUDE.md`'s advice. An unclean path under a page prefix
+  gets a `404` with no `Location`, and an unclean path that matches
+  nothing logs its cleaned form. Over: the route the
   router serves deciding, or a walk of every route, each of which lets a
   route of another method or a prefix subrouter unmask a page; a startup
   walk that refuses other routes under a page's first segment, which
@@ -1470,9 +1520,11 @@ in the connector design).
   `RequestURI`, which lets `/%69nvite/<code>`, served by the page, log its
   code; reading the cleaned form alone, which lets `/invite/<code>/..`
   clean out of the prefix and log its code; no first-segment check, which
-  lets a `/{slug}` page mask every 404 and every route; and a `404` in
-  place of the router's `301` on an unclean page path, which breaks an
-  invite link a link builder doubled a slash in. A problem omits
+  lets a `/{slug}` page mask every 404 and every route; and the router's
+  `301` on an unclean page path, whose `Location` would hold the
+  capability (anti-goal 3) and which only a token holder reaches, since an
+  anonymous doubled-slash link answers `401` by the exact-match rule
+  (owner). A problem omits
   `instance` on a page or callback path, and `Problem` logs a page's plain
   error by type only **(designer's call)**.
 - `Begin` checks `Sec-Fetch-Mode`, `Sec-Fetch-Dest` and `Sec-Fetch-User`
@@ -1484,8 +1536,12 @@ in the connector design).
   **(designer's call)**.
 - The callback's request is marked as a page's is, so `SignedIn` and
   `Failed` cannot spend **(designer's call)**.
-- The callback's deadlines derive from the `TimeoutMW` duration passed to
-  `WebCallback` **(designer's call)**.
+- The callback's deadlines derive from the budget `TimeoutMW` enforces:
+  `NewApp` copies the package variable `timeoutBudget` once into
+  `App.budget`, which `Handler()` gives `TimeoutMW` and `mountPages`
+  passes to `WebCallback`. Over: reading the variable at each use, which
+  lets the two disagree. Tests set it before `NewApp` and do not run in
+  parallel **(designer's call)**.
 - PKCE and the authorize URL come from x/oauth2; the exchange stays on
   `PostBytes` **(designer's call)**.
 - Page handlers and `SignedIn` do HTTP work only; a page's `*Page` is a
@@ -1579,8 +1635,10 @@ in the connector design).
   the router holds the app's routes, the connector, the pages, then the
   callback, and `mount`'s dispatch answers `/health` and the metadata
   paths before it. The public check compares the matched route by
-  identity, so a route the router serves first is never public
-  **(designer's call)**.
+  identity and also needs the decoded path to match, so a route the router
+  serves first, and an encoded slash, are never public. Pages are mounted
+  by their own loop in `mountPages`, not through `newRouter`'s path-pair
+  loop **(designer's call)**.
 - `RenderPage`'s status is 200-599 without 204 and 304, else a panic;
   duplicate page templates, a page an earlier route would serve and a
   route that would serve the callback stop startup (`Match` probes on the
@@ -1806,20 +1864,37 @@ Round 16:
 - FUN-71 First-segment check: open whether other pages count and whether it compares whole segments: revised API contract
 
 Round 17:
-- GOAL-30 The first-segment panic guards only the '/' prefix; a page at /v1/{id} masks the whole API and is allowed
-- QLT-51 The Match probe on template text misses a page and an API route that share a constrained variable
-- QLT-52 Two named registration mistakes lost their mechanism: a page at the connector path, and another route at the callback
-- QLT-53 The page probe is said to be the connector design's clash check but uses the opposite rule on a method mismatch
-- QLT-54 The logged-path list and its matcher have no named type, function or home
-- QLT-55 The first-segment check stops a page masking '/' but not /v1/{id}; 'never masks the whole app' is too strong
-- BLD-41 What mountPages returns for the public check: the logged-path list holds no route identity
-- BLD-42 'Wiring web sign-in' mounts the callback in the connector design's mount function; the router.go row mounts it in mountPages
-- BLD-43 The Match probe runs only before each page: the callback, the connector path and a page that shadows the callback are not covered
-- BLD-44 The probe claims to stop 'a page an earlier route would serve', but a literal-template probe misses constrained variables
-- BLD-45 W18 says router.go passes WebCallback 'the same field'; mountPages' parameter list has no field to read
-- BLD-46 W22's zero-allocation case returns prefix + '…', which allocates unless precomputed
-- SEC-34 Cleaning replaces the raw path: /invite/<code>/.. and /invite/<code>%2F.. clean to /invite and log the code
-- FUN-72 Cleaning decides the logged path but sites log the raw path: /invite/<code>/.. logs its code
-- FUN-73 G1 cannot pass on W22's new cases, and the router's 301 echoes the code in Location
-- FUN-74 Three revision-17 rules have no test that tells them from simpler ones
-- FUN-75 Does a page whose template serves /auth/web/callback stop startup?
+- GOAL-30 The first-segment panic guards only the '/' prefix; a page at /v1/{id} masks the whole API and is allowed: revised API contract
+- QLT-51 The Match probe on template text misses a page and an API route that share a constrained variable: revised API contract
+- QLT-52 Two named registration mistakes lost their mechanism: a page at the connector path, and another route at the callback: revised API contract
+- QLT-53 The page probe is said to be the connector design's clash check but uses the opposite rule on a method mismatch: revised API contract
+- QLT-54 The logged-path list and its matcher have no named type, function or home: revised API contract
+- QLT-55 The first-segment check stops a page masking '/' but not /v1/{id}; 'never masks the whole app' is too strong: revised API contract
+- BLD-41 What mountPages returns for the public check: the logged-path list holds no route identity: revised Fit with existing features
+- BLD-42 'Wiring web sign-in' mounts the callback in the connector design's mount function; the router.go row mounts it in mountPages: revised API contract
+- BLD-43 The Match probe runs only before each page: the callback, the connector path and a page that shadows the callback are not covered: revised API contract
+- BLD-44 The probe claims to stop 'a page an earlier route would serve', but a literal-template probe misses constrained variables: revised API contract
+- BLD-45 W18 says router.go passes WebCallback 'the same field'; mountPages' parameter list has no field to read: revised How we'll know it works
+- BLD-46 W22's zero-allocation case returns prefix + '…', which allocates unless precomputed: revised API contract
+- SEC-34 Cleaning replaces the raw path: /invite/<code>/.. and /invite/<code>%2F.. clean to /invite and log the code: revised API contract
+- FUN-72 Cleaning decides the logged path but sites log the raw path: /invite/<code>/.. logs its code: revised API contract
+- FUN-73 G1 cannot pass on W22's new cases, and the router's 301 echoes the code in Location: revised Goals, non-goals, anti-goals
+- FUN-74 Three revision-17 rules have no test that tells them from simpler ones: revised How we'll know it works
+- FUN-75 Does a page whose template serves /auth/web/callback stop startup?: revised API contract
+
+Round 18:
+- GOAL-31 The router's 301 puts a page capability in Location, which anti-goal 3 lists; the stated reason reaches only token holders
+- GOAL-32 Goal 4's Done list includes W22 and W24, which only the second PR can pass
+- QLT-56 Handler() runs router.Match, but App holds no router
+- QLT-57 The shared path-pair parser helper has no stated signature, yet pages need routes back, a verb filter and wrapping
+- QLT-58 timeoutBudget is a mutable package variable read at NewApp and at Handler(), so the two readers can disagree
+- SCL-20 Hot paths still states revision 17's logged-path cost
+- BLD-47 The 301 is justified by an invitee's doubled-slash link, but an unclean path gets 401 without a token
+- BLD-48 Delivery §2 still names a TimeoutMW field; no Decisions line lists the package variable
+- BLD-49 How takePages decides two page paths are the same template is not stated, and patterned variables nest braces
+- BLD-50 Only the callback gets a probe for a page template that would serve its path
+- SEC-35 Raw-then-cleaned still logs the code when both forms miss: //invite/<code>/..
+- SEC-36 Under UseEncodedPath a page written escaped is served, and logPath misses its decoded path
+- FUN-76 The 301 carve-out's reason is refuted by W22: an anonymous browser on //invite/<code> gets 401
+- FUN-77 Routes promises 401 for /invite/a%2Fb, but pages inherit A16's UseEncodedPath and then serve it publicly
+- FUN-78 Raw-first order and the probe's request form have no test that tells them from another reading
