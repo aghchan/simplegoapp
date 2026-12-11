@@ -509,32 +509,26 @@ call):
   - So each of these gets the auth layer's `401` without a token.
   - With web sign-in off, `/auth/web/callback` is not a route, so it gets
     `401` without a token.
-- **Pages go last.** They are mounted after every other route, so a
-  templated page path such as `/{slug}` can never take a path that an
-  `app.Spec` or path-pair route serves.
+- **Pages go last.** They are mounted after every other route, so a page
+  never takes a path that an earlier route serves.
 - **The logged path.** `Handler()` computes it before the chain and
-  stores it with `pagectx.WithLogPath`. It finds the route the path
-  belongs to: of all the router's routes, in mount order
-  (`mux.Router.Walk`), the first whose path regexp
-  (`Route.GetPathRegexp`) matches the path, whatever the method. Since
-  pages are mounted last, an API route is found before a page that
-  shares its shape.
-  - A page route or the callback gets its template (`/invite/{code}`,
-    `/auth/web/callback`).
-  - Any other route gets no logged path, and every site logs it as
-    today: `/orders` beside a page at `/{slug}` keeps its address,
-    `instance` and error text.
-  - A request whose path matches no route, under a page route that has a variable,
+  stores it with `pagectx.WithLogPath`. It reads the path alone against
+  `router.go`'s list of page routes and the callback, whose path regexps
+  `router.go` compiles once at startup; it never asks which route serves
+  the request, so no route can unmask a page path:
+  - A path that matches a listed route's regexp, under any method, gets
+    the route's template (`/invite/{code}`, `/auth/web/callback`).
+  - A path that matches none, under a listed route that has a variable,
     whose path starts with that route's fixed prefix (the part before its
     first `{`, such as `/invite/`), gets the prefix followed by `…`. So a
     mistyped invite link keeps its shape but not its code.
   - Anything else gets no logged path, and every site logs as today, so a
     404 keeps its address (owner).
-  - A route with no variable never masks a miss. A page whose path starts
-    with a variable (`/{slug}`) would mask every miss, so
-    `app/page/CLAUDE.md` asks a capability page for a fixed first segment.
-    It also keeps a capability out of every API route's path, since an
-    API route logs its path as it always has.
+  - A route with no variable never masks a miss.
+
+  Each templated page owns its first path segment ("Registration
+  mistakes"), so no route the startup check can read shares a page's
+  shape, and an API route logs as today.
 
 **Registration mistakes**, each a startup panic with a named message,
 raised in `router.go` while parsing the routes:
@@ -551,8 +545,22 @@ raised in `router.go` while parsing the routes:
 - an `app.WebSignIn` value that does not implement `auth.WebSignInResult`
 - two `app.Page` entries whose paths are the same template once variable
   names are ignored (`/invite/{code}` and `/invite/{id}`)
-- a page whose path and method equal an `app.Spec` or path-pair route; a
-  different path such as `/{slug}` beside `/orders` is allowed
+- a page whose path and method equal an `app.Spec` or path-pair route
+- a page path with a variable whose first segment is not fixed text
+  (`/{slug}`)
+- while any page path has a variable, any other route whose path starts
+  with a variable or with that page's first segment (`invite` for
+  `/invite/{code}`), whatever its method or other matchers. That covers
+  `app.Spec` and path-pair routes, `/health`, the callback, and the
+  connector and metadata paths that `publicPathDispatch` answers before
+  the router. `router.go` reads the mounted routes once
+  (`mux.Router.Walk`, `Route.GetPathTemplate`) and skips a route with no
+  path template. The check is not complete: a route matched only by
+  `Host`, `Headers`, `Queries`, `Schemes` or a `MatcherFunc`, or a
+  `PathPrefix` that ends inside a segment, escapes it, as the connector
+  design says of its own walk. It need not be: the logged path reads only
+  the page routes, so what such a route serves under a page's prefix is
+  masked, never shown
 - more than one `app.WebSignIn` entry
 - an `app.WebSignIn` entry with no `auth.Service` registered, or with
   `WebSignInOn` false
@@ -583,8 +591,10 @@ None. The flow cookie lives in the browser for 10 minutes.
 
 **Hot paths.**
 - Every request: one `mux.Router.Match` for the public check, and one path
-  regexp per route, up to the first that matches, for the logged path.
-  Both cost microseconds at this route count.
+  regexp per page route and the callback for the logged path, compiled
+  once by `router.go` before serving and read without a lock. At ten
+  routes each costs microseconds, and the logged-path match allocates
+  nothing (W22).
 - A page: the match, a form parse of up to 64 KiB, a render into a
   buffer that stops at 1 MiB, and `TimeoutMW`'s own buffer of the
   response.
@@ -913,11 +923,12 @@ an `app.WebSignIn` value defined in the test)
 - W12. Page paths:
   - A page at `/invite/{code}`: `/invite/abc` is public, and
     `/invite/abc/x` and `/invite/` answer `401` without a token.
-  - A page at `/{slug}` with an `app.Spec` route at `GET /orders` listed
-    after it: `GET /orders` without a token answers `401`, and with one
+  - A static page at `GET /about` with an `app.Spec` route at
+    `POST /about` listed after it: `GET /about` without a token reaches
+    the page, and `POST /about` without one answers `401` and with one
     reaches the spec handler.
-  - A page at `/{slug}` with the connector at `/mcp`: `/mcp` reaches the
-    connector, and `/other` the page.
+  - A page at `/invite/{code}` with the connector at `/mcp`: `/mcp`
+    reaches the connector, and `/invite/abc` the page.
 - W13. Each registration mistake under "Registration mistakes" panics with
   its message. The cases include:
   - page controllers with `PUT`, `DELETE` and `SOCKET` methods
@@ -932,6 +943,12 @@ an `app.WebSignIn` value defined in the test)
     `pkg/decide` (`go list -deps`)
   - two pages at `/invite/{code}` and `/invite/{id}`, and a page at
     `GET /orders` beside an `app.Spec` `GET /orders`
+  - a page at `/{slug}`; beside a page at `/invite/{code}`, an `app.Spec`
+    route `DELETE /invite/{code}`, a path pair `POST /invite/{id}`, a
+    route `/{kind}/{id}` and a route `/invite/{id}` on a `Host`
+    subrouter; a page at `/health/{x}`; with web sign-in on, a page at
+    `/auth/{x}`; and with sign-in registered, a page at
+    `/.well-known/{x}`
 - W14. The fake WorkOS returns user `id` `user_01TEST`; `SignedIn` receives
   that exact string as `Subject`.
 - W15. `RenderPage`:
@@ -1034,12 +1051,18 @@ an `app.WebSignIn` value defined in the test)
     has no `instance`.
   - On a non-page route with a query, `Controller`'s lines keep
     `RequestURI` and the request log keeps `r.URL.Path`.
-  - With a page at `/{slug}` and API routes `GET /orders` and
-    `GET /v1/orders/{id}`: a plain error from each gives a problem holding
-    `instance`, a `Problem` line holding the error text and `RequestURI`,
-    and a request log holding `r.URL.Path`; a `PUT /orders` logs
-    `/orders`. Beside a page at `/invite/{code}`, an API route
-    `GET /invite/{code}/accept` logs its own path.
+  - Beside the page, API routes `GET /orders` and `GET /v1/orders/{id}`
+    mounted on `PathPrefix("/").Subrouter()`, as the connector design's
+    A16 does: a plain error from each gives a problem holding `instance`,
+    a `Problem` line holding the error text and `RequestURI`, and a
+    request log holding `r.URL.Path`; `PUT /orders` logs `/orders`.
+    `GET`, `POST`, `HEAD` and `PUT` on `/invite/<marker>` show
+    `/invite/{code}`, and `/invite/<marker>/x` shows `/invite/…`. A route
+    matched by a `MatcherFunc` alone that serves `/invite/<marker>/x`
+    shows `/invite/…` too.
+  - With sign-in on, `GET` and `POST` on a metadata path log their own
+    path, and the `POST`'s `405` keeps `instance`.
+  - The logged-path match allocates nothing (`testing.AllocsPerRun`).
 - W23. `Begin` checks the request's origin. With `Sec-Fetch-Site` of
   `cross-site`, `same-site` or `none`, and with no such header, it returns
   `ErrCrossSite`, with no cookie and no redirect. With `same-origin`, so
@@ -1198,7 +1221,7 @@ cons, and why the pick won. Numbers are the combined design's.
 
 | Option | Pros | Cons |
 |---|---|---|
-| **A logged path computed before the chain and kept in `pkg/pagectx` (picked, owner on 404s)**: the route template for page and callback paths, a masked prefix for misses under a templated page, otherwise each site as today | No invite code in logs or problems, 404s keep their address, and no import cycle. | A page at `/{slug}` masks every miss; capability pages need a fixed first segment. |
+| **A logged path computed before the chain and kept in `pkg/pagectx` (picked, owner on 404s)**: the route template for page and callback paths, a masked prefix for misses under a templated page, otherwise each site as today | No invite code in logs or problems, 404s keep their address, and no import cycle. | A templated page needs a fixed first segment that no other route starts with. |
 | Log `(unmatched)` for every miss | No code ever logged. | 404s lose their address. The owner kept it. |
 | Log raw paths | No change. | Invite codes in logs. |
 
@@ -1304,11 +1327,13 @@ in the connector design).
 - Fixed problem details for the page form checks **(designer's call)**.
 - A page capability holds 128 random bits. The logged path is computed
   before the chain and kept in `pkg/pagectx`, and masks misses only under a
-  templated route. Off page paths each site logs as today: the route the
-  path belongs to, found by path alone in mount order, decides, so an API
-  route beside a page at `/{slug}` keeps its address. Over: matching only
-  the page routes' regexps and prefixes, which masks every API route under
-  a templated page's prefix. A problem omits
+  templated route. Off page paths each site logs as today. The rule reads
+  the page routes alone, so no route can unmask a page path, and each
+  templated page owns its first segment, checked at startup, so no route
+  the check can read is masked. Over: the route the router serves
+  deciding, or a walk of every route, each of which lets a route of
+  another method or a prefix subrouter unmask a page; and allowing
+  `/{slug}`, which masks every API route. A problem omits
   `instance` on a page or callback path, and `Problem` logs a page's plain
   error by type only **(designer's call)**.
 - `Begin` checks `Sec-Fetch-Mode`, `Sec-Fetch-Dest` and `Sec-Fetch-User`
@@ -1602,7 +1627,18 @@ Round 13:
 - FUN-64 Two owner-ruled callback steps are untested out of order: error beside a code, and a bad code while the limit is full: revised How we'll know it works
 
 Round 14:
-- FUN-65 W3 never pairs a wrong state with a missing or bad code; a code check run before the state compare passes and ends real flows
-- FUN-66 Under a /{slug} page, every API request gets a logged path: /orders logs /{slug}, /v1/x logs /…, and instance is dropped
-- FUN-67 W24 holds IsPage and Guard false only on a bare context; a key-presence IsPage passes and refuses on logged-path-only contexts
-- SEC-31 Sec-Fetch-Site alone admits non-click starts: a same-origin img or CSS url(), or an injected meta refresh, starts a flow
+- FUN-65 W3 never pairs a wrong state with a missing or bad code; a code check run before the state compare passes and ends real flows: revised How we'll know it works
+- FUN-66 Under a /{slug} page, every API request gets a logged path: /orders logs /{slug}, /v1/x logs /…, and instance is dropped: revised API contract
+- FUN-67 W24 holds IsPage and Guard false only on a bare context; a key-presence IsPage passes and refuses on logged-path-only contexts: revised How we'll know it works
+- SEC-31 Sec-Fetch-Site alone admits non-click starts: a same-origin img or CSS url(), or an injected meta refresh, starts a flow: revised API contract
+
+Round 15:
+- BLD-35 Path-only logged-path match picks an API route of another method over the page that serves, so a capability is logged
+- BLD-36 Logged-path Walk does not say what a route with no path regexp does
+- GOAL-26 Goal 6 and the Success row contradict the new logged-path rule and W22: an API route inside a page prefix keeps its path
+- GOAL-27 Meeting every goal, an API route beside a capability page logs the capability, which is anti-goal 3; only a docs rule prevents it
+- QLT-44 Logged-path Walk: GetPathRegexp returns a string and errors on a pathless route; design does not say compile-once or what an error does
+- QLT-45 Public paths answered by publicPathDispatch are not router routes; the logged-path rule is silent on them under a templated page
+- SCL-19 Per-request route walk: when GetPathRegexp's strings are compiled, and the route count behind 'microseconds', unstated
+- SEC-32 The path-only walk gives a page no logged path when an API route of its shape, under another method, is mounted first
+- FUN-68 The path-only walk stops at a PathPrefix subrouter or a same-template route, so a request the page serves logs its code
