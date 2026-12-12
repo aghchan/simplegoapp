@@ -1,7 +1,7 @@
 # Web sign-in and pages — Design
 
 - Size: full
-- Status: in review
+- Status: approved 2026-12-12
 - From: https://claude.ai/code/session_012U8BKMDCPmZpReTXvAzVWm
 - Split from the web sign-in, AI planning and decisions design at its
   revision 5, one design per delivery part (owner, 2026-11-27). Its
@@ -2399,5 +2399,7 @@ Round 34:
 - FUN-101 Goal 2 denies escaped-slash paths at the callback, but on the default router /auth/web%2Fcallback is public and untested: revised API contract
 
 Round 35:
-- BLD-65 Decisions summary still says an encoded slash is never public, against the revision-35 rule
-- GOAL-49 Decisions bullet still says an encoded slash is never public, against revision 35's goal 2
+- BLD-65 Decisions summary still says an encoded slash is never public, against the revision-35 rule: revised Decisions
+- GOAL-49 Decisions bullet still says an encoded slash is never public, against revision 35's goal 2: revised Decisions
+
+Quorum: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear on revision 36
