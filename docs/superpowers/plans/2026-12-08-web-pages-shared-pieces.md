@@ -58,13 +58,13 @@ The binding text is in these parts of the design:
   - `pagectx.WithLogPath` and `pagectx.LogPath`, W24's and W29's cases that use them, and every reader of the logged path: `RequestLogger`, `Controller`'s log lines, `Problem`, `apierror.Write` and `Recover`;
   - `RenderPage` and `NewPage`;
   - the rewritten rules.
-- **Commit form:** every commit ends with the two trailer lines:
+- **Commit form:** every commit ends with the session's attribution trailers, a `Co-Authored-By:` line and a `Claude-Session:` line:
   ```
   git commit -F - <<'EOF'
   <subject>
 
-  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-  Claude-Session: https://claude.ai/code/session_012U8BKMDCPmZpReTXvAzVWm
+  Co-Authored-By: <the session's attribution>
+  Claude-Session: <the session's URL>
   EOF
   ```
 - **CI** (.github/workflows/ci.yml):
@@ -75,7 +75,7 @@ The binding text is in these parts of the design:
 
 The failure modes most likely to slip, most likely first:
 
-1. **An ended `ctx` read as unsent.** A retry on an ended `ctx` cannot succeed, so `ctx.Err()` is checked before any `ErrNotSent` decision, the 10 s default included. Tests: `TestW28CancelledBeforeCall`, `TestW28CancelledWithCause`, `TestW28TLSHandshakeNeverAnswered`, `TestW28DefaultTimeout`, `TestW28HTTP2DeadlineNotErrNotSent`.
+1. **An ended `ctx` read as unsent.** A retry on an ended `ctx` cannot succeed, so `ctx.Err()` is checked before any `ErrNotSent` decision, the 10 s default included. Tests: `TestW28CancelledBeforeCall`, `TestW28CancelledWithCause`, `TestW28TLSHandshakeNeverAnswered`, `TestW28DefaultTimeout`, `TestW28HTTP2DeadlineNotErrNotSent`, `TestW28CancelledUnbuildableRequest`, `TestW28CtxEndedBeforeTooLarge`, `TestW28DeadlineCauseInBody`.
 2. **A request that may have reached the server read as unsent.** A body cut short after a `200`, a hang-up after the read, a write failing after `GotConn`, and a reused connection whose redial is refused are all plain, never `ErrNotSent`. Tests: `TestW28StatusBesideBodyCutShort`, `TestW28ClosedWithoutAnswer`, `TestW28FirstWriteFails`, `TestW28ReusedConnRedialRefused`, `TestW28ConcurrentCalls`.
 3. **A caller's mistake read as unsent.** A bad URL, scheme, host or header, and a transport that fires neither hook, are plain. Tests: `TestW28UnsupportedSchemeAndNoHost`, `TestW28UnparseableURLAndBadHeader`, `TestW28StubRoundTripper`.
 4. **The shared read's edges.** `maxBytes` -1 and 0 read only an empty body; `math.MaxInt64` reads the whole body, for `GetBytes` too. Tests: `TestW28MaxBytesZeroAndNegative`, `TestW28MaxInt64`.
@@ -187,7 +187,10 @@ The failure modes most likely to slip, most likely first:
   - `TestW28UnsupportedSchemeAndNoHost`: `ftp://<server>/x` and `http:///x` each give an error that is not `ErrNotSent`, no response, `GetConn` never fired; the server is never reached.
   - `TestW28StubRoundTripper` (the stub, which fails): an error that is not `ErrNotSent`, no response.
   - `TestW28UnparseableURLAndBadHeader`: `http://a b/` and a header value `"a\nb"` each give an error that is not `ErrNotSent`, `GetConn` never fired, server never reached.
-  - `TestW28SendsHeaderAndBody`: the server sees `POST`, the caller's `Content-Type` and the exact bytes; the caller's map is unchanged.
+  - `TestW28SendsHeaderAndBody`: the server sees `POST`, the caller's `Content-Type` and the exact bytes. A caller `ClientTrace` whose `GetConn` changes the caller's map (a slice element and a key) does not change what the server sees, so the header was copied; the caller's map gains no key.
+  - `TestW28CancelledUnbuildableRequest` (`DefaultTransport` clone): a context cancelled before the call and `http://a b/` give `context.Canceled` alone, not `ErrNotSent`, no response.
+  - `TestW28CtxEndedBeforeTooLarge` (a stub `RoundTripper` that cancels `ctx`, then answers 200 with `Content-Length: 100`; `maxBytes` 10): `context.Canceled` alone, not `ErrTooLarge`, with status 200 and `respHeader`.
+  - `TestW28DeadlineCauseInBody`: a `context.WithTimeoutCause` 100 ms deadline ends the body read: `DeadlineExceeded`, the error is `ctx.Err()` itself and not the cause, with status 200 and `respHeader`.
   - `TestW28NilHeader`: a nil header and a 3-byte body: the server sees no `Content-Type` and a `Content-Length` of 3.
   - `TestW28FirstWriteFails` (`DialContext` replaced by one whose connections fail every write with nothing written): a plain error (not `ErrNotSent`, not a context error), `GotConn` once, handler not reached.
   - `TestW28ReusedConnRedialRefused` (`DialContext` replaced: the first dial connects, every later one is refused): after a warm-up post, a POST with `Idempotency-Key` that the handler reads and hangs up on gives a plain error, not `ErrNotSent`; the handler is reached once, and at least two dials and two `GetConn`s show net/http redialled.
@@ -252,7 +255,8 @@ Model tier: cheap. Every command and its passing output are written out below.
     W28RefusedConnection W28ClosedWithoutAnswer W28UntrustedCertificate \
     W28TLSHandshakeNeverAnswered W28CancelledBeforeCall W28CancelledWithCause \
     W28UnsupportedSchemeAndNoHost W28StubRoundTripper W28UnparseableURLAndBadHeader \
-    W28SendsHeaderAndBody W28NilHeader W28FirstWriteFails W28ReusedConnRedialRefused \
+    W28SendsHeaderAndBody W28CancelledUnbuildableRequest W28CtxEndedBeforeTooLarge \
+    W28DeadlineCauseInBody W28NilHeader W28FirstWriteFails W28ReusedConnRedialRefused \
     W28ContextDeadline W28DefaultTimeout W28GetBytesFixedTimeout W28MaxBytesZeroAndNegative \
     W28MaxInt64 W28GetBytesTooLarge W28HTTP2DeadlineNotErrNotSent W28ConcurrentCalls \
     W28GotConnBeforeHandler; do
