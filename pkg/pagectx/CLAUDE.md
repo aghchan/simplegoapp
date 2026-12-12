@@ -1,8 +1,9 @@
-# pkg/pagectx — the page mark and the logged path
+# pkg/pagectx — the page mark
 
 `Mark` says "this request is a page's or the sign-in callback's"; paid calls
-refuse it. `WithLogPath` carries the route pattern a request logs under. The
-two are independent and both survive `context.WithoutCancel`.
+refuse it. `Guard(ctx)` returns `ErrFromPage` on a marked context or any
+context derived from one, `context.WithoutCancel` children included, and nil
+otherwise.
 
 ## Rules
 
