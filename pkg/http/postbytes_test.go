@@ -467,23 +467,102 @@ func TestW28UnparseableURLAndBadHeader(t *testing.T) {
 }
 
 func TestW28SendsHeaderAndBody(t *testing.T) {
-	var method, ctype string
+	var method, ctype, tag string
 	var got []byte
 	srv := newServer(t, func(w http.ResponseWriter, r *http.Request) {
-		method, ctype = r.Method, r.Header.Get("Content-Type")
+		method, ctype, tag = r.Method, r.Header.Get("Content-Type"), r.Header.Get("X-Tag")
 		got, _ = io.ReadAll(r.Body)
 	})
 
-	h := Header{"Content-Type": {"application/json"}}
-	_, _, _, err := PostBytes(context.Background(), srv.URL, h, []byte(`{"a":1}`), 1024)
+	h := Header{"Content-Type": {"application/json"}, "X-Tag": {"original"}}
+	// GetConn runs after PostBytes built its request and before any byte is
+	// written. Changing the caller's map there reaches the server only if the
+	// request shares the map or its slices instead of copying them.
+	ctx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
+		GetConn: func(string) {
+			h["X-Tag"][0] = "changed"
+			h.Set("Content-Type", "text/plain")
+		},
+	})
+	_, _, _, err := PostBytes(ctx, srv.URL, h, []byte(`{"a":1}`), 1024)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if method != http.MethodPost || ctype != "application/json" || string(got) != `{"a":1}` {
 		t.Fatalf("method=%q type=%q body=%q", method, ctype, got)
 	}
-	if len(h) != 1 {
-		t.Fatalf("caller's header mutated: %v", h)
+	if tag != "original" {
+		t.Fatalf("server saw X-Tag %q: the request shares the caller's header", tag)
+	}
+	if len(h) != 2 {
+		t.Fatalf("caller's header gained keys: %v", h)
+	}
+}
+
+// Transport: a clone of http.DefaultTransport (never reached).
+func TestW28CancelledUnbuildableRequest(t *testing.T) {
+	usePostTransport(t, defaultTransport())
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	status, h, _, err := PostBytes(ctx, "http://a b/", nil, []byte("x"), 1024)
+	if err != context.Canceled {
+		t.Fatalf("err = %v, want context.Canceled alone", err)
+	}
+	assertNoResponse(t, status, h)
+}
+
+// cancelRoundTripper ends the call's context, then answers with a
+// Content-Length over the caller's limit, so ctx has ended before the size
+// check.
+type cancelRoundTripper struct{ cancel context.CancelFunc }
+
+func (this cancelRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	this.cancel()
+	return &http.Response{
+		StatusCode:    http.StatusOK,
+		Header:        Header{"X-Seen": {"yes"}},
+		ContentLength: 100,
+		Body:          io.NopCloser(strings.NewReader(strings.Repeat("a", 100))),
+		Request:       req,
+	}, nil
+}
+
+// Transport: cancelRoundTripper, a stub that ends ctx before answering.
+func TestW28CtxEndedBeforeTooLarge(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	usePostTransport(t, cancelRoundTripper{cancel})
+
+	status, h, _, err := PostBytes(ctx, "http://127.0.0.1:1/", nil, []byte("x"), 10)
+	if err != context.Canceled || errors.Is(err, ErrTooLarge) {
+		t.Fatalf("err = %v, want context.Canceled alone, not ErrTooLarge", err)
+	}
+	if status != 200 || h.Get("X-Seen") != "yes" {
+		t.Fatalf("status=%d header=%v, want 200 and the header", status, h)
+	}
+}
+
+// A deadline with a cause ends the body read: the error is ctx.Err(), never
+// the cause net/http reports.
+func TestW28DeadlineCauseInBody(t *testing.T) {
+	srv := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Seen", "yes")
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(http.StatusOK)
+		io.WriteString(w, "0123456789")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	})
+
+	cause := errors.New("my cause")
+	ctx, cancel := context.WithTimeoutCause(context.Background(), 100*time.Millisecond, cause)
+	defer cancel()
+	status, h, _, err := PostBytes(ctx, srv.URL, nil, nil, 1024)
+	if !errors.Is(err, context.DeadlineExceeded) || err != ctx.Err() || errors.Is(err, cause) {
+		t.Fatalf("err = %v, want ctx.Err() (DeadlineExceeded), not the cause", err)
+	}
+	if status != 200 || h.Get("X-Seen") != "yes" {
+		t.Fatalf("status=%d header=%v, want 200 and the header", status, h)
 	}
 }
 
