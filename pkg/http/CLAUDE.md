@@ -42,7 +42,8 @@ keep their status; unknown errors are logged with request ID and masked as
     write; a request that cannot be built or that the transport refuses before
     asking for a connection (a bad URL, a scheme other than `http`/`https`, no
     host, a bad header), which a retry repeats; and a transport that fires
-    neither hook (any `RoundTripper` that is not net/http's `*Transport`).
+    neither hook (a `RoundTripper` that never reaches net/http's
+    `*Transport`; a wrapper that delegates to one fires both).
 
   Only `ErrNotSent` is safe to retry, and it can repeat, so callers bound
   their retries. A caller that sets `Idempotency-Key` or `X-Idempotency-Key`
