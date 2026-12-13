@@ -89,8 +89,8 @@ thetraveler's acceptance, which deploys anyway (owner).
 6. A connector never runs without sign-in (owner). Done: M14.
 7. Deploy readiness, with TLS to Postgres required in production (owner).
    Done: D1–D5.
-8. Apps that use none of it are unchanged, with four exceptions, the
-   first three ruled by the owner and the fourth proposed to the owner:
+8. Apps that use none of it are unchanged, with four exceptions, all
+   four ruled by the owner:
    - an environment variable already set for an `env:`-tagged field now
      wins over YAML
    - an app that constructs `postgres.Service` in production must set
@@ -100,8 +100,7 @@ thetraveler's acceptance, which deploys anyway (owner).
    - every app, with or without sign-in or a connector, replaces a
      client's `X-Request-Id` that is not 1 to 64 bytes of `[A-Za-z0-9._-]`
      with 16 random hex digits, in the response header, the context and
-     the log lines (Fit, the `pkghttp.RequestID` row) **(proposed to the
-     owner)**
+     the log lines (Fit, the `pkghttp.RequestID` row) **(owner)**
 
    Done: C1, A15, D3, L1. `TimeoutMW`'s body moves into
    `pkghttp.Buffered` in §3 with no change in what it does: `TimeoutMW`
@@ -112,7 +111,7 @@ thetraveler's acceptance, which deploys anyway (owner).
    validator's, may quote the caller's own argument back to that caller
    in the result **(owner)**. Done: L1, L2.
 10. The connector's own share of memory is bounded (Scaling, "Memory";
-    owner, with the scope below proposed to the owner). Requests in
+    owner, scope included). Requests in
     progress hold at most 40 times the heaviest request shape B2 measures
     over the app's own tools, live, at any request rate and from any
     number of signed-in callers, and twice that, plus the baseline B2
@@ -124,7 +123,7 @@ thetraveler's acceptance, which deploys anyway (owner).
     `pkg/mcp` holds for each place: the body it reads, its scan, its
     decodes and the answer it buffers. Request headers, open connections
     and the kernel's socket buffers are outside it, in the `pkg/http`
-    server-limits follow-up (Non-goals) **(proposed to the owner)**.
+    server-limits follow-up (Non-goals) **(owner)**.
     Done: M20–M23 and D6, with B2 as its evidence: a B2 figure over its
     bound blocks the PR.
 11. A connector that cannot serve a tool as declared stops startup: every
@@ -157,7 +156,7 @@ thetraveler's acceptance, which deploys anyway (owner).
 - A tool set served by this repo's app (owner).
 - New lens rules for connectors. They wait for a second design that needs
   them.
-- Server-wide limits **(proposed to the owner)**: the size of request
+- Server-wide limits **(owner)**: the size of request
   headers and the time to send them (`Run` sets no `MaxHeaderBytes` and
   no `ReadHeaderTimeout`, app/app.go:117-122 at 4961b6d), the number of
   open connections, the bytes the kernel holds in their send buffers,
@@ -184,8 +183,8 @@ thetraveler's acceptance, which deploys anyway (owner).
   never in a log line or to anyone else.
 - A panic in one tool call stopping the process.
 - An existing consumer breaking on upgrade, beyond the exceptions in
-  goal 8: three accepted by the owner, and the fourth, `X-Request-Id`,
-  proposed to the owner.
+  goal 8: all four accepted by the owner, `X-Request-Id` among
+  them.
 - App code importing the MCP SDK or the JWT libraries directly
   (docs/BEST_PRACTICES.md §6).
 - A paid resource appearing without the owner opting in.
@@ -222,7 +221,7 @@ An app uses it or `pkg/auth`, never both (below).
 | `pkg/postgres` `connect` (pkg/postgres/service.go:120) | The DSN is built by a new unexported function, `dsn(config map[string]interface{}) (string, error)`, which `connect` calls; `connect` panics with its error before opening anything. `dsn` escapes the user and password with `url.UserPassword` (owner), so a credential containing `@`, `/`, `:`, `?` or `#` round-trips, and a DSN whose credentials need no escaping is byte-identical to today. When the connection fails, `connect` replaces the raw password, its escaped form and the whole DSN with `xxxxx` in the error's text before logging it, and in any panic text it raises (owner). An empty password skips the raw and escaped replacements, and the whole-DSN replacement always applies. A non-empty password is replaced wherever it appears, so a short development password such as `password` also hides that word in the error text (owner). `connect` opens the driver through an unexported variable, `open`, which tests replace. `dsn` reads `postgres_sslmode` with a checked type assertion. Absent or empty: the DSN is byte-identical to today. One of `disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full`: the DSN ends `?sslmode=<value>`. Anything else: `postgres: postgres_sslmode must be one of disable, allow, prefer, require, verify-ca, verify-full`. With `ENV=PRODUCTION` (owner): anything but `require`, `verify-ca` or `verify-full` gives `postgres: in production postgres_sslmode must be require, verify-ca or verify-full`; an empty `postgres_user` gives `postgres: in production postgres_user must be set`, and likewise for `postgres_password`. | Outside production, no change unless a credential was stored percent-encoded, which must now be stored raw (owner). In production, an app must set a TLS mode, a user and a password (owner). |
 | `pkg/http` | Gains `HasAuthMiddleware() bool`, which returns whether the hook is non-nil, so `SetAuthMiddleware(nil)` clears it (owner). Gains `GetBytes(ctx context.Context, url string, maxBytes int64) (status int, body []byte, err error)`. It sends through the shared client's transport with the shared client's 10 s timeout (pkg/http/http.go:29), in a client that refuses redirects: a `3xx` comes back as its status, with no error, and is not followed. It honours `ctx`'s deadline, fails before reading when `Content-Length` passes `maxBytes`, and stops reading once the body passes it. | Additive. `GET` and `POST` are unchanged and still follow redirects. |
 | `pkg/http/apierror` | Gains `Unavailable(detail)` (503, code `unavailable`) and `TooLarge(detail)` (413, code `payload_too_large`). | Additive. |
-| `pkghttp.RequestID` (pkg/http/middleware.go:35-46) | In §2, it keeps a client's `X-Request-Id` only when the value is 1 to 64 bytes, each one of `A-Z`, `a-z`, `0-9`, `.`, `_` and `-`. Any other value is treated as absent: it is replaced by 16 random hex digits, which the response header, the context and every log line then carry. Today it keeps any value as sent (middleware.go:36-41), with no length limit, since `Run`'s server sets no `MaxHeaderBytes` (app/app.go:117-122 at 4961b6d), so a header can reach Go's default 1 MiB, and `RequestLogger` (middleware.go:115) and `pkg/mcp` log it. | A client id outside that form, such as one over 64 bytes or holding `:` or a space, is replaced in the response header and the logs, in every app: goal 8's fourth exception **(proposed to the owner)**. A UUID is kept. No code in this repo or recruiter sends an id of its own outside tests (Decisions). |
+| `pkghttp.RequestID` (pkg/http/middleware.go:35-46) | In §2, it keeps a client's `X-Request-Id` only when the value is 1 to 64 bytes, each one of `A-Z`, `a-z`, `0-9`, `.`, `_` and `-`. Any other value is treated as absent: it is replaced by 16 random hex digits, which the response header, the context and every log line then carry. Today it keeps any value as sent (middleware.go:36-41), with no length limit, since `Run`'s server sets no `MaxHeaderBytes` (app/app.go:117-122 at 4961b6d), so a header can reach Go's default 1 MiB, and `RequestLogger` (middleware.go:115) and `pkg/mcp` log it. | A client id outside that form, such as one over 64 bytes or holding `:` or a space, is replaced in the response header and the logs, in every app: goal 8's fourth exception **(owner)**. A UUID is kept. No code in this repo or recruiter sends an id of its own outside tests (Decisions). |
 | `pkghttp.TimeoutMW` (pkg/http/middleware.go:151-183) | In §3, its body after the `Upgrade` check moves, unchanged, into a new exported function, `Buffered(d time.Duration, log logger.Logger) Middleware`: a context with deadline `d`, the next handler run on a goroutine into a `bufferedWriter`, its panic recovered and raised again on the caller's goroutine, or the buffered status, headers and body copied to the client, or `apierror.Timeout()` written when the deadline comes first. `TimeoutMW(d)` becomes its `Upgrade` check followed by `Buffered(d, nil)`. With a logger, a panic that arrives after the `504` is written is logged as `panic after timeout`, with `request_id`, `panic_type` (`%T`) and a stack of at most 32 frames of function names with file:line, never the value; with nil, it is dropped as today. The goroutine hands its panic over under one lock, so a panic is either raised or logged, never both and never neither. `pkg/mcp` calls `Buffered(callDeadline, log)` (API contract, "The cut and the answer"). | None: `TimeoutMW`'s signature, its answers and its dropped late panic are as today (C1). |
 | `main.go` | `app.ListenAddr("localhost", 8080)` replaces the literals (lines 62-63). The Postgres fields gain `env:` tags `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DATABASE`; all five are strings today. A new field `SSLMode string`, with `yaml:"sslmode"`, `config:"postgres_sslmode"` and `env:"POSTGRES_SSLMODE"`, joins them. `Ticketmaster.APIKey` gains `env:"TICKETMASTER_API_KEY"`. No `app.MCP` entry. | Same address and config unless those variables are set. |
 | `config.yml` | `ticketmaster.api_key` becomes empty (owner). `postgres.user` and `postgres.password` become empty (owner). `postgres.sslmode: require` is added. | Production reads them from the environment. A missing Postgres variable fails at connect instead of using a known password. Nothing in this repo calls Ticketmaster: `ticketmaster.Service` is resolved but no code uses it. |
@@ -1163,7 +1162,7 @@ measurements ("How we'll know it works").
   the whole request before any place is taken, the open connections, and
   the kernel's send buffers ("What breaks first", and the last bullet
   below); they are the `pkg/http` server-limits follow-up's (Non-goals)
-  **(proposed to the owner)**.
+  **(owner)**.
 
 Measured with `GOMAXPROCS` of 1, 2 and 4 and `GOMEMLIMIT=400MiB`, except
 where a bullet says otherwise:
@@ -1204,7 +1203,7 @@ where a bullet says otherwise:
   limit and the places, and a host that charges socket memory to the
   process's container, as cgroup v2 does, counts them. Only a cap on
   open connections bounds them, which is the server-limits follow-up's
-  (Non-goals) **(proposed to the owner)**.
+  (Non-goals) **(owner)**.
 
 Revision 17's figures, for comparison: with 64 places and `TimeoutMW`
 holding each answer after `pkg/mcp` returned, 300 such clients held 432.5
@@ -1278,7 +1277,7 @@ rotated key by at most 10 s.
 
 **What breaks first.** Today, before the `pkg/http` server-limits
 follow-up, memory, through request headers, which this design does not
-bound (Non-goals) **(proposed to the owner)**. `Run`'s server sets no
+bound (Non-goals) **(owner)**. `Run`'s server sets no
 `MaxHeaderBytes` and no `ReadHeaderTimeout` (app/app.go:117-122 at
 4961b6d), so net/http reads up to its default 1 MiB of headers a
 request, plus 4,096 bytes (src/net/http/server.go:931-942 at go1.25.0),
@@ -1388,8 +1387,7 @@ what Go does not count, such as the binary: in B2 the resident set
 peaked at most 172.9 MiB, against Go's own 165.5 MiB. The kernel's
 send buffers for clients that do not read, about 0.77 MiB a connection
 with default buffers, grow with the number of open connections, which
-the `pkg/http` server-limits follow-up bounds (Non-goals) **(proposed to
-the owner)**. In production a connector does not start without a memory
+the `pkg/http` server-limits follow-up bounds (Non-goals) **(owner)**. In production a connector does not start without a memory
 limit: `mountConnector` panics when `debug.SetMemoryLimit(-1)` returns
 `math.MaxInt64` ("Registration mistakes"; D6). A limit above what the
 host has cannot be seen from inside the process, so it is not checked;
@@ -1560,7 +1558,7 @@ the client's `X-Request-Id` only when that is 1 to 64 bytes of `A-Z`,
 `a-z`, `0-9`, `.`, `_` and `-`, else 16 random hex digits (Fit, the
 `pkghttp.RequestID` row), so a header's other content never reaches a
 log line. That rule applies to every app, goal 8's fourth exception
-**(proposed to the owner)**.
+**(owner)**.
 
 - **Handler errors.** The log gets one field, `error_types`, a string,
   and no message. Its value is the type names, as `%T` prints them, of
@@ -1629,8 +1627,7 @@ On other routes the bypass stays as it is. Narrowing it to a real
 handshake, a `GET` with `Connection: Upgrade` and `Sec-WebSocket-Key`,
 changes which requests every app's routes cut, a change to goal 8 for
 apps with no connector, so it goes to the `pkg/http` server-limits
-follow-up with `TimeoutMW`'s buffer (Non-goals) **(proposed to the
-owner)**.
+follow-up with `TimeoutMW`'s buffer (Non-goals) **(owner)**.
 
 **DNS-rebinding check off.** The SDK refuses a request that arrives on a
 loopback address with a non-loopback `Host`. It answered `403` to
@@ -1675,8 +1672,8 @@ to AuthKit, never to the app. The app never forwards a caller's token.
 | A production Postgres user or password not set | Startup panics, naming the key (owner). |
 | A host without `ENV=PRODUCTION` | Startup panics with `loading config file`, since `local.yml` is not deployed (owner). |
 | Callers sending bodies slowly, or slow handlers, fill the reader places | `503 connector busy` with `Retry-After: 1`. |
-| A client does not read its answer | Its reader place is held until the write ends, at most until the server's 15 s write timeout; then the write fails and the place is freed. One subject's 8 places fill first, and its further requests get `503 connector busy` while other subjects are served. When the kernel's send buffer takes the whole answer, as default buffers do, the place is freed at once and the bytes wait in the kernel, about 0.77 MiB a connection, until the client reads or the connection closes; only the server-limits follow-up's cap on open connections bounds them (Non-goals) **(proposed to the owner)**. |
-| The process is killed for using too much memory (owner) | Every request in flight is lost, and its caller sees the connection drop. The host restarts the process, which starts with no keys held, so the first signed-in request fetches the key set, subject to the 10 s limit (Scaling, "Key set"). Today, before the `pkg/http` server-limits follow-up, about 34 connections that each send 1 MiB of header lines, with no token, do it on a 512 MiB host whatever this design does (Scaling, "What breaks first") **(proposed to the owner)**; the follow-up gates public use. Within the connector's share, requests in progress hold at most 40 × the app's heaviest shape, 152.8 MiB live for the framework's (Scaling, "Memory"), so beyond headers and connections it takes a host under 512 MiB, an app whose `In` decodes to more than its B2 run measured, or an app whose own heap passes what the host has left, which `GOMEMLIMIT` delays by making the collector work harder (Infrastructure, "Host memory"). In production a connector does not start without a memory limit (D6). |
+| A client does not read its answer | Its reader place is held until the write ends, at most until the server's 15 s write timeout; then the write fails and the place is freed. One subject's 8 places fill first, and its further requests get `503 connector busy` while other subjects are served. When the kernel's send buffer takes the whole answer, as default buffers do, the place is freed at once and the bytes wait in the kernel, about 0.77 MiB a connection, until the client reads or the connection closes; only the server-limits follow-up's cap on open connections bounds them (Non-goals) **(owner)**. |
+| The process is killed for using too much memory (owner) | Every request in flight is lost, and its caller sees the connection drop. The host restarts the process, which starts with no keys held, so the first signed-in request fetches the key set, subject to the 10 s limit (Scaling, "Key set"). Today, before the `pkg/http` server-limits follow-up, about 34 connections that each send 1 MiB of header lines, with no token, do it on a 512 MiB host whatever this design does (Scaling, "What breaks first") **(owner)**; the follow-up gates public use. Within the connector's share, requests in progress hold at most 40 × the app's heaviest shape, 152.8 MiB live for the framework's (Scaling, "Memory"), so beyond headers and connections it takes a host under 512 MiB, an app whose `In` decodes to more than its B2 run measured, or an app whose own heap passes what the host has left, which `GOMEMLIMIT` delays by making the collector work harder (Infrastructure, "Host memory"). In production a connector does not start without a memory limit (D6). |
 | A bad release of the framework | An app goes back to the previous tag. There is no data to undo. |
 
 **Rollback limit.** An app that moved a secret to an `env:` tag cannot go
@@ -2554,7 +2551,7 @@ evidence only).
   - `pkghttp.HasAuthMiddleware`, `pkghttp.GetBytes`,
     `apierror.Unavailable`, and `pkghttp.RequestID` keeping only a client
     id of 1 to 64 bytes of `[A-Za-z0-9._-]`, in every app (goal 8's
-    fourth exception, proposed to the owner).
+    fourth exception, owner).
   - jwt and jwkset.
   - The sign-in docs and the ownership rule, and in `pkg/http/CLAUDE.md`
     the `RequestID` rule.
@@ -2977,7 +2974,7 @@ the sign-in requirement. thetraveler requires v0.6.0.
   to the `pkg/http` server-limits follow-up, which must merge before any
   app built on this design is opened to the public: header size and the
   time to send headers, open connections, the kernel's send buffers and
-  `TimeoutMW`'s buffer on other routes **(proposed to the owner)**. Why:
+  `TimeoutMW`'s buffer on other routes **(owner)**. Why:
   headers are read before sign-in and before any place, on every route.
   About 34 connections of 1 MiB header lines, with no token, exhaust a
   512 MiB host, and 40 signed-in places with such headers held 604.6 MiB
@@ -3097,7 +3094,7 @@ the sign-in requirement. thetraveler requires v0.6.0.
 - `pkghttp.RequestID` keeps a client's `X-Request-Id` only when it is 1
   to 64 bytes of `[A-Za-z0-9._-]`, and otherwise makes 16 random hex
   digits, in §2, in every app, as goal 8's fourth exception
-  **(proposed to the owner)**. Why: today it keeps any value as sent
+  **(owner)**. Why: today it keeps any value as sent
   (pkg/http/middleware.go:36-41 at 4961b6d), up to Go's default 1 MiB of
   headers, and the framework's and the connector's log lines carry it,
   so a caller could put a tool argument into every log line of its
