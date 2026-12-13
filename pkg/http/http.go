@@ -9,7 +9,9 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/http/httptrace"
 	"reflect"
+	"sync/atomic"
 	"time"
 
 	"github.com/aghchan/simplegoapp/pkg/http/apierror"
@@ -28,17 +30,31 @@ var (
 	}
 
 	httpClient = &http.Client{Timeout: 10 * time.Second}
-	// noRedirectClient shares httpClient's timeout and transport but hands a
-	// 3xx back to the caller instead of following it.
+	// noRedirectClient is GetBytes's client: httpClient's fixed 10s timeout
+	// and transport, and the shared noRedirect rule.
 	noRedirectClient = &http.Client{
-		Timeout:   httpClient.Timeout,
-		Transport: httpClient.Transport,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
+		Timeout:       httpClient.Timeout,
+		Transport:     httpClient.Transport,
+		CheckRedirect: noRedirect,
 	}
-	errBodyTooLarge = errors.New("http: response body too large")
-	upgrader        = websocket.Upgrader{
+	// ErrTooLarge is returned when a response body, or its Content-Length,
+	// passes the caller's limit.
+	ErrTooLarge = errors.New("http: response body too large")
+	// ErrNotSent is returned by PostBytes when the transport asked for a
+	// connection and none was made, so no byte of the request was written: a
+	// refused or failed dial, DNS, or TLS.
+	ErrNotSent = errors.New("http: request not sent")
+	// errBodyTooLarge is a second name for ErrTooLarge.
+	errBodyTooLarge = ErrTooLarge
+	// postDefaultTimeout bounds PostBytes only when its ctx has no deadline.
+	postDefaultTimeout = 10 * time.Second
+	// postClient is PostBytes's client: no fixed timeout, since PostBytes
+	// ends at its ctx's deadline, and the shared noRedirect rule.
+	postClient = &http.Client{
+		Transport:     httpClient.Transport,
+		CheckRedirect: noRedirect,
+	}
+	upgrader = websocket.Upgrader{
 		CheckOrigin: func(r *http.Request) bool {
 			return true
 		},
@@ -49,6 +65,7 @@ var (
 type (
 	ResponseWriter = http.ResponseWriter
 	Request        = http.Request
+	Header         = http.Header
 )
 
 func GET(url string, params map[string]interface{}, response interface{}) error {
@@ -122,9 +139,47 @@ func POST(url string, body, response interface{}) error {
 	return nil
 }
 
+// noRedirect hands a 3xx back to the caller instead of following it. GetBytes
+// and PostBytes share it.
+func noRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
+// readBounded reads at most maxBytes of resp's body, a maxBytes below 0
+// counting as 0. A Content-Length or body over maxBytes returns ErrTooLarge.
+// GetBytes and PostBytes share it.
+func readBounded(resp *http.Response, maxBytes int64) ([]byte, error) {
+	if maxBytes < 0 {
+		maxBytes = 0
+	}
+	if resp.ContentLength > maxBytes {
+		return nil, ErrTooLarge
+	}
+
+	// Read maxBytes, then probe for one more byte: maxBytes+1 would overflow
+	// at math.MaxInt64.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) == maxBytes {
+		var probe [1]byte
+		n, err := io.ReadFull(resp.Body, probe[:])
+		if n > 0 {
+			return nil, ErrTooLarge
+		}
+		if err != nil && err != io.EOF {
+			return nil, err
+		}
+	}
+
+	return body, nil
+}
+
 // GetBytes fetches url without following redirects and reads at most maxBytes
-// of the body. Every status returns with a nil error; a Content-Length or
-// body over maxBytes returns errBodyTooLarge.
+// of the body, a maxBytes below 0 counting as 0. Every status returns with a
+// nil error; a Content-Length or body over maxBytes returns ErrTooLarge. The
+// call ends at ctx's deadline or after a fixed 10s, whichever comes first.
 func GetBytes(ctx context.Context, url string, maxBytes int64) (status int, body []byte, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -137,19 +192,84 @@ func GetBytes(ctx context.Context, url string, maxBytes int64) (status int, body
 	}
 	defer resp.Body.Close()
 
-	if resp.ContentLength > maxBytes {
-		return resp.StatusCode, nil, errBodyTooLarge
-	}
-
-	body, err = io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	body, err = readBounded(resp, maxBytes)
 	if err != nil {
 		return resp.StatusCode, nil, err
 	}
-	if int64(len(body)) > maxBytes {
-		return resp.StatusCode, nil, errBodyTooLarge
-	}
 
 	return resp.StatusCode, body, nil
+}
+
+// PostBytes posts body to url with the caller's header, adding no
+// Content-Type of its own, without following redirects, and reads at most
+// maxBytes of the response, a maxBytes below 0 counting as 0. Every status
+// returns with a nil error. Once the response headers have arrived, status and
+// respHeader come back with every outcome; a failure before them returns 0 and
+// a nil header. The call ends at ctx's deadline, or after 10s when ctx has
+// none. Errors, told apart with errors.Is, in this order:
+//   - ctx.Err() alone when the call's ctx has ended, whatever else failed;
+//   - ErrNotSent when the transport asked for a connection and none was made
+//     (a refused or failed dial, DNS, or TLS), so no byte was written;
+//   - ErrTooLarge when the body or its Content-Length passes maxBytes;
+//   - a plain error otherwise: a failure after a connection was made, which
+//     may follow a write; a request that cannot be built or that the
+//     transport refuses before asking for a connection (a bad URL, scheme,
+//     host or header); and a transport that fires neither hook.
+//
+// Only ErrNotSent is safe to retry. A header holding Idempotency-Key or
+// X-Idempotency-Key lets net/http replay the request on a new connection
+// after a reused one failed.
+func PostBytes(ctx context.Context, url string, header Header, body []byte, maxBytes int64) (status int, respHeader Header, respBody []byte, err error) {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, postDefaultTimeout)
+		defer cancel()
+	}
+
+	// net/http's *Transport fires GetConn once a request has passed its own
+	// header, scheme and host checks, and GotConn before any byte is written,
+	// on HTTP/1.1 and HTTP/2, on each attempt. So GetConn without GotConn
+	// means nothing was written, and a GotConn on any attempt makes the error
+	// plain. The flags belong to this call's own trace.
+	var asked, connected atomic.Bool
+	trace := &httptrace.ClientTrace{
+		GetConn: func(string) { asked.Store(true) },
+		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+	}
+	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		if ctx.Err() != nil {
+			return 0, nil, nil, ctx.Err()
+		}
+		return 0, nil, nil, err
+	}
+	for k, v := range header {
+		req.Header[k] = append([]string(nil), v...)
+	}
+
+	resp, err := postClient.Do(req)
+	if err != nil {
+		// ctx.Err(), not err: net/http reports context.Cause(ctx), which can
+		// hide Canceled.
+		if ctx.Err() != nil {
+			return 0, nil, nil, ctx.Err()
+		}
+		if asked.Load() && !connected.Load() {
+			return 0, nil, nil, fmt.Errorf("%w: %w", ErrNotSent, err)
+		}
+		return 0, nil, nil, err
+	}
+	defer resp.Body.Close()
+
+	respBody, err = readBounded(resp, maxBytes)
+	if err != nil {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		return resp.StatusCode, resp.Header, nil, err
+	}
+
+	return resp.StatusCode, resp.Header, respBody, nil
 }
 
 type Controller struct {
