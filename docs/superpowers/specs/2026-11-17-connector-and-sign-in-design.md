@@ -247,7 +247,7 @@ what its callers saw on upgrade. §3 does not change them.
 | `app` package logger | `NewApp` gets its logger from an unexported package variable, `newLogger = logger.NewService` (app/app.go:21) (owner). Only `app`'s own tests replace it. | No change: the same logger is built. |
 | `App.Run` chain (app/app.go:97-128) | Built by `Handler()` (:97-112), which `Run` serves (:116). The auth slot (:110) holds `pkghttp.Auth()` when no `auth.Service` is registered, and the service's middleware when one is. Only one of them can be set (:67-69). The chain's inner end is `App.inner` (**`mount`**, "Applies"). | Same chain for today's apps. |
 | `app` interface (app/app.go:15-18) | Has `Handler() http.Handler`, the chain `Run` serves. | Additive. Tests use it with `httptest`. |
-| `auth.Service` (pkg/auth/service.go:33-45) | Has `PublicPaths() []string` (:42-44, 85-87; API contract). | An `auth.Service` fake gains the method. v0.5.0 is the first tag that holds the interface. |
+| `auth.Service` (pkg/auth/service.go:33-45) | Has `PublicPaths() []string` (:42-44, 85-87; API contract). | An `auth.Service` fake gains the method. The first tag after 3eeac61 holds the interface (Delivery). |
 | Config flattening (app/config.go:29-59) | For a field with an `env:` tag, `os.LookupEnv` is read first (:47). Set and not empty: its value replaces the YAML value in the struct and in the flat map. Otherwise: the YAML value is exported (:50). `env:` is for string fields only. A tagged field of another type panics with `config: <Section>.<Field> has an env tag but is not a string` (:43-45). The config file stays required (:16-19). | Changed only when a tagged variable was already set at startup: before, YAML overwrote it; now it wins (owner). `main.go:23` (`TWILIO_PHONE_NUMBER`) was this repo's one tag before §1. |
 | `pkg/postgres` `connect` (pkg/postgres/service.go:115) | The DSN is built by an unexported function, `dsn(config map[string]interface{}) (string, error)` (pkg/postgres/dsn.go:19), which `connect` calls; `connect` panics with its error before opening anything. `dsn` escapes the user and password with `url.UserPassword` (owner), so a credential containing `@`, `/`, `:`, `?` or `#` round-trips, and a DSN whose credentials need no escaping is byte-identical to the one before §1. When the connection fails, `connect` replaces the raw password, its escaped form and the whole DSN with `xxxxx` in the error's text before logging it, and in any panic text it raises (owner). An empty password skips the raw and escaped replacements, and the whole-DSN replacement always applies. A non-empty password is replaced wherever it appears, so a short development password such as `password` also hides that word in the error text (owner). `connect` opens the driver through an unexported variable, `open` (service.go:111), which tests replace. `dsn` reads `postgres_sslmode` with a checked type assertion. Absent or empty: the DSN is byte-identical to the one before §1. One of `disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full`: the DSN ends `?sslmode=<value>`. Anything else: `postgres: postgres_sslmode must be one of disable, allow, prefer, require, verify-ca, verify-full`. With `ENV=PRODUCTION` (owner): anything but `require`, `verify-ca` or `verify-full` gives `postgres: in production postgres_sslmode must be require, verify-ca or verify-full`; an empty `postgres_user` gives `postgres: in production postgres_user must be set`, and likewise for `postgres_password`. | Outside production, no change unless a credential was stored percent-encoded, which must now be stored raw (owner). In production, an app must set a TLS mode, a user and a password (owner). |
 | `pkg/http` | `HasAuthMiddleware() bool` (middleware.go:212-213) returns whether the hook is non-nil, so `SetAuthMiddleware(nil)` clears it (owner). `GetBytes(ctx context.Context, url string, maxBytes int64) (status int, body []byte, err error)` (http.go:179-201) sends through `noRedirectClient` (:33-39), which has the shared client's transport and its fixed 10 s timeout and refuses redirects through the `noRedirect` rule it shares with `PostBytes`: a `3xx` comes back as its status, with no error, and is not followed. It ends at `ctx`'s deadline or after the fixed 10 s, whichever is first, and reads through `readBounded` (:150-177), which fails with `ErrTooLarge` before reading when `Content-Length` passes `maxBytes` and stops reading once the body passes it. | Additive. `GET` and `POST` are unchanged and still follow redirects. |
@@ -2864,10 +2864,14 @@ only). §1 and §2 are on main; what is left to build is one PR, §3.
   - `docs/BEST_PRACTICES.md` §4 and §7.
   - Tests D1–D5.
   - After it merged, the owner rotates the Ticketmaster key.
-- **§2 Sign-in**: on main at 3eeac61. v0.5.0 is tagged from main
-  by the `release` workflow of the release-tags design
-  (docs/superpowers/specs/2026-12-03-release-tags-design.md) before §3's
-  PR opens. What shipped, checked against main at 396643b:
+- **§2 Sign-in**: on main at 3eeac61, not yet tagged. v0.5.0 is tagged
+  from main, with the owner's approval, by the `release` workflow of the
+  release-tags design
+  (docs/superpowers/specs/2026-12-03-release-tags-design.md) once that
+  workflow is built; only its design is on main at 396643b. §3's PR does
+  not wait for the tag: if §3 merges first, v0.6.0 is the first tag that
+  holds sign-in and v0.5.0 is never made. What shipped, checked against
+  main at 396643b:
   - `pkg/auth` and `pkg/auth/authtest`.
   - `Handler()`, the `newLogger` variable, the `App.inner` field, and in
     `router.go` `mount`, which returns the **Public-path dispatch**, with
@@ -3837,8 +3841,8 @@ thetraveler part 3's precondition).
   app route can answer a public path with no token. Over: shipping them in
   §3, which revision 8 chose because no app registers sign-in before
   thetraveler. Accepts: §2 shipped them; it merged at 3eeac61 with
-  A16 and A17 on main, and v0.5.0 is tagged from main by the
-  release-tags workflow before §3's PR opens (Delivery).
+  A16 and A17 on main, so whichever tag is first to hold sign-in,
+  v0.5.0 or v0.6.0, holds them too (Delivery).
 - The connector is stateless with JSON responses, tools only, and one
   endpoint per app **(designer's call)**. Why: tools over request and
   response cover the need (Non-goals); one JSON body fits the cut and
