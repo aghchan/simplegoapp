@@ -147,7 +147,8 @@ no app built on this design is opened to the public (Non-goals,
 11. A connector that cannot serve a tool as declared stops startup: every
     mistake in "Registration mistakes", the `In` shape checks included,
     is a startup panic with a message naming the offending value. The
-    shape checks (owner) are there because jsonschema-go and
+    shape checks (owner; the fifth, sixth and seventh are designer's calls
+    extending that ruling) are there because jsonschema-go and
     encoding/json read those `In` shapes differently, so a tool would
     accept arguments it then drops or cannot decode, not because a
     thetraveler field needs them. Done: M14.
@@ -422,9 +423,9 @@ func (Heap) Bound() uint64 // 2 × 40 × PeakLive + Baseline, held under 400 MiB
   so an embedded field must be a struct or a pointer to one and its
   `json` tag may hold only options, such as `,omitempty`; no field may
   use the `,string` option; no two fields of one struct, promoted ones
-  included, may share a JSON name; and no promoted field may be hidden
-  by a field of the same Go name with another JSON name ("Registration
-  mistakes"). A type whose pointer has `UnmarshalJSON` or
+  included, may share a JSON name; and no field that encoding/json would
+  decode may be hidden from the schema by a field of the same Go name
+  ("Registration mistakes", the fifth check). A type whose pointer has `UnmarshalJSON` or
   `UnmarshalText` in its method set decodes itself, and what it accepts
   is the app's; an embedded field of such a type, or a pointer to an
   unexported struct, is a registration mistake. Unknown fields are
@@ -689,7 +690,8 @@ struct whose JSON object holds both, the one the walk is in. `<json>`
 is the JSON name the two fields share.
 
 **The shape walk** (in `pkg/mcp/tool.go`, §3; an owner ruling with
-the checks above, which revision 19 extends as designer's calls).
+the checks above, which revisions 19 and 20 extend as designer's
+calls).
 `inputSchema` (pkg/mcp/tool.go:62-69 at 4961b6d) infers the schema, then
 walks `In`'s type once with `checkIn`, which replaces
 `dropPointerRequired` (tool.go:71-114) and keeps its job: dropping
@@ -3785,14 +3787,14 @@ thetraveler part 3's precondition).
   seventh (the embedded decoder) **(designer's call)**. Why: the
   seventh runs first on a struct, before the walk asks whether the
   struct decodes itself, so it reads best last in the list, after the
-  checks that look at one field. Over: the brief's order, QLT-39 before
-  QLT-40. Accepts: nothing beyond the numbering.
+  checks that look at one field. Over: numbering them in the order the review raised
+  them, QLT-39 before QLT-40. Accepts: nothing beyond the numbering.
 - The `app/` gate in M23 counts entries in the test's own tool, not in
   `pkg/mcp`'s internals **(designer's call)**. Why: an `app` test can
   read only what `pkg/mcp` exports, so a gate on an unexported counter
   could not be built there (review FUN-70). The tool's handler counts
   itself in and blocks, so the test sees 8 entered and the ninth
-  refused before handler step 2. Over: exporting a counter for tests,
+  refused at the front's step 2, before any handler. Over: exporting a counter for tests,
   which adds API for one test. Accepts: the gate proves the places from
   outside, through a tool, not the semaphore itself.
 - `pkg/mcp/mcptest`, an exported test helper, measures an app's
