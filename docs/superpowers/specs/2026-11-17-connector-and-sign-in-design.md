@@ -3296,7 +3296,8 @@ the sign-in requirement. thetraveler requires v0.6.0.
   non-struct embedded one, and an embedded struct's tag may hold only
   options such as `,omitempty`; a number sent quoted is declared as a
   string and converted by the handler; and what a type with its own
-  `UnmarshalJSON` or `UnmarshalText` accepts, the walk does not enter, so
+  `UnmarshalJSON` or `UnmarshalText` accepts, the walk does not check
+  (it enters such a type for the pointer job alone, the next entry), so
   keeping it in step with the schema is the app's.
 - Revision 19 extends the shape walk **(designer's calls, extending the
   owner's ruling that `In` shapes the schema and the decoder read
