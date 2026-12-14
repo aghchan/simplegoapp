@@ -114,7 +114,8 @@ no app built on this design is opened to the public (Non-goals,
      with 16 random hex digits, in the response header, the context and
      the log lines (Fit, the `pkghttp.RequestID` row) **(owner)**
 
-   Done: C1, A15, D3, L1. The first three shipped in §1. The fourth is
+   Done: C1, A15, D3, L1, T1 and T3's `TimeoutMW` case. The first three
+   exceptions shipped in §1. The fourth is
    not on main: `RequestID` still keeps any client id
    (pkg/http/middleware.go:34-46 at 396643b), so it ships in §3's PR,
    with L1's `X-Request-Id` cases. `TimeoutMW`'s body moves into
@@ -216,7 +217,8 @@ app, which goal 8 rules out. An app with no sign-in and no connector logs
 ## Fit with existing features
 
 Code citations in this design are to main at 396643b, unless they name
-another commit. §1 (v0.4.0) and §2 (3eeac61) are on main, and so
+another commit. §1 (b3b4b7a) and §2 (3eeac61) are on main, untagged on
+origin (Delivery), and so
 is web pages §1 (PR #36), which changed `pkg/http`: `GetBytes` now shares
 `noRedirect` and `readBounded` with the new `PostBytes`, and `ErrTooLarge`
 is exported (pkg/http/http.go:32-56, 150-201). `pkg/mcp` is cited at
@@ -236,7 +238,7 @@ An app uses it or `pkg/auth`, never both (below).
 | `router.go` (app/router.go) | All parsing of the routes slice is here. `mount` (:183-215) builds the **Public-path dispatch** (:161-179); `methodNotAllowed` (:47-49) serves `newRouter` (:97) and the dispatch; `HealthController.GET` (:41-43) calls `health` (:45). | It gains the `app.MCP` entry kind, an unexported `mcpRoute` value, as `app.Spec`'s is a `specRoute` (:22-35); `takeMCP`, which takes the entry out of the slice and raises the second-entry panic; `mountConnector`, which mounts the connector with every other connector registration panic; and `connectorMatch`. `app/CLAUDE.md`'s "Router rules" (app/CLAUDE.md:27-45) list the third entry kind and say that the connector clash check sees only routes that a request carrying just the method and the path meets ("Registration mistakes"). | Unchanged for `app.Spec` and path pairs. `router_test.go` calls `newRouter` as before. |
 | `injectFields` (app/router.go:51-83) | An unexported field panics inside reflect, at `field.Set` (:81). | Before injecting a field, it panics with `field <Name> of <Type> is unexported; injected fields must be exported` when the field cannot be set. Tool sets use it too. | The panic now names the field. Existing messages are unchanged (router_test.go:47-57). |
 | `pkghttp.RequestID` (pkg/http/middleware.go:34-46) | Keeps any client `X-Request-Id` as sent (:36-41), with no length limit, since `Run`'s server sets no `MaxHeaderBytes` (app/app.go:115-120), so a header can reach Go's default 1 MiB, and `RequestLogger` (middleware.go:115) logs it. §2 did not ship the rule below. | It keeps a client's `X-Request-Id` only when the value is 1 to 64 bytes, each one of `A-Z`, `a-z`, `0-9`, `.`, `_` and `-`. Any other value is treated as absent: it is replaced by 16 random hex digits, which the response header, the context and every log line then carry. `pkg/http/CLAUDE.md` gains the rule. | A client id outside that form, such as one over 64 bytes or holding `:` or a space, is replaced in the response header and the logs, in every app: goal 8's fourth exception **(owner)**. A UUID is kept. No code in this repo or recruiter sends an id of its own outside tests (Decisions). |
-| `pkghttp.TimeoutMW` (pkg/http/middleware.go:151-183) | After its `Upgrade` check (:157-160), it runs the handler on a goroutine into a `bufferedWriter`; the goroutine sends `recover()` into a channel of one (:166-170); a panic that arrives first is raised again (:173-176), else the buffer is copied (:177) or `apierror.Timeout()` written at the deadline (:178-179). A panic after the `504` goes into the channel, which no one reads: it is dropped. | Its body after the `Upgrade` check moves into a new exported function, `Buffered(d time.Duration, log logger.Logger) Middleware`: a context with deadline `d`, the next handler run on a goroutine into a `bufferedWriter`, the buffered status, headers and body copied to the client, or `apierror.Timeout()` written when the deadline comes first. `TimeoutMW(d)` becomes its `Upgrade` check followed by `Buffered(d, nil)`. With nil, a panic on the goroutine is raised again on the caller's goroutine before the cut and dropped after it, as today. With a logger, every panic on the goroutine is logged and never raised (Security, "Logs and errors"): before the cut as `panic before timeout`, after which `Buffered` writes the `500` problem `Recover` writes (`apierror.Internal("internal server error")`, middleware.go:68); after the `504` as `panic after timeout`. Both lines carry `request_id`, `panic_type` (`%T`) and a stack of at most 32 frames of function names with file:line, never the value. An `http.ErrAbortHandler` is raised again in both modes, as `Recover` expects (:57-59). The goroutine hands its panic over under one lock, so the lock alone decides which side of the cut a panic is on. `pkg/mcp` calls `Buffered(callDeadline, log)` (API contract, "The cut and the answer"). | None: `TimeoutMW`'s signature, its answers, its re-raise before the cut and its dropped late panic are as today (T1, T3, T4). |
+| `pkghttp.TimeoutMW` (pkg/http/middleware.go:151-183) | After its `Upgrade` check (:157-160), it runs the handler on a goroutine into a `bufferedWriter`; the goroutine sends `recover()` into a channel of one (:166-170); a panic that arrives first is raised again (:173-176), else the buffer is copied (:177) or `apierror.Timeout()` written at the deadline (:178-179). A panic after the `504` goes into the channel, which no one reads: it is dropped. | Its body after the `Upgrade` check moves into a new exported function, `Buffered(d time.Duration, log logger.Logger) Middleware`: a context with deadline `d`, the next handler run on a goroutine into a `bufferedWriter`, the buffered status, headers and body copied to the client, or `apierror.Timeout()` written when the deadline comes first. `TimeoutMW(d)` becomes its `Upgrade` check followed by `Buffered(d, nil)`. With nil, a panic on the goroutine is raised again on the caller's goroutine before the cut and dropped after it, as today. With a logger, every panic on the goroutine is logged and never raised (Security, "Logs and errors"): before the cut as `panic before timeout`, after which `Buffered` writes the `500` problem `Recover` writes (`apierror.Internal("internal server error")`, middleware.go:68); after the `504` as `panic after timeout`. Both lines carry `request_id`, `panic_type` (`%T`) and a stack of at most 32 frames of function names with file:line, never the value. An `http.ErrAbortHandler` is raised again in both modes, as `Recover` expects (:57-59). The goroutine hands its panic over under one lock, so the lock alone decides which side of the cut a panic is on. An unexported package variable, `afterBuffered func()`, nil in production, is called as the last step of that goroutine, after it has logged its panic, handed it over to be raised, or dropped it, so a test can wait for that point; a run pays one nil check. `pkg/mcp` calls `Buffered(callDeadline, log)` (API contract, "The cut and the answer"). | None: `TimeoutMW`'s signature, its answers, its re-raise before the cut and its dropped late panic are as today (T1, T3, T4). |
 | `pkg/http/apierror` | `Unavailable(detail)` (503, code `unavailable`) exists (apierror.go:32-34). | Gains `TooLarge(detail)` (413, code `payload_too_large`). | Additive. |
 | `pkg/http/CLAUDE.md` | Documents `GetBytes` and `PostBytes` (:18-54) and says only websocket upgrades bypass the timeout (:59-60). | Gains `Buffered`, the `RequestID` rule, and, in the streaming line, that the connector skips `TimeoutMW` and runs `Buffered` inside its place. | Docs only. |
 
@@ -248,7 +250,7 @@ what its callers saw on upgrade. §3 does not change them.
 | `app` package logger | `NewApp` gets its logger from an unexported package variable, `newLogger = logger.NewService` (app/app.go:21) (owner). Only `app`'s own tests replace it. | No change: the same logger is built. |
 | `App.Run` chain (app/app.go:97-128) | Built by `Handler()` (:97-112), which `Run` serves (:116). The auth slot (:110) holds `pkghttp.Auth()` when no `auth.Service` is registered, and the service's middleware when one is. Only one of them can be set (:67-69). The chain's inner end is `App.inner` (**`mount`**, "Applies"). | Same chain for today's apps. |
 | `app` interface (app/app.go:15-18) | Has `Handler() http.Handler`, the chain `Run` serves. | Additive. Tests use it with `httptest`. |
-| `auth.Service` (pkg/auth/service.go:33-45) | Has `PublicPaths() []string` (:42-44, 85-87; API contract). | An `auth.Service` fake gains the method. The first tag after 3eeac61 holds the interface (Delivery). |
+| `auth.Service` (pkg/auth/service.go:33-45) | Has `PublicPaths() []string` (:42-44, 85-87; API contract). | An `auth.Service` fake gains the method. v0.5.0, released at 3eeac61 before §3 merges, is the first tag that holds the interface (Delivery). |
 | Config flattening (app/config.go:29-59) | For a field with an `env:` tag, `os.LookupEnv` is read first (:47). Set and not empty: its value replaces the YAML value in the struct and in the flat map. Otherwise: the YAML value is exported (:50). `env:` is for string fields only. A tagged field of another type panics with `config: <Section>.<Field> has an env tag but is not a string` (:43-45). The config file stays required (:16-19). | Changed only when a tagged variable was already set at startup: before, YAML overwrote it; now it wins (owner). `main.go:23` (`TWILIO_PHONE_NUMBER`) was this repo's one tag before §1. |
 | `pkg/postgres` `connect` (pkg/postgres/service.go:115) | The DSN is built by an unexported function, `dsn(config map[string]interface{}) (string, error)` (pkg/postgres/dsn.go:19), which `connect` calls; `connect` panics with its error before opening anything. `dsn` escapes the user and password with `url.UserPassword` (owner), so a credential containing `@`, `/`, `:`, `?` or `#` round-trips, and a DSN whose credentials need no escaping is byte-identical to the one before §1. When the connection fails, `connect` replaces the raw password, its escaped form and the whole DSN with `xxxxx` in the error's text before logging it, and in any panic text it raises (owner). An empty password skips the raw and escaped replacements, and the whole-DSN replacement always applies. A non-empty password is replaced wherever it appears, so a short development password such as `password` also hides that word in the error text (owner). `connect` opens the driver through an unexported variable, `open` (service.go:111), which tests replace. `dsn` reads `postgres_sslmode` with a checked type assertion. Absent or empty: the DSN is byte-identical to the one before §1. One of `disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full`: the DSN ends `?sslmode=<value>`. Anything else: `postgres: postgres_sslmode must be one of disable, allow, prefer, require, verify-ca, verify-full`. With `ENV=PRODUCTION` (owner): anything but `require`, `verify-ca` or `verify-full` gives `postgres: in production postgres_sslmode must be require, verify-ca or verify-full`; an empty `postgres_user` gives `postgres: in production postgres_user must be set`, and likewise for `postgres_password`. | Outside production, no change unless a credential was stored percent-encoded, which must now be stored raw (owner). In production, an app must set a TLS mode, a user and a password (owner). |
 | `pkg/http` | `HasAuthMiddleware() bool` (middleware.go:212-213) returns whether the hook is non-nil, so `SetAuthMiddleware(nil)` clears it (owner). `GetBytes(ctx context.Context, url string, maxBytes int64) (status int, body []byte, err error)` (http.go:179-201) sends through `noRedirectClient` (:33-39), which has the shared client's transport and its fixed 10 s timeout and refuses redirects through the `noRedirect` rule it shares with `PostBytes`: a `3xx` comes back as its status, with no error, and is not followed. It ends at `ctx`'s deadline or after the fixed 10 s, whichever is first, and reads through `readBounded` (:150-177), which fails with `ErrTooLarge` before reading when `Content-Length` passes `maxBytes` and stops reading once the body passes it. | Additive. `GET` and `POST` are unchanged and still follow redirects. |
@@ -382,6 +384,7 @@ func NewHandler(logger logger.Logger, info Info, tools []Tool) http.Handler
 type Args struct {
     Tool string          // a tool's Spec.Name
     Rule string          // "values", "string" or "given": what built Body
+    Path string          // for "values", the JSON path of the filled slice or map
     Body json.RawMessage // the tools/call arguments
 }
 type Heap struct {
@@ -423,11 +426,12 @@ func (Heap) Bound() uint64 // 2 × 40 × PeakLive + Baseline, held under 400 MiB
   so an embedded field must be a struct or a pointer to one and its
   `json` tag may hold only options, such as `,omitempty`; no field may
   use the `,string` option; no two fields of one struct, promoted ones
-  included, may share a JSON name; and no field that encoding/json would
-  decode may be hidden from the schema by a field of the same Go name
-  ("Registration mistakes", the fifth check). A type whose pointer has `UnmarshalJSON` or
-  `UnmarshalText` in its method set decodes itself, and what it accepts
-  is the app's; an embedded field of such a type, or a pointer to an
+  included, may share a JSON name; and the fields the schema lists and
+  the fields encoding/json decodes must be the same, both ways
+  ("Registration mistakes", the fifth check). A type that declares
+  `UnmarshalJSON` or `UnmarshalText` itself, on either receiver, decodes
+  itself, and what it accepts is the app's; a struct that has such a
+  method only through an embedded field, or an embedded pointer to an
   unexported struct, is a registration mistake. Unknown fields are
   refused at every level. A pointer field is optional. The schema
   carries no length or range limits, so a handler checks them, as a
@@ -456,14 +460,26 @@ func (Heap) Bound() uint64 // 2 × 40 × PeakLive + Baseline, held under 400 MiB
     `In`'s smallest valid value: each field the schema requires at its
     own smallest valid value (`0`, `""`, `false`, `[]`, `{}` for a map,
     a struct's own smallest valid value), each optional field left
-    out. Then, for each rule that applies, one body:
-    - `values`: the slice or map, anywhere in that value within the 32
-      levels, whose element decodes to the most bytes for each JSON
-      value it takes (`reflect.Type.Size()` of the element, through
-      pointers, over the values in the element's smallest valid value),
-      filled with copies of that smallest valid value, `{}` for a
-      struct whose fields are all optional, until the body holds 8,192
-      values or one more element would pass 256 KiB;
+    out. Then, for each rule that applies, bodies:
+    - `values`: one body for every slice and map the walk reaches from
+      `In` through struct fields and pointers, within the 32 levels,
+      element types included; none is ranked against another, since
+      `RequestHeap` measures each. A collection inside another's
+      element is reached with the outer one holding one element at its
+      smallest valid value. Each body is `In`'s smallest valid value
+      with the optional fields on the way to its collection put in, and
+      that collection filled with copies of its element's smallest valid
+      value, `{}` for a struct whose fields are all optional, until the
+      request body, its `tools/call` envelope included, holds 8,192
+      values or one more element would pass 256 KiB. A map's keys are
+      not values, so they are made to use the bytes the values leave:
+      entry `i`'s key is `i` in decimal, zero-padded to one length `L`
+      for every key, `L` the largest length that keeps the request body
+      within 256 KiB once the values are placed, and never shorter than
+      the last index's digits. At most 32 collections per tool: an `In`
+      with more fails the test, `mcptest: tool <name> In has more than
+      32 slices and maps; pass the bodies for it as given`, so no
+      collection goes unmeasured unnoticed;
     - `string`: the first string field, shallowest first, filled with
       escaped quotes, `\"`, until the body is 256 KiB.
 
@@ -483,11 +499,39 @@ func (Heap) Bound() uint64 // 2 × 40 × PeakLive + Baseline, held under 400 MiB
     An app builds its tool sets with the services its own tests use,
     passes `Heaviest`'s bodies for each tool, and may add its own as
     `given`.
-  - The result's stand-in, which also holds the 32 handlers' results
-    until all 32 are in, and the read of the reader counter that tells
-    `RequestHeap` the places are full, live in `pkg/mcp/internal/measure`.
-    Go lets `pkg/mcp` and `mcptest` import that package and no app. In
-    production the stand-in is nil, so a tool call pays one nil check.
+  - The measurement hook lives in `pkg/mcp/internal/measure`, which Go
+    lets `pkg/mcp` and `mcptest` import and no app. Imports go one way:
+    `pkg/mcp` and `mcptest` import `measure`, `mcptest` imports
+    `pkg/mcp`, and `measure` imports neither, only `sync` and
+    `sync/atomic`, so there is no cycle. It holds:
+    - `measure.Current`, an `atomic.Pointer[measure.Hook]`, nil in
+      production. `RequestHeap` sets it with `CompareAndSwap(nil, h)`
+      before it builds its handler and before its server accepts, and
+      clears it with `Store(nil)` once the reader and slot counters
+      read zero, and in a `t.Cleanup` as well, so a failed run clears
+      it. A swap that finds it set fails the test with `mcptest:
+      RequestHeap is already running in this process; do not use
+      t.Parallel with it`. Each tool call loads it once and, finding
+      nil, runs as in production: one atomic load and a nil check.
+    - `measure.Hook`: the result stand-in, and the hold that keeps the
+      32 handlers' results until all 32 are in and then releases them
+      together, both guarded by the hook's own `sync.Mutex`.
+    - The reader count, which stays under `pkg/mcp`'s own mutex.
+      `NewHandler`, finding `measure.Current` set, registers an
+      accessor on the hook, `SetReaders(func() int)`, a function of its
+      handler that takes `pkg/mcp`'s mutex and returns the reader
+      count; `RequestHeap` reads the count through the hook. The hook
+      keeps the first registration and ignores later ones, and
+      `RequestHeap` builds its handler right after setting the hook,
+      so the count it reads is its own handler's.
+
+    While the hook is set, every connector serving in the same process
+    gets the stand-in result and waits on the 32-result hold, so a test
+    running beside `RequestHeap` with `t.Parallel` would be measured, or
+    hang. `mcptest`'s package doc and `CLAUDE.md` say not to use
+    `t.Parallel` in a package that calls `RequestHeap`, and the swap
+    above fails a second `RequestHeap`. `go test` runs each package in
+    its own process, so other packages' tests are not touched.
   - It is test support and must not be imported by non-test code. It is
     kept there the way `authtest` is: every exported function takes a
     `testing.TB`, as `authtest.NewIssuer(t testing.TB)` does
@@ -622,9 +666,14 @@ it meets, in `In` or in any struct the walk reaches, stops startup:
   field `ID string` tagged `json:"id"` beside an embedded struct whose
   `Ref int` is tagged `json:"id"` gives a schema wanting an integer, and
   `{"id":5}` then fails the decode into the string field.
-- a field that `reflect.VisibleFields` hides and encoding/json would
-  decode: `app.MCP tool <name> In field <field> in <struct> is hidden
-  by a field with the same Go name`. jsonschema-go reads
+- a field the two lists disagree on. The fifth check compares, both
+  ways, encoding/json's list of a struct's fields with the list
+  `reflect.VisibleFields` gives, which is the schema's, and has two
+  messages.
+
+  A field that `VisibleFields` hides and encoding/json would decode:
+  `app.MCP tool <name> In field <field> in <struct> is hidden by a
+  field with the same Go name`. jsonschema-go reads
   `VisibleFields` (jsonschema/infer.go:253), which hides a field by its
   Go name alone, keeping the shallower or dropping both at one depth
   (src/reflect/visiblefields.go:70-86 at go1.25.0). encoding/json
@@ -650,9 +699,28 @@ it meets, in `In` or in any struct the walk reaches, stops startup:
 
   Same-depth pairs both tagged with one name, or both untagged, are
   dropped by both libraries: the schema has no property and refuses the
-  name, and encoding/json sets neither field. They read alike, and the
-  walk allows them (M14). A hiding field with the same JSON name at a
-  shallower depth also reads alike: both take the shallower field.
+  name, and encoding/json sets neither field. They read alike while no
+  other field has their JSON name, and the walk allows them (M14). A
+  hiding field with the same JSON name at a shallower depth also reads
+  alike: both take the shallower field.
+
+  A field that `VisibleFields` lists and the walk would not skip (not
+  tagged `-`, exported unless embedded, and not an embedded struct's own
+  entry), and that encoding/json's list lacks: `app.MCP tool <name> In
+  field <field> in <struct> is dropped by encoding/json`. encoding/json
+  drops every field of one JSON name when the shallowest of them are
+  equally tagged (src/encoding/json/encode.go:1343-1351 at go1.25.0),
+  and it counts fields that `VisibleFields` has already hidden by Go
+  name, so a field the schema lists can be dropped though no other
+  listed field shares its name. A probe (go1.25.0, jsonschema-go v0.4.3):
+  `InH` embeds `HA` and `HB`, each with `Name string` tagged `json:"x"`,
+  and `HC`, with `Y string` tagged `json:"x"`. `VisibleFields` hides the
+  two `Name`s and lists `Y`, so the schema requires `x` and passes
+  `{"x":"v"}`, while encoding/json drops all three and sets nothing; the
+  message names `Y in <HC>` (M14). The walk checks this direction after
+  the struct's fields pass their own checks, so a field that shares its
+  JSON name with another listed field gets the two-fields message, and
+  one under a tagged embedded struct the embedded-field message.
 - an embedded pointer to an unexported struct type: `app.MCP tool <name>
   In embeds *<type> in <struct>, which is unexported`. jsonschema-go
   lists the struct's fields at the parent's level, so the schema
@@ -662,20 +730,28 @@ it meets, in `In` or in any struct the walk reaches, stops startup:
   allocate the struct through an unexported field. So no call can ever
   reach the handler. The same struct embedded by value decodes: its
   fields are set in place, and the walk allows it (M14).
-- an embedded field whose type, or the type it points to, decodes
-  itself: `app.MCP tool <name> In embeds <field> in <struct>, which
-  decodes itself with <method>`, where `<method>` is `UnmarshalJSON`, or
-  `UnmarshalText` when it has only that. Go promotes the embedded type's
-  method, so a pointer to `<struct>` has it too, and encoding/json hands
-  the whole object of `<struct>` to that method, while the schema lists
-  `<struct>`'s own fields beside the embedded type's: an `In` that
-  embeds a `Date` with `UnmarshalJSON` and has a field `Name` tagged
-  `json:"name"` passes `{"v":"a","name":"x"}` through the schema, and
-  `Date`'s method gets all of it, so `Name` stays empty; with
-  `UnmarshalText`, every object fails the decode (decode.go:605-616).
-  The walk makes this check on a struct before it asks whether the
-  struct decodes itself (**The shape walk**), since by Go's rule the
-  promoted method makes it one.
+- a struct whose decoding method is promoted from an embedded field:
+  `app.MCP tool <name> In embeds <field> in <struct>, which decodes
+  itself with <method>`. The test is on the struct: a pointer to it has
+  `UnmarshalJSON`, or else `UnmarshalText`, in its method set
+  (`reflect.PointerTo(<struct>).Implements`), that method is `<method>`,
+  and `<struct>` does not declare it itself (**The shape walk** says how
+  that is told). Then Go has promoted it, and encoding/json hands the
+  whole object of `<struct>` to it, while the schema lists `<struct>`'s
+  own fields beside the embedded type's: an `In` that embeds a `Date`
+  with `UnmarshalJSON` and has a field `Name` tagged `json:"name"`
+  passes `{"v":"a","name":"x"}` through the schema, and `Date`'s method
+  gets all of it, so `Name` stays empty; with `UnmarshalText`, every
+  object fails the decode (decode.go:605-616). `<field>` is the
+  embedded field of `<struct>` the method comes through: the walk goes
+  down the embedded fields a level at a time to the shallowest type
+  that declares the method, and names the field of `<struct>` that
+  leads there. Two embedded types that declare it at one depth make the
+  selector ambiguous, so `<struct>` has no such method, and
+  encoding/json decodes the promoted fields one by one: a probe
+  (go1.25.0) of `struct{ D1; D2 }`, each with its own `UnmarshalJSON`,
+  decoded `{"a":"x","b":"y"}` into both fields and called neither
+  method, so such a struct starts (M14).
 
 `<path>` is the connector path as registered, `<n>` the tool count,
 `<type>` the tool set's type, except in the unexported-pointer message,
@@ -690,7 +766,7 @@ struct whose JSON object holds both, the one the walk is in. `<json>`
 is the JSON name the two fields share.
 
 **The shape walk** (in `pkg/mcp/tool.go`, §3; an owner ruling with
-the checks above, which revisions 19 and 20 extend as designer's
+the checks above, which revisions 19 to 21 extend as designer's
 calls).
 `inputSchema` (pkg/mcp/tool.go:62-69 at 4961b6d) infers the schema, then
 walks `In`'s type once with `checkIn`, which replaces
@@ -704,20 +780,24 @@ inference, so a recursive `In` has already stopped startup with the
 no-schema panic and the walk always ends.
 
 It goes through pointers, slices, arrays and map values. When it enters
-a struct, it first builds encoding/json's list of that struct's fields
-by encoding/json's rule (the fifth check) and compares it with the list
+a struct, it first asks whether the struct decodes itself (below): if it
+declares the method, the walk does the pointer job alone inside it, and
+if the method is only promoted, the seventh check stops startup. Next
+it builds encoding/json's list of the struct's fields by encoding/json's
+rule (the fifth check) and compares it with the list
 `reflect.VisibleFields` gives, which is jsonschema-go's
-(jsonschema/infer.go:253). Building that list reads each embedded
-struct's own fields. The walk makes this comparison before it skips any
-field, so a hiding field tagged `json:"-"` is seen. Next it makes the
-seventh check on each embedded field. Then, for each field in
-`VisibleFields` order, it checks embedding and tag: an embedded field
-tagged with a name or `-`, an embedded non-struct and an embedded
-pointer to an unexported struct stop startup, so none of them is
-entered. Only then does it skip a non-embedded field tagged `json:"-"`
-and an unexported non-embedded field. It then checks the field's
-options, and compares its JSON name with the others' before entering
-its type.
+(jsonschema/infer.go:253), for a field that list hides. Building
+encoding/json's list reads each embedded struct's own fields. The walk
+makes this comparison before it skips any field, so a hiding field
+tagged `json:"-"` is seen. Then, for each field in `VisibleFields`
+order, it checks embedding and tag: an embedded field tagged with a name
+or `-`, an embedded non-struct and an embedded pointer to an unexported
+struct stop startup, so none of them is entered. Only then does it skip
+a non-embedded field tagged `json:"-"` and an unexported non-embedded
+field. It then checks the field's options, and compares its JSON name
+with the others' before entering its type. Last, once every field has
+passed, it makes the fifth check's other direction: a listed field that
+encoding/json's list lacks.
 
 An embedded struct that is itself unexported, held by value, is not
 skipped: encoding/json reads its exported fields as its parent's
@@ -731,26 +811,49 @@ alone that refuses `{"name":"z"}`, while encoding/json sets
 `nameBase.Name` to `z`; the fifth check names `Name in <nameBase>`
 (M14).
 
-A type decodes itself when a pointer to it has `UnmarshalJSON` or
-`UnmarshalText` in its method set: `reflect.PointerTo(t).Implements`,
-encoding/json's own test, since it decodes into an addressable value
-and so finds methods on a pointer receiver
-(src/encoding/json/decode.go:432-492 at go1.25.0). So a method on a
-pointer receiver counts, and so does one promoted from an embedded
-field. encoding/json calls that method instead of reading the fields,
-and what it accepts is the app's, as `pkg/mcp/CLAUDE.md` says. The walk
-still enters such a type for the pointer job, so a pointer field inside
-it stays optional, as `dropPointerRequired` keeps it today. Inside it,
-it makes the seventh check on the type's embedded fields, which comes
-before the question whether the type decodes itself, and none of the
-other six. A probe (same versions): a type whose `UnmarshalJSON` has a
-pointer receiver gives the same schema as one with a value receiver,
-its fields listed and a pointer field `b`, typed `["null","string"]`,
-in `required`, and encoding/json calls the method with the field's
-whole object. An `In` that embeds a struct with such a method is not
-harmless, so the seventh check stops it: encoding/json passes the whole
-`In` to the embedded method, and the `In`'s own fields stay empty,
-while the schema lists them (Registration mistakes; M14).
+encoding/json decodes a value through its own method when a pointer to
+it has `UnmarshalJSON` or `UnmarshalText` in its method set:
+`reflect.PointerTo(t).Implements`, encoding/json's own test, since it
+decodes into an addressable value and so finds methods on a pointer
+receiver (src/encoding/json/decode.go:432-492 at go1.25.0). The walk
+uses the same test, then asks whether `t` declares the method itself or
+has it only by promotion. A type decodes itself when it declares the
+method, on a value or a pointer receiver: encoding/json calls it instead
+of reading the fields, and what it accepts is the app's, as
+`pkg/mcp/CLAUDE.md` says. The walk enters such a type for the pointer
+job alone, so a pointer field inside it stays optional, as
+`dropPointerRequired` keeps it today, and makes no check inside it,
+whatever it embeds. A struct that has the method only by promotion is
+the seventh check's mistake.
+
+Declared or promoted is told by the method reflect gives: the method of
+`t` and of `*t`, by `MethodByName`, and the file that
+`runtime.FuncForPC` reports for its `Func.Pointer()`. Go makes a wrapper
+for a promoted method, whose file is `<autogenerated>`, and one for the
+pointer form of a value-receiver method, so `t` declares the method when
+either form's file is not `<autogenerated>`. A probe
+(scratchpad/r17/r21-probe/promoted_test.go, go1.25.0), run plain, with
+`-race`, with `-trimpath` and with inlining off: a struct declaring
+`UnmarshalJSON` on a pointer receiver while embedding a decoder, and one
+declaring it on a value receiver, read as declared; a struct embedding
+a decoder by value or by pointer, one embedding a value-receiver
+decoder, one embedding an `UnmarshalText` type, and one reaching a
+decoder two levels down read as promoted, each naming the right field;
+and the ambiguous pair has no method. Comparing `Func` pointers cannot
+tell them apart, since the promoted wrapper's pointer differs from the
+embedded type's method too; and looking only for an embedded field with
+the method reads a struct that declares its own method beside an
+embedded decoder as promoted.
+
+A probe (go1.25.0, jsonschema-go v0.4.3): a type whose `UnmarshalJSON`
+has a pointer receiver gives the same schema as one with a value
+receiver, its fields listed and a pointer field `b`, typed
+`["null","string"]`, in `required`, and encoding/json calls the method
+with the field's whole object. An `In` whose decoding method is
+promoted from an embedded struct is not harmless, so the seventh check
+stops it: encoding/json passes the whole `In` to the embedded method,
+and the `In`'s own fields stay empty, while the schema lists them
+(Registration mistakes; M14).
 
 **`PublicPaths()`** (in `pkg/auth`, a method of `auth.Service`; on main
 from §2, pkg/auth/service.go:42-44, 85-87)
@@ -997,7 +1100,7 @@ body byte by byte, by these rules:
 - Each `{` and `[` counts one value and opens a level; a `}` or `]`
   closes one, whichever kind opened it. Depth never goes below zero: a
   closer with no open level closes nothing and counts nothing.
-- (Proposed to the owner, Q10.) The first value closes when depth
+- The first value closes when depth
   returns to 0 after an opener, or when a run or a string ends at depth
   0. After that, any byte that is not whitespace gets `400` problem,
   code `invalid`, detail `request body is not one JSON value`, and the
@@ -1013,10 +1116,7 @@ valid JSON, such as `{"a":1,,,}`, an unclosed string or an empty body,
 goes on to the SDK's `400`. Without the refusal go-sdk v1.8.0 would
 serve the first message and ignore what follows: it decodes one value
 and checks for no trailing bytes (internal/json/json.go:40-45,
-internal/jsonrpc2/messages.go:186-188, mcp/transport.go:739-757). If the
-owner rules against the refusal (Q10, Decisions), that is the
-behaviour: the scan has no fifth rule, the response table no
-trailing-bytes row, and M21 states the SDK's `200` on the first message.
+internal/jsonrpc2/messages.go:186-188, mcp/transport.go:739-757).
 
 **Batches.** A body whose first byte that is not JSON whitespace (space,
 tab, line feed, carriage return) is `[` is a JSON-RPC batch. `pkg/mcp`
@@ -1242,7 +1342,7 @@ set (Infrastructure, "Host memory"; owner).
 - Connector: one bounded body read; one scan of the body for its values,
   its depth and any byte after its first value (that last by the owner's
   ruling) (0.12 to 0.29 ms for
-  256 KiB, nothing allocated); a look at
+  256 KiB, nothing allocated; B1's scan case); a look at
   its first byte for a batch; the SDK's two further reads and copies of
   it ("Memory"); the SDK's per-request server session (stateless mode);
   two JSON-RPC decodes of the body by the SDK, one in
@@ -1257,9 +1357,12 @@ set (Infrastructure, "Host memory"; owner).
   RS256 token and `GOMAXPROCS=1`, one request took 0.17 ms for a small
   `tools/call` and 0.19 ms for `tools/list`; at the caps, 26.5 ms with
   8,191 values, allocating 13.8 MB, and 27.7 ms with a 256 KiB body and
-  a 256 KiB result, allocating 18.1 MB. Benchmark B1 records the cost
-  per request with RS256 and ES256 tokens, and B2 the memory. The
-  dispatch's cost is stated above and not measured (Decisions).
+  a 256 KiB result, allocating 18.1 MB. B1 re-measures each of these
+  four figures, and the scan's above, at the merged code, one case
+  each, and adds the small call with an ES256 token; its output goes in
+  the PR beside these figures (How we'll know it works). B2 measures the
+  memory. The dispatch's cost is stated above and not measured
+  (Decisions).
 
 **Memory.** It is held against the host as the heap the collector lets
 grow to, its goal, not as live bytes: at the default `GOGC=100` the goal
@@ -1404,11 +1507,15 @@ grow with open connections, as above, and are not covered by it.
   from open sign-up (owner).
 - Services are singletons, and the tool list is built at startup and never
   written again.
-- The slot and reader counts are the only shared state in `pkg/mcp`: two
-  counters and two maps from subject to count, under one mutex. A
+- `pkg/mcp`'s shared state is the slot and reader counts, two counters
+  and two maps from subject to count, under one mutex, and the
+  measurement hook, `measure.Current`, an `atomic.Pointer` every tool
+  call loads once, nil in production (API contract, "Go surface"). A
   subject's entry is deleted at zero (owner), so the maps hold only
-  subjects with a request in progress: at most 32 and 40 entries. They are
-  per instance, so instances scale side by side.
+  subjects with a request in progress: at most 32 and 40 entries. They
+  are per instance, so instances scale side by side. The hook is set
+  only inside a test's `mcptest.RequestHeap`; its result hold is under
+  its own mutex, and its read of the reader count takes `pkg/mcp`'s.
 
 **Key set** (`pkg/auth`, hand-written over jwkset's parser):
 
@@ -1504,18 +1611,19 @@ No cache, queue or table is added.
 
 | Library | Version | For |
 |---|---|---|
-| `github.com/modelcontextprotocol/go-sdk` | v1.8.0 | the MCP server. It needs Go 1.25.0, which `go.mod` already states. |
-| `github.com/golang-jwt/jwt/v5` | v5.3.1 | token parsing and checks. Already in `go.mod` as an indirect dependency, and required by the SDK. |
-| `github.com/MicahParks/jwkset` | v0.11.4 | parsing a key set into keys (`JWKSMarshal.JWKSlice`, `JWK.Key`). Fetching and caching are `pkg/auth`'s own code, over `pkghttp.GetBytes`. |
-| `github.com/google/jsonschema-go` | v0.4.3 | required by go-sdk: inferring and checking tool schemas. |
-| `github.com/segmentio/encoding` | v0.5.4 | required by go-sdk: JSON encoding. |
-| `github.com/segmentio/asm` | v1.1.3 | required by segmentio/encoding. |
-| `github.com/yosida95/uritemplate/v3` | v3.0.2 | required by go-sdk: resource templates, unused here. |
+| `github.com/modelcontextprotocol/go-sdk` | v1.8.0 | the MCP server. Not in `go.mod` on main; §3 adds it as a direct requirement. It needs Go 1.25.0, which `go.mod` already states (go.mod:3). |
+| `github.com/golang-jwt/jwt/v5` | v5.3.1 | token parsing and checks. A direct requirement since §2 (go.mod:10 at 396643b), since `pkg/auth` imports it. go-sdk v1.8.0 requires the same v5.3.1 (its go.mod), so §3 changes no line for it. |
+| `github.com/MicahParks/jwkset` | v0.11.4 | parsing a key set into keys (`JWKSMarshal.JWKSlice`, `JWK.Key`). A direct requirement since §2 (go.mod:6). Fetching and caching are `pkg/auth`'s own code, over `pkghttp.GetBytes`. |
+| `github.com/google/jsonschema-go` | v0.4.3 | required by go-sdk: inferring and checking tool schemas. Not in `go.mod` on main; §3 adds it as a direct requirement, since `pkg/mcp` imports it (go.mod at 4961b6d). |
+| `github.com/segmentio/encoding` | v0.5.4 | required by go-sdk: JSON encoding. §3 adds it, indirect. |
+| `github.com/segmentio/asm` | v1.1.3 | required by segmentio/encoding. §3 adds it, indirect. |
+| `github.com/yosida95/uritemplate/v3` | v3.0.2 | required by go-sdk: resource templates, unused here. §3 adds it, indirect. |
 
-Every app built on the framework links all seven, because `app` imports
-`pkg/auth` and `pkg/mcp` (owner). go-sdk's other requirements
-(`golang.org/x/oauth2`, `x/sync`, `x/sys`, `x/time`, `x/tools`) are
-already in `go.mod` at the same or newer versions.
+Every app built on the framework links all seven once §3 lands, because
+`app` imports `pkg/auth` and `pkg/mcp` (owner); jwt and jwkset it has
+linked since §2. go-sdk's other requirements (`golang.org/x/oauth2`,
+`x/sync`, `x/sys`, `x/time`, `x/tools`) are already in `go.mod` at the
+same or newer versions (go.mod:19, 125-129 at 396643b).
 
 **Service: WorkOS AuthKit**, the hosted sign-in service. This repo's tests
 never call it; they sign tokens with `pkg/auth/authtest`. An app that
@@ -1675,8 +1783,25 @@ this repo names `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`,
   Its source is the host's environment settings and its holder is the owner.
   To rotate it, change the host's setting and restart.
 
-**Nothing else runs.** There is no queue, cache, schedule, bucket or
-webhook.
+**Release workflow.** Delivery depends on the release-tags design's
+`release` workflow (.github/workflows/release.yml and `cmd/release`,
+docs/superpowers/specs/2026-12-03-release-tags-design.md), which is
+approved and not built. It is a GitHub Actions workflow started by hand
+(`workflow_dispatch`): a Claude session dispatches it through the REST
+API, following `CLAUDE.md` "Releases", dry run first, or the owner
+starts it from the Actions tab. Its job runs only when the actor is the
+repository owner, which a session's credential is, acting for the owner,
+so no owner step is needed. It takes a version, the full SHA of a
+commit on main and a dry-run flag, waits for `ci` to pass on that
+commit, refuses a version that does not follow origin's latest release,
+and pushes an annotated tag on that commit (that design, **release.yml**
+and **release program**). Cost: $0 while this repository is public, at
+most 5 runner-minutes a run (that design, "Infrastructure and
+dependencies" and "Scaling", Cost). Nothing in the running app depends
+on it: it only makes the tags consumers pin.
+
+**Nothing else runs.** The running app has no queue, cache, schedule,
+bucket or webhook of its own.
 
 **Switching off.** Remove the `app.MCP` entry and `auth.NewService` from
 `main.go`, together, since the first requires the second. No host tier
@@ -1897,6 +2022,19 @@ M, R, T and H, B1 and B2, D6 and A18, is §3's.
 - Connector tests in `pkg/mcp` that need the 10 s cut set `pkg/mcp`'s
   unexported `callDeadline` variable to 100 ms and restore it; only M10
   and M20 set `afterSDK` (API contract, "The cut and the answer").
+- T1, T2 and T5 set `pkg/http`'s unexported `afterBuffered` (Fit, the
+  `pkghttp.TimeoutMW` row), restore it with `t.Cleanup`, and do not use
+  `t.Parallel`. They check the log and what was raised only after it has
+  fired, so "no line", "exactly one" and "never both" are read at a
+  fixed point, not after a wait.
+- `pkg/mcp` cannot set `afterBuffered`. Its recording logger sends each
+  line on a channel as well. A check for one line, such as M10's
+  after-cut `panic after timeout`, waits up to 2 s for it, then checks
+  that no second line comes in a quiet window of 100 ms. That second
+  part is probabilistic: a late duplicate after 100 ms would pass it.
+  It is accepted because T2 and T5 pin "exactly one" and "never both"
+  in `pkg/http` at the fixed point, and M10 checks only that
+  `pkg/mcp`'s call of `Buffered` gives the line.
 - Tests in `app/` read nothing unexported from `pkg/mcp`; what they
   count, they count in their own tools (M23).
 - B2 is in the external test package `mcp_test`, which can import
@@ -2156,14 +2294,16 @@ M, R, T and H, B1 and B2, D6 and A18, is §3's.
 handler under `Recover` as `Handler()` puts it)
 
 - T1. `TimeoutMW(100 ms)` over a handler that panics with a string
-  marker 300 ms in, after the cut: the caller gets the `504` problem, no
-  panic reaches `Recover` or the test, and the logger holds no line. The
-  test waits for the handler's goroutine to end before it checks. It is
-  committed and run against today's `TimeoutMW`
-  (pkg/http/middleware.go:151-183) before `Buffered` lands, so a move
-  that stops dropping the late panic fails it.
-- T2. `Buffered(100 ms, log)` over T1's handler: the `504`, then exactly
-  one `panic after timeout` line, with `request_id`, `panic_type`
+  marker 300 ms in, after the cut: the caller gets the `504` problem,
+  and once `afterBuffered` has fired, no panic has reached `Recover` or
+  the test and the logger holds no line. It is committed and run
+  against today's `TimeoutMW` (pkg/http/middleware.go:151-183) before
+  `Buffered` lands, in a commit whose only other change adds the
+  `afterBuffered` call as the last step of today's goroutine, after its
+  send of `recover()`, so a move that stops dropping the late panic
+  fails it.
+- T2. `Buffered(100 ms, log)` over T1's handler: the `504`, then, once
+  `afterBuffered` has fired, exactly one `panic after timeout` line, with `request_id`, `panic_type`
   `string` and a stack of function names with file:line, and the marker
   nowhere in any log line. A handler that panics 40 calls deep, after
   the cut, logs 32 frames.
@@ -2186,8 +2326,9 @@ handler under `Recover` as `Handler()` puts it)
   and `Buffered(d, log)` give the same status, the same headers and the
   same body, and the `504` body is `apierror.Timeout()`'s.
 - T5. Under `-race`, 1,000 runs of a handler that panics at the instant
-  the deadline passes (`d` of 5 ms, the panic after a 5 ms timer). With a
-  logger, each run logs exactly one line, `panic before timeout` with a
+  the deadline passes (`d` of 5 ms, the panic after a 5 ms timer). Each
+  run is judged once `afterBuffered` has fired. With a logger, each run
+  logs exactly one line, `panic before timeout` with a
   `500` or `panic after timeout` with a `504`, never both and never
   none, and nothing reaches `Recover`. With nil, each run either raises
   the panic to `Recover` with no `504` written, or writes the `504` and
@@ -2269,9 +2410,13 @@ the SDK's client)
   - With `callDeadline` at 100 ms, a handler that ignores its context
     for 300 ms, and `afterSDK` set to panic with a string marker: the
     `504` at the cut, then one `panic after timeout` line with
-    `panic_type` `string`, the stack and the request id, and the marker
-    nowhere in the log; once the handler has returned the counters are
-    zero, and the next request gets `200`.
+    `panic_type` `string`, the stack and the request id, waited for on
+    the logger's channel up to 2 s, and no second line in the 100 ms
+    after it (Test setup); the marker is nowhere in the log. The
+    counters are read after the line arrives, and are zero then, since
+    the goroutine's hold is dropped in a deferred call before `Buffered`'s
+    goroutine recovers and logs (API contract, "Requests in progress");
+    the next request gets `200`.
 - M11. A slot outlives the cut. With `callDeadline` at 100 ms, subject A's 8
   handlers ignore their context, and each request gets `504`. The
   slot and reader counters stay at 8, and A's next request still gets
@@ -2368,6 +2513,10 @@ the SDK's client)
     and the first `In` with `NameBase` replaced by an unexported
     `nameBase` of the same shape, the message naming `Name in
     <nameBase>`.
+  - the dropped-field message: `InH`, embedding `HA` and `HB`, each with
+    `Name string` tagged `json:"x"`, and `HC`, with `Y string` tagged
+    `json:"x"`, `app.MCP tool t In field Y in <HC> is dropped by
+    encoding/json`.
   - the unexported-pointer message: an `In` that embeds `*base`, with
     `base` an unexported struct holding `X int` tagged `json:"x"`,
     `app.MCP tool t In embeds *<base> in <In>, which is unexported`.
@@ -2376,7 +2525,8 @@ the SDK's client)
     string` tagged `json:"name"`, `app.MCP tool t In embeds Date in
     <In>, which decodes itself with UnmarshalJSON`; the same with
     `*Date` embedded; the same with `Date` embedded in a struct an `In`
-    field holds, naming that struct; and one that embeds a struct with
+    field holds, naming that struct; one that embeds `Mid`, a struct
+    that embeds `Date`, naming `Mid`; and one that embeds a struct with
     only a pointer-receiver `UnmarshalText`, `... which decodes itself
     with UnmarshalText`.
   - The controls start:
@@ -2398,7 +2548,21 @@ the SDK's client)
       encoding/json sets neither field (probe, go1.25.0, jsonschema-go
       v0.4.3);
     - an `In` that embeds the unexported `base` by value, whose
-      `{"x":1}` reaches the handler with `X` set to 1.
+      `{"x":1}` reaches the handler with `X` set to 1;
+    - `InG`, embedding `GA` and `GB`, each with an untagged `Y string`,
+      and `GC`, with `Z string` tagged `json:"Y"`: both libraries read
+      `GC.Z`, and `{"Y":"v"}` reaches the handler with `Z` set (probe);
+    - the ambiguous pair: an `In` embedding `D1` and `D2`, each a struct
+      with its own pointer-receiver `UnmarshalJSON`, `D1` holding `A`
+      tagged `json:"a"` and `D2` holding `B` tagged `json:"b"`: the
+      `In` has no `UnmarshalJSON`, and `{"a":"x","b":"y"}` reaches the
+      handler with `A` and `B` set and neither method called;
+    - an own-method struct: an `In` field whose struct embeds `D1`,
+      declares its own pointer-receiver `UnmarshalJSON` and holds
+      `N string` tagged `json:"n"` and `P *string` tagged `json:"p"`:
+      it decodes itself, so the walk makes no check in it, `p` stays out
+      of its `required`, and `{"o":{"n":"x"}}` reaches its own
+      method.
 
   The clash check's limit: a `POST` `/mcp` route with `Host("a.example")`
   beside a connector at `/mcp` starts. With a valid token, `POST /mcp`
@@ -2527,12 +2691,7 @@ the SDK's client)
     `400` problem, code `invalid`, detail `request body is not one JSON
     value`; the handler never runs, no tool call is logged, and the
     reader counters are zero afterwards. The same call followed by
-    spaces and line feeds alone reaches the handler. If the owner rules
-    the other way, this case instead states the SDK's answer: each body
-    that starts with the `tools/call` gets `200` with that call's
-    result, and its handler runs once; two empty objects get the SDK's
-    `400`, as one does; and the text/plain case above drops its
-    trailing-bytes body.
+    spaces and line feeds alone reaches the handler.
   - Whitespace: a pretty-printed body, with a space after each `:` and
     `,` and each value on its own indented line, at exactly 8,192 values
     reaches the handler, and at 8,193 gets the `413`. An empty array
@@ -2584,8 +2743,18 @@ the SDK's client)
     proves 8 places are held, since a place is taken before the handler
     runs (the front, step 2) and is held until the answer's write ends,
     which a client that never reads keeps from ending. So the subject's
-    9th request gets `503 connector busy`, and once those clients close,
-    `200`. The test reads nothing unexported from `pkg/mcp`. An `app.Spec`
+    9th request gets `503 connector busy`. The test serves `Handler()`
+    inside an `http.Handler` of its own that counts the returns of
+    `ServeHTTP` for requests carrying a test header the 8 clients send.
+    It then closes the clients and waits up to 5 s for 8 returns. 8
+    returns mean 8 free places: no cut comes on this path, since each
+    handler returned when the gate opened, so `Buffered`'s goroutine
+    returned first and `Buffered` was copying the answer when the client
+    closed; and on every path but a cut both holds on a place are gone
+    when the connector's `ServeHTTP` returns (API contract, "Requests in
+    progress"), which is before the test's handler returns. The test
+    then sends one request and expects `200`. It reads nothing
+    unexported from `pkg/mcp`. An `app.Spec`
     route's handler sees a deadline about 10 s ahead, so `TimeoutMW` still wraps
     it, and so does a `POST /mcp` route with `Host("a.example")`, asked
     with that host, which shadows the connector (M14). An app without
@@ -2701,8 +2870,16 @@ the SDK's client)
 
 **Evidence, not gates**
 
-- B1. `BenchmarkToolCall` runs a verified `tools/call` with RS256 and ES256
-  tokens. Its output goes in the PR.
+- B1. `BenchmarkToolCall`, in `pkg/mcp`, through sign-in with
+  `GOMAXPROCS=1`, records the time and the bytes allocated per request
+  for each figure Scaling's "Hot path, per request" states: a small
+  `tools/call` with an RS256 token, the same with an ES256 token,
+  `tools/list`, a `tools/call` with 8,191 values, and one with a 256 KiB
+  body and a 256 KiB result; and, as a sub-benchmark, the body scan over
+  a 256 KiB body. It is evidence only, as C2 is: no pass line. Its
+  output goes in the PR, and the final whole-branch reviewer compares
+  it with Scaling's figures; a figure more than twice the one Scaling
+  states is a review finding to explain, not a block.
 - B2. `BenchmarkRequestHeap`, in the external test package `mcp_test`,
   run by hand as B1 is. It is one call of `mcptest.RequestHeap` (API
   contract, "Go surface"), behind sign-in with 40 places and the 256 KiB
@@ -2728,6 +2905,9 @@ the SDK's client)
   and holds `Heap.Bound()`, twice 40 × its heaviest shape plus its own
   baseline, under 400 MiB (goal 10). A go-sdk bump that adds a copy
   shows there.
+- C2. After each tag, recruiter is bumped to it, following its upstream
+  flow (recruiter CLAUDE.md, "Where code lives"). Its CI result on the bump
+  commit is reported. It does not gate the next part (owner).
 
 **Measurement helper** (package `mcptest`)
 
@@ -2739,10 +2919,18 @@ the SDK's client)
     8,192 values and under 256 KiB, that passes the schema;
   - the same element with one required `int` field: elements of
     `{"n":0}`, as many as 8,192 values allow;
-  - a slice of the stop beside a slice of `int`: the stop's slice is
-    the one filled;
+  - a slice of the stop beside a slice of `int`: two `values` bodies,
+    one filling each, with their `Path`s;
   - a `map[string]` of the stop: one `values` body whose keys are
-    distinct;
+    distinct, of one length, the longest that keeps the request body
+    within 256 KiB;
+  - `IDs []int64` tagged `json:"ids,omitempty"` beside `Flags
+    map[string]bool` tagged `json:"flags,omitempty"`: two `values`
+    bodies, `ids` filled with `0`s and `flags` with `false` under keys
+    of one length that bring the request body within one key-length
+    step of 256 KiB;
+  - an `In` with 33 slices: the test fails with the more-than-32
+    message;
   - one string field and nothing else: one `string` body of exactly
     256 KiB of `\"`;
   - neither a slice, a map nor a string: one body, `In`'s smallest valid
@@ -2752,23 +2940,28 @@ the SDK's client)
 - H2. `RequestHeap` reports the worst: two tools whose heaviest bodies
   differ, the 320-byte stop and the 8-byte element, give a `Worst` that
   names the stop's tool and `values`, and a `PeakLive` within the
-  bounds Scaling "Memory" measured for it; a body that fails the schema
+  bounds Scaling "Memory" measured for it; for H1's `IDs`/`Flags` tool,
+  `Worst` is the `flags` body, the map, whose `PeakLive` is above the
+  `ids` body's (a probe, round19-probe-summit-six re-run on go1.25.0,
+  held 502,400 bytes live with 6-byte keys and 633,280 with 24-byte
+  keys, against 76,168 for the `ids` body); a body that fails the schema
   fails the calling test.
 - H3. `RequestHeap` fills every place: with the worst shape, it reports
   the full-places figures only once the reader count reaches 40, and
-  the counters are zero after it returns; with a `given` body, the
-  handler's own result is sent, and with a `Heaviest` body, a result at
-  the 256 KiB cap.
-- C2. After each tag, recruiter is bumped to it, following its upstream
-  flow (recruiter CLAUDE.md, "Where code lives"). Its CI result on the bump
-  commit is reported. It does not gate the next part (owner).
+  after it returns the counters are zero and `measure.Current` is nil;
+  with a `given` body, the handler's own result is sent, and with a
+  `Heaviest` body, a result at the 256 KiB cap. A second `RequestHeap`
+  started while one runs, given a `testing.TB` that records failures,
+  fails with the already-running message, and the first still
+  completes.
 
 **Evidence a reviewer sees.**
 
 - The test output naming every A, K, G, T, H, M, R, D, L and C1 test.
 - The `401` response and the metadata document that A2 and A11 log.
 - The `tools/list` response from M1.
-- B1's and B2's output, B2's beside its bounds.
+- B1's output beside Scaling's "Hot path" figures, and B2's beside its
+  bounds.
 - Recruiter's CI result on each bump.
 
 ## Approaches
@@ -2851,7 +3044,34 @@ Three parts. Each names this design and its part. After each merges, the
 merge commit is tagged and recruiter is bumped to the tag (C2, evidence
 only). §1 and §2 are on main; what is left to build is one PR, §3.
 
-- **§1 Deploy readiness**: on main, tagged v0.4.0. What shipped:
+Tags come only from the release-tags design's `release` workflow
+(docs/superpowers/specs/2026-12-03-release-tags-design.md, approved
+2026-12-04; Infrastructure, "Release workflow"): sessions cannot push
+tags, and the owner does no maintenance by hand (that design's Why). Its
+code is not built: at 396643b `.github/workflows` holds `ci` and the
+`basetobase-*` workflows only, and origin's latest tag is v0.3.1 (`git
+ls-remote --tags origin`, 2026-12-14; the `v0.4.0` in some clones is a
+local lightweight tag origin does not have). The workflow tags a named
+commit on main, and each version must follow origin's latest release
+(that design's step 11), so the three tags come in order:
+
+1. The release workflow's code PR (that design's Delivery §1) merges
+   before §3's PR does. Its live checks then release v0.4.0 at §1's
+   merge commit b3b4b7a, as that design's queue plans, and recruiter is
+   bumped to v0.4.0 (C2).
+2. v0.5.0 is released at §2's merge commit,
+   3eeac61d47ad25992b8f47c8e8a6203396c37e46 (`ci` passed on it, run
+   47637590985), before §3's PR merges, and recruiter is bumped to it
+   (C2). "Releases"' Held list must not hold that commit: its entry for
+   PR #26's auth gap waits for a follow-up PR, but PR #26 closed the gap
+   itself ("The gap the first final review found is closed here", its
+   description; A16 and A17 at 3eeac61), so that entry is ended,
+   in the workflow's PR or one after it, before this step.
+3. §3's PR merges, v0.6.0 is released at its merge commit, and recruiter
+   is bumped to it (C2).
+
+- **§1 Deploy readiness**: on main at b3b4b7a, released as v0.4.0 in
+  step 1 above. What shipped:
   - `app.ListenAddr` and the `env:` rule.
   - `dsn` with `postgres_sslmode`, the production rules and credential
     escaping, and `connect`'s redaction through the `open` variable.
@@ -2862,14 +3082,9 @@ only). §1 and §2 are on main; what is left to build is one PR, §3.
   - `docs/BEST_PRACTICES.md` §4 and §7.
   - Tests D1–D5.
   - After it merged, the owner rotates the Ticketmaster key.
-- **§2 Sign-in**: on main at 3eeac61, not yet tagged. v0.5.0 is tagged
-  from main, with the owner's approval, by the `release` workflow of the
-  release-tags design
-  (docs/superpowers/specs/2026-12-03-release-tags-design.md) once that
-  workflow is built; only its design is on main at 396643b. §3's PR does
-  not wait for the tag: if §3 merges first, v0.6.0 is the first tag that
-  holds sign-in and v0.5.0 is never made. What shipped, checked against
-  main at 396643b:
+- **§2 Sign-in**: on main at 3eeac61, released as v0.5.0 in step 2
+  above, before §3 merges. What shipped, checked against main at
+  396643b:
   - `pkg/auth` and `pkg/auth/authtest`.
   - `Handler()`, the `newLogger` variable, the `App.inner` field, and in
     `router.go` `mount`, which returns the **Public-path dispatch**, with
@@ -2890,7 +3105,8 @@ only). §1 and §2 are on main; what is left to build is one PR, §3.
   fourth exception), its line in `pkg/http/CLAUDE.md`, and L1's
   `X-Request-Id` cases, controls and response-header check. Every other
   §2 test this design lists is on main.
-- **§3 Connector**, one PR, tagged v0.6.0. It carries:
+- **§3 Connector**, one PR, released as v0.6.0 in step 3 above. Its PR
+  merges only after v0.5.0 is on origin. It carries:
   - `pkg/mcp`, and in `router.go` the `app.MCP` entry kind, `takeMCP`
     and `mountConnector`, with every connector registration panic, the
     path mux cannot parse, the unclean path, the `In` with no schema and
@@ -2907,7 +3123,7 @@ only). §1 and §2 are on main; what is left to build is one PR, §3.
   - `pkg/mcp/mcptest`, with `Heaviest` and `RequestHeap`, and
     `pkg/mcp/internal/measure`.
   - `pkghttp.Buffered`, with `TimeoutMW` calling it after its `Upgrade`
-    check, and the panic hand-over: logged before and after the cut with
+    check, the `afterBuffered` variable, and the panic hand-over: logged before and after the cut with
     a logger, raised before the cut and dropped after it without one.
   - `pkghttp.RequestID` keeping only a client id of 1 to 64 bytes of
     `[A-Za-z0-9._-]`, in every app (goal 8's fourth exception, owner).
@@ -2921,7 +3137,7 @@ only). §1 and §2 are on main; what is left to build is one PR, §3.
     - `pkg/mcp/CLAUDE.md`, rewritten in full: reader places and their two
       holds, slots, the batch refusal and the trailing-value refusal (owner), the cut through `pkghttp.Buffered`
       and `callDeadline`, the decode texts, a type that decodes itself
-      (a pointer to it has `UnmarshalJSON` or `UnmarshalText`) being the
+      (it declares `UnmarshalJSON` or `UnmarshalText` itself) being the
       app's, the seven shape checks, and `In` element sizes: keep a
       slice's or map's element small, optional parts behind a pointer
       field;
@@ -2929,7 +3145,8 @@ only). §1 and §2 are on main; what is left to build is one PR, §3.
       `_test.go` files alone; an app runs `RequestHeap` over
       `Heaviest`'s bodies for every tool as part of its acceptance,
       before it deploys, and holds `Bound()` under 400 MiB; the body
-      rule;
+      rule, one body per slice and map; and no `t.Parallel` in a package
+      that calls `RequestHeap`, with the reason;
     - `pkg/http/CLAUDE.md`: `Buffered` and its panic lines, the
       `RequestID` rule, and, in its streaming line, which says today
       that only websocket upgrades bypass the timeout
@@ -2944,12 +3161,14 @@ only). §1 and §2 are on main; what is left to build is one PR, §3.
       connector deploys, and at docs/BEST_PRACTICES.md:259, "every
       route gets request IDs, panic recovery, request logging,
       timeouts", that the connector's timeout is `pkg/mcp`'s.
-  - Tests M1–M23, R1, T1–T5, H1–H3, L1's `X-Request-Id` cases, L2, B1,
-    B2, A18 and D6. T1 and T3's `TimeoutMW` case are committed first,
-    against today's `TimeoutMW`.
+  - Tests M1–M23, R1, T1–T5, H1–H3, L1's `X-Request-Id` cases, L2, A18
+    and D6, and B1 and B2, evidence with no pass line (How we'll know it
+    works). T1 and T3's `TimeoutMW` case are committed first, against
+    today's `TimeoutMW` with only the `afterBuffered` call added.
 
 §3 needs §2, which is on main, for `Handler()`, `auth.FromContext` and
-the sign-in requirement. thetraveler requires v0.6.0 and the `pkg/http`
+the sign-in requirement, and its merge needs the release workflow and
+v0.5.0 (steps 1 and 2). thetraveler requires v0.6.0 and the `pkg/http`
 server-limits design's tag before it is opened to the public. That
 follow-up is the `pkg/http` server-limits design (not yet written; it is
 thetraveler part 3's precondition).
@@ -3695,9 +3914,8 @@ thetraveler part 3's precondition).
   options such as `,omitempty`; a number sent quoted is declared as a
   string and converted by the handler; and what a type with its own
   `UnmarshalJSON` or `UnmarshalText` accepts, the walk does not check
-  (it enters such a type for the pointer job and the seventh check
-  alone, the next entries), so keeping it in step with the schema is the
-  app's.
+  (it enters such a type for the pointer job alone, the next entries),
+  so keeping it in step with the schema is the app's.
 - Revision 19 extends the shape walk **(designer's calls, extending the
   owner's ruling that `In` shapes the schema and the decoder read
   differently stop startup)**: it checks each field's embedding and tag
@@ -3749,6 +3967,24 @@ thetraveler part 3's precondition).
   list, which is unexported. Accepts: the walk restates about forty
   lines of encoding/json's rule, which M14's cases and controls pin to
   go1.25.0's behaviour; a later Go that changes the rule fails M14.
+- The fifth check compares the two lists both ways: a field the schema
+  lists, that the walk would not skip, and that encoding/json drops
+  stops startup with `... is dropped by encoding/json`, checked after
+  the struct's fields pass their own checks **(designer's call)**. Why:
+  encoding/json drops every field of one JSON name when the shallowest
+  are equally tagged, counting fields `VisibleFields` already hid
+  (src/encoding/json/encode.go:1343-1351 at go1.25.0), so in `InH` the
+  schema requires `x` while `{"x":"v"}` sets nothing, and neither the
+  one-way fifth check nor the two-fields check, which sees one listed
+  field named `x`, fired (review FUN-71; reviewer's probe re-run, and
+  scratchpad/r17/r21-probe/dropped_test.go: it names `Y in <HC>` for
+  `InH`, nothing for `InG`, the UA+UC and UB+UD pairs or any control
+  of revision 20, and leaves the two-fields cases to their own
+  message). Over: counting JSON names for the two-fields check over
+  encoding/json's candidates before it chooses, which changes a check
+  whose messages and cases are settled. Accepts: a second message for
+  the fifth check and one more M14 row; the order, this direction last,
+  keeps the earlier checks' messages for the shapes they name.
 - An embedded pointer to an unexported struct stops startup, the sixth
   check, `app.MCP tool <name> In embeds *<type> in <struct>, which is
   unexported` **(designer's call)**. Why: jsonschema-go lists the
@@ -3761,40 +3997,55 @@ thetraveler part 3's precondition).
   "The shape walk"). Over: a rule in `pkg/mcp/CLAUDE.md` alone, which
   lets a tool that can never be called start. Accepts: one more message
   and two M14 rows, the case and its by-value control.
-- A type decodes itself when `reflect.PointerTo(t)` has `UnmarshalJSON`
-  or `UnmarshalText`, and an embedded field whose type has either stops
-  startup, the seventh check **(designer's call)**. Why: encoding/json
-  decodes into an addressable value, so it finds a method on a pointer
-  receiver (src/encoding/json/decode.go:432-492 at go1.25.0); testing
-  `t` alone would miss it and run every check inside such a type, and
-  would make its pointer fields required (review QLT-39). A probe
-  (scratchpad/r17/r20-probe/shapes_test.go) showed that an `In`
-  embedding such a type is not harmless, as revision 19 assumed:
-  encoding/json passes the whole object to the promoted method and the
-  `In`'s own fields stay empty, and with `UnmarshalText` every object
-  fails the decode. Over: allowing the embedding and saying so in
-  `pkg/mcp/CLAUDE.md`, which starts a tool whose declared fields are
-  never set. Accepts: the check cannot tell a promoted method from one
-  the `In` declares itself, so an `In` that declares its own
-  `UnmarshalJSON` and embeds a decoding type stops startup too; it
-  names a field, not a method.
+- The seventh check tests the struct's own method set: a struct whose
+  pointer has `UnmarshalJSON` or `UnmarshalText`
+  (`reflect.PointerTo(t).Implements`, encoding/json's test) and that
+  does not declare the method itself stops startup, naming the embedded
+  field the method comes through; a struct that declares it decodes
+  itself, and the walk does the pointer job alone in it
+  **(designer's call)**. Why: encoding/json decodes into an addressable
+  value, so it finds a method on a pointer receiver
+  (src/encoding/json/decode.go:432-492 at go1.25.0), and testing `t`
+  alone would miss it (review QLT-39). Revision 20 tested each embedded
+  field's type instead, which stopped two embedded decoders at one
+  depth, though their selector is ambiguous, the struct has no method,
+  and encoding/json decodes both fields (review QLT-41; reviewer's probe
+  re-run: `{"a":"x","b":"y"}` set both and called neither method), and
+  stopped a struct that declares its own method. A probe
+  (scratchpad/r17/r20-probe/shapes_test.go) showed that a promoted
+  method is not harmless: encoding/json passes the whole object to it
+  and the struct's own fields stay empty, and with `UnmarshalText`
+  every object fails the decode. Declared is told from promoted by the
+  `<autogenerated>` file Go gives a wrapper (API contract, **The shape
+  walk**; scratchpad/r17/r21-probe/promoted_test.go). Over: keeping the
+  field test and documenting that the ambiguous pair stops too, which
+  refuses a shape that works; comparing method `Func` pointers, which
+  differ for declared and promoted methods alike. Accepts: the walk
+  reads `runtime.FuncForPC`'s file name, a property of Go's compiler
+  that M14's cases and controls pin for go1.25.0.
 - Revision 20 numbers the new checks sixth (the unexported pointer) and
-  seventh (the embedded decoder) **(designer's call)**. Why: the
-  seventh runs first on a struct, before the walk asks whether the
-  struct decodes itself, so it reads best last in the list, after the
-  checks that look at one field. Over: numbering them in the order the review raised
+  seventh (the promoted decoder) **(designer's call)**. Why: the
+  seventh is a test of a whole struct, made when the walk enters it, so
+  it reads best last in the list, after the checks that look at one
+  field. Over: numbering them in the order the review raised
   them, QLT-39 before QLT-40. Accepts: nothing beyond the numbering.
 - The `app/` gate in M23 counts entries in the test's own tool, not in
   `pkg/mcp`'s internals **(designer's call)**. Why: an `app` test can
   read only what `pkg/mcp` exports, so a gate on an unexported counter
   could not be built there (review FUN-70). The tool's handler counts
   itself in and blocks, so the test sees 8 entered and the ninth
-  refused at the front's step 2, before any handler. Over: exporting a counter for tests,
-  which adds API for one test. Accepts: the gate proves the places from
-  outside, through a tool, not the semaphore itself.
+  refused at the front's step 2, before any handler. Its release step
+  waits on 8 returns of `ServeHTTP`, counted in an `http.Handler` the
+  test wraps around `Handler()`, since with no cut both holds are gone
+  when the connector's `ServeHTTP` returns (review FUN-73). Over:
+  exporting a counter for tests, which adds API for one test; retrying
+  until `200` within a bound, which hides the order instead of reading
+  it; and dropping the step, which leaves release unproved end to end.
+  Accepts: the gate proves the places from outside, through a tool and
+  the test's own handler, not the semaphore itself.
 - `pkg/mcp/mcptest`, an exported test helper, measures an app's
-  heaviest request: `Heaviest` builds each tool's heaviest body by a
-  stated rule and `RequestHeap` measures it, and B2 calls it
+  heaviest request: `Heaviest` builds each tool's candidate bodies by
+  a stated rule and `RequestHeap` measures it, and B2 calls it
   **(designer's call)**. Why: goal 10 asks each app to measure its own
   tools, and B2's code lives in `pkg/mcp`'s tests, which no app can
   import (review SCL-22). It is test-only, like `pkg/auth/authtest`,
@@ -3805,7 +4056,60 @@ thetraveler part 3's precondition).
   production. Accepts: a new exported test API with H1–H3, a builder
   that may not reach an `In` whose heaviest shape the rule misses (an
   app then passes its own bodies, which keep their own result), and one
-  nil check per call on the internal hook.
+  atomic load and nil check per call on the internal hook.
+- `Heaviest`'s `values` rule builds one body for every slice and map it
+  reaches, at most 32 per tool, and `RequestHeap` measures each; a
+  map's keys fill the bytes its values leave, one zero-padded length
+  for all **(designer's call)**. Why: revision 20 ranked collections by
+  `reflect.Type.Size()` of the element, which counts none of a map
+  entry's key, slot and slack, so a `map[string]bool` lost to a
+  `[]int64` while holding 6.6 to 8.3 times as much (review SCL-23;
+  reviewer's probe re-run on go1.25.0: 502,400 and 633,280 bytes live
+  against 76,168), and the app's bound came out low. Over: a ranking
+  with a stated per-entry overhead for maps, which is one more model of
+  the runtime to get wrong; and telling apps with map fields to pass
+  given bodies, which leaves the default wrong. Accepts: up to 32
+  bodies per tool to measure, a slower acceptance run, and a test
+  failure for an `In` with more. The framework's goal 10 figures are
+  unchanged: B2 sends the framework's four shapes as given bodies, and
+  its `values` tool has one collection, the 8-byte slice.
+- The measurement hook is `measure.Current`, an
+  `atomic.Pointer[measure.Hook]` that `RequestHeap` sets by
+  compare-and-swap before its handler and server start and clears once
+  the counters read zero; the hook's result hold has its own mutex, and
+  its read of the reader count goes through an accessor `pkg/mcp`
+  registers, which takes `pkg/mcp`'s mutex **(designer's call)**. Why:
+  every tool call in the process reads the hook, and 32 handlers write
+  its hold at once, so each needs a stated guard; the accessor keeps
+  `measure` from importing `pkg/mcp`, which imports it (review SCL-24).
+  Over: a plain package variable, which races with every tool call; and
+  forbidding `t.Parallel` in the doc alone, which lets a second run
+  corrupt the first. Accepts: a test package that calls `RequestHeap`
+  runs no parallel connector tests, H3 checks the hook is cleared and a
+  second run fails, and Scaling's "Concurrency" names the hook as
+  shared state.
+- B1 is kept as the evidence for Scaling's "Hot path" figures, with no
+  pass line: the final reviewer compares its output with them, and a
+  figure more than twice Scaling's is a finding to explain, not a block
+  **(designer's call)**. Why: the hot-path numbers the design states
+  were measured once, in a throwaway test, and are otherwise claims
+  nobody re-measures at the merged code (review GOAL-32). Over:
+  dropping B1, which leaves those figures unchecked. Accepts: a
+  benchmark no goal can fail, in the largest PR of the design.
+- After-cut checks wait on a fixed point where one exists: `pkg/http`
+  gets an unexported `afterBuffered`, nil in production, called as the
+  last step of `Buffered`'s goroutine, which T1, T2 and T5 wait on; in
+  `pkg/mcp`, which cannot set it, the recording logger signals each line
+  and M10 waits up to 2 s for the line, then 100 ms for no second one
+  **(designer's call)**. Why: after the cut `Buffered` has returned, and
+  nothing a test sees marks when its goroutine has logged, raised or
+  dropped the panic, so "no line" and "never both" could not fail and
+  "exactly one" could flake (review FUN-72). Over: a quiet window in
+  `pkg/http` too, which makes T1 and T5 probabilistic; and a control
+  that a late-logging fake must fail, which tests the wait, not the
+  middleware. Accepts: one nil check per `Buffered` run in production,
+  T1's first commit adds the call to today's `TimeoutMW`, and M10's
+  "no second line" is probabilistic, covered exactly by T2 and T5.
 - The work left ships as one PR, §3, tagged v0.6.0, carrying the
   connector, the `RequestID` rule with L1's `X-Request-Id` cases, the
   `pkg/http/CLAUDE.md` line and the §2 tests not on main
@@ -3838,8 +4142,8 @@ thetraveler part 3's precondition).
   app route can answer a public path with no token. Over: shipping them in
   §3, which revision 8 chose because no app registers sign-in before
   thetraveler. Accepts: §2 shipped them; it merged at 3eeac61 with
-  A16 and A17 on main, so whichever tag is first to hold sign-in,
-  v0.5.0 or v0.6.0, holds them too (Delivery).
+  A16 and A17 on main, and v0.5.0, the first tag to hold sign-in, is
+  released at that commit before §3 merges (Delivery).
 - The connector is stateless with JSON responses, tools only, and one
   endpoint per app **(designer's call)**. Why: tools over request and
   response cover the need (Non-goals); one JSON body fits the cut and
@@ -3977,10 +4281,19 @@ thetraveler part 3's precondition).
   upstream flow **(designer's call)**. Why: recruiter takes the framework
   by tag, and its flow tags every framework change and counts it done
   only when the consumer bump lands (recruiter CLAUDE.md, "Where code
-  lives"; C2). Over: one tag after §3, which leaves recruiter on v0.3.1
-  until all three parts merge and finds any break across three PRs at
-  once. Accepts: three permanent tags and three recruiter bumps for one
-  design, each bump's CI result reported (C2).
+  lives"; C2). The release workflow is a prerequisite of §3's merge:
+  its code PR lands first, v0.4.0 and v0.5.0 are released at §1's and
+  §2's merge commits, and only then does §3 merge and take v0.6.0
+  (Delivery; review BLD-36, GOAL-30, INF-14). Over: one tag after §3,
+  which leaves recruiter on v0.3.1 until all three parts merge and finds
+  any break across three PRs at once. Over: tagging by hand, which the
+  owner's rule that the owner does no maintenance by hand rules out, and
+  which sessions cannot do, since their git proxy refuses tag pushes
+  (release-tags design, Why). Over: skipping v0.5.0 when §3 is ready
+  first, which bumps recruiter once across two parts and finds any break
+  in either at once. Accepts: three permanent tags and three recruiter
+  bumps for one design, each bump's CI result reported (C2), and §3's
+  merge waits on another design's code PR and two releases.
 
 ## Left to the builder
 
@@ -3991,7 +4304,7 @@ thetraveler part 3's precondition).
 - Log field names beyond the five listed under "Security",
   `error_types` and `panic_type`.
 - The wording of the new `CLAUDE.md` files and doc sections.
-- The shape of B1, and the given bodies B2 passes to
+- B1's code within the cases it lists, and the given bodies B2 passes to
   `mcptest.RequestHeap` beside `Heaviest`'s.
 - How `Buffered` hands a panic over between its goroutine and its
   caller, within the rules that one lock decides which side of the cut a
