@@ -953,8 +953,7 @@ the SDK sees the request, and the first that fails decides the answer:
    answer").
 3. The body read, at most 256 KiB, else `413 request body too large`.
 4. The shape scan ("Body shape"), else `413 request body too complex`,
-   or `400 request body is not one JSON value` (proposed to the owner,
-   Q10).
+   or `400 request body is not one JSON value` (owner).
 5. The batch check ("Batches"), else `400 batches are not supported`.
 6. The cut: when it has passed during steps 3 to 5, as with a slow body,
    the request goes no further; `Buffered` has already answered `504`.
@@ -963,8 +962,7 @@ Then the SDK runs, under the same cut and into `Buffered`'s buffer, and makes
 its own checks in its own order: the protocol version, `Content-Type`,
 `Accept`, then the body (mcp/streamable.go:355, 389, 396, 413). So a
 `text/plain` body over a shape cap gets the `413`, and a `text/plain`
-batch, or one with bytes after its first value (proposed to the owner,
-Q10), the `400` problem, not the SDK's `415`.
+batch, or one with bytes after its first value (owner), the `400` problem, not the SDK's `415`.
 
 **Body shape.** After the read, and before the SDK sees the body, `pkg/mcp`
 scans it once, allocating nothing. It counts the JSON values (each object,
@@ -1009,8 +1007,7 @@ It checks no other syntax and reads every byte until one of these
 answers; the first it meets decides. So a body over a cap gets the
 `413` whether or not it is valid JSON, such as 40 `[` and nothing else,
 or `]]]]` followed by 33 `[`; a valid message followed by `,,,`, by a
-second message or by `{"a":1}` gets the `400` problem (proposed to the
-owner, Q10); and a body under
+second message or by `{"a":1}` gets the `400` problem (owner); and a body under
 both caps that the scan reads as one value or none, but that is not
 valid JSON, such as `{"a":1,,,}`, an unclosed string or an empty body,
 goes on to the SDK's `400`. Without the refusal go-sdk v1.8.0 would
@@ -1160,7 +1157,7 @@ code, not a second copy:
 | Any other MCP method | the SDK's default answer (an empty list for `resources/list`) |
 | Body over 256 KiB, with or without `Content-Length` | `413` problem, code `payload_too_large`, detail `request body too large` |
 | Body over 8,192 JSON values or nested deeper than 32 ("Body shape"), whether or not it is valid JSON | `413` problem, code `payload_too_large`, detail `request body too complex`. The SDK never sees the body, and `pkg/mcp` logs no tool call. |
-| Body under both shape caps with a byte other than whitespace after its first JSON value, such as a message followed by `,,,` or by a second message ("Body shape"; proposed to the owner, Q10) | `400` problem, code `invalid`, detail `request body is not one JSON value`. The SDK never sees the body, and `pkg/mcp` logs no tool call. |
+| Body under both shape caps with a byte other than whitespace after its first JSON value, such as a message followed by `,,,` or by a second message ("Body shape"; owner) | `400` problem, code `invalid`, detail `request body is not one JSON value`. The SDK never sees the body, and `pkg/mcp` logs no tool call. |
 | Body under both shape caps whose first byte that is not whitespace is `[`, a JSON-RPC batch ("Batches") | `400` problem, code `invalid`, detail `batches are not supported`. The SDK never sees the body, and `pkg/mcp` logs no tool call. |
 | No reader place free, or the caller already holds 8 | `503` problem, code `unavailable`, detail `connector busy`, header `Retry-After: 1` |
 | Any request with no identity in the context | `500` problem, code `internal`, detail `internal server error`, before the body is read. Logged as `mcp: request with no signed-in caller`. |
@@ -1243,8 +1240,8 @@ set (Infrastructure, "Host memory"; owner).
   request, and the router's `Match` on a request that route matches, to
   choose whether `TimeoutMW` applies (Fit, the `Handler()` row).
 - Connector: one bounded body read; one scan of the body for its values,
-  its depth and any byte after its first value (that last proposed to
-  the owner, Q10) (0.12 to 0.29 ms for
+  its depth and any byte after its first value (that last by the owner's
+  ruling) (0.12 to 0.29 ms for
   256 KiB, nothing allocated); a look at
   its first byte for a batch; the SDK's two further reads and copies of
   it ("Memory"); the SDK's per-request server session (stateless mode);
@@ -1725,8 +1722,7 @@ the query string is never read.
 
 - The connector body is capped at 256 KiB, 8,192 JSON values and 32
   levels of nesting, whatever its syntax, and a JSON-RPC batch, or a
-  body with anything but whitespace after its first JSON value (proposed
-  to the owner, Q10), is refused before the SDK sees it (API contract,
+  body with anything but whitespace after its first JSON value (owner), is refused before the SDK sees it (API contract,
   "The front, in order").
 - Tool arguments are checked against the schema inferred from `In`, with
   unknown fields refused, before the handler runs.
@@ -2523,9 +2519,9 @@ the SDK's client)
     level does not lower the depth; `{"a":1,,,}` and an unclosed string,
     each under both caps, get the SDK's `400`. With `Content-Type:
     text/plain`, a body over a cap gets the `413`, and a batch, or a body
-    with bytes after its first value (proposed to the owner, Q10), the
+    with bytes after its first value (owner), the
     `400` problem, not the SDK's `415`.
-  - Bytes after the first value (proposed to the owner, Q10): a
+  - Bytes after the first value (owner): a
     `tools/call` followed by `,,,`, by a second `tools/call`, and by
     `{"a":1}`, and two empty objects back to back, each under both caps:
     `400` problem, code `invalid`, detail `request body is not one JSON
@@ -2903,7 +2899,7 @@ only). §1 and §2 are on main; what is left to build is one PR, §3.
     answer is written and the SDK is done, with both holds taken before
     `Buffered` runs; the body scan with its 8,192-value and 32-level
     caps, counting whatever the syntax, and its refusal of bytes after
-    the first value (proposed to the owner, Q10); the batch refusal; the
+    the first value (owner); the batch refusal; the
     10 s cut and buffer through `pkghttp.Buffered`, with the
     `callDeadline` and `afterSDK` variables; and the decode-failure
     text, for the decodes into `any` and into `In`. `mount`'s signature
@@ -2923,8 +2919,7 @@ only). §1 and §2 are on main; what is left to build is one PR, §3.
   - The SDK.
   - The docs, each named with what changes:
     - `pkg/mcp/CLAUDE.md`, rewritten in full: reader places and their two
-      holds, slots, the batch refusal and the trailing-value refusal
-      (proposed to the owner, Q10), the cut through `pkghttp.Buffered`
+      holds, slots, the batch refusal and the trailing-value refusal (owner), the cut through `pkghttp.Buffered`
       and `callDeadline`, the decode texts, a type that decodes itself
       (a pointer to it has `UnmarshalJSON` or `UnmarshalText`) being the
       app's, the seven shape checks, and `In` element sizes: keep a
@@ -3441,10 +3436,10 @@ thetraveler part 3's precondition).
   wrong kind still closes a level, under the owner's ruling, and the SDK
   refuses such a body.
 - A body with any byte other than whitespace after its first JSON value
-  gets `pkg/mcp`'s `400` problem before the SDK sees it **(proposed to
-  the owner, Q10)**. This is a syntax decision the owner's scan ruling,
+  gets `pkg/mcp`'s `400` problem before the SDK sees it **(owner,
+  2026-12-14)**. This is a syntax decision the owner's scan ruling,
   which counts structure only, did not give (review GOAL-28, FUN-61), so
-  it waits for the owner. Both sides:
+  it went to the owner, who chose the refusal. Both sides, as put:
   - For the refusal: no goal requires it. Goal 5's caps already bound a
     trailing body, since the scan reads every byte against 8,192 values
     and 32 levels, and goal 9 is not touched. The reason to refuse is
@@ -3464,10 +3459,10 @@ thetraveler part 3's precondition).
     allow, and the SDK's plain-text `400` answers a body that is not
     JSON-RPC.
 
-  The text carries the refusal, marked as proposed wherever it appears
+  The text carries the refusal wherever it appears
   (API contract, "The front, in order" and "Body shape", the response
   table; Scaling, "Hot path"; Security, "Input at the edge"; M21;
-  Delivery). Accepts, if the owner takes it: a client that appends
+  Delivery). Accepts: a client that appends
   anything to its message gets `400`, as a problem rather than the
   SDK's plain text (M21).
 - A decode failure's text is `pkg/mcp`'s own: from a
