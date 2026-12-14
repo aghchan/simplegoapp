@@ -4902,12 +4902,19 @@ Round 19:
 - INF-13 The jwt row says 'indirect dependency' but go.mod on main lists it as a direct requirement: revised Infrastructure and dependencies
 - INF-14 The v0.6.0 tag thetraveler requires depends on a release workflow that is not built, and Infrastructure does not list it: revised Infrastructure and dependencies, Delivery
 - FUN-71 A hidden same-depth pair that encoding/json drops also drops a visible field with their JSON name; no check fires: revised API contract
-- FUN-72 T1, T2, T5 and M10's after-cut checks wait for Buffered's goroutine to end, which no test can observe
+- FUN-72 T1, T2, T5 and M10's after-cut checks wait for Buffered's goroutine to end, which no test can observe: revised Fit with existing features, How we'll know it works
 - FUN-73 M23 app/: 'once those clients close, 200' has no signal that the 8 places are free; app/ cannot read the counter: revised How we'll know it works
 
 Round 20:
-- GOAL-33 Delivery calls B2 'evidence with no pass line'; goal 10 and B2 say a figure over its bound blocks the PR
-- GOAL-34 §3's merge is gated on another design's unbuilt release workflow, two releases and an ended Held entry; no goal needs that order
-- QLT-42 Seventh check's 'declared or promoted' test is undefined when the method is promoted through an embedded interface
-- SCL-25 afterBuffered is a plain package variable read by every Buffered run and written by tests: a data race under CI's -race
-- SCL-26 Heaviest's decimal keys and zero values are refused by self-decoding key and element types, failing RequestHeap
+- GOAL-33 Delivery calls B2 'evidence with no pass line'; goal 10 and B2 say a figure over its bound blocks the PR: revised Delivery, How we'll know it works
+- GOAL-34 §3's merge is gated on another design's unbuilt release workflow, two releases and an ended Held entry; no goal needs that order: revised Delivery, Decisions
+- QLT-42 Seventh check's 'declared or promoted' test is undefined when the method is promoted through an embedded interface: revised API contract
+- SCL-25 afterBuffered is a plain package variable read by every Buffered run and written by tests: a data race under CI's -race: revised Fit with existing features, How we'll know it works
+- SCL-26 Heaviest's decimal keys and zero values are refused by self-decoding key and element types, failing RequestHeap: revised API contract
+
+Round 21:
+- QLT-43 New package pkg/mcp/internal/measure embodies a pattern but no CLAUDE.md or doc section is listed for it
+- QLT-44 Heap.HWM reads VmHWM from /proc/self/status; RequestHeap's behaviour where that file is absent is not stated
+- QLT-45 RequestHeap takes no logger, yet builds the handler and sign-in that need one; the measured figures depend on it
+- FUN-74 Heaviest's decodes-itself rule: map value, array, pointer-element and key-with-UnmarshalJSON-only branches have no H1 case
+- FUN-75 Own-method struct that embeds a non-struct is now refused (Decisions 'Accepts'), but no M14 case pins it
