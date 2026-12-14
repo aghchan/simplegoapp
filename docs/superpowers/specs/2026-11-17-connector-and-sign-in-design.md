@@ -65,7 +65,7 @@ host, not sufficient. Until the `pkg/http` server-limits design merges,
 no app built on this design is opened to the public (Non-goals,
 "Server-wide limits"; owner ruling Q8 of 2026-12-13). That design now
 also covers `pkg/logger`'s sink, whose write can block every route and
-whose volume is unsized (designer's call, extending the owner's Q8
+whose total volume is unsized (designer's call, extending the owner's Q8
 ruling; Decisions).
 
 | Documented requirement | Source | Tests |
@@ -2077,17 +2077,18 @@ contract, "Go surface"). At thetraveler's 100 tool calls an hour
 `/mcp` (probe below, no request id) and 32 more with one, that is about
 38 KB an hour, under 1 MB a day.
 
-At the 20 calls a second the framework is held to, and at 10 times that
-(Scaling, "Load"), the connector's share only, estimated from those
-measured sizes **(designer's call)**; the `request` line is excluded
-because it has no bound today (below). At 20 a second every line is
+The connector's own `tool call` volume at the 20 calls a second the
+framework is held to, and at 10 times that (Scaling, "Load"), is
+estimated here from those measured sizes, as the connector's share only
+**(designer's call)**; the `request` line is excluded because it has no
+bound today (below). At 20 a second every line is
 written (Security, "Logs and errors"): all `ok`, 20 × 187 B, about 3.7
 KB a second and 323 MB a day; all Error, 20 × 2,458 B, about 49 KB a
 second and 4.2 GB a day. At 200 a second the sampler writes the first
 100 lines of one level and message each second and 1 in 100 after, so
 100 + 100/100 = 101: all `ok`, 101 × 187 B, about 18.9 KB a second and
 1.6 GB a day; all Error, 101 × 2,458 B, about 248 KB a second and 21 GB
-a day. A mix writes at most the two counts together. These are inputs
+a day. A mix of `ok` and Error writes at most the two counts together. These are inputs
 for thetraveler part 3 and the `pkg/http` server-limits design, not a
 precondition and not a ceiling on the host's total log volume.
 
@@ -2342,7 +2343,7 @@ v1.28.0's `fnv32a` copied). Through zap v1.28.0's production sampler,
 500 Error `tool call` lines and then one `tool panic` line in one
 second wrote 104 of the first and the panic line (same probe). Counting by
 level and message is zap's own behaviour; what this design adds is the
-separate message, and M5 pins it. `pkg/logger`'s sampling, and any
+separate message, and M5, M17 and M19 pin it. `pkg/logger`'s sampling, and any
 test of it, belong to the `pkg/http` server-limits design (Non-goals,
 "Server-wide limits"), so no committed test runs the sampler
 **(designer's call)**: such a test would check zap's rule, not this
@@ -5093,8 +5094,8 @@ limits").
   scratchpad/r17/r25-probe/bucket), as `panic before timeout` and
   `panic after timeout` already do. Counting by level and message is
   zap's own (zapcore/sampler.go:30, 44-62, 214-226 at v1.28.0), and the
-  probe saw it: 104 `tool call` lines and the panic line. M5 pins the
-  message: the panic is `tool panic`, and no `tool call` line is logged
+  probe saw it: 104 `tool call` lines and the panic line. M5, M17 and
+  M19 pin the message: the panic is `tool panic`, and no `tool call` line is logged
   for it. No committed test runs the sampler: `pkg/logger`'s sampling,
   and any test of it, are the server-limits design's. Over: a sampler
   test here (M25, revision 26), since it tested zap's count rule, not
