@@ -5295,8 +5295,17 @@ Round 21:
 - FUN-75 Own-method struct that embeds a non-struct is now refused (Decisions 'Accepts'), but no M14 case pins it: revised How we'll know it works
 
 Round 22:
-- BLD-37 Heaviest sizes bodies by a tools/call envelope whose bytes the design never fixes; RequestHeap must wrap Args.Body the same way
-- BLD-38 B2's pass line names bounds (3.82, 152.8, 305.6 plus baseline = 318.4 MiB) but not which Heap field each is compared with
-- SCL-27 Per-call log write is missing from the hot path; it runs inside the place under zap's process-wide lock, and error lines carry zap's stack
-- FUN-76 Heaviest's walk and decodes-itself test read through pointers but not arrays: [][2]time.Time and a slice inside an array are unstated
-- FUN-77 H3's 'measured with its discarding logger' has no action or observable that could fail; a recording logger passes every test
+- BLD-37 Heaviest sizes bodies by a tools/call envelope whose bytes the design never fixes; RequestHeap must wrap Args.Body the same way: revised API contract
+- BLD-38 B2's pass line names bounds (3.82, 152.8, 305.6 plus baseline = 318.4 MiB) but not which Heap field each is compared with: revised How we'll know it works, Goals
+- SCL-27 Per-call log write is missing from the hot path; it runs inside the place under zap's process-wide lock, and error lines carry zap's stack: revised Scaling, Security
+- FUN-76 Heaviest's walk and decodes-itself test read through pointers but not arrays: [][2]time.Time and a slice inside an array are unstated: revised API contract
+- FUN-77 H3's 'measured with its discarding logger' has no action or observable that could fail; a recording logger passes every test: revised How we'll know it works
+
+Round 23:
+- GOAL-35 B2's pass line can pass with goal 10's 400 MiB claim false: GoalPeak is held to 305.6 MiB plus a measured Baseline, with no absolute cap
+- QLT-46 Heaviest needs pkg/mcp's requiredness, JSON-name and decodes-itself rules from another package; the design names no source for them
+- QLT-47 mcptest's envelope wrapper and its serving fixture duplicate pkg/mcp's test helpers, and the design does not name them
+- SCL-28 Blocked log sink: places fill in ~2 s not 1 s at 20 rps, and every 503'd request then parks at RequestLogger with no bound
+- INF-15 Per-call log lines go to a host log collector with no stated volume, price or cap; Error lines are 2,458 bytes and a signed-in caller can make them
+- SEC-25 Sampling acceptance assumes a load the design never caps; a caller picks which panic or 401 lines vanish, and drops leave no trace
+- FUN-78 The blocked-log-sink failure added to Scaling (places held, 504 at the cut, 503 until drained) has no test that would catch it
