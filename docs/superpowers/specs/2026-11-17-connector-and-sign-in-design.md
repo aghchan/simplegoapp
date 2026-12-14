@@ -5840,10 +5840,14 @@ Round 24:
 - FUN-80 shape.Check's In-is-a-struct and no-schema checks exist, the design says, only for Heaviest, and no H1 case reaches them: revised How we'll know it works
 
 Round 25:
-- GOAL-36 Log-ingest sizing (560 KB/s, 49 GB/day, a 455 GB/day case) and its precondition serve no goal, no test and no shipped doc, and the Non-goals hand the same question on
-- GOAL-37 The separate 'tool panic' message and M25 (a test of zap's sampler) are scope no goal asks for, in a design that hands sampler behaviour to the server-limits design
-- QLT-48 M25 copies pkg/logger's four-method wrapper in a test adapter instead of using a constructor in pkg/logger; the swap is not weighed
-- SCL-31 Log ceiling assumes a 180-byte request line, but RequestLogger logs the caller's path pre-auth: ~2 MB a line, ~400 MB/s
-- INF-16 "Ceiling a caller can drive" of 560 KB/s assumes a 180-byte `request` line, but its `path` and `method` are the caller's, up to ~1-2 MB a line
-- FUN-81 M25 says it fails if a zap release changes the default counts, but it reads those counts for both the sampler and its expectation
-- FUN-82 The five-key log table added this revision has no test for subject, duration_ms, or the ok, error and result too large outcomes and levels
+- GOAL-36 Log-ingest sizing (560 KB/s, 49 GB/day, a 455 GB/day case) and its precondition serve no goal, no test and no shipped doc, and the Non-goals hand the same question on: revised Infrastructure and dependencies
+- GOAL-37 The separate 'tool panic' message and M25 (a test of zap's sampler) are scope no goal asks for, in a design that hands sampler behaviour to the server-limits design: revised Goals, non-goals, anti-goals
+- QLT-48 M25 copies pkg/logger's four-method wrapper in a test adapter instead of using a constructor in pkg/logger; the swap is not weighed: revised How we'll know it works
+- SCL-31 Log ceiling assumes a 180-byte request line, but RequestLogger logs the caller's path pre-auth: ~2 MB a line, ~400 MB/s: revised Infrastructure and dependencies
+- INF-16 "Ceiling a caller can drive" of 560 KB/s assumes a 180-byte `request` line, but its `path` and `method` are the caller's, up to ~1-2 MB a line: revised Infrastructure and dependencies
+- FUN-81 M25 says it fails if a zap release changes the default counts, but it reads those counts for both the sampler and its expectation: revised How we'll know it works
+- FUN-82 The five-key log table added this revision has no test for subject, duration_ms, or the ok, error and result too large outcomes and levels: revised How we'll know it works
+
+Round 26:
+- SCL-32 Connector's own log volume is worked only at 100 calls an hour, not at the 20/s held to or at 10x
+- FUN-83 'A tool panic is logged as tool panic, never tool call, with the five keys' is pinned only for a handler panic; decode and Out-marshal panics are not
