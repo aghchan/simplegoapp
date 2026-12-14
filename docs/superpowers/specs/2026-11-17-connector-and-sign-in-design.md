@@ -5751,10 +5751,17 @@ Round 22:
 - FUN-77 H3's 'measured with its discarding logger' has no action or observable that could fail; a recording logger passes every test: revised How we'll know it works
 
 Round 23:
-- GOAL-35 B2's pass line can pass with goal 10's 400 MiB claim false: GoalPeak is held to 305.6 MiB plus a measured Baseline, with no absolute cap
-- QLT-46 Heaviest needs pkg/mcp's requiredness, JSON-name and decodes-itself rules from another package; the design names no source for them
-- QLT-47 mcptest's envelope wrapper and its serving fixture duplicate pkg/mcp's test helpers, and the design does not name them
-- SCL-28 Blocked log sink: places fill in ~2 s not 1 s at 20 rps, and every 503'd request then parks at RequestLogger with no bound
-- INF-15 Per-call log lines go to a host log collector with no stated volume, price or cap; Error lines are 2,458 bytes and a signed-in caller can make them
-- SEC-25 Sampling acceptance assumes a load the design never caps; a caller picks which panic or 401 lines vanish, and drops leave no trace
-- FUN-78 The blocked-log-sink failure added to Scaling (places held, 504 at the cut, 503 until drained) has no test that would catch it
+- GOAL-35 B2's pass line can pass with goal 10's 400 MiB claim false: GoalPeak is held to 305.6 MiB plus a measured Baseline, with no absolute cap: revised Goals, How we'll know it works
+- QLT-46 Heaviest needs pkg/mcp's requiredness, JSON-name and decodes-itself rules from another package; the design names no source for them: revised API contract, Delivery
+- QLT-47 mcptest's envelope wrapper and its serving fixture duplicate pkg/mcp's test helpers, and the design does not name them: revised Fit with existing features, API contract
+- SCL-28 Blocked log sink: places fill in ~2 s not 1 s at 20 rps, and every 503'd request then parks at RequestLogger with no bound: revised Scaling, Decisions
+- INF-15 Per-call log lines go to a host log collector with no stated volume, price or cap; Error lines are 2,458 bytes and a signed-in caller can make them: revised Infrastructure and dependencies
+- SEC-25 Sampling acceptance assumes a load the design never caps; a caller picks which panic or 401 lines vanish, and drops leave no trace: revised Security
+- FUN-78 The blocked-log-sink failure added to Scaling (places held, 504 at the cut, 503 until drained) has no test that would catch it: revised How we'll know it works
+
+Round 24:
+- BLD-39 The five per-call log fields are described, never named: key text and duration unit are left to a guess the design says is not left
+- SCL-29 Blocked-sink time-to-death ignores the 40 held places: ~10 min to 400 MiB, not 16, and ~60 s at 10x
+- SCL-30 Log-ingest precondition sized at 4.6 GB/day, but the sampler ceiling the design states is ~23 GB/day, reached at 10x
+- FUN-79 The revision-25 fix that a tool panic line survives a flood of Error tool call lines is held only by a probe; no committed test runs the sampler
+- FUN-80 shape.Check's In-is-a-struct and no-schema checks exist, the design says, only for Heaviest, and no H1 case reaches them
