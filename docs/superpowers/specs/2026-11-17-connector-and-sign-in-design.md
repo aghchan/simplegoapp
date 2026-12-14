@@ -4614,16 +4614,23 @@ Round 18:
 - FUN-70 M23's app/ case opens its gate on pkg/mcp's subject reader count, which a test in package app cannot read: revised How we'll know it works
 
 Round 19:
-- BLD-35 Body shape still reads "Proposed to the owner, Q10" and "If the owner rules against the refusal" after the owner chose the refusal
-- BLD-36 Decisions says three permanent tags and three recruiter bumps; Delivery says v0.5.0 may never be made
-- GOAL-30 Delivery says each part is tagged and recruiter bumped after it, but §2 is never tagged and C2 has nothing to bump for it
-- GOAL-31 Goal 8's no-change claim for TimeoutMW is checked by T1 and T3, but its Done line names only C1, A15, D3, L1
-- GOAL-32 B1 (BenchmarkToolCall) ships in §3 and serves no goal
-- QLT-41 Seventh check tests the embedded type, not the promoted method: two embedded decoders at one depth are stopped though both decode fine
-- SCL-23 Heaviest's values rule ranks by element Size(), so a map's keys and entries are missed and a 6x lighter slice is filled
-- SCL-24 The internal/measure stand-in is shared state read on every tool call, with no stated lock or publish rule
-- INF-13 The jwt row says 'indirect dependency' but go.mod on main lists it as a direct requirement
-- INF-14 The v0.6.0 tag thetraveler requires depends on a release workflow that is not built, and Infrastructure does not list it
-- FUN-71 A hidden same-depth pair that encoding/json drops also drops a visible field with their JSON name; no check fires
+- BLD-35 Body shape still reads "Proposed to the owner, Q10" and "If the owner rules against the refusal" after the owner chose the refusal: revised API contract
+- BLD-36 Decisions says three permanent tags and three recruiter bumps; Delivery says v0.5.0 may never be made: revised Delivery, Decisions
+- GOAL-30 Delivery says each part is tagged and recruiter bumped after it, but §2 is never tagged and C2 has nothing to bump for it: revised Delivery
+- GOAL-31 Goal 8's no-change claim for TimeoutMW is checked by T1 and T3, but its Done line names only C1, A15, D3, L1: revised Goals
+- GOAL-32 B1 (BenchmarkToolCall) ships in §3 and serves no goal: defended: B1 is the evidence for Scaling's hot-path figures
+- QLT-41 Seventh check tests the embedded type, not the promoted method: two embedded decoders at one depth are stopped though both decode fine: revised API contract
+- SCL-23 Heaviest's values rule ranks by element Size(), so a map's keys and entries are missed and a 6x lighter slice is filled: revised API contract
+- SCL-24 The internal/measure stand-in is shared state read on every tool call, with no stated lock or publish rule: revised API contract
+- INF-13 The jwt row says 'indirect dependency' but go.mod on main lists it as a direct requirement: revised Infrastructure and dependencies
+- INF-14 The v0.6.0 tag thetraveler requires depends on a release workflow that is not built, and Infrastructure does not list it: revised Infrastructure and dependencies, Delivery
+- FUN-71 A hidden same-depth pair that encoding/json drops also drops a visible field with their JSON name; no check fires: revised API contract
 - FUN-72 T1, T2, T5 and M10's after-cut checks wait for Buffered's goroutine to end, which no test can observe
-- FUN-73 M23 app/: 'once those clients close, 200' has no signal that the 8 places are free; app/ cannot read the counter
+- FUN-73 M23 app/: 'once those clients close, 200' has no signal that the 8 places are free; app/ cannot read the counter: revised How we'll know it works
+
+Round 20:
+- GOAL-33 Delivery calls B2 'evidence with no pass line'; goal 10 and B2 say a figure over its bound blocks the PR
+- GOAL-34 §3's merge is gated on another design's unbuilt release workflow, two releases and an ended Held entry; no goal needs that order
+- QLT-42 Seventh check's 'declared or promoted' test is undefined when the method is promoted through an embedded interface
+- SCL-25 afterBuffered is a plain package variable read by every Buffered run and written by tests: a data race under CI's -race
+- SCL-26 Heaviest's decimal keys and zero values are refused by self-decoding key and element types, failing RequestHeap
