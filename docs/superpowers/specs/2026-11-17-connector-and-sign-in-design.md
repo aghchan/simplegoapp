@@ -143,8 +143,8 @@ no app built on this design is opened to the public (Non-goals,
     decodes and the answer it buffers. Request headers, open connections
     and the kernel's socket buffers are outside it, in the `pkg/http`
     server-limits follow-up (Non-goals) **(owner)**.
-    Done: M20–M23, D6 and H1–H3, with B2 as its evidence: a B2 figure
-    over its bound blocks the PR.
+    Done: M20–M23, D6 and H1–H3, with B2 as its reviewer-read gate: not
+    a CI gate, but a B2 figure over its bound blocks the PR.
 11. A connector that cannot serve a tool as declared stops startup: every
     mistake in "Registration mistakes", the `In` shape checks included,
     is a startup panic with a message naming the offending value. The
@@ -238,7 +238,7 @@ An app uses it or `pkg/auth`, never both (below).
 | `router.go` (app/router.go) | All parsing of the routes slice is here. `mount` (:183-215) builds the **Public-path dispatch** (:161-179); `methodNotAllowed` (:47-49) serves `newRouter` (:97) and the dispatch; `HealthController.GET` (:41-43) calls `health` (:45). | It gains the `app.MCP` entry kind, an unexported `mcpRoute` value, as `app.Spec`'s is a `specRoute` (:22-35); `takeMCP`, which takes the entry out of the slice and raises the second-entry panic; `mountConnector`, which mounts the connector with every other connector registration panic; and `connectorMatch`. `app/CLAUDE.md`'s "Router rules" (app/CLAUDE.md:27-45) list the third entry kind and say that the connector clash check sees only routes that a request carrying just the method and the path meets ("Registration mistakes"). | Unchanged for `app.Spec` and path pairs. `router_test.go` calls `newRouter` as before. |
 | `injectFields` (app/router.go:51-83) | An unexported field panics inside reflect, at `field.Set` (:81). | Before injecting a field, it panics with `field <Name> of <Type> is unexported; injected fields must be exported` when the field cannot be set. Tool sets use it too. | The panic now names the field. Existing messages are unchanged (router_test.go:47-57). |
 | `pkghttp.RequestID` (pkg/http/middleware.go:34-46) | Keeps any client `X-Request-Id` as sent (:36-41), with no length limit, since `Run`'s server sets no `MaxHeaderBytes` (app/app.go:115-120), so a header can reach Go's default 1 MiB, and `RequestLogger` (middleware.go:115) logs it. §2 did not ship the rule below. | It keeps a client's `X-Request-Id` only when the value is 1 to 64 bytes, each one of `A-Z`, `a-z`, `0-9`, `.`, `_` and `-`. Any other value is treated as absent: it is replaced by 16 random hex digits, which the response header, the context and every log line then carry. `pkg/http/CLAUDE.md` gains the rule. | A client id outside that form, such as one over 64 bytes or holding `:` or a space, is replaced in the response header and the logs, in every app: goal 8's fourth exception **(owner)**. A UUID is kept. No code in this repo or recruiter sends an id of its own outside tests (Decisions). |
-| `pkghttp.TimeoutMW` (pkg/http/middleware.go:151-183) | After its `Upgrade` check (:157-160), it runs the handler on a goroutine into a `bufferedWriter`; the goroutine sends `recover()` into a channel of one (:166-170); a panic that arrives first is raised again (:173-176), else the buffer is copied (:177) or `apierror.Timeout()` written at the deadline (:178-179). A panic after the `504` goes into the channel, which no one reads: it is dropped. | Its body after the `Upgrade` check moves into a new exported function, `Buffered(d time.Duration, log logger.Logger) Middleware`: a context with deadline `d`, the next handler run on a goroutine into a `bufferedWriter`, the buffered status, headers and body copied to the client, or `apierror.Timeout()` written when the deadline comes first. `TimeoutMW(d)` becomes its `Upgrade` check followed by `Buffered(d, nil)`. With nil, a panic on the goroutine is raised again on the caller's goroutine before the cut and dropped after it, as today. With a logger, every panic on the goroutine is logged and never raised (Security, "Logs and errors"): before the cut as `panic before timeout`, after which `Buffered` writes the `500` problem `Recover` writes (`apierror.Internal("internal server error")`, middleware.go:68); after the `504` as `panic after timeout`. Both lines carry `request_id`, `panic_type` (`%T`) and a stack of at most 32 frames of function names with file:line, never the value. An `http.ErrAbortHandler` is raised again in both modes, as `Recover` expects (:57-59). The goroutine hands its panic over under one lock, so the lock alone decides which side of the cut a panic is on. An unexported package variable, `afterBuffered func()`, nil in production, is called as the last step of that goroutine, after it has logged its panic, handed it over to be raised, or dropped it, so a test can wait for that point; a run pays one nil check. `pkg/mcp` calls `Buffered(callDeadline, log)` (API contract, "The cut and the answer"). | None: `TimeoutMW`'s signature, its answers, its re-raise before the cut and its dropped late panic are as today (T1, T3, T4). |
+| `pkghttp.TimeoutMW` (pkg/http/middleware.go:151-183) | After its `Upgrade` check (:157-160), it runs the handler on a goroutine into a `bufferedWriter`; the goroutine sends `recover()` into a channel of one (:166-170); a panic that arrives first is raised again (:173-176), else the buffer is copied (:177) or `apierror.Timeout()` written at the deadline (:178-179). A panic after the `504` goes into the channel, which no one reads: it is dropped. | Its body after the `Upgrade` check moves into a new exported function, `Buffered(d time.Duration, log logger.Logger) Middleware`: a context with deadline `d`, the next handler run on a goroutine into a `bufferedWriter`, the buffered status, headers and body copied to the client, or `apierror.Timeout()` written when the deadline comes first. `TimeoutMW(d)` becomes its `Upgrade` check followed by `Buffered(d, nil)`. With nil, a panic on the goroutine is raised again on the caller's goroutine before the cut and dropped after it, as today. With a logger, every panic on the goroutine is logged and never raised (Security, "Logs and errors"): before the cut as `panic before timeout`, after which `Buffered` writes the `500` problem `Recover` writes (`apierror.Internal("internal server error")`, middleware.go:68); after the `504` as `panic after timeout`. Both lines carry `request_id`, `panic_type` (`%T`) and a stack of at most 32 frames of function names with file:line, never the value. An `http.ErrAbortHandler` is raised again in both modes, as `Recover` expects (:57-59). The goroutine hands its panic over under one lock, so the lock alone decides which side of the cut a panic is on. An unexported package variable, `afterBuffered func(*http.Request)`, nil in production, is called as the last step of that goroutine with the request the handler got, after it has logged its panic, handed it over to be raised, or dropped it, so a test can wait for that point in its own run. Only `pkg/http`'s test `TestMain` writes it, once, before `m.Run()`; no test writes it (How we'll know it works, "Test setup"). A run pays one nil check. `pkg/mcp` calls `Buffered(callDeadline, log)` (API contract, "The cut and the answer"). | None: `TimeoutMW`'s signature, its answers, its re-raise before the cut and its dropped late panic are as today (T1, T3, T4). |
 | `pkg/http/apierror` | `Unavailable(detail)` (503, code `unavailable`) exists (apierror.go:32-34). | Gains `TooLarge(detail)` (413, code `payload_too_large`). | Additive. |
 | `pkg/http/CLAUDE.md` | Documents `GetBytes` and `PostBytes` (:18-54) and says only websocket upgrades bypass the timeout (:59-60). | Gains `Buffered`, the `RequestID` rule, and, in the streaming line, that the connector skips `TimeoutMW` and runs `Buffered` inside its place. | Docs only. |
 
@@ -250,7 +250,7 @@ what its callers saw on upgrade. §3 does not change them.
 | `app` package logger | `NewApp` gets its logger from an unexported package variable, `newLogger = logger.NewService` (app/app.go:21) (owner). Only `app`'s own tests replace it. | No change: the same logger is built. |
 | `App.Run` chain (app/app.go:97-128) | Built by `Handler()` (:97-112), which `Run` serves (:116). The auth slot (:110) holds `pkghttp.Auth()` when no `auth.Service` is registered, and the service's middleware when one is. Only one of them can be set (:67-69). The chain's inner end is `App.inner` (**`mount`**, "Applies"). | Same chain for today's apps. |
 | `app` interface (app/app.go:15-18) | Has `Handler() http.Handler`, the chain `Run` serves. | Additive. Tests use it with `httptest`. |
-| `auth.Service` (pkg/auth/service.go:33-45) | Has `PublicPaths() []string` (:42-44, 85-87; API contract). | An `auth.Service` fake gains the method. v0.5.0, released at 3eeac61 before §3 merges, is the first tag that holds the interface (Delivery). |
+| `auth.Service` (pkg/auth/service.go:33-45) | Has `PublicPaths() []string` (:42-44, 85-87; API contract). | An `auth.Service` fake gains the method. v0.5.0, released at 3eeac61, is the first tag that holds the interface (Delivery). |
 | Config flattening (app/config.go:29-59) | For a field with an `env:` tag, `os.LookupEnv` is read first (:47). Set and not empty: its value replaces the YAML value in the struct and in the flat map. Otherwise: the YAML value is exported (:50). `env:` is for string fields only. A tagged field of another type panics with `config: <Section>.<Field> has an env tag but is not a string` (:43-45). The config file stays required (:16-19). | Changed only when a tagged variable was already set at startup: before, YAML overwrote it; now it wins (owner). `main.go:23` (`TWILIO_PHONE_NUMBER`) was this repo's one tag before §1. |
 | `pkg/postgres` `connect` (pkg/postgres/service.go:115) | The DSN is built by an unexported function, `dsn(config map[string]interface{}) (string, error)` (pkg/postgres/dsn.go:19), which `connect` calls; `connect` panics with its error before opening anything. `dsn` escapes the user and password with `url.UserPassword` (owner), so a credential containing `@`, `/`, `:`, `?` or `#` round-trips, and a DSN whose credentials need no escaping is byte-identical to the one before §1. When the connection fails, `connect` replaces the raw password, its escaped form and the whole DSN with `xxxxx` in the error's text before logging it, and in any panic text it raises (owner). An empty password skips the raw and escaped replacements, and the whole-DSN replacement always applies. A non-empty password is replaced wherever it appears, so a short development password such as `password` also hides that word in the error text (owner). `connect` opens the driver through an unexported variable, `open` (service.go:111), which tests replace. `dsn` reads `postgres_sslmode` with a checked type assertion. Absent or empty: the DSN is byte-identical to the one before §1. One of `disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full`: the DSN ends `?sslmode=<value>`. Anything else: `postgres: postgres_sslmode must be one of disable, allow, prefer, require, verify-ca, verify-full`. With `ENV=PRODUCTION` (owner): anything but `require`, `verify-ca` or `verify-full` gives `postgres: in production postgres_sslmode must be require, verify-ca or verify-full`; an empty `postgres_user` gives `postgres: in production postgres_user must be set`, and likewise for `postgres_password`. | Outside production, no change unless a credential was stored percent-encoded, which must now be stored raw (owner). In production, an app must set a TLS mode, a user and a password (owner). |
 | `pkg/http` | `HasAuthMiddleware() bool` (middleware.go:212-213) returns whether the hook is non-nil, so `SetAuthMiddleware(nil)` clears it (owner). `GetBytes(ctx context.Context, url string, maxBytes int64) (status int, body []byte, err error)` (http.go:179-201) sends through `noRedirectClient` (:33-39), which has the shared client's transport and its fixed 10 s timeout and refuses redirects through the `noRedirect` rule it shares with `PostBytes`: a `3xx` comes back as its status, with no error, and is not followed. It ends at `ctx`'s deadline or after the fixed 10 s, whichever is first, and reads through `readBounded` (:150-177), which fails with `ErrTooLarge` before reading when `Content-Length` passes `maxBytes` and stops reading once the body passes it. | Additive. `GET` and `POST` are unchanged and still follow redirects. |
@@ -479,7 +479,28 @@ func (Heap) Bound() uint64 // 2 × 40 × PeakLive + Baseline, held under 400 MiB
       the last index's digits. At most 32 collections per tool: an `In`
       with more fails the test, `mcptest: tool <name> In has more than
       32 slices and maps; pass the bodies for it as given`, so no
-      collection goes unmeasured unnoticed;
+      collection goes unmeasured unnoticed. A type that decodes itself
+      fails the test too, wherever the rule would write a value of it:
+      a map's key type with `UnmarshalText` in its pointer's method set,
+      the one method encoding/json uses for a key
+      (src/encoding/json/decode.go:775-783 at go1.25.0), or a slice's,
+      array's or map's element type, or a required field's type, with
+      `UnmarshalJSON` or `UnmarshalText` there, the shape walk's test,
+      read through pointers. The message is `mcptest: tool <name> In
+      <path> holds <type>, which decodes itself; pass the bodies for it
+      as given`, `<path>` the JSON path of the required field or of the
+      collection, written as `Args.Path` writes it, and `<type>` as
+      `reflect.Type` prints it. The rule's values are not what such a
+      type accepts: a probe (round20-probe-summit-six/keys re-run,
+      go1.25.0) shows `map[netip.Addr]bool` refusing the key
+      `00000000000000000000000` (`ParseAddr(...): unable to parse IP`)
+      and `[]time.Time` refusing both `{}` (`Time.UnmarshalJSON: input
+      is not a JSON string`) and `""` (`parsing time ""`), so such a
+      body never reaches the handler. An optional field whose type
+      decodes itself is left out, as every optional field off the way
+      to a collection is, and the rule does not go inside it, so a
+      collection inside it is not measured unless the app passes a
+      body for it as `given`;
     - `string`: the first string field, shallowest first, filled with
       escaped quotes, `\"`, until the body is 256 KiB.
 
@@ -637,14 +658,21 @@ it meets, in `In` or in any struct the walk reaches, stops startup:
   struct's field `x`, never reach the handler: the embedded pointer stays
   nil, or the embedded value zero. A tag holding only options, such as
   `json:",omitempty"`, is read alike by both and is allowed.
-- an embedded field, untagged or tagged with options only, that is not a
-  struct or a pointer to a struct, such as `type Page int` embedded:
-  `app.MCP tool <name> In embeds <field> in <struct>, which is not a
-  struct`. jsonschema-go gives an embedded field no property of its own
-  (jsonschema/infer.go:257-291) and its `additionalProperties: false`
-  refuses any other name, while encoding/json reads an embedded
-  non-struct as a field named after its type (encode.go:1194), so no
-  argument can set it.
+- an embedded field that is not a struct or a pointer to a struct,
+  whatever its tag, such as `type Page int` or an interface such as
+  `json.Unmarshaler` embedded, in the struct the walk enters or in any
+  struct embedded in it, at any depth: `app.MCP tool <name> In embeds
+  <field> in <struct>, which is not a struct`, `<struct>` the struct
+  that declares the field. The walk makes this check first when it
+  enters a struct (**The shape walk**). jsonschema-go gives an embedded
+  field no property of its own (jsonschema/infer.go:257-291) and its
+  `additionalProperties: false` refuses any other name, while
+  encoding/json reads an embedded non-struct as a field named after its
+  type (encode.go:1194), so no argument can set it. An embedded
+  interface also promotes its methods: `struct{ json.Unmarshaler; Name
+  string }` has `UnmarshalJSON`, and encoding/json calls it on the nil
+  interface, which panics with a nil pointer dereference (probe,
+  scratchpad/r17/r22-probe/walk, go1.25.0).
 - a field whose `json` tag has the `string` option: `app.MCP tool <name>
   In field <field> in <struct> has the json option string`. jsonschema-go
   infers the field's own type, such as `integer`, while encoding/json
@@ -732,7 +760,9 @@ it meets, in `In` or in any struct the walk reaches, stops startup:
   fields are set in place, and the walk allows it (M14).
 - a struct whose decoding method is promoted from an embedded field:
   `app.MCP tool <name> In embeds <field> in <struct>, which decodes
-  itself with <method>`. The test is on the struct: a pointer to it has
+  itself with <method>`. It runs after the not-a-struct check, so every
+  type embedded in `<struct>`, at any depth, is a struct or a pointer
+  to one. The test is on the struct: a pointer to it has
   `UnmarshalJSON`, or else `UnmarshalText`, in its method set
   (`reflect.PointerTo(<struct>).Implements`), that method is `<method>`,
   and `<struct>` does not declare it itself (**The shape walk** says how
@@ -746,7 +776,10 @@ it meets, in `In` or in any struct the walk reaches, stops startup:
   embedded field of `<struct>` the method comes through: the walk goes
   down the embedded fields a level at a time to the shallowest type
   that declares the method, and names the field of `<struct>` that
-  leads there. Two embedded types that declare it at one depth make the
+  leads there. That search meets only structs: an interface's method
+  from `MethodByName` has a zero `Func`, whose `Pointer()` panics
+  (review QLT-42; round20-probe-corduroy/edge_test.go re-run). Two
+  embedded types that declare it at one depth make the
   selector ambiguous, so `<struct>` has no such method, and
   encoding/json decodes the promoted fields one by one: a probe
   (go1.25.0) of `struct{ D1; D2 }`, each with its own `UnmarshalJSON`,
@@ -766,7 +799,7 @@ struct whose JSON object holds both, the one the walk is in. `<json>`
 is the JSON name the two fields share.
 
 **The shape walk** (in `pkg/mcp/tool.go`, §3; an owner ruling with
-the checks above, which revisions 19 to 21 extend as designer's
+the checks above, which revisions 19 to 22 extend as designer's
 calls).
 `inputSchema` (pkg/mcp/tool.go:62-69 at 4961b6d) infers the schema, then
 walks `In`'s type once with `checkIn`, which replaces
@@ -777,12 +810,38 @@ while reading the fields it promotes, and an unexported field
 (tool.go:116-128), so one function reads the tag. `checkTools` panics
 with the first mistake `checkIn` returns. The walk runs after
 inference, so a recursive `In` has already stopped startup with the
-no-schema panic and the walk always ends.
+no-schema panic. One that reaches itself only through embedded fields,
+such as `type R struct{ *R; N string }`, is inferred without error
+(probe, scratchpad/r17/r22-probe/walk, jsonschema-go v0.4.3), so every
+read of embedded fields keeps a set of the struct types it has seen, as
+`reflect.VisibleFields` and encoding/json's field list do, and the walk
+always ends.
 
 It goes through pointers, slices, arrays and map values. When it enters
-a struct, it first asks whether the struct decodes itself (below): if it
-declares the method, the walk does the pointer job alone inside it, and
-if the method is only promoted, the seventh check stops startup. Next
+a struct, it first checks for an embedded non-struct: it goes down every
+embedded field of the struct and of each struct embedded in it, by
+`reflect.Type.Field`, through pointers, with that set of types seen, and
+the first embedded field that is not a struct or a pointer to one stops
+startup with the not-a-struct message. It reads `Type.Field`, not
+`VisibleFields`, because `VisibleFields` hides an embedded field by Go
+name while Go still promotes its methods: an `In` embedding a struct
+`Inner`, which embeds `json.Unmarshaler`, beside a field `Unmarshaler
+string` has the promoted `UnmarshalJSON`, and `VisibleFields` lists no
+embedded interface (probe). Only then does it ask whether the struct
+decodes itself (below): if it declares the method, the walk does the
+pointer job alone inside it, and if the method is only promoted, the
+seventh check stops startup. This order holds for nested structs: the
+first check covers every struct embedded at any depth before the
+outer struct's decodes-itself question, so the search for the declarer
+never meets an interface. A probe (scratchpad/r17/r22-probe/walk,
+go1.25.0, run plain, with `-race`, `-trimpath` and inlining off) runs
+the design's `declares` with no interface branch: in the old order an
+`In` embedding `json.Unmarshaler`, one embedding `Inner`, one embedding
+`*Inner`, and the hidden case each panic with `reflect: call of
+reflect.Value.Pointer on zero Value`; in this order each stops with the
+not-a-struct message naming `Unmarshaler` and the struct that declares
+it, and the promoted, two-levels-down and own-method cases read as
+before. Next
 it builds encoding/json's list of the struct's fields by encoding/json's
 rule (the fifth check) and compares it with the list
 `reflect.VisibleFields` gives, which is jsonschema-go's
@@ -791,8 +850,8 @@ encoding/json's list reads each embedded struct's own fields. The walk
 makes this comparison before it skips any field, so a hiding field
 tagged `json:"-"` is seen. Then, for each field in `VisibleFields`
 order, it checks embedding and tag: an embedded field tagged with a name
-or `-`, an embedded non-struct and an embedded pointer to an unexported
-struct stop startup, so none of them is entered. Only then does it skip
+or `-` and an embedded pointer to an unexported struct stop startup, so
+neither is entered. Only then does it skip
 a non-embedded field tagged `json:"-"` and an unexported non-embedded
 field. It then checks the field's options, and compares its JSON name
 with the others' before entering its type. Last, once every field has
@@ -822,8 +881,8 @@ method, on a value or a pointer receiver: encoding/json calls it instead
 of reading the fields, and what it accepts is the app's, as
 `pkg/mcp/CLAUDE.md` says. The walk enters such a type for the pointer
 job alone, so a pointer field inside it stays optional, as
-`dropPointerRequired` keeps it today, and makes no check inside it,
-whatever it embeds. A struct that has the method only by promotion is
+`dropPointerRequired` keeps it today, and makes no other check inside
+it: the not-a-struct check has run on it before the question. A struct that has the method only by promotion is
 the seventh check's mistake.
 
 Declared or promoted is told by the method reflect gives: the method of
@@ -1516,6 +1575,9 @@ grow with open connections, as above, and are not covered by it.
   are per instance, so instances scale side by side. The hook is set
   only inside a test's `mcptest.RequestHeap`; its result hold is under
   its own mutex, and its read of the reader count takes `pkg/mcp`'s.
+- `pkg/http`'s `afterBuffered` is nil in production. Its tests'
+  `TestMain` writes it once before any test runs, and every later access
+  is a read, so it has no guard (How we'll know it works, "Test setup").
 
 **Key set** (`pkg/auth`, hand-written over jwkset's parser):
 
@@ -1783,7 +1845,7 @@ this repo names `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`,
   Its source is the host's environment settings and its holder is the owner.
   To rotate it, change the host's setting and restart.
 
-**Release workflow.** Delivery depends on the release-tags design's
+**Release workflow.** Delivery's tags depend on the release-tags design's
 `release` workflow (.github/workflows/release.yml and `cmd/release`,
 docs/superpowers/specs/2026-12-03-release-tags-design.md), which is
 approved and not built. It is a GitHub Actions workflow started by hand
@@ -1795,7 +1857,10 @@ so no owner step is needed. It takes a version, the full SHA of a
 commit on main and a dry-run flag, waits for `ci` to pass on that
 commit, refuses a version that does not follow origin's latest release,
 and pushes an annotated tag on that commit (that design, **release.yml**
-and **release program**). Cost: $0 while this repository is public, at
+and **release program**). Because it takes the commit as an input, a
+release can name a commit older than main's head, so §3's merge does
+not wait for the workflow: v0.4.0 and v0.5.0 can be cut at §1's and
+§2's merge commits after §3 has merged (Delivery). Cost: $0 while this repository is public, at
 most 5 runner-minutes a run (that design, "Infrastructure and
 dependencies" and "Scaling", Cost). Nothing in the running app depends
 on it: it only makes the tags consumers pin.
@@ -2022,11 +2087,37 @@ M, R, T and H, B1 and B2, D6 and A18, is §3's.
 - Connector tests in `pkg/mcp` that need the 10 s cut set `pkg/mcp`'s
   unexported `callDeadline` variable to 100 ms and restore it; only M10
   and M20 set `afterSDK` (API contract, "The cut and the answer").
-- T1, T2 and T5 set `pkg/http`'s unexported `afterBuffered` (Fit, the
-  `pkghttp.TimeoutMW` row), restore it with `t.Cleanup`, and do not use
-  `t.Parallel`. They check the log and what was raised only after it has
-  fired, so "no line", "exactly one" and "never both" are read at a
-  fixed point, not after a wait.
+- `pkg/http`'s `TestMain` sets its unexported `afterBuffered` (Fit, the
+  `pkghttp.TimeoutMW` row) once, before `m.Run()`, and never restores
+  it. No test writes it. Its function reads a run id from the request's
+  context, under a key of an unexported type in the test file, looks
+  the id up in a `sync.Map` from run id to a channel of one, and sends
+  on that channel. A request with no id, or with an id not in the map,
+  goes nowhere. T1, T2 and T5 store a fresh id and its channel before
+  they send a request carrying that id, delete it in `t.Cleanup`, and
+  wait on that channel alone. The id survives to the hook, since
+  `Buffered` hands the handler, and the hook, the request with a context
+  derived from the one the test built. They check the log and what was
+  raised only once their own run has fired, so "no line", "exactly one"
+  and "never both" are read at that run's fixed point, not after a wait.
+  A goroutine an earlier test left running fires nothing a test waits
+  on: TestTimeoutReturns504Problem's (pkg/http/middleware_test.go:129-142
+  at 396643b), whose handler returns after `ServeHTTP` has, and T4's
+  handler that waits past the cut.
+- No write of `afterBuffered` races a read. Its one write happens
+  before `m.Run()` starts any test, so before every `Buffered` goroutine
+  starts, and nothing writes it after. So it needs no atomic.
+- T1, T2 and T5 may use `t.Parallel`: each waits on its own channel and
+  reads its own recording logger and its own handler's `Recover`.
+- A probe (scratchpad/r17/r22-probe/hook, go1.25.0, `go test -race
+  -count=20`) ran, in order, a test shaped like
+  TestTimeoutReturns504Problem, T4's wait-past-cut case, T1's shape,
+  200 runs of T5's shape, and four T1s under `t.Parallel` beside another
+  stray. It found no race; T1's channel never fired before its own
+  handler had panicked; and the 60 fires from the three strays went
+  nowhere. The reviewers' probes of the old variable (round20
+  mainline and summit-six) re-run on go1.25.0 give `WARNING: DATA RACE`
+  and T1 reading early.
 - `pkg/mcp` cannot set `afterBuffered`. Its recording logger sends each
   line on a channel as well. A check for one line, such as M10's
   after-cut `panic after timeout`, waits up to 2 s for it, then checks
@@ -2295,15 +2386,16 @@ handler under `Recover` as `Handler()` puts it)
 
 - T1. `TimeoutMW(100 ms)` over a handler that panics with a string
   marker 300 ms in, after the cut: the caller gets the `504` problem,
-  and once `afterBuffered` has fired, no panic has reached `Recover` or
-  the test and the logger holds no line. It is committed and run
-  against today's `TimeoutMW` (pkg/http/middleware.go:151-183) before
-  `Buffered` lands, in a commit whose only other change adds the
-  `afterBuffered` call as the last step of today's goroutine, after its
-  send of `recover()`, so a move that stops dropping the late panic
-  fails it.
+  and once `afterBuffered` has fired for its request, no panic has
+  reached `Recover` or the test and the logger holds no line. It is
+  committed and run against today's `TimeoutMW`
+  (pkg/http/middleware.go:151-183) before `Buffered` lands, in a commit
+  whose only other changes add the `afterBuffered` call as the last
+  step of today's goroutine, after its send of `recover()`, and the
+  `TestMain` with its run registry ("Test setup"), so a move that stops
+  dropping the late panic fails it.
 - T2. `Buffered(100 ms, log)` over T1's handler: the `504`, then, once
-  `afterBuffered` has fired, exactly one `panic after timeout` line, with `request_id`, `panic_type`
+  `afterBuffered` has fired for its request, exactly one `panic after timeout` line, with `request_id`, `panic_type`
   `string` and a stack of function names with file:line, and the marker
   nowhere in any log line. A handler that panics 40 calls deep, after
   the cut, logs 32 frames.
@@ -2327,7 +2419,8 @@ handler under `Recover` as `Handler()` puts it)
   same body, and the `504` body is `apierror.Timeout()`'s.
 - T5. Under `-race`, 1,000 runs of a handler that panics at the instant
   the deadline passes (`d` of 5 ms, the panic after a 5 ms timer). Each
-  run is judged once `afterBuffered` has fired. With a logger, each run
+  run carries its own id and is judged once `afterBuffered` has fired
+  for it. With a logger, each run
   logs exactly one line, `panic before timeout` with a
   `500` or `panic after timeout` with a `504`, never both and never
   none, and nothing reaches `Recover`. With nil, each run either raises
@@ -2485,10 +2578,20 @@ the SDK's client)
     ForType(<type>): unsupported map key type int`. These are §3's
     `TestNewHandlerInWithoutSchema` (pkg/mcp/tools_test.go:237 at
     4961b6d), named here.
-  - an `In` that embeds `type Page int` untagged, and one that embeds it
-    under `json:",omitempty"`: the not-a-struct message; one that embeds
-    `type TripID string` under `json:"trip_id"`: the embedded-field
-    message with that tag.
+  - an `In` that embeds `type Page int` untagged, one that embeds it
+    under `json:",omitempty"`, and one that embeds `type TripID string`
+    under `json:"trip_id"`: the not-a-struct message, which the walk
+    checks before the tag.
+  - an `In` that embeds `json.Unmarshaler` beside `Name string` tagged
+    `json:"name"`: `app.MCP tool t In embeds Unmarshaler in <In>, which
+    is not a struct`, with no panic inside `reflect`. The same message
+    naming `Unmarshaler in <Inner>` for an `In` that embeds `Inner`, a
+    struct embedding `json.Unmarshaler`; for one that embeds `*Inner`;
+    and for one that embeds `Inner` beside a field `Unmarshaler string`
+    tagged `json:"u"`, which hides `Inner`'s from `VisibleFields`. An
+    `In` embedding `encoding.TextUnmarshaler` gives the same message.
+    The control: `type R struct{ *R; N string }` as an `In` starts, and
+    `{"n":"x"}` reaches the handler.
   - a field `N int` tagged `json:"n,string"`, at the top and in a struct
     reached through a slice: the string-option message, naming the field
     and its struct.
@@ -2868,7 +2971,11 @@ the SDK's client)
 - C1. The existing tests pass unchanged. An app with no `auth.Service` and
   no `app.MCP` entry answers `/health` and its routes with no token.
 
-**Evidence, not gates**
+**Measured, not CI gates**
+
+B1 is evidence with no pass line. B2 is a reviewer-read gate: CI does
+not run it, but its bounds are its pass line, and a figure over them
+blocks the PR.
 
 - B1. `BenchmarkToolCall`, in `pkg/mcp`, through sign-in with
   `GOMAXPROCS=1`, records the time and the bytes allocated per request
@@ -2896,9 +3003,10 @@ the SDK's client)
   first request, and the peak resident set (`VmHWM`). Its output goes in
   the PR, beside the bound it is held against: 3.82 MiB for one request,
   152.8 MiB for 40, and a heap goal of at most 305.6 MiB plus the
-  baseline it measured, 318.4 MiB at 12.8 MiB (goal 10). It is not a CI
-  gate, but a figure over its bound blocks the PR, and the final
-  whole-branch reviewer reads B2's output against these bounds. An app
+  baseline it measured, 318.4 MiB at 12.8 MiB (goal 10). It is a
+  reviewer-read gate, not a CI gate: these bounds are its pass line, a
+  figure over its bound blocks the PR, and the final whole-branch
+  reviewer reads B2's output against them. An app
   with a connector runs the same measurement over its own tools before
   it deploys, as part of its acceptance: a test of its own that calls
   `mcptest.RequestHeap` with `mcptest.Heaviest`'s bodies for each tool,
@@ -2931,6 +3039,17 @@ the SDK's client)
     step of 256 KiB;
   - an `In` with 33 slices: the test fails with the more-than-32
     message;
+  - an optional `map[netip.Addr]bool` field `m`, and an optional
+    `[]time.Time` field `at`, each in an `In` of its own: the test fails
+    with the decodes-itself message, `mcptest: tool t In m holds
+    netip.Addr, which decodes itself; pass the bodies for it as given`
+    and the same for `at` and `time.Time`; a required `time.Time` field
+    `at` gives the same message, and a `[]struct` whose required field
+    `when` is a `time.Time` names `when` under the slice's path. The
+    control is the `map[string]` of the stop above. An optional
+    `*time.Time` field beside a required `Name string` is left out, and
+    the one body is `{"name":""}` (probe,
+    scratchpad/r17/r22-probe/heaviest, go1.25.0);
   - one string field and nothing else: one `string` body of exactly
     256 KiB of `\"`;
   - neither a slice, a map nor a string: one body, `In`'s smallest valid
@@ -3052,24 +3171,55 @@ tags, and the owner does no maintenance by hand (that design's Why). Its
 code is not built: at 396643b `.github/workflows` holds `ci` and the
 `basetobase-*` workflows only, and origin's latest tag is v0.3.1 (`git
 ls-remote --tags origin`, 2026-12-14; the `v0.4.0` in some clones is a
-local lightweight tag origin does not have). The workflow tags a named
-commit on main, and each version must follow origin's latest release
-(that design's step 11), so the three tags come in order:
+local lightweight tag origin does not have). The workflow tags the
+commit its `commit` input names, which must be on main, and each version
+must follow origin's latest release (that design's step 11).
 
-1. The release workflow's code PR (that design's Delivery §1) merges
-   before §3's PR does. Its live checks then release v0.4.0 at §1's
-   merge commit b3b4b7a, as that design's queue plans, and recruiter is
-   bumped to v0.4.0 (C2).
-2. v0.5.0 is released at §2's merge commit,
+§3's PR merges when its checks pass and its review is done. It does not
+wait for the workflow or for v0.5.0. Once the workflow's code is on main
+(that design's Delivery §1), three releases run in this order, each
+followed by its recruiter bump (C2), whether §3 has merged by then or
+not:
+
+1. v0.4.0 at §1's merge commit,
+   b3b4b7abc2dd5490598676573e04ce6ea8958859 (`ci` passed on it, run
+   47054290662), as that design's queue plans (its live check L2).
+2. v0.5.0 at §2's merge commit,
    3eeac61d47ad25992b8f47c8e8a6203396c37e46 (`ci` passed on it, run
-   47637590985), before §3's PR merges, and recruiter is bumped to it
-   (C2). "Releases"' Held list must not hold that commit: its entry for
-   PR #26's auth gap waits for a follow-up PR, but PR #26 closed the gap
-   itself ("The gap the first final review found is closed here", its
-   description; A16 and A17 at 3eeac61), so that entry is ended,
-   in the workflow's PR or one after it, before this step.
-3. §3's PR merges, v0.6.0 is released at its merge commit, and recruiter
-   is bumped to it (C2).
+   47637590985). Gate: "Releases"' Held list must not hold that commit.
+   Its entry for PR #26's auth gap holds every commit that contains
+   PR #26's merge, 3eeac61 itself included, and lacks the merge of a
+   follow-up PR, which it waits for. But PR #26 closed the gap itself ("The gap the
+   first final review found is closed here", its description; A16 and
+   A17 at 3eeac61), so a revision of the release-tags design ends that
+   entry before this release.
+3. v0.6.0 at §3's merge commit, once §3 has merged. This design names
+   that commit, which the release-tags design leaves to the revised
+   connector design (its Decisions, "The queue ends at connector §2's
+   release").
+
+Each release passes the release program's checks when it runs after
+§3's merge (that design, **release program**; read 2026-12-14):
+
+- Step 8, on main: b3b4b7a and 3eeac61 are both ancestors of origin's
+  main, 396643b (`git merge-base --is-ancestor`), and a merge onto main
+  keeps them so; §3's merge commit is on main by definition.
+- Steps 9 and 10: origin has no v0.4.0, v0.5.0 or v0.6.0 and no release
+  tag at these commits; its latest is v0.3.1.
+- Step 11, successor: v0.4.0 follows v0.3.1, v0.5.0 follows v0.4.0,
+  and v0.6.0 follows v0.5.0, each the next minor.
+- Step 12, newer commit: the latest release's commit is an ancestor of
+  each new one, v0.3.1's 05ce205 of b3b4b7a, b3b4b7a of 3eeac61, and
+  3eeac61 of §3's merge commit. The step compares with the latest
+  release, not with main's head, so a later merge on main changes
+  nothing.
+- Step 13, `ci` green: the newest `ci` push run on b3b4b7a and on
+  3eeac61 is `completed` with `success` (the runs above, read through
+  REST, 2026-12-14); §3's merge commit gets its own run on the push.
+
+No program step refuses them. What does is "Releases"' Held list: its
+PR #26 entry holds 3eeac61 and every later main commit, §3's merge
+included, so the one gate on v0.5.0 and v0.6.0 is that entry's end.
 
 - **§1 Deploy readiness**: on main at b3b4b7a, released as v0.4.0 in
   step 1 above. What shipped:
@@ -3084,7 +3234,7 @@ commit on main, and each version must follow origin's latest release
   - Tests D1–D5.
   - After it merged, the owner rotates the Ticketmaster key.
 - **§2 Sign-in**: on main at 3eeac61, released as v0.5.0 in step 2
-  above, before §3 merges. What shipped, checked against main at
+  above. What shipped, checked against main at
   396643b:
   - `pkg/auth` and `pkg/auth/authtest`.
   - `Handler()`, the `newLogger` variable, the `App.inner` field, and in
@@ -3107,7 +3257,8 @@ commit on main, and each version must follow origin's latest release
   `X-Request-Id` cases, controls and response-header check. Every other
   §2 test this design lists is on main.
 - **§3 Connector**, one PR, released as v0.6.0 in step 3 above. Its PR
-  merges only after v0.5.0 is on origin. It carries:
+  merges when its checks pass, without waiting for the workflow or for
+  v0.5.0. It carries:
   - `pkg/mcp`, and in `router.go` the `app.MCP` entry kind, `takeMCP`
     and `mountConnector`, with every connector registration panic, the
     path mux cannot parse, the unclean path, the `In` with no schema and
@@ -3124,7 +3275,7 @@ commit on main, and each version must follow origin's latest release
   - `pkg/mcp/mcptest`, with `Heaviest` and `RequestHeap`, and
     `pkg/mcp/internal/measure`.
   - `pkghttp.Buffered`, with `TimeoutMW` calling it after its `Upgrade`
-    check, the `afterBuffered` variable, and the panic hand-over: logged before and after the cut with
+    check, the `afterBuffered` variable with the `TestMain` that sets it, and the panic hand-over: logged before and after the cut with
     a logger, raised before the cut and dropped after it without one.
   - `pkghttp.RequestID` keeping only a client id of 1 to 64 bytes of
     `[A-Za-z0-9._-]`, in every app (goal 8's fourth exception, owner).
@@ -3139,17 +3290,24 @@ commit on main, and each version must follow origin's latest release
       holds, slots, the batch refusal and the trailing-value refusal (owner), the cut through `pkghttp.Buffered`
       and `callDeadline`, the decode texts, a type that decodes itself
       (it declares `UnmarshalJSON` or `UnmarshalText` itself) being the
-      app's, the seven shape checks, and `In` element sizes: keep a
+      app's, which `mcptest.Heaviest` refuses to build a value of
+      (`mcptest: tool <name> In <path> holds <type>, which decodes
+      itself; pass the bodies for it as given`), the seven shape checks, and `In` element sizes: keep a
       slice's or map's element small, optional parts behind a pointer
       field;
     - `pkg/mcp/mcptest/CLAUDE.md`: test support only, imported from
       `_test.go` files alone; an app runs `RequestHeap` over
       `Heaviest`'s bodies for every tool as part of its acceptance,
       before it deploys, and holds `Bound()` under 400 MiB; the body
-      rule, one body per slice and map; and no `t.Parallel` in a package
+      rule, one body per slice and map; that `Heaviest` fails a tool
+      whose map key, element or required field decodes itself, with
+      `mcptest: tool <name> In <path> holds <type>, which decodes
+      itself; pass the bodies for it as given`, and that the app then
+      passes that tool's bodies as `given`; and no `t.Parallel` in a package
       that calls `RequestHeap`, with the reason;
-    - `pkg/http/CLAUDE.md`: `Buffered` and its panic lines, the
-      `RequestID` rule, and, in its streaming line, which says today
+    - `pkg/http/CLAUDE.md`: `Buffered` and its panic lines, that only
+      the package's `TestMain` writes `afterBuffered`, so a test
+      registers a run instead of setting it, the `RequestID` rule, and, in its streaming line, which says today
       that only websocket upgrades bypass the timeout
       (pkg/http/CLAUDE.md:59-60), that the connector skips `TimeoutMW`
       and runs `Buffered` inside its place;
@@ -3163,13 +3321,17 @@ commit on main, and each version must follow origin's latest release
       route gets request IDs, panic recovery, request logging,
       timeouts", that the connector's timeout is `pkg/mcp`'s.
   - Tests M1–M23, R1, T1–T5, H1–H3, L1's `X-Request-Id` cases, L2, A18
-    and D6, and B1 and B2, evidence with no pass line (How we'll know it
-    works). T1 and T3's `TimeoutMW` case are committed first, against
-    today's `TimeoutMW` with only the `afterBuffered` call added.
+    and D6; B1, evidence with no pass line; and B2, a reviewer-read
+    gate whose bounds are its pass line: not a CI gate, but a figure
+    over its bound blocks the PR (How we'll know it works, "Measured,
+    not CI gates"). T1 and T3's `TimeoutMW` case are committed first, against
+    today's `TimeoutMW` with only the `afterBuffered` call and the test
+    `TestMain` added.
 
 §3 needs §2, which is on main, for `Handler()`, `auth.FromContext` and
-the sign-in requirement, and its merge needs the release workflow and
-v0.5.0 (steps 1 and 2). thetraveler requires v0.6.0 and the `pkg/http`
+the sign-in requirement. Its merge waits for no release. thetraveler
+requires v0.6.0, which waits for the Held entry's end and the workflow,
+and the `pkg/http`
 server-limits design's tag before it is opened to the public. That
 follow-up is the `pkg/http` server-limits design (not yet written; it is
 thetraveler part 3's precondition).
@@ -3601,9 +3763,10 @@ thetraveler part 3's precondition).
   a 320-byte stop, 212.8 MiB for 40 (Scaling, "Memory"; review SCL-21).
   thetraveler's `In` types are not written, so no figure here can bound
   them; B2 over the app's own tools can, and `pkg/mcp/CLAUDE.md` tells
-  tool authors how to keep it low. B2 stays evidence (owner), but
-  evidence that shows the bound failing blocks the PR, and the final
-  whole-branch reviewer reads it (review GOAL-23). The baseline is the
+  tool authors how to keep it low. B2 stays evidence, outside CI
+  (owner), but evidence that shows the bound failing blocks the PR, so
+  it is a reviewer-read gate whose bounds are its pass line, and the
+  final whole-branch reviewer reads it (review GOAL-23, GOAL-33). The baseline is the
   one B2 measures in the same run, 12.3 to 12.8 MiB for the framework,
   not a throwaway process's 21.1 MiB. Over: a startup check that refuses
   an `In` whose slice or map element is larger than a set size, a new
@@ -3905,7 +4068,9 @@ thetraveler part 3's precondition).
   mistakes" and **The shape walk**; review QLT-24, QLT-25, BLD-29,
   QLT-26, FUN-57, FUN-58; M14). One walk keeps one reading of the tag,
   `jsonName`, and one order of checks; after inference, a recursive `In`
-  is already refused, so the walk always ends. Over: decoding `In` by the
+  is already refused, except one that recurses only through embedded
+  fields, and the walk keeps a set of types seen there, so it always
+  ends. Over: decoding `In` by the
   schema's reading of the fields, which means a decoder of our own beside
   encoding/json; a rule in `pkg/mcp/CLAUDE.md` alone, which lets the
   mistake start and fail silently; and a second walk beside
@@ -4024,6 +4189,26 @@ thetraveler part 3's precondition).
   differ for declared and promoted methods alike. Accepts: the walk
   reads `runtime.FuncForPC`'s file name, a property of Go's compiler
   that M14's cases and controls pin for go1.25.0.
+- On entering a struct the walk checks for an embedded non-struct, down
+  the struct's whole embedding by `reflect.Type.Field`, before it asks
+  whether the struct decodes itself **(designer's call)**. Why: an `In`
+  embedding an interface such as `json.Unmarshaler` has a promoted
+  `UnmarshalJSON`, so the decodes-itself question came first and the
+  search for the declarer reached the interface, whose method has a
+  zero `Func`: `Func.Pointer()` panicked inside `reflect`, or, with the
+  interface skipped, the message named no field (review QLT-42;
+  round20-probe-corduroy/edge_test.go re-run). Checking the struct's own
+  embedded fields alone is not enough: an `In` embedding a struct that
+  embeds the interface panics the same way, and `VisibleFields` can hide
+  the embedded interface while Go still promotes its method (probe,
+  scratchpad/r17/r22-probe/walk). Over: a branch in the declarer search
+  that names an interface with the method as the declarer, which needs
+  a second message for a shape that is already a mistake, and decoding
+  it calls a nil interface. Accepts: one more ordering rule; a tagged
+  embedded non-struct gets the not-a-struct message, not the tag
+  message; and a struct that declares its own decoding method but
+  embeds a non-struct is refused, though encoding/json never reads that
+  field.
 - Revision 20 numbers the new checks sixth (the unexported pointer) and
   seventh (the promoted decoder) **(designer's call)**. Why: the
   seventh is a test of a whole struct, made when the walk enters it, so
@@ -4074,6 +4259,22 @@ thetraveler part 3's precondition).
   failure for an `In` with more. The framework's goal 10 figures are
   unchanged: B2 sends the framework's four shapes as given bodies, and
   its `values` tool has one collection, the 8-byte slice.
+- `Heaviest` fails a tool, naming the tool, the path and the type, when
+  a map key, an element or a required field on the rule's way decodes
+  itself, and tells the app to pass that tool's bodies as `given`; an
+  optional field that decodes itself is left out and not entered
+  **(designer's call)**. Why: since revision 21 every collection gets a
+  body, and the rule's decimal keys and zero values are refused by such
+  a type, so `RequestHeap` failed a valid tool (review SCL-26;
+  reviewer's probe re-run: `map[netip.Addr]bool` and `[]time.Time`
+  refuse them). A named failure matches the more-than-32 rule: no
+  collection is skipped silently. Over: a per-type sample option, an
+  argument mapping `reflect.Type` to a JSON value, which adds API that
+  only some apps need and still fails when the sample is wrong; and a
+  documented rule alone, which leaves the failure unexplained. Accepts:
+  an app with such a field writes that tool's bodies itself, and a
+  collection inside an optional field that decodes itself is measured
+  only by a `given` body.
 - The measurement hook is `measure.Current`, an
   `atomic.Pointer[measure.Hook]` that `RequestHeap` sets by
   compare-and-swap before its handler and server start and clears once
@@ -4097,20 +4298,44 @@ thetraveler part 3's precondition).
   nobody re-measures at the merged code (review GOAL-32). Over:
   dropping B1, which leaves those figures unchecked. Accepts: a
   benchmark no goal can fail, in the largest PR of the design.
+- B2 is a reviewer-read gate and B1 is not: B2's bounds are its pass
+  line, B1 has none, and the heading over them reads "Measured, not CI
+  gates" **(designer's call)**. Why: goal 10 and B2 said a B2 figure
+  over its bound blocks the PR, while Delivery called B1 and B2 both
+  evidence with no pass line, under a heading "Evidence, not gates", so
+  a reviewer could not tell whether an over-bound figure makes §3 not
+  done (review GOAL-33). Over: B2 as evidence only, which leaves goal 10
+  with no gate, since H1–H3 test the helper, not the figures. Accepts:
+  a gate that a reviewer reads, not one CI runs.
 - After-cut checks wait on a fixed point where one exists: `pkg/http`
-  gets an unexported `afterBuffered`, nil in production, called as the
-  last step of `Buffered`'s goroutine, which T1, T2 and T5 wait on; in
-  `pkg/mcp`, which cannot set it, the recording logger signals each line
-  and M10 waits up to 2 s for the line, then 100 ms for no second one
-  **(designer's call)**. Why: after the cut `Buffered` has returned, and
-  nothing a test sees marks when its goroutine has logged, raised or
-  dropped the panic, so "no line" and "never both" could not fail and
-  "exactly one" could flake (review FUN-72). Over: a quiet window in
-  `pkg/http` too, which makes T1 and T5 probabilistic; and a control
-  that a late-logging fake must fail, which tests the wait, not the
-  middleware. Accepts: one nil check per `Buffered` run in production,
-  T1's first commit adds the call to today's `TimeoutMW`, and M10's
-  "no second line" is probabilistic, covered exactly by T2 and T5.
+  gets an unexported `afterBuffered func(*http.Request)`, nil in
+  production, called as the last step of `Buffered`'s goroutine with
+  the request the handler got. `pkg/http`'s `TestMain` sets it once,
+  before `m.Run()`, to a function that sends on the channel a run
+  registered under an id on the request's context, and T1, T2 and T5
+  each wait on their own run's channel. In `pkg/mcp`, which cannot set
+  it, the recording logger signals each line and M10 waits up to 2 s
+  for the line, then 100 ms for no second one **(designer's call)**.
+  Why: after the cut `Buffered` has returned, and nothing a test sees
+  marks when its goroutine has logged, raised or dropped the panic, so
+  "no line" and "never both" could not fail and "exactly one" could
+  flake (review FUN-72). Revision 21's hook took no argument and was set
+  and restored by each test, so a goroutine an earlier test left running
+  fired a later test's wait before that test's own goroutine ended, and
+  the test's write raced that goroutine's read under CI's `-race`
+  (review FUN-72, SCL-25; both reviewers' probes re-run). With one write
+  before any test, the write happens before every read, so a plain
+  variable is enough and production keeps one nil check. Over: an
+  `atomic.Pointer` that each test sets and restores, which still needs
+  the request filter and costs every production run an atomic load to
+  guard a variable with one writer that runs before any reader; and
+  making every `pkg/http` test whose goroutine outlives `ServeHTTP`
+  wait for it, which needs the hook in tests that do not use it today
+  and holds only while every later test remembers. Accepts: one nil
+  check per `Buffered` run in production, a `TestMain` and a run
+  registry in `pkg/http`'s tests, T1's first commit adds the call and
+  the `TestMain` to today's code, and M10's "no second line" is
+  probabilistic, covered exactly by T2 and T5.
 - The work left ships as one PR, §3, tagged v0.6.0, carrying the
   connector, the `RequestID` rule with L1's `X-Request-Id` cases, the
   `pkg/http/CLAUDE.md` line and the §2 tests not on main
@@ -4144,7 +4369,7 @@ thetraveler part 3's precondition).
   §3, which revision 8 chose because no app registers sign-in before
   thetraveler. Accepts: §2 shipped them; it merged at 3eeac61 with
   A16 and A17 on main, and v0.5.0, the first tag to hold sign-in, is
-  released at that commit before §3 merges (Delivery).
+  released at that commit (Delivery).
 - The connector is stateless with JSON responses, tools only, and one
   endpoint per app **(designer's call)**. Why: tools over request and
   response cover the need (Non-goals); one JSON body fits the cut and
@@ -4282,10 +4507,15 @@ thetraveler part 3's precondition).
   upstream flow **(designer's call)**. Why: recruiter takes the framework
   by tag, and its flow tags every framework change and counts it done
   only when the consumer bump lands (recruiter CLAUDE.md, "Where code
-  lives"; C2). The release workflow is a prerequisite of §3's merge:
-  its code PR lands first, v0.4.0 and v0.5.0 are released at §1's and
-  §2's merge commits, and only then does §3 merge and take v0.6.0
-  (Delivery; review BLD-36, GOAL-30, INF-14). Over: one tag after §3,
+  lives"; C2). §3 merges when green. Once the release workflow's code is
+  on main, v0.4.0, v0.5.0 and v0.6.0 are released in that order at §1's,
+  §2's and §3's merge commits, which its `commit` input names, each
+  followed by its recruiter bump; every release check passes as well
+  after §3's merge, and only the Held entry for PR #26, ended by a
+  release-tags design revision, gates v0.5.0 (Delivery; review BLD-36,
+  GOAL-30, INF-14, GOAL-34). Over: gating §3's merge on the workflow and
+  the two earlier releases, which stalls finished code on another
+  design's schedule while no release check needs that order. Over: one tag after §3,
   which leaves recruiter on v0.3.1 until all three parts merge and finds
   any break across three PRs at once. Over: tagging by hand, which the
   owner's rule that the owner does no maintenance by hand rules out, and
@@ -4293,8 +4523,9 @@ thetraveler part 3's precondition).
   (release-tags design, Why). Over: skipping v0.5.0 when §3 is ready
   first, which bumps recruiter once across two parts and finds any break
   in either at once. Accepts: three permanent tags and three recruiter
-  bumps for one design, each bump's CI result reported (C2), and §3's
-  merge waits on another design's code PR and two releases.
+  bumps for one design, each bump's CI result reported (C2), and
+  recruiter stays on v0.3.1 until the workflow is built, however long
+  §3 has been merged.
 
 ## Left to the builder
 
