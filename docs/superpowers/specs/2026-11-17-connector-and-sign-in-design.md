@@ -583,8 +583,11 @@ func (Heap) Bound() uint64 // 2 × 40 × PeakLive + Baseline, held under 400 MiB
     `discard` is an unexported empty struct in `mcptest` whose four
     `logger.Logger` methods do nothing with their arguments. That
     `RequestHeap` passes `discard{}` is one line, which the reviewer
-    reads; H3's two internal cases prove that `requestHeap` uses the
-    logger it is given and that `discard` keeps nothing. No package
+    reads; H3's two internal cases prove that the handler
+    `requestHeap` builds uses the logger it is given and that `discard`
+    keeps nothing. Sign-in's use rests on reading `requestHeap`, since
+    sign-in logs only a failed key-set fetch (pkg/auth/keys.go:95 at
+    396643b), which `authtest`'s key server never causes. No package
     variable is added. So `RequestHeap`'s figures leave out what the
     production logger costs: one line per tool call, written after the
     handler returns while the request still holds its place (Scaling,
@@ -592,13 +595,15 @@ func (Heap) Bound() uint64 // 2 × 40 × PeakLive + Baseline, held under 400 MiB
     size. An `ok` line is the five fields of Security, "Logs and
     errors", 187 bytes in a probe. An Error-level line, for a handler
     error, a result too large or a panic, adds `error_types`, at most
-    512 bytes, or `panic_type` and a stack of at most 32 frames, about
-    5 KiB at 150 bytes a frame (an estimate, not measured), and zap's
-    own stacktrace of the logging goroutine, 13 frames and 2,177 bytes
-    in a probe whose whole line was 2,458 bytes. zap encodes a line
-    into a pooled buffer and drops it once written, so at most one line
-    per place is being built at a time: 40 lines of under 8 KiB are
-    under 0.4 MiB, against the 152.8 MiB the places hold.
+    512 bytes, or `panic_type` and a stack of at most 32 frames, and
+    zap's own stacktrace of the logging goroutine, 13 frames and 2,177
+    bytes in a probe whose whole line was 2,458 bytes. A panic's stack
+    was not measured: at the probe's 167 bytes a frame it is about 5.2
+    KiB for 32 frames, so a panic line is about 7.7 KiB, under 8 KiB
+    (an estimate). zap encodes a line into a pooled buffer and drops it
+    once written, so at most one line per place is being built at a
+    time: 40 lines of under 8 KiB are under 0.4 MiB (an estimate),
+    against the 152.8 MiB the places hold.
     An app builds its tool sets with the services its own tests use,
     passes `Heaviest`'s bodies for each tool, and may add its own as
     `given`.
@@ -1522,8 +1527,10 @@ set (Infrastructure, "Host memory"; owner).
   built; §3's wrapper may move the depth by a frame or two. zap's
   production config also samples: past the first 100 lines of one
   level and message in a second, it writes every 100th (zap
-  config.go:157-169), so above 100 calls a second most calls pay the
-  sampler's check and no encode or write.
+  config.go:157-169), so above 100 calls a second of one level most
+  calls pay the sampler's check and no encode or write. At the 20
+  requests a second held here every line is written (Security, "Logs
+  and errors").
 - The framework makes no query.
 - Measured in the throwaway test of "Memory", through sign-in with an
   RS256 token and `GOMAXPROCS=1`, one request took 0.17 ms for a small
@@ -1555,7 +1562,8 @@ measurements ("How we'll know it works"). B2's figures, and an app's
 `Bound()`, are taken with `mcptest`'s discarding logger, so they leave
 out the per-call log line. It is written while the call holds its
 place, but at most one line a place is being built, under 8 KiB, so
-40 of them are under 0.4 MiB (API contract, "Go surface").
+40 of them are under 0.4 MiB (an estimate; API contract, "Go
+surface").
 
 - **Reading.** `pkg/mcp` reads the body with `io.ReadAll`, which grows
   its buffer as bytes arrive. A 256 KiB body ends in a buffer of 278,528
@@ -1612,11 +1620,13 @@ place, but at most one line a place is being built, under 8 KiB, so
   connector's share of the heap goal. With the baseline B2 measures in
   the same run, 12.3 to 12.8 MiB taken from the OS
   (`/memory/classes/total:bytes`) before the first request, the bound is
-  318.4 MiB. B2 holds the framework to this with `PeakLive`, 40 ×
-  `PeakLive` and `GoalPeak` against `Baseline` (How we'll know it works,
-  B2). That is 81.6 MiB under the 400 MiB `GOMEMLIMIT`
+  318.4 MiB, 81.6 MiB under the 400 MiB `GOMEMLIMIT`
   (Infrastructure, "Host memory"), room for about 40 MiB of an app's own
-  live heap, and 193.6 MiB under the host's 512 MiB. For an app, the
+  live heap, and 193.6 MiB under the host's 512 MiB. B2 holds the
+  framework to this: `PeakLive` at most 3.82 MiB, 40 × `PeakLive` at
+  most 152.8 MiB, and `GoalPeak` at most 305.6 MiB plus `Baseline`;
+  `OSPeak` and the resident set are evidence (How we'll know it works,
+  B2). For an app, the
   share is 40 × its own heaviest shape and the baseline its own
   process's, with its services, both from B2 run over its tools (goal
   10). The share is what `pkg/mcp` holds: it writes the answer before
@@ -2072,11 +2082,28 @@ the client's `X-Request-Id` only when that is 1 to 64 bytes of `A-Z`,
 `a-z`, `0-9`, `.`, `_` and `-`, else 16 random hex digits (Fit, the
 `pkghttp.RequestID` row), so a header's other content never reaches a
 log line. That rule applies to every app, goal 8's fourth exception
-**(owner)**. `pkg/logger` is zap's production logger, which samples:
-past the first 100 lines of one level and message in a second it writes
-every 100th (zap v1.28.0 config.go:157-169), so under load not every
-call's line is written. That is `pkg/logger`'s behaviour today for every
-route's `request` line as well.
+**(owner)**. "Logs" in this design, and "one line" or "exactly one"
+in a test, mean what the framework hands its logger: one call per tool
+call, per panic and per request. Every test that reads log lines reads
+a recording logger, which keeps each call (How we'll know it works,
+"Test setup"); no test reads what reaches stderr. What reaches stderr
+is what `pkg/logger` writes, and it is zap's production logger, which
+samples: past the first 100 lines of one level and message in a second
+it writes every 100th (zap v1.28.0 config.go:157-169). Every tool-call
+line has the message `tool call`, so its Info outcomes share one count
+and its Error outcomes (handler error, result too large, panic)
+another; `request`, `panic before timeout` and `panic after timeout`
+are counted apart. A refused caller is logged only by its `request`
+line with status `401`, since `pkg/auth` logs only a failed key-set
+fetch (pkg/auth/keys.go:95 at 396643b). At the 2 requests a second of
+thetraveler's peak and the 20 the framework is held to (Scaling,
+"Load"), each count stays under 100 a second, so every line is written.
+Past 100 a second of one level and message, which only a load above
+what this design holds to makes, a panic's or a refused caller's line
+is written with a chance of 1 in 100. Accepted **(designer's call)**:
+the client's answer and the process do not change, a dropped line is
+one of more than 100 of its kind in that second, and it is
+`pkg/logger`'s behaviour today for every route's `request` line.
 
 - **zap's stacktrace.** zap's production logger adds a `stacktrace`
   field to every Error-level line (config.go:275-280). The tool-call
@@ -3251,7 +3278,8 @@ blocks the PR.
   through the tool's schema and decode:
   - a slice of a 320-byte struct of 24 optional fields, the stop of
     Scaling "Memory": one `values` body of `{}` elements, at exactly
-    8,192 values and under 256 KiB, that passes the schema;
+    8,192 values and a request body under 256 KiB, that passes the
+    schema;
   - the same element with one required `int` field: elements of
     `{"n":0}`, as many as 8,192 values allow;
   - a slice of the stop beside a slice of `int`: two `values` bodies,
@@ -3577,8 +3605,10 @@ included, so the one gate on v0.5.0 and v0.6.0 is that entry's end.
       `_test.go` files alone; an app runs `RequestHeap` over
       `Heaviest`'s bodies for every tool as part of its acceptance,
       before it deploys, and holds `Bound()` under 400 MiB; the body
-      rule, one body per slice and map; that `Heaviest` fails a tool
-      whose map key, element or required field decodes itself, with
+      rule, one body per slice and map reached through struct fields,
+      pointers and arrays, named by a `Path` such as `a[0].s`; that
+      `Heaviest` fails a tool whose map key, element or required field,
+      read through pointers and arrays, decodes itself, with
       `mcptest: tool <name> In <path> holds <type>, which decodes
       itself; pass the bodies for it as given`, and that the app then
       passes that tool's bodies as `given`; that `Heap` holds only
@@ -3586,7 +3616,7 @@ included, so the one gate on v0.5.0 and v0.6.0 is that entry's end.
       resident set; that `RequestHeap` serves with a discarding logger,
       so its figures leave out the per-call log line, which is written
       inside the place but small, at most one under 8 KiB per place at
-      a time; and no `t.Parallel` in a package
+      a time (an estimate); and no `t.Parallel` in a package
       that calls `RequestHeap`, with the reason;
     - `pkg/mcp/internal/measure/CLAUDE.md`: what `measure.Current` is
       for; the set and clear rule, `CompareAndSwap(nil, h)` by
@@ -4560,8 +4590,8 @@ thetraveler part 3's precondition).
   measured: a recording logger keeps every line live, which `GOGC=1`
   counts into `PeakLive` and `Bound()` multiplies by 80 (review
   QLT-45). The line is written while the call holds its place, but at
-  most one under 8 KiB a place is being built, so it is outside the
-  bound by size (review SCL-27). `RequestHeap` is one call of
+  most one under 8 KiB a place is being built (an estimate), so it is
+  outside the bound by size (review SCL-27). `RequestHeap` is one call of
   `requestHeap` with `discard{}`, and H3's two internal tests show the
   logger given is the one the handler uses and that `discard` keeps
   nothing (review FUN-77). Over: a package variable holding the logger
@@ -4588,7 +4618,10 @@ thetraveler part 3's precondition).
   second logger configuration. Accepts: a connector with a blocked log
   sink answers `503 connector busy` until it drains; Error-level lines
   carry about 2 KiB of zap's stacktrace; B1's figures include the line;
-  and zap's sampling means not every call's line is written.
+  and zap's sampling, which writes every line at the 20 requests a
+  second held to and, past 100 a second of one level and message, one
+  in 100, a panic's or a refused caller's included (Security, "Logs and
+  errors").
 - `Heaviest`'s `values` rule builds one body for every slice and map it
   reaches, at most 32 per tool, and `RequestHeap` measures each; a
   map's keys fill the bytes its values leave, one zero-padded length
