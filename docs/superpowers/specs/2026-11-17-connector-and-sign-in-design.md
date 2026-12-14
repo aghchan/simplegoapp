@@ -5922,6 +5922,16 @@ Round 26:
 - FUN-83 'A tool panic is logged as tool panic, never tool call, with the five keys' is pinned only for a handler panic; decode and Out-marshal panics are not: revised How we'll know it works
 
 Round 27:
-- SCL-33 Connector's log share at 20 and 200 a second omits the `tool panic` line, its largest line with its own sampler count
-- INF-17 Connector log-volume figures leave out `tool panic`, its largest line, yet call Error the worst case
-- FUN-84 'A panic in the tool wrapper ... is one Error line tool panic' has no recover site covering the wrapper body and no test
+- SCL-33 Connector's log share at 20 and 200 a second omits the `tool panic` line, its largest line with its own sampler count: revised Infrastructure and dependencies
+- INF-17 Connector log-volume figures leave out `tool panic`, its largest line, yet call Error the worst case: revised Infrastructure and dependencies
+- FUN-84 'A panic in the tool wrapper ... is one Error line tool panic' has no recover site covering the wrapper body and no test: revised Security
+
+Round 28:
+- BLD-40 "Adjacent" slot take and release disagrees with call.go and with Security's claim that the release has run before logCall
+- BLD-41 Top recover's `tool panic` line: subject, request_id, duration and tool name when the panic is before they are set
+- GOAL-38 Third recover site and a guarded write cover a logger that panics, a case no goal names
+- GOAL-39 Log destination grows per-second and per-day byte ceilings that no goal, test or shipped doc uses
+- QLT-49 'Take and deferred release are adjacent' contradicts the cited code and the Panics text
+- QLT-50 Three recover sites in one wrapper, where a top recover could replace two
+- FUN-85 The top recover's guarded tool panic write ('a logger that panics again is swallowed') has no test; losing that inner recover ends the process
+- FUN-86 M5's top-recover case checks only outcome and panic_type, so a tool panic line missing tool, subject, request_id or stack passes
