@@ -100,7 +100,7 @@ ruling; Decisions).
 5. `pkg/mcp` serves tools declared in `main.go`, with injected services,
    validated input, annotations, bounded size, a per-caller share of the
    running calls and of the requests in progress, and masked errors. Done:
-   M1–M13, M15–M25, R1, T4, T5.
+   M1–M13, M15–M24, R1, T4, T5.
 6. A connector never runs without sign-in (owner). Done: M14.
 7. Deploy readiness, with TLS to Postgres required in production (owner).
    Done: D1–D5.
@@ -129,7 +129,9 @@ ruling; Decisions).
 9. No token, header, tool argument or tool result reaches a framework log
    line or error body, except that a schema refusal's message, the
    validator's, may quote the caller's own argument back to that caller
-   in the result **(owner)**. Done: L1, L2, T2, T3.
+   in the result **(owner)**. A tool panic is logged under its own
+   message, `tool panic`, never `tool call` **(designer's call)**.
+   Done: L1, L2, T2, T3, M5.
 10. The connector's own share of memory is bounded (Scaling, "Memory";
     owner, scope included). Requests in
     progress hold at most 40 times the heaviest request shape B2 measures
@@ -214,6 +216,9 @@ ruling; Decisions).
     and counts the drop instead of blocking the request;
   - a mark when the sampler drops lines, such as a zap `SamplerHook`
     that counts drops per message and logs the count;
+  - the logged request line's length: `RequestLogger` logs the
+    caller's path, up to about 1 MiB (Infrastructure, "Log
+    destination");
   - the log volume against the chosen host's ingest limits and price.
   Until it merges, this design accepts each of them as it stands today
   (Decisions).
@@ -2026,12 +2031,8 @@ The setup steps are in https://workos.com/docs/authkit/mcp.
 cost that grows with calls, the log volume ("Log destination"). The
 app's host and Postgres are chosen, priced and limited in thetraveler's
 part 3 hosting design, which must pick a host of at least 512 MiB, this
-design's precondition (owner; "Host memory"), and whose log ingest takes
-the sampler's ceiling a caller can drive, about 560 KB a second
-sustained, about 49 GB a day, or drops lines without blocking the
-process, its second
-precondition ("Log destination"; designer's call);
-the database must accept TLS. A host that sleeps when idle starts up
+design's precondition (owner; "Host memory"); the database must accept
+TLS. A host that sleeps when idle starts up
 before the app sees the request, so a cold start does not count against
 the 10 s timeout. Nor does the key-set fetch a restarted process makes
 on its first signed-in request, on the connector: its 10 s starts when
@@ -2067,70 +2068,31 @@ must pick one of at least 512 MiB ("Hosting").
 through `pkg/logger`, zap's production logger
 (pkg/logger/service.go:16-22 at 396643b), and the host collects them.
 This design picks no host, so it names no collector, price or limit;
-those are thetraveler part 3's ("Hosting"). The volume, from this
-design's own figures (Scaling, "Hot path, per request"): every request
-writes a `request` line, 179 to 180 bytes for `/mcp` in a probe
-(scratchpad/r17/r24-probe), and every tool call one line: a `tool call`
-line, 187 bytes when `ok` and 2,458 bytes at Error in the same probe,
-or, for a call that panicked, a `tool panic` line of about 7.7 KiB (an
-estimate; API contract, "Go surface").
+those are thetraveler part 3's ("Hosting"). What the connector adds is
+one line per tool call: a `tool call` line, 187 bytes when `ok` and
+2,458 bytes at Error, measured at 4961b6d (Scaling, "Hot path, per
+request"), or a `tool panic` line of about 7.7 KiB (an estimate; API
+contract, "Go surface"). At thetraveler's 100 tool calls an hour
+(Scaling, "Load"), with a `request` line per call of 164 bytes for
+`/mcp` (probe below, no request id) and 32 more with one, that is about
+38 KB an hour, under 1 MB a day.
 
-- Expected, at thetraveler's 100 tool calls an hour (Scaling, "Load"):
-  100 × 187 bytes, about 18.7 KB an hour of tool-call lines, and about
-  as much again of `request` lines at one request a call, about 37 KB an
-  hour: under 1 MB a day even if that rate held all day.
-- At the 20 requests a second held to, every call an Error line: 20 ×
-  2,458 bytes, about 49 KB a second, about 4.2 GB a day, plus about 3.6
-  KB a second of `request` lines, about 0.3 GB a day: about 4.6 GB a
-  day in all, the volume at the load held to, not a ceiling. A `tool
-  panic` line is about three times an Error `tool call` line, but only
-  a fault in the app's code or in `pkg/mcp` makes one, so this counts
-  the Error lines a caller can choose.
-- Above that, the sampler is the only cap, and it caps each level and
-  message, not the total: in a second, the first 100 lines of each and
-  then one in 100, so `R` lines a second of one kind write `100 + (R −
-  100) / 100`, between 100 and 199 while `R` is at most 10,000, and
-  1,099 at 100,000 (Security, "Logs and errors"). The framework's
-  messages on a connector's path, each counted apart, with their line
-  sizes: `request` (Info, about 180 bytes), `tool call` at Info (187
-  bytes, `ok`), `tool call` at Error (2,458 bytes), and `tool panic`,
-  `panic before timeout` and `panic after timeout` (Error, about 7.7 KiB
-  each, an estimate: a 32-frame `stack` and zap's `stacktrace`). The
-  others are rare by construction: `fetching key set` (Warn, at most one
-  a 10 s), `mcp: request with no signed-in caller` (only a handler
-  wired by hand) and `Recover`'s `panic recovered` (other routes).
-- At 10 times the load held to, 200 requests a second, every call an
-  Error line: about 101 `tool call` lines a second at 2,458 bytes and
-  101 `request` lines at 180, about 266 KB a second, about 23 GB a day.
-- The ceiling a caller can drive, with `request`, `tool call` at Info
-  and `tool call` at Error each at 199 lines a second: 199 × 180, 199 ×
-  187 and 199 × 2,458 bytes, about 36, 37 and 489 KB a second, about
-  560 KB a second, about 49 GB a day. It bounds every load of up to
-  10,000 requests a second, ten times the 1,000 a second the "Memory"
-  bullets offer; past that, each message adds one line a second for
-  each 100 more of its own. With the three panic messages also at 199
-  a second, 199 × 7.7 KiB each, which takes a fault that panics on
-  every call, they add about 4.7 MB a second: about 5.3 MB a second,
-  about 455 GB a day, every message at its cap.
-
-A signed-in caller chooses Error lines, since a handler error is one,
-and nothing here caps the volume per caller (non-goal: no per-caller
-rate limit). So the host's log ingest is a precondition beside the 512
-MiB one: it takes the sampler's ceiling a caller can drive, about 560
-KB a second sustained, about 49 GB a day, or drops lines without
-blocking the process, since a blocked stderr parks every request
-(Scaling, "What breaks first") **(designer's call)**. A collector sized
-for the 20 a second held to, about 4.6 GB a day, falls behind at 10
-times that load; the pipe to it fills in seconds and stderr blocks.
-The first branch is sized at what a caller can drive, about 560 KB a
-second, and not at every message at its cap, about 5.3 MB a second,
-because the difference is the three panic messages, which no caller
-can choose: they take a fault in the app itself, or in `pkg/mcp` or
-the SDK, that panics on every call. Only the second branch, dropping
-lines, covers that fault **(designer's call)**. Checking it is
-thetraveler part 3's ("Hosting"); bounding the sink is the `pkg/http`
-server-limits design's (Non-goals, "Server-wide limits"). All these
-volumes are estimates from the line sizes above, not measured on a host.
+There is no bound on the log's volume today, so this design offers no
+ingest figure **(designer's call)**. zap's sampler caps lines per level
+and message per second, not bytes. `RequestLogger` logs the caller's
+method and path verbatim for every request, before sign-in
+(pkg/http/middleware.go:109-116; app/app.go:103-110 at 396643b), and
+`Run` sets no `MaxHeaderBytes`, so one `request` line can hold about
+1 MiB of path, and about 2 MB once zap escapes control bytes (probe,
+scratchpad/r17/r27-probe/pathline, re-run of round25-probe-gold-coast
+over the repo's `RequestLogger` and `pkg/logger`, go1.25.0, no token,
+each answered `404`: 164 bytes for `/mcp` with no request id, 1,000,161
+bytes for 1,000,000 `a`, 1,980,161 bytes for 330,000 `%01`). Bounding
+the line, bounding the write, marking sampler drops and sizing the
+volume against a host's ingest and price are the `pkg/http`
+server-limits design's (Non-goals, "Server-wide limits"), which gates
+public use; checking the chosen host against what that design bounds
+is thetraveler part 3's.
 
 **Config keys.** `auth.NewService` reads these from the flat config map.
 An app declares them in its config struct under these `config:` names.
@@ -2345,10 +2307,8 @@ in a test, mean what the framework hands its logger: one call per tool
 call, per panic and per request. Every test that reads log lines reads
 a recording logger, which keeps each call (How we'll know it works,
 "Test setup"); M24 alone gives the handler a logger that blocks, and
-reads no line from it; M25 alone passes lines through a zap sampler
-with the production counts and a one-hour tick, over an observer core,
-and reads what the sampler lets through; no test reads what reaches
-stderr. What reaches stderr
+reads no line from it; no test runs zap's sampler or reads what
+reaches stderr. What reaches stderr
 is what `pkg/logger` writes, and it is zap's production logger, which
 samples: past the first 100 lines of one level and message in a second
 it writes every 100th (zap v1.28.0 config.go:157-169). The tool
@@ -2366,7 +2326,14 @@ before timeout` 1,384, `panic after timeout` 3,957, `panic recovered`
 `request` 2,482 (probe, scratchpad/r17/r25-probe/bucket, zap
 v1.28.0's `fnv32a` copied). Through zap v1.28.0's production sampler,
 500 Error `tool call` lines and then one `tool panic` line in one
-second wrote 104 of the first and the panic line (same probe). A
+second wrote 104 of the first and the panic line (same probe). Counting by
+level and message is zap's own behaviour; what this design adds is the
+separate message, and M5 pins it. `pkg/logger`'s sampling, and any
+test of it, belong to the `pkg/http` server-limits design (Non-goals,
+"Server-wide limits"), so no committed test runs the sampler
+**(designer's call)**: such a test would check zap's rule, not this
+design, through a copy of `pkg/logger`'s wrapper (Decisions, the
+`tool panic` entry). A
 refused caller is logged only by its `request` line with status `401`,
 since `pkg/auth` logs only a failed key-set fetch (pkg/auth/keys.go:95
 at 396643b). At the 2 requests a second of thetraveler's peak and the
@@ -2640,11 +2607,10 @@ M, R, T and H, B1 and B2, D6 and A18, is §3's.
   It is accepted because T2 and T5 pin "exactly one" and "never both"
   in `pkg/http` at the fixed point, and M10 checks only that
   `pkg/mcp`'s call of `Buffered` gives the line.
-- M25 alone reads its lines from a sampler, built as M25 states over
-  zap's observer core, with zap's production counts and a tick of one
-  hour instead of the production 1 s, so every line of the test falls
-  in one tick whatever the runner's speed; it checks no elapsed time
-  and never retries.
+- Every recording logger keeps each call's level, message and
+  key/values, the values with their Go types, as `pkg/mcp`'s does at
+  4961b6d (pkg/mcp/helpers_test.go:22-45), so a test reads a line's
+  level and checks a value's type, such as `duration_ms` an `int64`.
 - No test in `pkg/mcp` or `pkg/http` puts `pkghttp.RequestID` in front,
   so a line those tests read carries the `request_id` key with the
   value null, and a check for `request_id` there checks the key is
@@ -2969,21 +2935,24 @@ end to end in `app/` with the SDK's client)
   means `true` (mcp/protocol.go:1965-1971); all in the order go-sdk
   v1.8.0 sends them, compared as decoded objects.
 - M2. `tools/call` with valid arguments: the handler's output as
-  `structuredContent`, and text equal to its JSON.
+  `structuredContent`, and text equal to its JSON. The log has one Info
+  `tool call` line with `tool` the tool's name, `subject` the token's
+  subject, `outcome` `ok`, `duration_ms` an `int64` of at least 0, and
+  the `request_id` key.
 - M3. A missing field, a wrong type, an unknown field at the top and in a
   nested struct, and `arguments` absent: each gives `isError: true`. A
   counter shows the handler did not run, and no slot was taken.
 - M4. `mcp.Errorf("trip not found")`: that text. A 1,500-byte `Errorf`:
   its first 1,024 bytes, and the log holds `outcome` `caller error` and
   none of its text. `errors.New` of a 2,000-byte message: text `internal error`,
-  `error_types` is `*errors.errorString`, and the log holds none of its
+  an Error `tool call` line with `outcome` `error`, `error_types` is `*errors.errorString`, and the log holds none of its
   text. `fmt.Errorf("x: %w", io.EOF)`: `error_types` is
   `*fmt.wrapError, *errors.errorString`.
 - M5. `panic("MARKER-q7z1")`, `panic(errors.New("MARKER-q7z1"))` and
   `panic(nil)`: `isError: true`, `internal error`, and the next call
   succeeds. The log has one Error line with the message `tool panic`,
-  and no `tool call` line for that call, with `tool`, `outcome` `panic`,
-  `panic_type` and `stack`.
+  with `tool`, `outcome` `panic`, `panic_type` and `stack`, and no
+  `tool call` line for that call.
   `panic_type` is exactly `string`, `*errors.errorString` and, for
   `panic(nil)`, `*runtime.PanicNilError` (Go 1.21 and later), and
   `MARKER-q7z1` appears nowhere in the log. A panic from indexing a
@@ -3002,7 +2971,8 @@ end to end in `app/` with the SDK's client)
     detail `request body too large`, both with `Content-Length` and
     chunked.
   - A result of exactly 256 KiB is returned; 1 byte more gives `isError:
-    true`, `result too large`.
+    true`, `result too large`, and an Error `tool call` line with
+    `outcome` `result too large`.
 - M9. A handler that waits on its context, with `callDeadline` at 100 ms:
   `504` problem, code `timeout`, detail `request timed out`. A counter
   shows the handler saw its context end and returned.
@@ -3450,52 +3420,6 @@ end to end in `app/` with the SDK's client)
   (Decisions), all 40 got `200` and the readers read 0, so M24 fails
   it. The probe's place and cut are a simplified copy, without
   `Buffered`'s panic hand-over; §3's code is not yet written.
-- M25. A `tool panic` line survives a flood of Error `tool call` lines
-  through zap's sampler, in `pkg/mcp`. The handler's logger is a
-  sampler with `pkg/logger`'s counts, over an observer core:
-  `zapcore.NewSamplerWithOptions(core, time.Hour, cfg.Initial,
-  cfg.Thereafter)`, `core` from `observer.New(zapcore.DebugLevel)` and
-  `cfg` from `zap.NewProductionConfig().Sampling`, not literals, so a
-  change in zap's defaults reaches the test. `zap.NewProduction()`, the
-  call `pkg/logger` makes (pkg/logger/service.go:16-22 at 396643b),
-  builds the same sampler with a tick of 1 s (zap v1.28.0
-  config.go:157-169, 283-295; the 1 s is `Build`'s own literal).
-  A test adapter wraps the `*zap.SugaredLogger` as a `logger.Logger`
-  with the same `Infow`, `Warnw`, `Errorw` and `Fatalw` calls
-  `pkg/logger`'s wrapper makes (service.go:25-39).
-  `go.uber.org/zap/zaptest/observer` is in the zap module `go.mod`
-  already requires (go.mod:18 at 396643b), so the test adds no
-  dependency. It sends 500 `tools/call`s to a tool whose handler
-  returns an error, then one to a tool that panics, and expects the
-  observer to hold exactly one `tool panic` line, with `panic_type`
-  `string` and `stack`, and `Initial + (500 − Initial) / Thereafter`
-  Error `tool call` lines, 104 with zap's 100 and 100. A count's window
-  opens at its first line and lasts one tick (zapcore/sampler.go:64-81),
-  so with a tick of one hour all 501 calls fall in one window however
-  slow the runner: the test reads no clock and never retries. What that
-  gives up: the production tick, 1 s, is not exercised, so a run that
-  spreads its lines over more than a second is not what M25 checks; the
-  claim rests on the count rule within one tick, per level and message,
-  which a tick's length does not change. So it fails if the panic is
-  logged under `tool call` again, if either message is renamed into the
-  other's `fnv32a` bucket, or if a zap release changes the default
-  counts. It does not cover a later change to how `pkg/logger` itself
-  builds its logger, such as its own sampling options or tick:
-  `pkg/logger`'s sink is the `pkg/http` server-limits design's
-  (Non-goals, "Server-wide limits"). A probe
-  (scratchpad/r17/r26-probe/m25: 4961b6d's `pkg/mcp` with the `panic`
-  outcome logged as `tool panic`, go1.25.0, `-race`, `-count=3`), with
-  the one-hour tick and a 1.1 s sleep after the 251st call, held 104
-  Error `tool call` lines and one `tool panic` line with `tool`,
-  `subject`, `outcome`, `duration_ms` (`int64`), `request_id` (null:
-  no `RequestID` in front), `panic_type` and `stack` (a string); with
-  the panic logged as `tool call` it found no `tool panic` line and
-  failed. A second probe (scratchpad/r17/r26-probe/m25tick, zap
-  v1.28.0 alone, `-race`, `-count=3`) sent 500 Error lines of one
-  message, spread over about 0.2 s, then one of another: 104 and 1,
-  and 150 Info lines of the first message after them: 100, a count of
-  their own; with a 1 s tick and the 500 spread over about 1.2 s, 202
-  of them.
 - R1. In `router_test.go`: a controller with an unexported field panics
   with `field <Name> of <Type> is unexported; injected fields must be
   exported`.
@@ -4107,7 +4031,7 @@ included, so the one gate on v0.5.0 and v0.6.0 is that entry's end.
       connector deploys, and at docs/BEST_PRACTICES.md:259, "every
       route gets request IDs, panic recovery, request logging,
       timeouts", that the connector's timeout is `pkg/mcp`'s.
-  - Tests M1–M25, R1, T1–T5, H1–H3, L1's `X-Request-Id` cases, L2, A18
+  - Tests M1–M24, R1, T1–T5, H1–H3, L1's `X-Request-Id` cases, L2, A18
     and D6; B1, evidence with no pass line; and B2, a reviewer-read gate
     whose pass line is `PeakLive` at most 3.82 MiB, `GoalPeak` at most
     305.6 MiB plus `Baseline`, and `Heap.Bound()` (2 × 40 × `PeakLive` +
@@ -4561,35 +4485,23 @@ limits").
   sink that can stop it and nothing that says who fixes it. Accepts:
   until that design merges, a blocked sink parks requests with no bound
   (Scaling, "What breaks first"), a sampled second leaves no mark
-  (Security, "Logs and errors") and the volume is checked only by
-  thetraveler's part 3 (Infrastructure, "Log destination"); none of
+  (Security, "Logs and errors") and the volume has no bound
+  (Infrastructure, "Log destination"); none of
   this reaches the public, since that design gates public use.
-- The log destination is a named dependency of the host: the process
-  writes JSON lines to stderr, the host collects them, and the host's
-  log ingest must take the sampler's ceiling a caller can drive, about
-  560 KB a second sustained, about 49 GB a day (an estimate), or drop
-  lines without blocking the process, a precondition beside the 512
-  MiB one that thetraveler's part 3 checks **(designer's call)**. Why:
-  this design writes one line per call and sized the line but not the
-  volume, and a signed-in caller chooses Error lines, 2,458 bytes each
-  (review INF-15); above the 20 a second held to, which is no limit,
-  only the sampler caps the volume, so a collector sized at 20 a
-  second, about 4.6 GB a day, falls behind at 10 times that load, its
-  pipe fills and stderr blocks (review SCL-30; Infrastructure, "Log
-  destination"). Over: sizing the first branch at 20 a second, which a
-  host can meet and still block at 200 a second. Over: dropping the
-  first branch, which leaves no host that keeps every line the sampler
-  passes. Over: sizing the first branch at every message at its cap,
-  about 5.3 MB a second, about 455 GB a day, since the 4.7 MB a second
-  beyond what a caller can drive comes only from a fault that panics on
-  every call, which the drop branch covers. Over: capping the volume
-  here, with zap's stacktrace
-  off for the connector's lines or a rate limit by subject, the first a
-  second logger configuration and the second a non-goal; both are the
-  `pkg/http` server-limits design's to weigh with the sink. Over:
-  naming a collector and its price here, before part 3 picks a host.
-  Accepts: no price is stated in this design, and the volume above 20
-  a second is bounded only by the sampler, per level and message.
+- No log-ingest precondition is sized here; Infrastructure, "Log
+  destination", names the destination, the connector's line sizes and
+  the expected volume, and hands the rest on **(designer's call)**.
+  Why: the log line has no byte bound until the `pkg/http`
+  server-limits design caps it: `RequestLogger` logs the caller's path,
+  before sign-in, up to about 1 MiB, about 2 MB escaped, so any figure
+  would be false (review INF-16, SCL-31); and no goal asks for one
+  (review GOAL-36). Over: sizing ingest at the sampler's ceiling, as
+  revision 26 did, which is no ceiling, since the sampler counts lines,
+  not bytes. Over: truncating the path in `RequestLogger` here, which
+  changes every route's log line in every app; that is the
+  server-limits design's. Accepts: the destination is named with what
+  the connector adds, and the host's ingest is checked against
+  whatever that design bounds, in thetraveler's part 3.
 - Goal 10 is 40 × the app's own heaviest request shape, which each app
   measures over its own tools with `mcptest.RequestHeap`, the call B2
   makes, before it deploys, and a figure
@@ -5158,15 +5070,25 @@ limits").
   a second hid the panic it was provoking (review SEC-25). The new
   message lands in its own bucket (Security, "Logs and errors"; probe,
   scratchpad/r17/r25-probe/bucket), as `panic before timeout` and
-  `panic after timeout` already do, and M25 holds it through a zap
-  sampler with the production counts, its tick set to one hour so the
-  test needs no timing. Over: turning sampling off for
+  `panic after timeout` already do. Counting by level and message is
+  zap's own (zapcore/sampler.go:30, 44-62, 214-226 at v1.28.0), and the
+  probe saw it: 104 `tool call` lines and the panic line. M5 pins the
+  message: the panic is `tool panic`, and no `tool call` line is logged
+  for it. No committed test runs the sampler: `pkg/logger`'s sampling,
+  and any test of it, are the server-limits design's. Over: a sampler
+  test here (M25, revision 26), since it tested zap's count rule, not
+  this design (review GOAL-37), ran through a copy of `pkg/logger`'s
+  wrapper, not the wrapper (QLT-48), and its list of what it fails on
+  was wrong (FUN-81). Over: turning sampling off for
   Error in `pkg/logger`, and a `SamplerHook` that counts drops, each a
   change to every route of every app, which is that design's. Accepts:
   one more message for an operator to search; past 100 panics a second
   a panic line is still sampled; and a flood of tokenless requests or
   of handler errors still hides `request` and `tool call` lines with no
-  mark until that design lands, accepted because it gates public use.
+  mark until that design lands, accepted because it gates public use;
+  and no test here catches a zap release that changes its count rule,
+  accepted because the rule is zap's, and the server-limits design owns
+  `pkg/logger`'s use of it.
 - `Heaviest`'s `values` rule builds one body for every slice and map it
   reaches, at most 32 per tool, and `RequestHeap` measures each; a
   map's keys fill the bytes its values leave, one zero-padded length
