@@ -288,9 +288,10 @@ allowed there. Its other keys match `config.yml`'s.
 
 **New**
 
-- `pkg/mcp/` and `pkg/mcp/mcptest/`, each with a `CLAUDE.md`. `mcptest`
-  is test support, named and kept to tests as `pkg/auth/authtest` is
-  (API contract, "Go surface").
+- `pkg/mcp/`, `pkg/mcp/mcptest/` and `pkg/mcp/internal/measure/`, each
+  with a `CLAUDE.md`. `mcptest` is test support, named and kept to
+  tests as `pkg/auth/authtest` is (API contract, "Go surface").
+  `measure` is the repo's first `internal/` directory.
 - The root `CLAUDE.md` gains a third golden flow, "New connector tool".
   `docs/BEST_PRACTICES.md` gains connector tools, and in §4 the rule
   that a host serving a connector has at least 512 MiB and sets
@@ -393,7 +394,6 @@ type Heap struct {
     GoalPeak uint64 // every place full: peak /gc/heap/goal:bytes
     OSPeak   uint64 // every place full: peak /memory/classes/total:bytes
     Baseline uint64 // /memory/classes/total:bytes before the first request
-    HWM      uint64 // peak resident set, VmHWM
 }
 func Heaviest[In any](t testing.TB, tool string) []Args
 func RequestHeap(t testing.TB, info mcp.Info, tools []mcp.Tool, args []Args) Heap
@@ -483,14 +483,24 @@ func (Heap) Bound() uint64 // 2 × 40 × PeakLive + Baseline, held under 400 MiB
       fails the test too, wherever the rule would write a value of it:
       a map's key type with `UnmarshalText` in its pointer's method set,
       the one method encoding/json uses for a key
-      (src/encoding/json/decode.go:775-783 at go1.25.0), or a slice's,
-      array's or map's element type, or a required field's type, with
+      (src/encoding/json/decode.go:775-783 at go1.25.0); a slice's or a
+      map's element type, the map's value, since the rule fills every
+      slice and map; an array's element type when the rule writes the
+      array, which is when it is required, since jsonschema-go sets an
+      array's `minItems` and `maxItems` to its length
+      (jsonschema/infer.go:237-240 at v0.4.3), so its smallest valid
+      value holds that many elements, while an optional array is left
+      out; or a required field's type. Each of these fails with
       `UnmarshalJSON` or `UnmarshalText` there, the shape walk's test,
-      read through pointers. The message is `mcptest: tool <name> In
+      read through pointers. A key type with `UnmarshalJSON` alone does
+      not fail: encoding/json never calls it for a key and sets a string
+      key type from the key's text (decode.go:775-790), so the
+      zero-padded keys decode. The message is `mcptest: tool <name> In
       <path> holds <type>, which decodes itself; pass the bodies for it
       as given`, `<path>` the JSON path of the required field or of the
-      collection, written as `Args.Path` writes it, and `<type>` as
-      `reflect.Type` prints it. The rule's values are not what such a
+      collection, written as `Args.Path` writes it, and `<type>` the
+      type after any pointers, as `reflect.Type` prints it, so
+      `[]*time.Time` names `time.Time`. The rule's values are not what such a
       type accepts: a probe (round20-probe-summit-six/keys re-run,
       go1.25.0) shows `map[netip.Addr]bool` refusing the key
       `00000000000000000000000` (`ParseAddr(...): unable to parse IP`)
@@ -517,6 +527,18 @@ func (Heap) Bound() uint64 // 2 × 40 × PeakLive + Baseline, held under 400 MiB
     With the worst one it fills every place, 8 clients that do not read
     holding answers and 32 handlers returning together, and fills in
     `Heap`. The caller's test holds `Bound()` under 400 MiB (goal 10).
+    Every `Heap` figure comes from `runtime/metrics`, so it reads the
+    same on every platform `go test` runs on; the resident set, which
+    only Linux's `/proc/self/status` gives, is not in `Heap` (B2 reads
+    it itself). `RequestHeap` passes `mcp.NewHandler(logger, info,
+    tools)` and `auth.NewService(config, logger)` (pkg/auth/service.go:64
+    at 396643b) an unexported `logger.Logger` of `mcptest`'s own whose
+    four methods discard their arguments, so its figures leave out what
+    a logger costs. That cost is one line per call, the five fields of
+    Security, "Logs and errors", with at most 512 bytes of
+    `error_types` or a 32-frame stack, built when the call ends and
+    released once written, not held with the request's place; it stays
+    outside `Bound()`.
     An app builds its tool sets with the services its own tests use,
     passes `Heaviest`'s bodies for each tool, and may add its own as
     `given`.
@@ -1440,7 +1462,10 @@ with a copy of `pkg/mcp` changed as "API contract" says: 40 places held to
 the end, the body scanned, batches refused, and a copy of `TimeoutMW`'s
 cut and buffer, which `Buffered` will be, and re-measured for revision
 19. B2 commits the per-request and full-places
-measurements ("How we'll know it works").
+measurements ("How we'll know it works"). B2's figures, and an app's
+`Bound()`, are taken with `mcptest`'s discarding logger, so they leave
+out the per-call log line, which is built when a call ends and released
+once written, not held with a place (API contract, "Go surface").
 
 - **Reading.** `pkg/mcp` reads the body with `io.ReadAll`, which grows
   its buffer as bytes arrive. A 256 KiB body ends in a buffer of 278,528
@@ -1526,7 +1551,8 @@ where a bullet says otherwise:
   over 9 runs: a heap goal of 118.9 to 164.2 MiB, at most 81.9 MiB live,
   128.9 to 165.5 MiB taken from the OS by Go's own count
   (`/memory/classes/total:bytes`), and a resident set that peaked at
-  135.0 to 172.9 MiB (`VmRSS` and `VmHWM` in /proc/self/status), from
+  135.0 to 172.9 MiB (`VmRSS` and `VmHWM` in /proc/self/status, a Linux
+  figure that B2 reads itself and `mcptest.Heap` leaves out), from
   11.6 to 12.2 MiB before the test. Go's count before the first request
   was 12.3 to 12.8 MiB, the baseline above.
 - 300 clients that never read, from 16 subjects, sending `both` at 20
@@ -2622,6 +2648,18 @@ the SDK's client)
     `In` embedding `encoding.TextUnmarshaler` gives the same message.
     The control: `type R struct{ *R; N string }` as an `In` starts, and
     `{"n":"x"}` reaches the handler.
+  - the order, own method first or not-a-struct first: an `In` with a
+    field `O` tagged `json:"o"` whose struct `OwnPage` declares its own
+    pointer-receiver `UnmarshalJSON`, embeds `type Page int` and holds
+    `N string` tagged `json:"n"`: `app.MCP tool t In embeds Page in
+    <OwnPage>, which is not a struct`; and the same with `OwnIface`,
+    which embeds `json.Unmarshaler` in place of `Page`: `app.MCP tool t
+    In embeds Unmarshaler in <OwnIface>, which is not a struct`.
+    `<OwnPage>` and `<OwnIface>` are the types as `reflect.Type` prints
+    them. A walk that asked whether the struct declares its method first
+    would skip both and start (probe, scratchpad/r17/r23-probe/walk,
+    go1.25.0, plain and `-race`; jsonschema-go v0.4.3 infers both
+    `In`s).
   - a field `N int` tagged `json:"n,string"`, at the top and in a struct
     reached through a slice: the string-option message, naming the field
     and its struct.
@@ -3031,7 +3069,14 @@ blocks the PR.
   returning `both` together, it reports
   the peak of `/gc/heap/goal:bytes` and of
   `/memory/classes/total:bytes`, the baseline of the latter before the
-  first request, and the peak resident set (`VmHWM`). Its output goes in
+  first request, all from `mcptest.Heap`. B2's own test code then reads
+  the peak resident set, `VmHWM` from `/proc/self/status`, and records
+  it as evidence beside them; where that file is missing, as on macOS,
+  it records the `Heap` figures and logs `VmHWM unavailable: no
+  /proc/self/status`. No bound is on `VmHWM`, so B2's pass line reads
+  the same on every platform. Its figures leave out log cost:
+  `RequestHeap` serves with a discarding logger (API contract, "Go
+  surface"). Its output goes in
   the PR, beside the bound it is held against: 3.82 MiB for one request,
   152.8 MiB for 40, and a heap goal of at most 305.6 MiB plus the
   baseline it measured, 318.4 MiB at 12.8 MiB (goal 10). It is a
@@ -3080,7 +3125,21 @@ blocks the PR.
     control is the `map[string]` of the stop above. An optional
     `*time.Time` field beside a required `Name string` is left out, and
     the one body is `{"name":""}` (probe,
-    scratchpad/r17/r22-probe/heaviest, go1.25.0);
+    scratchpad/r17/r22-probe/heaviest, go1.25.0). The other branches
+    each fail with the same message: an optional `map[string]time.Time`
+    field `m`, the map's value, `mcptest: tool t In m holds time.Time,
+    which decodes itself; pass the bodies for it as given`; a required
+    `[2]time.Time` field `a`, whose schema has `minItems` and
+    `maxItems` 2, `... In a holds time.Time ...`; and an optional
+    `[]*time.Time` field `p`, `... In p holds time.Time ...`, the type
+    after the pointer. The key control: an optional `map[K]bool` field
+    `m`, `K` a string type that declares only a pointer-receiver
+    `UnmarshalJSON`: `Heaviest` builds its `values` body, and
+    `RequestHeap` sends it to the handler without failing (probe,
+    scratchpad/r17/r23-probe/heaviest, go1.25.0, jsonschema-go v0.4.3:
+    the message for each failing case, and for the control the
+    zero-padded keys `000000` to `000002` decode into `K` and pass the
+    schema);
   - one string field and nothing else: one `string` body of exactly
     256 KiB of `\"`;
   - neither a slice, a map nor a string: one body, `In`'s smallest valid
@@ -3101,7 +3160,12 @@ blocks the PR.
   the full-places figures only once the reader count reaches 40, and
   after it returns the counters are zero and `measure.Current` is nil;
   with a `given` body, the handler's own result is sent, and with a
-  `Heaviest` body, a result at the 256 KiB cap. A second `RequestHeap`
+  `Heaviest` body, a result at the 256 KiB cap. Its figures are
+  measured with its discarding logger: the handler and sign-in get
+  `mcptest`'s logger, every log call returns without keeping its
+  arguments, and `PeakLive` holds no log line.
+  `Heap` has no resident-set field, and the test reads every figure it
+  checks on any platform. A second `RequestHeap`
   started while one runs, given a `testing.TB` that records failures,
   fails with the already-running message, and the first still
   completes.
@@ -3337,8 +3401,20 @@ included, so the one gate on v0.5.0 and v0.6.0 is that entry's end.
       whose map key, element or required field decodes itself, with
       `mcptest: tool <name> In <path> holds <type>, which decodes
       itself; pass the bodies for it as given`, and that the app then
-      passes that tool's bodies as `given`; and no `t.Parallel` in a package
+      passes that tool's bodies as `given`; that `Heap` holds only
+      `runtime/metrics` figures, the same on every platform, and no
+      resident set; that `RequestHeap` serves with a discarding logger,
+      so its figures leave out the per-call log line, which is not held
+      with a place; and no `t.Parallel` in a package
       that calls `RequestHeap`, with the reason;
+    - `pkg/mcp/internal/measure/CLAUDE.md`: what `measure.Current` is
+      for; the set and clear rule, `CompareAndSwap(nil, h)` by
+      `RequestHeap` alone, cleared with `Store(nil)` once the reader
+      and slot counters read zero and in a `t.Cleanup`; that imports
+      go one way, `measure` importing only `sync` and `sync/atomic` and
+      never `pkg/mcp` or `mcptest`, which import it; and that
+      production pays one atomic load and a nil check per tool call, so
+      a second hook on that path needs its own design;
     - `pkg/http/CLAUDE.md`: `Buffered` and its panic lines, that only
       the package's `TestMain` writes `afterBuffered`, so a test
       registers a run instead of setting it, the `RequestID` rule, and, in its streaming line, which says today
@@ -4242,7 +4318,7 @@ thetraveler part 3's precondition).
   embedded non-struct gets the not-a-struct message, not the tag
   message; and a struct that declares its own decoding method but
   embeds a non-struct is refused, though encoding/json never reads that
-  field.
+  field, which M14's order cases pin (review FUN-75).
 - Revision 20 numbers the new checks sixth (the unexported pointer) and
   seventh (the promoted decoder) **(designer's call)**. Why: the
   seventh is a test of a whole struct, made when the walk enters it, so
@@ -4277,6 +4353,37 @@ thetraveler part 3's precondition).
   that may not reach an `In` whose heaviest shape the rule misses (an
   app then passes its own bodies, which keep their own result), and one
   atomic load and nil check per call on the internal hook.
+- `pkg/mcp/internal/measure` gets its own `CLAUDE.md`
+  **(designer's call)**. Why: it holds rules a later editor must keep,
+  the set and clear rule, the one-way imports that keep it out of a
+  cycle, and the one atomic load on every tool call, and the root
+  `CLAUDE.md` asks a CLAUDE.md of every directory with a pattern of its
+  own (review QLT-43). Over: a section in `pkg/mcp/CLAUDE.md`, which
+  leaves the directory without the guide the root rule asks for.
+  Accepts: one more short file.
+- `mcptest.Heap` holds only `runtime/metrics` figures; B2, in
+  `pkg/mcp`'s own test code, reads `VmHWM` from `/proc/self/status`
+  itself and logs that it is unavailable where the file is missing
+  **(designer's call)**. Why: apps run `RequestHeap` on their own
+  machines, macOS among them, where the file does not exist, and
+  `Bound()` uses only portable figures (review QLT-44). Over: `HWM`
+  reading 0 where the file is missing, a silent wrong figure; and
+  `syscall.Getrusage`'s `Maxrss`, whose units differ between Linux and
+  macOS, platform code in a `pkg/` helper. Accepts: B2 reads one figure
+  outside `RequestHeap`, and an app that wants a resident set reads it
+  itself.
+- `RequestHeap` serves with an unexported discarding `logger.Logger` in
+  `mcptest` **(designer's call)**. Why: `mcp.NewHandler` and
+  `auth.NewService` need a logger, and the choice changes what is
+  measured: a recording logger keeps every line live, which `GOGC=1`
+  counts into `PeakLive` and `Bound()` multiplies by 80 (review
+  QLT-45). The log line is built when a call ends and released once
+  written, so it is not held with a place. Over: an exported no-op in
+  `pkg/logger`, new public surface whose guide must then say when to
+  use it; and a logger parameter on `RequestHeap`, which makes the
+  figure depend on the app's logger. Accepts: one more logger double in
+  the repo, beside the four in test files, and figures that leave out
+  log cost.
 - `Heaviest`'s `values` rule builds one body for every slice and map it
   reaches, at most 32 per tool, and `RequestHeap` measures each; a
   map's keys fill the bytes its values leave, one zero-padded length
