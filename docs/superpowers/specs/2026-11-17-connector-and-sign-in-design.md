@@ -4473,8 +4473,9 @@ limits").
   scope, and this design states that design's inherited questions
   without designing them: a write bounded in size or by a deadline that
   drops and counts instead of blocking, a mark when the sampler drops
-  lines (zap's `SamplerHook`), and the log volume against the chosen
-  host's limits **(designer's call, extending the owner's Q8 ruling)**.
+  lines (zap's `SamplerHook`), the logged request line's length, and
+  the log volume against the chosen host's limits **(designer's call,
+  extending the owner's Q8 ruling)**.
   Why: a blocked stderr, the sampler and the volume are `pkg/logger`'s
   behaviour on every route of every app through `RequestLogger`, not
   something the connector adds, and the owner sent server-wide limits
