@@ -5910,8 +5910,17 @@ Round 23:
 - FUN-78 The blocked-log-sink failure added to Scaling (places held, 504 at the cut, 503 until drained) has no test that would catch it: revised How we'll know it works
 
 Round 24:
-- BLD-39 The five per-call log fields are described, never named: key text and duration unit are left to a guess the design says is not left
-- SCL-29 Blocked-sink time-to-death ignores the 40 held places: ~10 min to 400 MiB, not 16, and ~60 s at 10x
-- SCL-30 Log-ingest precondition sized at 4.6 GB/day, but the sampler ceiling the design states is ~23 GB/day, reached at 10x
-- FUN-79 The revision-25 fix that a tool panic line survives a flood of Error tool call lines is held only by a probe; no committed test runs the sampler
-- FUN-80 shape.Check's In-is-a-struct and no-schema checks exist, the design says, only for Heaviest, and no H1 case reaches them
+- BLD-39 The five per-call log fields are described, never named: key text and duration unit are left to a guess the design says is not left: revised Security
+- SCL-29 Blocked-sink time-to-death ignores the 40 held places: ~10 min to 400 MiB, not 16, and ~60 s at 10x: revised Scaling
+- SCL-30 Log-ingest precondition sized at 4.6 GB/day, but the sampler ceiling the design states is ~23 GB/day, reached at 10x: revised Infrastructure and dependencies
+- FUN-79 The revision-25 fix that a tool panic line survives a flood of Error tool call lines is held only by a probe; no committed test runs the sampler: revised How we'll know it works
+- FUN-80 shape.Check's In-is-a-struct and no-schema checks exist, the design says, only for Heaviest, and no H1 case reaches them: revised How we'll know it works
+
+Round 25:
+- GOAL-36 Log-ingest sizing (560 KB/s, 49 GB/day, a 455 GB/day case) and its precondition serve no goal, no test and no shipped doc, and the Non-goals hand the same question on
+- GOAL-37 The separate 'tool panic' message and M25 (a test of zap's sampler) are scope no goal asks for, in a design that hands sampler behaviour to the server-limits design
+- QLT-48 M25 copies pkg/logger's four-method wrapper in a test adapter instead of using a constructor in pkg/logger; the swap is not weighed
+- SCL-31 Log ceiling assumes a 180-byte request line, but RequestLogger logs the caller's path pre-auth: ~2 MB a line, ~400 MB/s
+- INF-16 "Ceiling a caller can drive" of 560 KB/s assumes a 180-byte `request` line, but its `path` and `method` are the caller's, up to ~1-2 MB a line
+- FUN-81 M25 says it fails if a zap release changes the default counts, but it reads those counts for both the sampler and its expectation
+- FUN-82 The five-key log table added this revision has no test for subject, duration_ms, or the ok, error and result too large outcomes and levels
