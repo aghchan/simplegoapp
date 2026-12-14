@@ -4287,14 +4287,29 @@ Round 17:
 - SCL-21 The 3.82 MiB peak holds only for the probe's In: a 24 KB body into a 320-byte all-optional element held 4.17-5.32 MiB: revised Goals, non-goals, anti-goals, Scaling
 
 Round 18:
-- BLD-34 Delivery plans §1 and §2 as unbuilt and Fit calls PR #26 unmerged, but main holds them; what is left is open
-- GOAL-28 The trailing-byte 400 is scope no goal asks for, and the owner's scan ruling says the scan checks no syntax
-- GOAL-29 The Why's public-host problem waits on the server-limits follow-up, but Delivery and Success do not carry it
-- QLT-37 Fit calls PR #26 "not yet on main", but main has it; Changed rows and Delivery §2 list merged code as work to do
-- QLT-38 The Fit row cites C1 for TimeoutMW's unchanged late-panic drop; no test covers it, and Buffered has no pkg/http test
-- QLT-39 "A type with its own UnmarshalJSON or UnmarshalText" does not say whether pointer receivers and promoted methods count
-- QLT-40 An embedded *unexported struct passes the schema, then every call fails the decode; goal 11 says startup stops
-- SCL-22 Goal 10 for an app rests on B2 over the app's tools, but B2 is unexported test code and "heaviest arguments" has no rule
-- SEC-24 A panic on Buffered's goroutine before the cut reaches Recover, which logs its value and debug.Stack, against Security's panic rule
-- FUN-69 Fifth check: a shared JSON name is not always safe, and a json:"-" shadow has no name; both leave a field no argument sets
-- FUN-70 M23's app/ case opens its gate on pkg/mcp's subject reader count, which a test in package app cannot read
+- BLD-34 Delivery plans §1 and §2 as unbuilt and Fit calls PR #26 unmerged, but main holds them; what is left is open: revised Fit with existing features, Delivery
+- GOAL-28 The trailing-byte 400 is scope no goal asks for, and the owner's scan ruling says the scan checks no syntax: owner: a body with any byte but whitespace after its first JSON value is refused with the 400 problem
+- GOAL-29 The Why's public-host problem waits on the server-limits follow-up, but Delivery and Success do not carry it: revised Delivery
+- QLT-37 Fit calls PR #26 "not yet on main", but main has it; Changed rows and Delivery §2 list merged code as work to do: revised Fit with existing features, Delivery
+- QLT-38 The Fit row cites C1 for TimeoutMW's unchanged late-panic drop; no test covers it, and Buffered has no pkg/http test: revised How we'll know it works
+- QLT-39 "A type with its own UnmarshalJSON or UnmarshalText" does not say whether pointer receivers and promoted methods count: revised API contract
+- QLT-40 An embedded *unexported struct passes the schema, then every call fails the decode; goal 11 says startup stops: revised API contract
+- SCL-22 Goal 10 for an app rests on B2 over the app's tools, but B2 is unexported test code and "heaviest arguments" has no rule: revised API contract
+- SEC-24 A panic on Buffered's goroutine before the cut reaches Recover, which logs its value and debug.Stack, against Security's panic rule: revised Security, API contract
+- FUN-69 Fifth check: a shared JSON name is not always safe, and a json:"-" shadow has no name; both leave a field no argument sets: revised API contract
+- FUN-70 M23's app/ case opens its gate on pkg/mcp's subject reader count, which a test in package app cannot read: revised How we'll know it works
+
+Round 19:
+- BLD-35 Body shape still reads "Proposed to the owner, Q10" and "If the owner rules against the refusal" after the owner chose the refusal
+- BLD-36 Decisions says three permanent tags and three recruiter bumps; Delivery says v0.5.0 may never be made
+- GOAL-30 Delivery says each part is tagged and recruiter bumped after it, but §2 is never tagged and C2 has nothing to bump for it
+- GOAL-31 Goal 8's no-change claim for TimeoutMW is checked by T1 and T3, but its Done line names only C1, A15, D3, L1
+- GOAL-32 B1 (BenchmarkToolCall) ships in §3 and serves no goal
+- QLT-41 Seventh check tests the embedded type, not the promoted method: two embedded decoders at one depth are stopped though both decode fine
+- SCL-23 Heaviest's values rule ranks by element Size(), so a map's keys and entries are missed and a 6x lighter slice is filled
+- SCL-24 The internal/measure stand-in is shared state read on every tool call, with no stated lock or publish rule
+- INF-13 The jwt row says 'indirect dependency' but go.mod on main lists it as a direct requirement
+- INF-14 The v0.6.0 tag thetraveler requires depends on a release workflow that is not built, and Infrastructure does not list it
+- FUN-71 A hidden same-depth pair that encoding/json drops also drops a visible field with their JSON name; no check fires
+- FUN-72 T1, T2, T5 and M10's after-cut checks wait for Buffered's goroutine to end, which no test can observe
+- FUN-73 M23 app/: 'once those clients close, 200' has no signal that the 8 places are free; app/ cannot read the counter
