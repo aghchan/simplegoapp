@@ -5916,11 +5916,13 @@ Round 27:
 - FUN-84 'A panic in the tool wrapper ... is one Error line tool panic' has no recover site covering the wrapper body and no test: revised Security
 
 Round 28:
-- BLD-40 "Adjacent" slot take and release disagrees with call.go and with Security's claim that the release has run before logCall
-- BLD-41 Top recover's `tool panic` line: subject, request_id, duration and tool name when the panic is before they are set
-- GOAL-38 Third recover site and a guarded write cover a logger that panics, a case no goal names
-- GOAL-39 Log destination grows per-second and per-day byte ceilings that no goal, test or shipped doc uses
-- QLT-49 'Take and deferred release are adjacent' contradicts the cited code and the Panics text
-- QLT-50 Three recover sites in one wrapper, where a top recover could replace two
-- FUN-85 The top recover's guarded tool panic write ('a logger that panics again is swallowed') has no test; losing that inner recover ends the process
-- FUN-86 M5's top-recover case checks only outcome and panic_type, so a tool panic line missing tool, subject, request_id or stack passes
+- BLD-40 "Adjacent" slot take and release disagrees with call.go and with Security's claim that the release has run before logCall: revised API contract
+- BLD-41 Top recover's `tool panic` line: subject, request_id, duration and tool name when the panic is before they are set: revised Security
+- GOAL-38 Third recover site and a guarded write cover a logger that panics, a case no goal names: revised Security
+- GOAL-39 Log destination grows per-second and per-day byte ceilings that no goal, test or shipped doc uses: defended: two lenses asked for the connector's bounded share at the held load and 10x, the line sizes are the framework's so this design is where they can be computed, and they are labelled estimates and inputs
+- QLT-49 'Take and deferred release are adjacent' contradicts the cited code and the Panics text: revised API contract
+- QLT-50 Three recover sites in one wrapper, where a top recover could replace two: revised Decisions
+- FUN-85 The top recover's guarded tool panic write ('a logger that panics again is swallowed') has no test; losing that inner recover ends the process: revised Security
+- FUN-86 M5's top-recover case checks only outcome and panic_type, so a tool panic line missing tool, subject, request_id or stack passes: revised How we'll know it works
+
+Quorum: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear on revision 30
