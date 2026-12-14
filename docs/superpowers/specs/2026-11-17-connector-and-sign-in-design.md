@@ -131,7 +131,7 @@ ruling; Decisions).
    validator's, may quote the caller's own argument back to that caller
    in the result **(owner)**. A tool panic is logged under its own
    message, `tool panic`, never `tool call` **(designer's call)**.
-   Done: L1, L2, T2, T3, M5.
+   Done: L1, L2, T2, T3, M5, M17, M19.
 10. The connector's own share of memory is bounded (Scaling, "Memory";
     owner, scope included). Requests in
     progress hold at most 40 times the heaviest request shape B2 measures
@@ -2077,8 +2077,22 @@ contract, "Go surface"). At thetraveler's 100 tool calls an hour
 `/mcp` (probe below, no request id) and 32 more with one, that is about
 38 KB an hour, under 1 MB a day.
 
-There is no bound on the log's volume today, so this design offers no
-ingest figure **(designer's call)**. zap's sampler caps lines per level
+At the 20 calls a second the framework is held to, and at 10 times that
+(Scaling, "Load"), the connector's share only, estimated from those
+measured sizes **(designer's call)**; the `request` line is excluded
+because it has no bound today (below). At 20 a second every line is
+written (Security, "Logs and errors"): all `ok`, 20 × 187 B, about 3.7
+KB a second and 323 MB a day; all Error, 20 × 2,458 B, about 49 KB a
+second and 4.2 GB a day. At 200 a second the sampler writes the first
+100 lines of one level and message each second and 1 in 100 after, so
+100 + 100/100 = 101: all `ok`, 101 × 187 B, about 18.9 KB a second and
+1.6 GB a day; all Error, 101 × 2,458 B, about 248 KB a second and 21 GB
+a day. A mix writes at most the two counts together. These are inputs
+for thetraveler part 3 and the `pkg/http` server-limits design, not a
+precondition and not a ceiling on the host's total log volume.
+
+There is no bound on the log's total volume today, so this design offers
+no ingest figure **(designer's call)**. zap's sampler caps lines per level
 and message per second, not bytes. `RequestLogger` logs the caller's
 method and path verbatim for every request, before sign-in
 (pkg/http/middleware.go:109-116; app/app.go:103-110 at 396643b), and
@@ -2951,8 +2965,9 @@ end to end in `app/` with the SDK's client)
 - M5. `panic("MARKER-q7z1")`, `panic(errors.New("MARKER-q7z1"))` and
   `panic(nil)`: `isError: true`, `internal error`, and the next call
   succeeds. The log has one Error line with the message `tool panic`,
-  with `tool`, `outcome` `panic`, `panic_type` and `stack`, and no
-  `tool call` line for that call.
+  with `tool`, `subject` the token's subject, `outcome` `panic`,
+  `duration_ms` an `int64` of at least 0, the `request_id` key,
+  `panic_type` and `stack`, and no `tool call` line for that call.
   `panic_type` is exactly `string`, `*errors.errorString` and, for
   `panic(nil)`, `*runtime.PanicNilError` (Go 1.21 and later), and
   `MARKER-q7z1` appears nowhere in the log. A panic from indexing a
@@ -3212,8 +3227,9 @@ end to end in `app/` with the SDK's client)
   - A request with no identity takes no place.
 - M17. A panic while decoding the arguments: a tool whose `In` has a
   field whose `UnmarshalJSON` panics with a string gets `isError: true`,
-  `internal error`, and one Error `tool panic` line, with `panic_type`
-  `string` and `stack`. No slot is held afterwards, and a call to another tool
+  `internal error`, and exactly one Error `tool panic` line, with
+  `outcome` `panic`, `panic_type` `string` and `stack`, and no `tool
+  call` line for that call. No slot is held afterwards, and a call to another tool
   on the same connector then succeeds.
 - M18. Arguments that pass the schema but not the decode into `In`, each
   with the text `pkg/mcp` writes, and a `tool call` line whose
@@ -3245,7 +3261,8 @@ end to end in `app/` with the SDK's client)
     marker or a Go type name.
 - M19. An `Out` that fails to marshal: `isError: true`, `internal
   error`, no `structuredContent`, and no slot held afterwards.
-  - Its `MarshalJSON` panics: the log line is a panic's.
+  - Its `MarshalJSON` panics: exactly one Error `tool panic` line, with
+    `outcome` `panic`, and no `tool call` line for that call.
   - It holds `math.NaN()`: the log line is a handler error's, with
     `error_types` `*json.UnsupportedValueError` (this is §3's
     `TestOutMarshalFailure`, pkg/mcp/errors_test.go:320-339 at 4961b6d).
@@ -4486,16 +4503,19 @@ limits").
   sink that can stop it and nothing that says who fixes it. Accepts:
   until that design merges, a blocked sink parks requests with no bound
   (Scaling, "What breaks first"), a sampled second leaves no mark
-  (Security, "Logs and errors") and the volume has no bound
+  (Security, "Logs and errors") and the total volume has no bound
   (Infrastructure, "Log destination"); none of
   this reaches the public, since that design gates public use.
 - No log-ingest precondition is sized here; Infrastructure, "Log
-  destination", names the destination, the connector's line sizes and
-  the expected volume, and hands the rest on **(designer's call)**.
-  Why: the log line has no byte bound until the `pkg/http`
-  server-limits design caps it: `RequestLogger` logs the caller's path,
-  before sign-in, up to about 1 MiB, about 2 MB escaped, so any figure
-  would be false (review INF-16, SCL-31); and no goal asks for one
+  destination", names the destination, the connector's line sizes, the
+  expected volume and the connector's own `tool call` volume at 20 and
+  200 a second, and hands the rest on **(designer's call)**. Why: the
+  `request` line, and so the total, has no byte bound until the
+  `pkg/http` server-limits design caps it: `RequestLogger` logs the
+  caller's path, before sign-in, up to about 1 MiB, about 2 MB escaped,
+  so no figure for the total would hold (review INF-16, SCL-31), while
+  a `tool call` line's size is set by the framework and the SDK, not the
+  client (review SCL-32); and no goal asks for a precondition
   (review GOAL-36). Over: sizing ingest at the sampler's ceiling, as
   revision 26 did, which is no ceiling, since the sampler counts lines,
   not bytes. Over: truncating the path in `RequestLogger` here, which
