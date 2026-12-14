@@ -45,8 +45,8 @@ design began, the framework had none of the three (main at 03de316):
   Base design already lists these as prerequisites
   (docs/superpowers/specs/2026-10-20-base-to-base-design.md §13). This
   design makes an app deployable, but opening it to the public also
-  waits on the `pkg/http` server-limits design (Non-goals, "Server-wide
-  limits").
+  waits on the `pkg/http` server-limits design, which now also covers
+  `pkg/logger`'s sink (Non-goals, "Server-wide limits").
 
 §1 and §2 have since merged (Delivery); the connector, §3, is what is
 left.
@@ -63,7 +63,10 @@ What this design alone does not deliver: an app that is safe to open to
 the public. Deploy readiness (goal 7, D1–D5) is necessary for a public
 host, not sufficient. Until the `pkg/http` server-limits design merges,
 no app built on this design is opened to the public (Non-goals,
-"Server-wide limits"; owner ruling Q8 of 2026-12-13).
+"Server-wide limits"; owner ruling Q8 of 2026-12-13). That design now
+also covers `pkg/logger`'s sink, whose write can block every route and
+whose volume is unsized (designer's call, extending the owner's Q8
+ruling; Decisions).
 
 | Documented requirement | Source | Tests |
 |---|---|---|
@@ -97,7 +100,7 @@ no app built on this design is opened to the public (Non-goals,
 5. `pkg/mcp` serves tools declared in `main.go`, with injected services,
    validated input, annotations, bounded size, a per-caller share of the
    running calls and of the requests in progress, and masked errors. Done:
-   M1–M13, M15–M23, R1, T4, T5.
+   M1–M13, M15–M24, R1, T4, T5.
 6. A connector never runs without sign-in (owner). Done: M14.
 7. Deploy readiness, with TLS to Postgres required in production (owner).
    Done: D1–D5.
@@ -142,12 +145,15 @@ no app built on this design is opened to the public (Non-goals,
     `pkg/mcp` holds for each place: the body it reads, its scan, its
     decodes and the answer it buffers. Request headers, open connections
     and the kernel's socket buffers are outside it, in the `pkg/http`
-    server-limits follow-up (Non-goals) **(owner)**.
+    server-limits design (Non-goals) **(owner)**.
     Done: M20–M23, D6 and H1–H3, with B2 as its reviewer-read gate: not
     a CI gate, but a B2 figure over its bound blocks the PR. B2 passes
-    when `PeakLive` is at most 3.82 MiB, 40 × `PeakLive` at most 152.8
-    MiB, and `GoalPeak` at most 305.6 MiB plus `Baseline`; `OSPeak` and
-    the resident set are evidence.
+    with `PeakLive` at most 3.82 MiB, `GoalPeak` at most 305.6 MiB plus
+    `Baseline`, and `Heap.Bound()` (2 × 40 × `PeakLive` + `Baseline`) at
+    most 400 MiB. 40 × `PeakLive`, at most 152.8 MiB when
+    the first holds, is the product the first implies, not a
+    comparison of its own; `OSPeak` and the resident set are
+    evidence.
 11. A connector that cannot serve a tool as declared stops startup: every
     mistake in "Registration mistakes", the `In` shape checks included,
     is a startup panic with a message naming the offending value. The
@@ -188,12 +194,29 @@ no app built on this design is opened to the public (Non-goals,
   to the 15 s write timeout and an `Upgrade: websocket` header lifts the
   10 s cut (pkg/http/middleware.go:157-160, 177). Each serves every
   route and is met before any token or place is checked. They go to the
-  `pkg/http` server-limits follow-up design, which must merge before any
+  `pkg/http` server-limits design, which must merge before any
   app built on this design is opened to the public; thetraveler's part
   3 deploy waits on it. Until it merges, about 34 connections that each
   send 1 MiB of short header lines exhaust a 512 MiB host, whatever this
   design does (Scaling, "What breaks first"). The connector is served
   outside `TimeoutMW` ("The cut and the answer").
+
+  `pkg/logger`'s sink joins that design's scope (designer's call,
+  extending the owner's Q8 ruling): its limits are server-wide too,
+  since every route writes its `request` line through it
+  (`RequestLogger`, pkg/http/middleware.go:99-116). Today a blocked
+  stderr parks every request on every route with no bound, zap's
+  sampler drops lines with no mark, and the log volume is sized against
+  no host (Scaling, "What breaks first"; Security, "Logs and errors";
+  Infrastructure, "Log destination"). This design states the questions
+  it hands on and designs none of them:
+  - a log write bounded in size or by a deadline, which drops the line
+    and counts the drop instead of blocking the request;
+  - a mark when the sampler drops lines, such as a zap `SamplerHook`
+    that counts drops per message and logs the count;
+  - the log volume against the chosen host's ingest limits and price.
+  Until it merges, this design accepts each of them as it stands today
+  (Decisions).
 
 **Anti-goals**
 
@@ -291,10 +314,21 @@ allowed there. Its other keys match `config.yml`'s.
 
 **New**
 
-- `pkg/mcp/`, `pkg/mcp/mcptest/` and `pkg/mcp/internal/measure/`, each
-  with a `CLAUDE.md`. `mcptest` is test support, named and kept to
-  tests as `pkg/auth/authtest` is (API contract, "Go surface").
-  `measure` is the repo's first `internal/` directory.
+- `pkg/mcp/`, `pkg/mcp/mcptest/`, `pkg/mcp/internal/measure/`,
+  `pkg/mcp/internal/shape/` and `pkg/mcp/internal/wire/`, each with a
+  `CLAUDE.md`. `mcptest` is test support, named and kept to tests as
+  `pkg/auth/authtest` is (API contract, "Go surface"). `measure` is the
+  repo's first `internal/` directory. `shape` holds the one copy of the
+  `In` rules startup and `mcptest.Heaviest` share, moved from
+  `pkg/mcp/tool.go`, and `wire` the one request envelope that
+  `pkg/mcp`'s tests and `mcptest` build bodies with.
+- The test helpers: `pkg/mcp`'s `rpc` and `toolCall`
+  (helpers_test.go:121-135 at 4961b6d) become calls of `wire`, so the
+  envelope is written once. Its serving fixture, `newConnector` and
+  `token` (helpers_test.go:83-98), stays in package `mcp`'s tests,
+  which cannot import `mcptest`, since `mcptest` imports `pkg/mcp`;
+  `RequestHeap`'s composition is `mcptest`'s own (API contract, "Go
+  surface").
 - The root `CLAUDE.md` gains a third golden flow, "New connector tool".
   `docs/BEST_PRACTICES.md` gains connector tools, and in §4 the rule
   that a host serving a connector has at least 512 MiB and sets
@@ -400,7 +434,7 @@ type Heap struct {
 }
 func Heaviest[In any](t testing.TB, tool string) []Args
 func RequestHeap(t testing.TB, info mcp.Info, tools []mcp.Tool, args []Args) Heap
-func (Heap) Bound() uint64 // 2 × 40 × PeakLive + Baseline, held under 400 MiB
+func (Heap) Bound() uint64 // 2 × 40 × PeakLive + Baseline, held to at most 400 MiB
 ```
 
 - An **`app.Spec` mount** is the closure an app passes to the existing,
@@ -458,9 +492,10 @@ func (Heap) Bound() uint64 // 2 × 40 × PeakLive + Baseline, held under 400 MiB
   deploys. B2 itself is a call of `RequestHeap` over the framework's
   test tools, in the external test package `mcp_test`, since a test in
   package `mcp` that imported `mcptest` would be an import cycle.
-  - One unexported function wraps an `Args.Body` into the request body,
-    and both `Heaviest`, to size its bodies, and `RequestHeap`, to send
-    them, call it: `{"jsonrpc":"2.0","id":1,"method":"tools/call",
+  - One function wraps an `Args.Body` into the request body,
+    `wire.ToolCall` in `pkg/mcp/internal/wire` (below), and `Heaviest`,
+    to size its bodies, `RequestHeap`, to send them, and `pkg/mcp`'s own
+    tests all call it: `{"jsonrpc":"2.0","id":1,"method":"tools/call",
     "params":{"name":<name>,"arguments":<Body>}}` with no whitespace,
     `<name>` the tool's name encoded as a JSON string and `<Body>` the
     bytes of `Args.Body` as they are. That is 78 bytes plus the encoded
@@ -471,7 +506,19 @@ func (Heap) Bound() uint64 // 2 × 40 × PeakLive + Baseline, held under 400 MiB
     tool's `Spec.Name`, which matches `^[a-z][a-z0-9_]{0,63}$`, so its
     JSON encoding is the name in quotes, 3 to 66 bytes.
   - `Heaviest[In](t, tool)` builds the heaviest bodies for the tool
-    named `tool`, whose input is `In`, by this rule. It starts from
+    named `tool`, whose input is `In`, by this rule. It first runs on
+    `In` the registration checks `pkg/mcp`'s startup runs on it,
+    through `shape.Check` (below): `In` a struct, a schema inferred and
+    resolved, and the seven shape checks. On a mistake it fails the
+    test with the message startup gives, such as `app.MCP tool t In
+    embeds D in <struct>, which decodes itself with UnmarshalJSON`, so a
+    type `pkg/mcp` refuses never reaches the rule. It reads requiredness
+    from the schema `shape.Check` returns, in which a pointer field is
+    optional at every level, the JSON names with `shape.JSONName`, and
+    whether a type decodes itself with `shape.Decodes`, the shape walk's
+    own test; `Check` has already refused a struct whose method is only
+    promoted, so every type `Decodes` finds declares its method. It
+    starts from
     `In`'s smallest valid value: each field the schema requires at its
     own smallest valid value (`0`, `""`, `false`, `[]` for a slice, an
     array's length of its element's smallest valid value, `{}` for a map,
@@ -571,7 +618,8 @@ func (Heap) Bound() uint64 // 2 × 40 × PeakLive + Baseline, held under 400 MiB
     shape's does; a `given` body keeps the handler's own result.
     With the worst one it fills every place, 8 clients that do not read
     holding answers and 32 handlers returning together, and fills in
-    `Heap`. The caller's test holds `Bound()` under 400 MiB (goal 10).
+    `Heap`. The caller's test holds `Bound()` to at most 400 MiB (goal
+    10).
     Every `Heap` figure comes from `runtime/metrics`, so it reads the
     same on every platform `go test` runs on; the resident set, which
     only Linux's `/proc/self/status` gives, is not in `Heap` (B2 reads
@@ -594,7 +642,8 @@ func (Heap) Bound() uint64 // 2 × 40 × PeakLive + Baseline, held under 400 MiB
     "Hot path, per request"). The line stays outside `Bound()` by its
     size. An `ok` line is the five fields of Security, "Logs and
     errors", 187 bytes in a probe. An Error-level line, for a handler
-    error, a result too large or a panic, adds `error_types`, at most
+    error or a result too large (message `tool call`) or a panic
+    (message `tool panic`), adds `error_types`, at most
     512 bytes, or `panic_type` and a stack of at most 32 frames, and
     zap's own stacktrace of the logging goroutine, 13 frames and 2,177
     bytes in a probe whose whole line was 2,458 bytes. A panic's stack
@@ -640,8 +689,58 @@ func (Heap) Bound() uint64 // 2 × 40 × PeakLive + Baseline, held under 400 MiB
     `t.Parallel` in a package that calls `RequestHeap`, and the swap
     above fails a second `RequestHeap`. `go test` runs each package in
     its own process, so other packages' tests are not touched.
-  - It is test support and must not be imported by non-test code. It is
-    kept there the way `authtest` is: every exported function takes a
+  - The rules `Heaviest` shares with `pkg/mcp`'s startup live in
+    `pkg/mcp/internal/shape`, one copy that `pkg/mcp` and `mcptest`
+    import and no app can:
+    ```go
+    // package shape (pkg/mcp/internal/shape)
+    func Check(tool string, in reflect.Type) (*jsonschema.Schema, *jsonschema.Resolved, error)
+    func JSONName(field reflect.StructField) (name string, ok bool)
+    func Decodes(t reflect.Type) (json, text bool) // UnmarshalJSON, UnmarshalText in *t's method set
+    ```
+    `Check` makes, in startup's order, the `In`-is-a-struct check, the
+    no-schema check (`jsonschema.ForType`, then `Resolve`), and the
+    seven shape checks through **The shape walk**. It returns the
+    schema, with every pointer field dropped from `required` at every
+    level, its resolved form, and the first mistake as an error whose
+    text is the startup message, `app.MCP tool <name> In ...`. What
+    moves into it from 4961b6d: `inputSchema` (pkg/mcp/tool.go:60-69),
+    `dropPointerRequired` (tool.go:71-113), which the walk's `checkIn`
+    replaces, `jsonName` (tool.go:115-129), which becomes `JSONName`,
+    and the schema part of `checkTools`, `inputSchema` and `Resolve`
+    with their panic text (pkg/mcp/handler.go:90-97). `Decodes` is
+    the walk's `reflect.PointerTo(t).Implements` test; the
+    declared-or-promoted test, by `runtime.FuncForPC`, stays unexported
+    inside `Check`. `checkTools` keeps its other checks and their order,
+    the `In` and `Out` struct checks included, then calls `Check` and
+    panics with its error, so `Check`'s own struct check never fires at
+    startup and is there for `Heaviest`. `tool.go` keeps `Info`, `Spec`,
+    `Tool`, `ToolSet` and `NewTool`. `shape` imports `encoding`,
+    `encoding/json`, `fmt`, `reflect`, `runtime`, `strings` and
+    jsonschema-go, never `pkg/mcp`, `mcptest` or the SDK, so `pkg/mcp`
+    and `mcptest` both import it with no cycle.
+  - The request envelope lives in `pkg/mcp/internal/wire`, a second
+    internal package, since it is the wire form of a request and has
+    nothing to do with `In`'s type: `func Request(method, params string)
+    string` and `func ToolCall(name, args string) string`, which build
+    `{"jsonrpc":"2.0","id":1,"method":<method>,"params":<params>}` and
+    `Request("tools/call", ...)` over `{"name":<name>,"arguments":<args>}`,
+    leaving out `params` or `arguments` when it is empty, as `rpc` and
+    `toolCall` do today (pkg/mcp/helpers_test.go:121-135 at 4961b6d).
+    `<name>` is encoded with `json.Marshal`, which for every name
+    `Spec.Name` allows is the name in quotes, the bytes `toolCall`
+    writes today. `wire` imports only `encoding/json`. `pkg/mcp`'s
+    tests keep `rpc` and `toolCall` as one-line calls of it, so M8, M21,
+    M22 and H1 size their bodies from the same function `RequestHeap`
+    sends with. `pkg/mcp`'s non-test code never imports `wire`.
+  - The serving fixture is not shared. Tests in package `mcp` keep their
+    own `newConnector` and `token` (helpers_test.go:83-98 at 4961b6d),
+    since they are internal tests and cannot import `mcptest`, which
+    imports `pkg/mcp`. `requestHeap`'s composition, a real listener,
+    `authtest` tokens for 5 subjects, sign-in's middleware and
+    `mcp.NewHandler`, is `mcptest`'s own.
+  - `mcptest` is test support and must not be imported by non-test
+    code. It is kept there the way `authtest` is: every exported function takes a
     `testing.TB`, as `authtest.NewIssuer(t testing.TB)` does
     (pkg/auth/authtest/issuer.go:47), which non-test code does not
     have, and its package doc and `CLAUDE.md` say so. Nothing in the Go
@@ -731,7 +830,7 @@ raised (app/CLAUDE.md), `takeMCP` raises the second-entry one and
   `unsupported map key type int` (jsonschema/infer.go:131, 207).
 
 The `In` shape checks come next (owner; the fifth, sixth and seventh
-are designer's calls extending that ruling). `inputSchema`
+are designer's calls extending that ruling). `shape.Check`
 walks `In`'s type once (**The shape walk**, below), and the first of these
 it meets, in `In` or in any struct the walk reaches, stops startup:
 
@@ -885,17 +984,18 @@ declares the field, except in the two-fields message, where it is the
 struct whose JSON object holds both, the one the walk is in. `<json>`
 is the JSON name the two fields share.
 
-**The shape walk** (in `pkg/mcp/tool.go`, §3; an owner ruling with
-the checks above, which revisions 19 to 22 extend as designer's
-calls).
-`inputSchema` (pkg/mcp/tool.go:62-69 at 4961b6d) infers the schema, then
-walks `In`'s type once with `checkIn`, which replaces
-`dropPointerRequired` (tool.go:71-114) and keeps its job: dropping
-pointer fields from `required`, skipping an embedded field's own entry
-while reading the fields it promotes, and an unexported field
-(tool.go:88-91). It reads names with the existing `jsonName`
-(tool.go:116-128), so one function reads the tag. `checkTools` panics
-with the first mistake `checkIn` returns. The walk runs after
+**The shape walk** (in `pkg/mcp/internal/shape`, §3, moved there
+from `pkg/mcp/tool.go` in revision 25; an owner ruling with the checks
+above, which revisions 19 to 22 extend as designer's calls).
+`shape.Check` infers the schema, as `inputSchema` does today
+(pkg/mcp/tool.go:62-69 at 4961b6d), then walks `In`'s type once with
+`checkIn`, which replaces `dropPointerRequired` (tool.go:71-113) and
+keeps its job: dropping pointer fields from `required`, skipping an
+embedded field's own entry while reading the fields it promotes, and an
+unexported field (tool.go:88-91). It reads names with `JSONName`,
+today's `jsonName` (tool.go:115-129) moved, so one function reads the
+tag, at startup and in `Heaviest`. `checkTools` panics with the first
+mistake `Check` returns, and `Heaviest` fails with it. The walk runs after
 inference, so a recursive `In` has already stopped startup with the
 no-schema panic. One that reaches itself only through embedded fields,
 such as `type R struct{ *R; N string }`, is inferred without error
@@ -1623,10 +1723,11 @@ surface").
   318.4 MiB, 81.6 MiB under the 400 MiB `GOMEMLIMIT`
   (Infrastructure, "Host memory"), room for about 40 MiB of an app's own
   live heap, and 193.6 MiB under the host's 512 MiB. B2 holds the
-  framework to this: `PeakLive` at most 3.82 MiB, 40 × `PeakLive` at
-  most 152.8 MiB, and `GoalPeak` at most 305.6 MiB plus `Baseline`;
-  `OSPeak` and the resident set are evidence (How we'll know it works,
-  B2). For an app, the
+  framework to this: `PeakLive` at most 3.82 MiB, `GoalPeak` at most 305.6 MiB plus
+  `Baseline`, and `Heap.Bound()` (2 × 40 × `PeakLive` + `Baseline`) at
+  most 400 MiB; 40 × `PeakLive` is
+  the product of the first, not a comparison; `OSPeak` and the resident
+  set are evidence (How we'll know it works, B2). For an app, the
   share is 40 × its own heaviest shape and the baseline its own
   process's, with its services, both from B2 run over its tools (goal
   10). The share is what `pkg/mcp` holds: it writes the answer before
@@ -1634,7 +1735,7 @@ surface").
   Outside it are the request headers, which net/http reads and keeps for
   the whole request before any place is taken, the open connections, and
   the kernel's send buffers ("What breaks first", and the last bullet
-  below); they are the `pkg/http` server-limits follow-up's (Non-goals)
+  below); they are the `pkg/http` server-limits design's (Non-goals)
   **(owner)**.
 
 Measured with `GOMAXPROCS` of 1, 2 and 4 and `GOMEMLIMIT=400MiB`, except
@@ -1679,7 +1780,7 @@ where a bullet says otherwise:
   set at 36.5 to 59.6 MiB. Those bytes are outside the Go heap, the
   limit and the places, and a host that charges socket memory to the
   process's container, as cgroup v2 does, counts them. Only a cap on
-  open connections bounds them, which is the server-limits follow-up's
+  open connections bounds them, which is the server-limits design's
   (Non-goals) **(owner)**.
 
 Revision 17's figures, for comparison: with 64 places and `TimeoutMW`
@@ -1710,6 +1811,9 @@ grow with open connections, as above, and are not covered by it.
   are per instance, so instances scale side by side. The hook is set
   only inside a test's `mcptest.RequestHeap`; its result hold is under
   its own mutex, and its read of the reader count takes `pkg/mcp`'s.
+- `pkg/mcp/internal/shape` and `pkg/mcp/internal/wire` hold no state
+  and no package variable: `Check` builds what it returns on each call,
+  so `Heaviest` and startup can call it at once.
 - `pkg/http`'s `afterBuffered` and `pkg/mcp`'s `afterSDK` are nil in
   production. Each package's test `TestMain` writes its variable once
   before any test runs, and every later access is a read, so neither
@@ -1761,7 +1865,7 @@ fetches a day. A forged token with a random `kid` can delay picking up a
 rotated key by at most 10 s.
 
 **What breaks first.** Today, before the `pkg/http` server-limits
-follow-up, memory, through request headers, which this design does not
+design, memory, through request headers, which this design does not
 bound (Non-goals) **(owner)**. `Run`'s server sets no
 `MaxHeaderBytes` and no `ReadHeaderTimeout` (app/app.go:115-120), so
 net/http reads up to its default 1 MiB of headers a
@@ -1782,7 +1886,7 @@ MiB live and took 879.1 MiB, against 1.0 MiB more for 40 without the
 lines. Headers of about
 16 KB held 0.26 MiB a place, 10.5 MiB more for 40. So about 34
 anonymous connections exhaust a 512 MiB host whatever this design does,
-and the follow-up, which caps header size and time and open
+and that design, which caps header size and time and open
 connections, gates public use of any app built on this design.
 
 Within what this design bounds: slow handlers. At 20 requests a second,
@@ -1801,21 +1905,58 @@ shape, 152.8 MiB live for the framework's, a heap goal of at most 318.4
 MiB under the 400 MiB `GOMEMLIMIT`, at any request rate, clients that
 never read included ("Memory").
 
-A blocked log sink fills the places too. Each call writes its line
-while it holds its place, under the logger's one mutex (Scaling, "Hot
-path, per request"), with no deadline. If stderr blocks, as a full pipe
-to the host's log collector does, the first write waits in `write(2)`
-holding the mutex, every later line waits on the mutex, and each call
-waiting holds its place. Lines zap's sampler drops take no lock, but
-the first 100 a second of each level and message do, so the 40 places
-fill within a second at the load above. The 10 s cut does not free
-them: it answers the client with `504`, but the place stays held until
-the SDK is done, and the SDK's goroutine is the one waiting (API
-contract, "Requests in progress"). Further connector requests get
-`503 connector busy` until stderr drains. `RequestLogger` writes every
-route's line under the same mutex, so a blocked sink already stops
-every other route of the app today: this is the app's existing
-dependency on its log sink, not a new one **(designer's call)**.
+A blocked log sink fills the places, and then parks every request on
+every route. Each call writes its line while it holds its place, under
+the logger's one mutex (Scaling, "Hot path, per request"), with no
+deadline. If stderr blocks, as a full pipe to the host's log collector
+does, the first write waits in `write(2)` holding the mutex, every
+later line waits on the mutex, and each call waiting holds its place.
+Lines zap's sampler drops take no lock, but at 20 a second none is
+dropped (Security, "Logs and errors"), so the 40 places fill after 40
+arrivals, about 2 s at the load above. The 10 s cut does not free them:
+`Buffered` writes the `504`, but the place stays held until the SDK is
+done, and the SDK's goroutine is the one waiting (API contract,
+"Requests in progress"; M24). Further connector requests get `503
+connector busy`.
+
+None of these answers reaches its client while the sink stays
+blocked. `RequestLogger` wraps every route, outside sign-in,
+`TimeoutMW` and `pkg/mcp` (app/app.go:103-110 at 396643b), and writes
+its `request` line after `next.ServeHTTP` returns
+(pkg/http/middleware.go:104-116), through the same logger and mutex.
+So every request on every route, the connector's `504`s and `503`s and
+every `401` included, writes its answer and then parks its goroutine
+at that line, with no deadline, since the 15 s write timeout ends a
+write, not a handler goroutine, and with nothing counting them. A
+small answer, such as a `503` or `401` problem, waits in net/http's
+response buffer, which is sent when the handler returns, so its client
+gets nothing until the sink drains or the client's own timeout passes
+(probe, scratchpad/r17/r25-probe/park, go1.25.0: a handler that wrote a
+`503` and then blocked gave its client no response in 1 s).
+
+What one parked request holds: its goroutine and stack, its
+`*http.Request` with its headers, and its connection's buffers. In the
+same probe, with `GOMAXPROCS=1`, a bare net/http server whose handler
+wrote a `503` and blocked took 5,000 requests with about 1 KB of
+headers, each on its own connection: 14.6 KiB live a request, about
+4 KiB of it goroutine stack, and about 20 KiB a request from the OS by
+Go's count. The app's middleware chain is deeper than the probe's one
+handler, so its stacks may be larger (an estimate). Larger headers
+hold more: about 0.26 MiB a request at 16 KB, and 15.1 MiB at 1 MiB of
+header lines (above). At 20 requests a second with ordinary headers,
+at about 20 KiB each (an estimate from the probe): after 1 minute
+blocked, 1,200 parked requests and about 23 MiB; after 1 hour, 72,000
+and about 1.4 GiB, which passes the 400 MiB limit after about 19,800
+requests, some 16 minutes in. At the 1,000 a second the "Memory"
+bullets offer, it fills 50 times faster.
+
+So under a blocked sink, what ends the process is memory outside the
+places and outside `Bound()`, held by requests parked at
+`RequestLogger`, as on any app built on the framework today; the
+connector's own share stays its 40 places. Bounding the write, so that
+it drops and counts a line instead of blocking, is the `pkg/http`
+server-limits design's (Non-goals, "Server-wide limits") **(designer's
+call, extending the owner's Q8 ruling)**.
 
 No cache, queue or table is added.
 
@@ -1863,11 +2004,14 @@ The setup steps are in https://workos.com/docs/authkit/mcp.
   card, this design switches to another hosted provider before any code
   (owner).
 
-**Hosting.** This design adds no host, no database and no host cost.
+**Hosting.** This design adds no host and no database. It adds one
+host cost that grows with calls, the log volume ("Log destination").
 The app's host and Postgres are chosen, priced and limited in
 thetraveler's part 3 hosting design, which must pick a host of at least
-512 MiB, this design's precondition (owner; "Host memory"), and the
-database must accept TLS. A host that sleeps when idle starts up before
+512 MiB, this design's precondition (owner; "Host memory"), whose log
+ingest takes this design's worst-case volume or drops lines without
+blocking the process, its second precondition ("Log destination";
+designer's call), and the database must accept TLS. A host that sleeps when idle starts up before
 the app sees the request, so a cold start does not count against the
 10 s timeout. Nor does the key-set fetch a restarted process makes on
 its first signed-in request, on the connector: its 10 s starts when the
@@ -1889,15 +2033,48 @@ what Go does not count, such as the binary: in B2 the resident set
 peaked at most 172.9 MiB, against Go's own 165.5 MiB. The kernel's
 send buffers for clients that do not read, about 0.77 MiB a connection
 with default buffers, grow with the number of open connections, which
-the `pkg/http` server-limits follow-up bounds (Non-goals) **(owner)**. In production a connector does not start without a memory
+the `pkg/http` server-limits design bounds (Non-goals) **(owner)**. In production a connector does not start without a memory
 limit: `mountConnector` panics when `debug.SetMemoryLimit(-1)` returns
 `math.MaxInt64` ("Registration mistakes"; D6). A limit above what the
 host has cannot be seen from inside the process, so it is not checked;
 the host's size is checked where it is chosen. §3 adds the rule to
 `docs/BEST_PRACTICES.md` §4, which is where an app owner learns it. This
-design adds no host cost: the host is chosen and priced in
+rule adds no host cost: the host is chosen and priced in
 thetraveler's part 3 hosting design, which must pick one of at least
 512 MiB ("Hosting").
+
+**Log destination.** The process writes its log as JSON lines to
+stderr, through `pkg/logger`, zap's production logger
+(pkg/logger/service.go:16-22 at 396643b), and the host collects them.
+This design picks no host, so it names no collector, price or limit;
+those are thetraveler part 3's ("Hosting"). The volume, from this
+design's own figures (Scaling, "Hot path, per request"): every request
+writes a `request` line, 179 to 180 bytes for `/mcp` in a probe
+(scratchpad/r17/r24-probe), and every tool call a `tool call` line,
+187 bytes when `ok` and 2,458 bytes at Error in the same probe, or a `tool panic` line of about 7.7 KiB (an estimate; API
+contract, "Go surface").
+
+- Expected, at thetraveler's 100 tool calls an hour (Scaling, "Load"):
+  100 × 187 bytes, about 18.7 KB an hour of tool-call lines and as much
+  again of `request` lines, under 1 MB a day.
+- Worst case at the 20 requests a second held to, every call an Error
+  line: 20 × 2,458 bytes, about 49 KB a second, about 4.2 GB a day,
+  plus about 3.6 KB a second of `request` lines.
+- Above that, zap's sampler caps each level and message, not the
+  total: the first 100 lines a second of each, then one in 100. 100
+  Error `tool call` lines a second are about 246 KB a second, about
+  21 GB a day, before the one in 100 of a larger flood; `tool panic`
+  and `request` are counted apart and add their own (Security, "Logs
+  and errors").
+
+A signed-in caller chooses Error lines, since a handler error is one,
+and nothing here caps the volume per caller (non-goal: no per-caller
+rate limit). So the host's log ingest is a precondition beside the
+512 MiB one: it takes the worst case, about 4.2 GB a day, or drops
+lines without blocking the process, since a blocked stderr parks every
+request (Scaling, "What breaks first") **(designer's call)**. Checking
+it is thetraveler part 3's ("Hosting"); bounding the sink is the
+`pkg/http` server-limits design's (Non-goals, "Server-wide limits").
 
 **Config keys.** `auth.NewService` reads these from the flat config map.
 An app declares them in its config struct under these `config:` names.
@@ -2018,7 +2195,8 @@ dependencies" and "Scaling", Cost). Nothing in the running app depends
 on it: it only makes the tags consumers pin.
 
 **Nothing else runs.** The running app has no queue, cache, schedule,
-bucket or webhook of its own.
+bucket or webhook of its own. Its one output beside its answers is its
+log on stderr, which the host collects ("Log destination").
 
 **Switching off.** Remove the `app.MCP` entry and `auth.NewService` from
 `main.go`, together, since the first requires the second. No host tier
@@ -2086,30 +2264,68 @@ log line. That rule applies to every app, goal 8's fourth exception
 in a test, mean what the framework hands its logger: one call per tool
 call, per panic and per request. Every test that reads log lines reads
 a recording logger, which keeps each call (How we'll know it works,
-"Test setup"); no test reads what reaches stderr. What reaches stderr
+"Test setup"); M24 alone gives the handler a logger that blocks, and
+reads no line from it; no test reads what reaches stderr. What reaches stderr
 is what `pkg/logger` writes, and it is zap's production logger, which
 samples: past the first 100 lines of one level and message in a second
-it writes every 100th (zap v1.28.0 config.go:157-169). Every tool-call
-line has the message `tool call`, so its Info outcomes share one count
-and its Error outcomes (handler error, result too large, panic)
-another; `request`, `panic before timeout` and `panic after timeout`
-are counted apart. A refused caller is logged only by its `request`
-line with status `401`, since `pkg/auth` logs only a failed key-set
-fetch (pkg/auth/keys.go:95 at 396643b). At the 2 requests a second of
-thetraveler's peak and the 20 the framework is held to (Scaling,
-"Load"), each count stays under 100 a second, so every line is written.
-Past 100 a second of one level and message, which only a load above
-what this design holds to makes, a panic's or a refused caller's line
-is written with a chance of 1 in 100. Accepted **(designer's call)**:
-the client's answer and the process do not change, a dropped line is
-one of more than 100 of its kind in that second, and it is
-`pkg/logger`'s behaviour today for every route's `request` line.
+it writes every 100th (zap v1.28.0 config.go:157-169). The tool
+wrapper logs a panic as `tool panic` and every other outcome as `tool
+call`, so `tool call`'s Info outcomes (`ok`, `invalid arguments`,
+`busy`, `caller error`) share one count, its Error outcomes (handler
+error, result too large) another, and `tool panic` has its own;
+`request`, `panic before timeout` and `panic after timeout` are counted
+apart. zap keys each count on the level and the message's `fnv32a`
+hash modulo 4,096 (zapcore/sampler.go:30, 44-62, 214-226), so two messages
+share a count only when they land in one bucket. The framework's do
+not: at Error, `tool call` lands in 137, `tool panic` 2,772, `panic
+before timeout` 1,384, `panic after timeout` 3,957, `panic recovered`
+2,713 and `mcp: request with no signed-in caller` 1,376; at Info,
+`request` 2,482 (probe, scratchpad/r17/r25-probe/bucket, zap
+v1.28.0's `fnv32a` copied). Through zap v1.28.0's production sampler,
+500 Error `tool call` lines and then one `tool panic` line in one
+second wrote 104 of the first and the panic line (same probe). A
+refused caller is logged only by its `request` line with status `401`,
+since `pkg/auth` logs only a failed key-set fetch (pkg/auth/keys.go:95
+at 396643b). At the 2 requests a second of thetraveler's peak and the
+20 the framework is held to (Scaling, "Load"), each count stays under
+100 a second, so every line is written.
+
+Past 100 a second of one level and message, a line of that kind is
+written with a chance of 1 in 100, and that load is the caller's
+choice: 20 a second is what the framework is held to, not a limit, and
+there is no per-caller rate limit (non-goal). What a flood hides:
+
+- **Anonymous.** A request with no token costs one parse and gets an
+  Info `request` line, one message for every status
+  (pkg/http/middleware.go:109). Past 100 such requests a second, 99 in
+  100 of every route's `request` lines are dropped: the `401`s among
+  them, a refused caller's only record, and signed-in callers' lines
+  too.
+- **Signed in** (sign-up is open). A caller who drives cheap handler
+  errors past 100 a second hides the other Error `tool call` lines,
+  handler errors and results too large, other callers' included, and,
+  as any flood does, `request` lines. It does not hide a panic: a
+  `tool panic` line has its own count, so one is dropped only past 100
+  panics a second.
+- **No mark.** `pkg/logger` builds `zap.NewProduction()` with no
+  `SamplerHook` (pkg/logger/service.go:16-22 at 396643b), so the log
+  cannot tell a quiet second from a sampled one. The mark is one of the
+  `pkg/http` server-limits design's inherited questions (Non-goals,
+  "Server-wide limits").
+
+Accepted until that design merges, which gates public use
+**(designer's call, extending the owner's Q8 ruling)**: the client's
+answer and the process do not change, and it is `pkg/logger`'s
+behaviour today for every route's `request` line.
 
 - **zap's stacktrace.** zap's production logger adds a `stacktrace`
-  field to every Error-level line (config.go:275-280). The tool-call
-  line is Error level for every outcome but `ok`, `invalid arguments`,
-  `busy` and `caller error` (pkg/mcp/call.go:131-136 at 4961b6d). The
-  field is the logging goroutine's stack at the log call: function
+  field to every Error-level line (config.go:275-280). The `tool call`
+  line is Error level for a handler error and a result too large, and
+  the `tool panic` line always. At 4961b6d `logCall` logs every outcome
+  but `ok`, `invalid arguments`, `busy` and `caller error` as Error
+  `tool call`, a panic included (pkg/mcp/call.go:131-136); §3 gives the
+  `panic` outcome its own message, `tool panic`, with the same fields.
+  The field is the logging goroutine's stack at the log call: function
   names with file:line of the framework's and the SDK's frames, 13 for
   a tool call (Scaling, "Hot path, per request"), with no argument
   words, no client data and no panic value. It is not the panic's
@@ -2133,8 +2349,11 @@ one of more than 100 of its kind in that second, and it is
   such as a Postgres message that quotes an argument, never reaches the
   framework log. `pkg/mcp/CLAUDE.md` says that an app that wants an
   error's text logs it in its own code, under its own rules.
-- **Panics.** The log gets the tool name, the request id, one field,
-  `panic_type`, a string holding the panic value's type as `%T` prints it
+- **Panics.** A panic in the tool wrapper, in the handler, in the
+  marshal of its `Out` or in the decode of its arguments, is one Error
+  line with the message `tool panic`, never `tool call`. It gets the
+  tool name, the subject, the outcome `panic`, the duration, the
+  request id, one field, `panic_type`, a string holding the panic value's type as `%T` prints it
   (for example `runtime.boundsError`, `string` or `*errors.errorString`),
   and the stack. It never gets the value's text,
   for any value, a `runtime.Error` included. The stack is function names
@@ -2150,7 +2369,7 @@ one of more than 100 of its kind in that second, and it is
   and `debug.Stack` (pkg/http/middleware.go:61-66). That holds for
   `pkg/mcp`'s call of `Buffered`, which passes a logger; `TimeoutMW`
   passes none, so other routes keep today's `Recover` line (goal 8; the
-  `pkg/http` server-limits follow-up).
+  `pkg/http` server-limits design).
 - **`mcp.Errorf`.** The message is returned to the caller unmasked, cut at
   1 KiB. It is for messages about the caller's own request. The log
   records it as `caller error`, with no message.
@@ -2191,7 +2410,7 @@ On other routes the bypass stays as it is. Narrowing it to a real
 handshake, a `GET` with `Connection: Upgrade` and `Sec-WebSocket-Key`,
 changes which requests every app's routes cut, a change to goal 8 for
 apps with no connector, so it goes to the `pkg/http` server-limits
-follow-up with `TimeoutMW`'s buffer (Non-goals) **(owner)**.
+design with `TimeoutMW`'s buffer (Non-goals) **(owner)**.
 
 **DNS-rebinding check off.** The SDK refuses a request that arrives on a
 loopback address with a non-loopback `Host`. It answered `403` to
@@ -2236,8 +2455,8 @@ to AuthKit, never to the app. The app never forwards a caller's token.
 | A production Postgres user or password not set | Startup panics, naming the key (owner). |
 | A host without `ENV=PRODUCTION` | Startup panics with `loading config file`, since `local.yml` is not deployed (owner). |
 | Callers sending bodies slowly, or slow handlers, fill the reader places | `503 connector busy` with `Retry-After: 1`. |
-| A client does not read its answer | Its reader place is held until the write ends, at most until the server's 15 s write timeout; then the write fails and the place is freed. One subject's 8 places fill first, and its further requests get `503 connector busy` while other subjects are served. When the kernel's send buffer takes the whole answer, as default buffers do, the place is freed at once and the bytes wait in the kernel, about 0.77 MiB a connection, until the client reads or the connection closes; only the server-limits follow-up's cap on open connections bounds them (Non-goals) **(owner)**. |
-| The process is killed for using too much memory (owner) | Every request in flight is lost, and its caller sees the connection drop. The host restarts the process, which starts with no keys held, so the first signed-in request fetches the key set, subject to the 10 s limit (Scaling, "Key set"). Today, before the `pkg/http` server-limits follow-up, about 34 connections that each send 1 MiB of header lines, with no token, do it on a 512 MiB host whatever this design does (Scaling, "What breaks first") **(owner)**; the follow-up gates public use. Within the connector's share, requests in progress hold at most 40 × the app's heaviest shape, 152.8 MiB live for the framework's (Scaling, "Memory"), so beyond headers and connections it takes a host under 512 MiB, an app whose `In` decodes to more than its B2 run measured, or an app whose own heap passes what the host has left, which `GOMEMLIMIT` delays by making the collector work harder (Infrastructure, "Host memory"). In production a connector does not start without a memory limit (D6). |
+| A client does not read its answer | Its reader place is held until the write ends, at most until the server's 15 s write timeout; then the write fails and the place is freed. One subject's 8 places fill first, and its further requests get `503 connector busy` while other subjects are served. When the kernel's send buffer takes the whole answer, as default buffers do, the place is freed at once and the bytes wait in the kernel, about 0.77 MiB a connection, until the client reads or the connection closes; only the server-limits design's cap on open connections bounds them (Non-goals) **(owner)**. |
+| The process is killed for using too much memory (owner) | Every request in flight is lost, and its caller sees the connection drop. The host restarts the process, which starts with no keys held, so the first signed-in request fetches the key set, subject to the 10 s limit (Scaling, "Key set"). Today, before the `pkg/http` server-limits design, about 34 connections that each send 1 MiB of header lines, with no token, do it on a 512 MiB host whatever this design does (Scaling, "What breaks first") **(owner)**; that design gates public use. Within the connector's share, requests in progress hold at most 40 × the app's heaviest shape, 152.8 MiB live for the framework's (Scaling, "Memory"), so beyond headers and connections it takes a host under 512 MiB, an app whose `In` decodes to more than its B2 run measured, or an app whose own heap passes what the host has left, which `GOMEMLIMIT` delays by making the collector work harder (Infrastructure, "Host memory"). In production a connector does not start without a memory limit (D6). |
 | A bad release of the framework | An app goes back to the previous tag. There is no data to undo. |
 
 **Rollback limit.** An app that moved a secret to an `env:` tag cannot go
@@ -2278,11 +2497,12 @@ M, R, T and H, B1 and B2, D6 and A18, is §3's.
   context, under a key of an unexported type in the test file, looks
   the id up in a `sync.Map` from run id to the function that run
   registered, and calls that function. A request with no id, or with an
-  id not in the map, calls nothing. M10 and M20 store a fresh id and
-  its function before they send a request carrying that id, and delete
-  it in `t.Cleanup`: M10's function panics with its marker, and M20's
-  records that test's own counters and sends them on a channel of one,
-  which the test waits on. The id survives to the hook, since `pkg/auth`'s
+  id not in the map, calls nothing. M10, M20 and M24 store a fresh id
+  and its function before they send a request carrying that id, and
+  delete it in `t.Cleanup`: M10's function panics with its marker,
+  M20's records that test's own counters and sends them on a channel of
+  one, which the test waits on, and M24's counts its 40 fires and
+  closes a channel at the 40th. The id survives to the hook, since `pkg/auth`'s
   middleware and `Buffered` derive the request's context from the one
   the test built. A goroutine an earlier test left running, such as
   M9's, which reaches `afterSDK` after the test has seen its handler
@@ -2665,7 +2885,9 @@ the SDK's client)
   `*fmt.wrapError, *errors.errorString`.
 - M5. `panic("MARKER-q7z1")`, `panic(errors.New("MARKER-q7z1"))` and
   `panic(nil)`: `isError: true`, `internal error`, and the next call
-  succeeds. The log has the tool name, `panic_type` and the stack.
+  succeeds. The log has one Error line with the message `tool panic`,
+  and no `tool call` line for that call, with the tool name, `panic_type`
+  and the stack.
   `panic_type` is exactly `string`, `*errors.errorString` and, for
   `panic(nil)`, `*runtime.PanicNilError` (Go 1.21 and later), and
   `MARKER-q7z1` appears nowhere in the log. A panic from indexing a
@@ -2678,7 +2900,8 @@ the SDK's client)
 - M7. `GET` and `DELETE` with a valid token: `405` problem, code
   `method_not_allowed`.
 - M8. Size limits:
-  - A body of exactly 256 KiB is handled; 256 KiB + 1 byte gives `413`,
+  - A body of exactly 256 KiB, built with `wire.ToolCall` (API
+    contract, "Go surface"), is handled; 256 KiB + 1 byte gives `413`,
     detail `request body too large`, both with `Content-Length` and
     chunked.
   - A result of exactly 256 KiB is returned; 1 byte more gives `isError:
@@ -2922,8 +3145,8 @@ the SDK's client)
   - A request with no identity takes no place.
 - M17. A panic while decoding the arguments: a tool whose `In` has a
   field whose `UnmarshalJSON` panics with a string gets `isError: true`,
-  `internal error`, and a panic's log line, with `panic_type` `string`
-  and the stack. No slot is held afterwards, and a call to another tool
+  `internal error`, and one Error `tool panic` line, with `panic_type`
+  `string` and the stack. No slot is held afterwards, and a call to another tool
   on the same connector then succeeds.
 - M18. Arguments that pass the schema but not the decode into `In`, each
   with the text `pkg/mcp` writes, and a log line whose outcome is
@@ -2986,8 +3209,9 @@ the SDK's client)
     it has returned both are 0.
   - After each of these, the subject's reader count is gone from the map
     and the total is 0, never below it.
-- M21. The value cap and batches. A body of exactly 8,192 JSON values
-  reaches the handler. One of 8,193 gets `413` problem, code
+- M21. The value cap and batches. Its bodies are built with
+  `wire.ToolCall` unless a case says otherwise. A body of exactly 8,192
+  JSON values reaches the handler. One of 8,193 gets `413` problem, code
   `payload_too_large`, detail `request body too complex`: the handler
   does not run, no tool call is logged, and the reader counters are zero
   afterwards. So do 8,193 values with the extra ones in `_meta`, and the
@@ -3033,7 +3257,8 @@ the SDK's client)
     quotes, escaped backslashes and `\u0022`, found no difference.
   - The scan of a 256 KiB body allocates nothing (`testing.AllocsPerRun`
     is 0).
-- M22. The depth cap. Arguments that make the body 32 deep reach the
+- M22. The depth cap. Arguments that make the body, built with
+  `wire.ToolCall`, 32 deep reach the
   handler, also when the deepest array holds numbers, since only objects
   and arrays add depth. One level more gets M21's `413`, also when the
   extra level is in `_meta`.
@@ -3086,6 +3311,41 @@ the SDK's client)
     it, and so does a `POST /mcp` route with `Host("a.example")`, asked
     with that host, which shadows the connector (M14). An app without
     an `app.MCP` entry builds the chain it builds today (C1).
+- M24. A blocked log sink, in `pkg/mcp`, with `callDeadline` at 100 ms.
+  The handler gets a logger whose four methods each wait on a channel
+  the test owns; the connector is built as `newConnector` builds one
+  (helpers_test.go:83-94 at 4961b6d), with that logger in the
+  recording logger's place, and sign-in keeps its own. The test
+  registers one run id in `afterSDK`'s registry (Test setup) with a
+  function that counts its fires. It then sends 40 `tools/call`
+  requests together, 8 from each of 5 subjects, the per-subject cap
+  (API contract, "Requests in progress"), each carrying that run id, to
+  a tool that returns at once:
+  - each gets `504` problem, code `timeout`, detail `request timed
+    out`, at the cut. The handler has returned and its slot is free,
+    but the call's goroutine waits in the log write, so the SDK is not
+    done and `Buffered`'s goroutine has not returned (API contract,
+    "The cut and the answer"). A call that finds the 32 slots taken is
+    logged as `busy`, which waits too, so it gets the same `504`;
+  - once all 40 have returned, the reader counter reads 40, 8 for each
+    subject, and the slot counter 0;
+  - a 41st `tools/call`, from a 6th subject, gets `503` problem, code
+    `unavailable`, detail `connector busy`, with `Retry-After: 1`;
+  - the test closes the channel. The run's function fires 40 times
+    within 2 s, and the reader and slot counters and maps then read
+    zero within 2 s, polled each millisecond as the package's
+    `eventually` does (helpers_test.go:171-181 at 4961b6d);
+  - a next `tools/call` gets `200` with the handler's result.
+
+  A probe (scratchpad/r17/r25-probe/m24: 4961b6d's `pkg/mcp` changed
+  as API contract says, the place held to the end under a copy of
+  `TimeoutMW`'s cut, 40 places and the `afterSDK` hook; go1.25.0,
+  `-race`, 3 runs) gave 40 `504`s in about 130 ms, 40 readers and 0
+  slots, the 41st's `503` with `Retry-After: 1`, the 40 fires within
+  2 ms of the close, zero counters right after, and the next call's
+  `200`. With the line written on a goroutine of its own, the rejected
+  alternative (Decisions), all 40 got `200` and the readers read 0, so
+  M24 fails it.
 - R1. In `router_test.go`: a controller with an unexported field panics
   with `field <Name> of <Type> is unexported; injected fields must be
   exported`.
@@ -3241,17 +3501,34 @@ blocks the PR.
   the same on every platform. Its figures leave out log cost:
   `RequestHeap` serves with a discarding logger (API contract, "Go
   surface"). Its output goes in the PR beside its pass line, three
-  comparisons of `mcptest.Heap` fields (goal 10):
-  - `PeakLive` at most 3.82 MiB, one request;
-  - 40 × `PeakLive` at most 152.8 MiB: a derived figure, the design's
+  comparisons of `mcptest.Heap`'s figures (goal 10): `PeakLive` at most 3.82 MiB, `GoalPeak` at most 305.6 MiB plus
+  `Baseline`, and `Heap.Bound()` (2 × 40 × `PeakLive` + `Baseline`) at
+  most 400 MiB.
+  Each catches what the others do not:
+  - `PeakLive` at most 3.82 MiB, one request: a heavier request shape,
+    such as a go-sdk bump that adds a copy, which every other figure is
+    built from. 40 × `PeakLive` is then at most 152.8 MiB, the design's
     bound for every place full at the heaviest shape, which the
-    throwaway full-places runs stayed under (81.9 MiB, below);
+    throwaway full-places runs stayed under (81.9 MiB, below); it is
+    the first comparison times 40, so it is reported and not compared
+    again;
   - `GoalPeak` at most 305.6 MiB plus `Baseline`, 318.4 MiB at a
-    12.8 MiB baseline. `GoalPeak` is the whole process's heap goal, so
-    it also counts what the process held before the first request;
-    `Baseline`, Go's count of memory from the OS at that point, stands
-    for that, and the bound leaves the connector's places 305.6 MiB of
-    heap goal above it.
+    12.8 MiB baseline: measured with every place full, it catches what
+    a model built from one request misses, memory that grows with the
+    places held together, such as per-request state of the SDK or the
+    runtime that one request's sample does not show, or a heap goal
+    above twice the live heap. `GoalPeak` is the whole process's heap
+    goal, so it also counts what the process held before the first
+    request; `Baseline`, Go's count of memory from the OS at that
+    point, stands for that, and the bound leaves the connector's places
+    305.6 MiB of heap goal above it. Being relative, it passes whatever
+    `Baseline` is;
+  - `Heap.Bound()` (2 × 40 × `PeakLive` + `Baseline`) at most 400 MiB:
+    goal 10's own cap, which the other two hold only at the baseline the
+    design saw. It catches a `Baseline` that grows, from a go-sdk bump
+    or a new allocation at startup: at a 3.82 MiB `PeakLive` it fails
+    once `Baseline` passes 94.4 MiB, where `GoalPeak`'s comparison
+    alone would pass a 100 MiB baseline with a bound of 405.6 MiB.
 
   `OSPeak` and the resident set are reported as evidence and compared
   with nothing. So is the most heap live with every place full, which
@@ -3265,7 +3542,7 @@ blocks the PR.
   it deploys, as part of its acceptance: a test of its own that calls
   `mcptest.RequestHeap` with `mcptest.Heaviest`'s bodies for each tool,
   and holds `Heap.Bound()`, twice 40 × its heaviest shape plus its own
-  baseline, under 400 MiB (goal 10). A go-sdk bump that adds a copy
+  baseline, to at most 400 MiB (goal 10). A go-sdk bump that adds a copy
   shows there.
 - C2. After each tag, recruiter is bumped to it, following its upstream
   flow (recruiter CLAUDE.md, "Where code lives"). Its CI result on the bump
@@ -3274,8 +3551,9 @@ blocks the PR.
 **Measurement helper** (package `mcptest`)
 
 - H1. `Heaviest`, for a table of `In` types, each body checked by
-  counting its values and bytes with the shape scan and by sending it
-  through the tool's schema and decode:
+  counting its values and bytes with the shape scan, as wrapped by
+  `wire.ToolCall`, the function `RequestHeap` sends with, and by sending
+  it through the tool's schema and decode:
   - a slice of a 320-byte struct of 24 optional fields, the stop of
     Scaling "Memory": one `values` body of `{}` elements, at exactly
     8,192 values and a request body under 256 KiB, that passes the
@@ -3337,6 +3615,12 @@ blocks the PR.
     jsonschema-go v0.4.3: the three messages, the two paths, and the
     body passing the schema, whose `a` has `minItems` and `maxItems` 1,
     and decoding with `len(A[0].S)` the fill);
+  - an `In` that embeds a struct `D`, which declares `UnmarshalJSON`,
+    beside a field `Name string` tagged `json:"name"`: the test fails
+    with the seventh check's message, `app.MCP tool t In embeds D in
+    <struct>, which decodes itself with UnmarshalJSON`, `<struct>` the
+    `In` type as `reflect.Type` prints it, the message `mcp.NewHandler`
+    panics with for the same tool (M14), and builds no body;
   - neither a slice, a map nor a string: one body, `In`'s smallest valid
     value;
   - a required nested struct: its own required fields appear at their
@@ -3565,7 +3849,7 @@ included, so the one gate on v0.5.0 and v0.6.0 is that entry's end.
   - `pkg/mcp`, and in `router.go` the `app.MCP` entry kind, `takeMCP`
     and `mountConnector`, with every connector registration panic, the
     path mux cannot parse, the unclean path, the `In` with no schema and
-    the `In` shape checks of `checkIn` included, all seven, and the
+    the `In` shape checks of `shape.Check` included, all seven, and the
     production memory-limit check; 40 reader places held until the
     answer is written and the SDK is done, with both holds taken before
     `Buffered` runs; the body scan with its 8,192-value and 32-level
@@ -3573,11 +3857,19 @@ included, so the one gate on v0.5.0 and v0.6.0 is that entry's end.
     the first value (owner); the batch refusal; the
     10 s cut and buffer through `pkghttp.Buffered`, with the
     `callDeadline` and `afterSDK` variables and the `TestMain` that
-    sets `afterSDK`; and the decode-failure
-    text, for the decodes into `any` and into `In`. `mount`'s signature
+    sets `afterSDK`; the decode-failure
+    text, for the decodes into `any` and into `In`; and `logCall`
+    logging the `panic` outcome as `tool panic` (Security, "Logs and
+    errors"). `mount`'s signature
     does not change.
   - `pkg/mcp/mcptest`, with `Heaviest` and `RequestHeap`, and
     `pkg/mcp/internal/measure`.
+  - `pkg/mcp/internal/shape`, with `Check`, `JSONName` and `Decodes`:
+    `inputSchema`, `dropPointerRequired` and `jsonName` moved from
+    `pkg/mcp/tool.go`, the walk, and the schema part of `checkTools`,
+    which calls `Check`.
+  - `pkg/mcp/internal/wire`, with `Request` and `ToolCall`, which
+    `mcptest` and `pkg/mcp`'s `rpc` and `toolCall` call.
   - `pkghttp.Buffered`, with `TimeoutMW` calling it after its `Upgrade`
     check, the `afterBuffered` variable with the `TestMain` that sets it, and the panic hand-over: logged before and after the cut with
     a logger, raised before the cut and dropped after it without one.
@@ -3604,14 +3896,16 @@ included, so the one gate on v0.5.0 and v0.6.0 is that entry's end.
     - `pkg/mcp/mcptest/CLAUDE.md`: test support only, imported from
       `_test.go` files alone; an app runs `RequestHeap` over
       `Heaviest`'s bodies for every tool as part of its acceptance,
-      before it deploys, and holds `Bound()` under 400 MiB; the body
+      before it deploys, and holds `Bound()` to at most 400 MiB; the body
       rule, one body per slice and map reached through struct fields,
       pointers and arrays, named by a `Path` such as `a[0].s`; that
       `Heaviest` fails a tool whose map key, element or required field,
       read through pointers and arrays, decodes itself, with
       `mcptest: tool <name> In <path> holds <type>, which decodes
       itself; pass the bodies for it as given`, and that the app then
-      passes that tool's bodies as `given`; that `Heap` holds only
+      passes that tool's bodies as `given`; that `Heaviest` first runs
+      startup's `In` checks and fails with startup's message; that
+      `Heap` holds only
       `runtime/metrics` figures, the same on every platform, and no
       resident set; that `RequestHeap` serves with a discarding logger,
       so its figures leave out the per-call log line, which is written
@@ -3626,6 +3920,15 @@ included, so the one gate on v0.5.0 and v0.6.0 is that entry's end.
       never `pkg/mcp` or `mcptest`, which import it; and that
       production pays one atomic load and a nil check per tool call, so
       a second hook on that path needs its own design;
+    - `pkg/mcp/internal/shape/CLAUDE.md`: the one copy of the `In`
+      rules, which startup and `mcptest.Heaviest` both run, so a change
+      to a shape check is made here and nowhere else; that `Check`'s
+      error text is the startup message; and that imports go one way,
+      `shape` importing neither `pkg/mcp` nor `mcptest`;
+    - `pkg/mcp/internal/wire/CLAUDE.md`: the one request envelope, its
+      byte form, which every size in `Heaviest`'s rule and the cap tests
+      rests on, and that a test builds a request with it, never by
+      hand;
     - `pkg/http/CLAUDE.md`: `Buffered` and its panic lines, that only
       the package's `TestMain` writes `afterBuffered`, so a test
       registers a run instead of setting it, the `RequestID` rule, and, in its streaming line, which says today
@@ -3641,11 +3944,11 @@ included, so the one gate on v0.5.0 and v0.6.0 is that entry's end.
       connector deploys, and at docs/BEST_PRACTICES.md:259, "every
       route gets request IDs, panic recovery, request logging,
       timeouts", that the connector's timeout is `pkg/mcp`'s.
-  - Tests M1–M23, R1, T1–T5, H1–H3, L1's `X-Request-Id` cases, L2, A18
+  - Tests M1–M24, R1, T1–T5, H1–H3, L1's `X-Request-Id` cases, L2, A18
     and D6; B1, evidence with no pass line; and B2, a reviewer-read
-    gate whose pass line is `PeakLive` at most 3.82 MiB, 40 ×
-    `PeakLive` at most 152.8 MiB and `GoalPeak` at most 305.6 MiB plus
-    `Baseline`: not a CI gate, but a figure over its bound blocks the PR
+    gate whose pass line is `PeakLive` at most 3.82 MiB, `GoalPeak` at most 305.6 MiB plus
+    `Baseline`, and `Heap.Bound()` (2 × 40 × `PeakLive` + `Baseline`) at
+    most 400 MiB: not a CI gate, but a figure over its bound blocks the PR
     (How we'll know it works, "Measured, not CI gates"). T1 and T3's `TimeoutMW` case are committed first, against
     today's `TimeoutMW` with only the `afterBuffered` call and the test
     `TestMain` added.
@@ -3655,8 +3958,9 @@ the sign-in requirement. Its merge waits for no release. thetraveler
 requires v0.6.0, which waits for the Held entry's end and the workflow,
 and the `pkg/http`
 server-limits design's tag before it is opened to the public. That
-follow-up is the `pkg/http` server-limits design (not yet written; it is
-thetraveler part 3's precondition).
+design is not yet written; it is thetraveler part 3's precondition, and
+it covers the server's limits and `pkg/logger`'s sink (Non-goals,
+"Server-wide limits").
 
 ## Decisions
 
@@ -3946,7 +4250,7 @@ thetraveler part 3's precondition).
   write timeout, and one subject's 8 fill first (M23); one more exported
   function in `pkg/http`, with its own tests (T1–T5); `Handler()` tries one route
   on every request; and `TimeoutMW`'s buffer and websocket bypass on
-  other routes go to the `pkg/http` server-limits follow-up (Non-goals),
+  other routes go to the `pkg/http` server-limits design (Non-goals),
   since narrowing the bypass changes which requests every app's routes
   cut, a change to goal 8 for apps with no connector.
 - The connector's 10 s starts when its reader place is taken, after
@@ -3988,7 +4292,7 @@ thetraveler part 3's precondition).
   exactly (goal 8; T1). Over: `Recover`'s line, with the value and
   `debug.Stack`, whose frames print argument words; and logging late
   panics on every route, which needs a logger in `TimeoutMW`'s signature
-  and changes every app, left to the `pkg/http` follow-up. Accepts: a
+  and changes every app, left to the `pkg/http` server-limits design. Accepts: a
   late panic on another route is still dropped, and `Buffered` takes a
   logger (M10, T2). The panic before the cut is the next entry.
 - With a logger, `Buffered` logs a panic before the cut too, as `panic
@@ -4053,7 +4357,7 @@ thetraveler part 3's precondition).
   more often near the limit; and an out-of-memory kill loses every request
   in flight (Failure and rollback).
 - Goal 10 bounds the connector's own share, and server-wide limits go
-  to the `pkg/http` server-limits follow-up, which must merge before any
+  to the `pkg/http` server-limits design, which must merge before any
   app built on this design is opened to the public: header size and the
   time to send headers, open connections, the kernel's send buffers and
   `TimeoutMW`'s buffer on other routes **(owner)**. Why:
@@ -4064,7 +4368,7 @@ thetraveler part 3's precondition).
   buffers grow with open connections, about 0.77 MiB each for a client
   that does not read, outside the places (Scaling, "Memory"; review
   INF-11). Both are the server's, met by every route, so bounding them
-  is a server design, and `pkg/http` owns the server; the follow-up was
+  is a server design, and `pkg/http` owns the server; that design was
   already named for `TimeoutMW`'s bypass. Over: (A) capping them in
   `Run` here: `MaxHeaderBytes` sized to the 8 KiB token cap plus room
   (headers of about 16 KB held 0.26 MiB a place, 10.5 MiB for 40), a
@@ -4072,9 +4376,43 @@ thetraveler part 3's precondition).
   listener, with tests and a B2 shape with headers at the cap. That is
   one more exception to goal 8, every app answering larger headers with
   `431`, and a second server design inside this one. Accepts: until the
-  follow-up merges, no app on this design is opened to the public, so
+  server-limits design merges, no app on this design is opened to the public, so
   thetraveler's part 3 deploy waits on it, and goal 10 says nothing of
   headers or connections.
+- `pkg/logger`'s sink joins the `pkg/http` server-limits design's
+  scope, and this design states that design's inherited questions
+  without designing them: a write bounded in size or by a deadline that
+  drops and counts instead of blocking, a mark when the sampler drops
+  lines (zap's `SamplerHook`), and the log volume against the chosen
+  host's limits **(designer's call, extending the owner's Q8 ruling)**.
+  Why: a blocked stderr, the sampler and the volume are `pkg/logger`'s
+  behaviour on every route of every app through `RequestLogger`, not
+  something the connector adds, and the owner sent server-wide limits
+  to that design, which must merge before any public use (review
+  SCL-28, SEC-25, INF-15, FUN-78). Over: designing the logger's sink
+  here, which changes every route of every app and needs its own
+  review. Over: leaving it unowned, which leaves a public app with a
+  sink that can stop it and nothing that says who fixes it. Accepts:
+  until that design merges, a blocked sink parks requests with no bound
+  (Scaling, "What breaks first"), a sampled second leaves no mark
+  (Security, "Logs and errors") and the volume is checked only by
+  thetraveler's part 3 (Infrastructure, "Log destination"); none of
+  this reaches the public, since that design gates public use.
+- The log destination is a named dependency of the host: the process
+  writes JSON lines to stderr, the host collects them, and the host's
+  log ingest must take the worst-case volume, about 4.2 GB a day at 20
+  Error lines a second, or drop lines without blocking the process, a
+  precondition beside the 512 MiB one that thetraveler's part 3 checks
+  **(designer's call)**. Why: this design writes one line per call and
+  sized the line but not the volume, and a signed-in caller chooses
+  Error lines, 2,458 bytes each (review INF-15; Infrastructure, "Log
+  destination"). Over: capping the volume here, with zap's stacktrace
+  off for the connector's lines or a rate limit by subject, the first a
+  second logger configuration and the second a non-goal; both are the
+  `pkg/http` server-limits design's to weigh with the sink. Over:
+  naming a collector and its price here, before part 3 picks a host.
+  Accepts: no price is stated in this design, and the volume above 20
+  a second is bounded only by the sampler, per level and message.
 - Goal 10 is 40 × the app's own heaviest request shape, which each app
   measures over its own tools with `mcptest.RequestHeap`, the call B2
   makes, before it deploys, and a figure
@@ -4372,7 +4710,8 @@ thetraveler part 3's precondition).
   allowed, and templates such as `/{x}` stay accepted (A18).
 - An embedded struct in `In` whose `json` tag has a name or `-` stops
   startup **(designer's call)**, and revision 18 extends the check into
-  one walk of `In`'s type, `checkIn` in `pkg/mcp/tool.go`, run after
+  one walk of `In`'s type, `checkIn`, in `pkg/mcp/tool.go` and from
+  revision 25 in `pkg/mcp/internal/shape`, run after
   schema inference and replacing `dropPointerRequired`, which also stops
   startup on an embedded field that is not a struct or a pointer to one,
   a `,string` option, and two fields of one struct with one JSON name,
@@ -4605,23 +4944,50 @@ thetraveler part 3's precondition).
 - The tool-call line stays inside the place, written through
   `pkg/logger`'s zap logger under its one mutex, and a blocked stderr
   that fills the 40 places is accepted **(designer's call)**. Why: the
-  wrapper logs after the handler returns and before the SDK encodes the
-  result, so the write is on the hot path and inside the place, and a
-  sink that blocks holds every waiting call's place (review SCL-27;
-  Scaling, "Hot path, per request" and "What breaks first").
-  `RequestLogger` already writes every route's line under the same
-  mutex, so the app already stops when its sink blocks. Over: writing
-  the line after the place is released, which leaves a blocked sink
-  stopping every route at `RequestLogger` anyway, and frees the place
-  while goroutines pile up behind the mutex with no bound, worse than a
-  `503`. Over: turning off zap's stacktrace for `pkg/mcp` alone, a
-  second logger configuration. Accepts: a connector with a blocked log
-  sink answers `503 connector busy` until it drains; Error-level lines
+  line is part of the call: it carries the call's outcome and
+  duration, so the wrapper writes it when the call ends, after the
+  handler returns and before the SDK encodes the result, inside the
+  place (review SCL-27; Scaling, "Hot path, per request"). Either
+  choice parks goroutines while the sink is blocked: every request on
+  every route, whatever this design picks, parks at `RequestLogger`'s
+  line after its answer, with no bound (review SCL-28; Scaling, "What
+  breaks first"). Inside the place, the connector's own share of that
+  stays bounded: at most 40 calls wait, each within its share of
+  `Bound()`, no further handler runs, and every further connector
+  request gets `503` and parks at `RequestLogger` as any route's answer
+  does, about 20 KiB each. Over: writing the line after the place is
+  released, which avoids no pile-up: it frees the place while the
+  call's goroutine waits on the mutex, so calls keep being admitted,
+  handlers keep running and their effects land while no client hears of
+  them, and each waiting goroutine keeps what the SDK still holds for
+  its call, the body's copies and the result, outside any bound. Over:
+  turning off zap's stacktrace for `pkg/mcp` alone, a second logger
+  configuration. Accepts: a connector with a blocked log sink holds 40
+  places and refuses the rest with `503`, and like every route's
+  answer none reaches its client until the sink drains; the bound on
+  parked requests is the `pkg/http` server-limits design's (M24 holds
+  the connector's part); Error-level lines
   carry about 2 KiB of zap's stacktrace; B1's figures include the line;
   and zap's sampling, which writes every line at the 20 requests a
   second held to and, past 100 a second of one level and message, one
-  in 100, a panic's or a refused caller's included (Security, "Logs and
-  errors").
+  in 100, with no mark, until the `pkg/http` server-limits design
+  (Security, "Logs and errors").
+- A panic in the tool wrapper is logged at Error with its own message,
+  `tool panic`, and its own sampler count, and the drop mark goes to
+  the `pkg/http` server-limits design **(designer's call)**. Why: zap's
+  sampler counts by level and message (zapcore/sampler.go:214-226), and
+  a panic shared Error `tool call` with handler errors and results too
+  large, so a signed-in caller who drove cheap handler errors past 100
+  a second hid the panic it was provoking (review SEC-25). The new
+  message lands in its own bucket (Security, "Logs and errors"; probe,
+  scratchpad/r17/r25-probe/bucket), as `panic before timeout` and
+  `panic after timeout` already do. Over: turning sampling off for
+  Error in `pkg/logger`, and a `SamplerHook` that counts drops, each a
+  change to every route of every app, which is that design's. Accepts:
+  one more message for an operator to search; past 100 panics a second
+  a panic line is still sampled; and a flood of tokenless requests or
+  of handler errors still hides `request` and `tool call` lines with no
+  mark until that design lands, accepted because it gates public use.
 - `Heaviest`'s `values` rule builds one body for every slice and map it
   reaches, at most 32 per tool, and `RequestHeap` measures each; a
   map's keys fill the bytes its values leave, one zero-padded length
@@ -4654,9 +5020,9 @@ thetraveler part 3's precondition).
   an app with such a field writes that tool's bodies itself, and a
   collection inside an optional field that decodes itself is measured
   only by a `given` body.
-- One unexported `mcptest` function builds the request body from an
-  `Args.Body`, with no whitespace and `id` 1, and both `Heaviest` and
-  `RequestHeap` call it; every size in the rule is of that request
+- One function, `wire.ToolCall`, builds the request body from an
+  `Args.Body`, with no whitespace and `id` 1, and `Heaviest`,
+  `RequestHeap` and `pkg/mcp`'s tests call it; every size in the rule is of that request
   body, and the string rule fills with as many `\"` as fit at 256 KiB
   **(designer's call)**. Why: `Heaviest` sizes bodies against the cap
   and `RequestHeap` sends them, so the two must agree to the byte, and
@@ -4664,6 +5030,45 @@ thetraveler part 3's precondition).
   Over: saying only "at most 256 KiB", which leaves H1 no exact length
   to check. Accepts: a stated byte form, and a string body one byte
   short of the cap when the bytes around the fill are odd.
+- The `In` rules `Heaviest` shares with startup, requiredness with a
+  pointer optional at every level, the JSON name, the decodes-itself
+  test and the declared-or-promoted test, and the shape walk's checks,
+  live in one internal package, `pkg/mcp/internal/shape`, which
+  `pkg/mcp` and `mcptest` import and which imports neither; `Heaviest`
+  first runs `shape.Check` on `In` and fails with startup's message
+  **(designer's call)**. Why: the rules are unexported in `pkg/mcp`
+  (`inputSchema` and `dropPointerRequired`, pkg/mcp/tool.go:60-113,
+  `jsonName`, :115-129, at 4961b6d), `Tool`'s `in` field is
+  unexported (:29), and `mcptest` takes `In` as a type parameter, so
+  `Heaviest` had no named source for them (review QLT-46). With one
+  copy a type `pkg/mcp` refuses never reaches the values rule, and a
+  promoted-only decoder fails with the seventh check's message instead
+  of the generic one (H1). Over: a second copy in `mcptest`, the logic
+  three rounds of review fixed (QLT-39, QLT-41, QLT-42), which drifts,
+  and a drift makes `RequestHeap` fail a valid tool or send a body that
+  fails the schema. Over: exporting the rules from `pkg/mcp`, public
+  surface apps could call and the guide must then explain. Accepts: a
+  second internal package with its own `CLAUDE.md` under the root rule,
+  as `measure` has (review QLT-43), and `Heaviest` failing with an
+  `app.MCP` message, the one an app would meet at startup anyway.
+- The request envelope is one function in a second internal package,
+  `pkg/mcp/internal/wire`, which `mcptest` and `pkg/mcp`'s tests call;
+  the serving fixture is not shared: package `mcp`'s tests keep
+  `newConnector` and `token`, and `RequestHeap`'s composition is
+  `mcptest`'s own **(designer's call)**. Why: `rpc` and `toolCall`
+  (pkg/mcp/helpers_test.go:121-135 at 4961b6d) already built the
+  envelope byte for byte, so M8, H1 and the cap tests rested on a form
+  written twice (review QLT-47). A package of its own, not `shape`,
+  since the envelope is the wire form of a request, not a rule about
+  `In`'s type. The fixture cannot be shared: package `mcp`'s tests are
+  internal tests and cannot import `mcptest`, which imports `pkg/mcp`.
+  Over: putting the envelope in `shape`, which mixes the two. Over: a
+  test that compares two copies' bytes, which keeps two copies. Over:
+  moving package `mcp`'s tests to `mcp_test` to use `mcptest`'s
+  fixture, which loses the unexported counters they read. Accepts: a
+  third `internal/` package with its own `CLAUDE.md`, and two
+  compositions of sign-in and handler, a few lines each, one for unit
+  tests and one with a real listener and the hook.
 - `Heaviest` and its decodes-itself test read through arrays as through
   pointers **(designer's call)**. Why: an array element that is itself
   an array, such as `[][2]time.Time`, hid its `time.Time` from the test,
@@ -4675,15 +5080,26 @@ thetraveler part 3's precondition).
   the way to a collection is put in whole, at its length. The shape walk
   at startup already goes through arrays (**The shape walk**), so it is
   unchanged.
-- B2's pass line is three comparisons: `PeakLive` at most 3.82 MiB, 40 ×
-  `PeakLive` at most 152.8 MiB, and `GoalPeak` at most 305.6 MiB plus
-  `Baseline`; `OSPeak`, the resident set and the full-places live peak
-  are evidence **(designer's call)**. Why: B2 named bounds but not the
-  `Heap` field each is held against, so a builder could not write its
-  report (review BLD-38). Over: holding `OSPeak` to 318.4 MiB as well,
-  which counts memory Go holds beyond the heap and the bound was not set
-  for. Accepts: the 40-place figure is derived from one request's, and
-  the measured full-places peak is read, not compared.
+- B2's pass line is three comparisons: `PeakLive` at most 3.82 MiB, `GoalPeak` at most 305.6 MiB plus
+  `Baseline`, and `Heap.Bound()` (2 × 40 × `PeakLive` + `Baseline`) at
+  most 400 MiB;
+  40 × `PeakLive` is reported as the first's product, and `OSPeak`, the
+  resident set and the full-places live peak are evidence
+  **(designer's call)**. Why: B2 named bounds but not the `Heap` field
+  each is held against, so a builder could not write its report (review
+  BLD-38); and `GoalPeak`'s comparison is relative to `Baseline`, so a
+  100 MiB baseline passed it with a bound of 405.6 MiB, over goal 10's
+  400 MiB, while 40 × `PeakLive` was the first comparison times 40
+  (review GOAL-35). `PeakLive` catches a heavier request, `GoalPeak`
+  memory that grows with places held together, and `Bound()` a
+  baseline that grows (How we'll know it works, B2). Over: holding
+  `OSPeak` to 318.4 MiB as well, which counts memory Go holds beyond
+  the heap and the bound was not set for. Over: holding `Baseline` to
+  12.8 MiB, which fails a harmless allocation at startup that still
+  fits under 400 MiB. Over: keeping 40 × `PeakLive` as a comparison,
+  which is three in name and two in effect. Accepts: the 40-place
+  figure is derived from one request's, and the measured full-places
+  peak is read, not compared.
 - The measurement hook is `measure.Current`, an
   `atomic.Pointer[measure.Hook]` that `RequestHeap` sets by
   compare-and-swap before its handler and server start and clears once
