@@ -2021,11 +2021,10 @@ this design's worst-case volume or drops lines without blocking the
 process, its second precondition ("Log destination"; designer's call);
 the database must accept TLS. A host that sleeps when idle starts up
 before the app sees the request, so a cold start does not count against
-the
-10 s timeout. Nor does the key-set fetch a restarted process makes on
-its first signed-in request, on the connector: its 10 s starts when the
-request's place is taken, after sign-in ("The cut and the answer"). On
-other routes `TimeoutMW`'s 10 s includes that wait.
+the 10 s timeout. Nor does the key-set fetch a restarted process makes
+on its first signed-in request, on the connector: its 10 s starts when
+the request's place is taken, after sign-in ("The cut and the answer").
+On other routes `TimeoutMW`'s 10 s includes that wait.
 
 **Host memory** (owner). A host that serves a connector has at least 512
 MiB of memory and sets `GOMEMLIMIT=400MiB` in its environment, beside
@@ -5298,39 +5297,38 @@ limits").
   "Logs and errors" states, and no message; an `mcp.Errorf` is logged as
   `caller error`, with no message; and a panic is logged, in its `tool
   panic` line, as its value's type, in one field, `panic_type`, and a
-  stack of function names with file:line, never the value's text, a
-  `runtime.Error`'s included **(designer's call)**. Why: an error or
-  panic value from app code can quote a tool argument, which goal 9
-  keeps out of error bodies and log lines, and a driver error quotes one
-  by itself: Postgres quotes a bad input as `invalid input syntax for
-  type uuid: "<input>"` (src/backend/utils/adt/uuid.c:138-141 at tag
-  REL_17_2,
+  stack of function names with
+  file:line, never the value's
+  text, a `runtime.Error`'s included **(designer's call)**. Why: an
+  error or panic value from app code can quote a tool argument, which
+  goal 9 keeps out of error bodies and log lines, and a driver error
+  quotes one by itself: Postgres quotes a bad
+  input as `invalid input syntax for type uuid: "<input>"`
+  (src/backend/utils/adt/uuid.c:138-141 at tag REL_17_2,
   https://raw.githubusercontent.com/postgres/postgres/REL_17_2/src/backend/utils/adt/uuid.c,
   read 2026-12-05), and pgx puts the message in `Error()` (pgx v5.10.0,
-  the version go.mod pins, pgconn/errors.go:53-55) (review SEC-17). The
-  runtime does too. Go's bounds errors print the index and the length
+  the version go.mod pins, pgconn/errors.go:53-55) (review SEC-17). The runtime does
+  too. Go's bounds errors print the index and the length
   (`boundsErrorFmts` and `boundsError.Error`, lines 159-169 and 195-219
-  of
-  https://raw.githubusercontent.com/golang/go/go1.25.0/src/runtime/error.go,
+  of https://raw.githubusercontent.com/golang/go/go1.25.0/src/runtime/error.go,
   read 2026-12-05; go 1.25.0 is the version go.mod names at 64427ab),
   and a goroutine trace prints each frame's argument words (`printArgs`,
   called at line 996 of
   https://raw.githubusercontent.com/golang/go/go1.25.0/src/runtime/traceback.go,
   read 2026-12-05), so either text can carry an integer argument (review
-  SEC-18, GOAL-20). Masking keeps it from the caller; logging only
-  types, and a stack without argument words, keeps it from the log while
-  still saying what failed and where (Security, "Logs and errors";
-  review SEC-5; L2, M4, M5). Over: logging the error's message cut at
-  512 bytes, which bounds a quoted argument without removing it; keeping
-  the runtime's text and narrowing goal 9; and returning and logging
-  every error whole, which lets whatever a database or service error
-  quotes reach Claude and the logs. Accepts: Claude sees `internal
-  error` for any failure not wrapped in `mcp.Errorf`; the framework log
-  loses the driver's text, such as a Postgres message that quotes an
-  argument, and an app that wants it logs it in its own code, under its
-  own rules; and the log loses a panic's text, the index, the length and
-  argument words, though the stack's file:line still names the failing
-  line.
+  SEC-18, GOAL-20). Masking keeps it from the caller; logging only types,
+  and a stack without argument words, keeps it from the log while still
+  saying what failed and where (Security, "Logs and errors"; review
+  SEC-5; L2, M4, M5). Over: logging the error's message cut at 512 bytes,
+  which bounds a quoted argument without removing it; keeping the
+  runtime's text and narrowing goal 9; and returning and logging every
+  error whole, which lets whatever a database or service error quotes
+  reach Claude and the logs. Accepts: Claude sees `internal error` for
+  any failure not wrapped in `mcp.Errorf`; the framework log loses the
+  driver's text, such as a Postgres message that quotes an argument, and
+  an app that wants it logs it in its own code, under its own rules; and
+  the log loses a panic's text, the index, the length and argument
+  words, though the stack's file:line still names the failing line.
 - L2's driver error is a test-local type, `driverError`, whose `Error()`
   has the shape Postgres gives (cited in the masking decision)
   **(designer's call)**. Why: the logging
