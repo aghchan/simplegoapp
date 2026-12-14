@@ -458,7 +458,8 @@ func (Heap) Bound() uint64 // 2 × 40 × PeakLive + Baseline, held under 400 MiB
   - `Heaviest[In](t, tool)` builds the heaviest bodies for the tool
     named `tool`, whose input is `In`, by this rule. It starts from
     `In`'s smallest valid value: each field the schema requires at its
-    own smallest valid value (`0`, `""`, `false`, `[]`, `{}` for a map,
+    own smallest valid value (`0`, `""`, `false`, `[]` for a slice, an
+    array's length of its element's smallest valid value, `{}` for a map,
     a struct's own smallest valid value), each optional field left
     out. Then, for each rule that applies, bodies:
     - `values`: one body for every slice and map the walk reaches from
@@ -535,10 +536,11 @@ func (Heap) Bound() uint64 // 2 × 40 × PeakLive + Baseline, held under 400 MiB
     at 396643b) an unexported `logger.Logger` of `mcptest`'s own whose
     four methods discard their arguments, so its figures leave out what
     a logger costs. That cost is one line per call, the five fields of
-    Security, "Logs and errors", with at most 512 bytes of
-    `error_types` or a 32-frame stack, built when the call ends and
-    released once written, not held with the request's place; it stays
-    outside `Bound()`.
+    Security, "Logs and errors", plus `error_types`, at most 512 bytes,
+    for a handler error, or `panic_type` and a stack of at most 32
+    frames for a panic, built when the call ends and released once
+    written, not held with the request's place; it stays outside
+    `Bound()`.
     An app builds its tool sets with the services its own tests use,
     passes `Heaviest`'s bodies for each tool, and may add its own as
     `given`.
