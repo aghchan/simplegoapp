@@ -144,7 +144,10 @@ no app built on this design is opened to the public (Non-goals,
     and the kernel's socket buffers are outside it, in the `pkg/http`
     server-limits follow-up (Non-goals) **(owner)**.
     Done: M20–M23, D6 and H1–H3, with B2 as its reviewer-read gate: not
-    a CI gate, but a B2 figure over its bound blocks the PR.
+    a CI gate, but a B2 figure over its bound blocks the PR. B2 passes
+    when `PeakLive` is at most 3.82 MiB, 40 × `PeakLive` at most 152.8
+    MiB, and `GoalPeak` at most 305.6 MiB plus `Baseline`; `OSPeak` and
+    the resident set are evidence.
 11. A connector that cannot serve a tool as declared stops startup: every
     mistake in "Registration mistakes", the `In` shape checks included,
     is a startup panic with a message naming the offending value. The
@@ -385,7 +388,7 @@ func NewHandler(logger logger.Logger, info Info, tools []Tool) http.Handler
 type Args struct {
     Tool string          // a tool's Spec.Name
     Rule string          // "values", "string" or "given": what built Body
-    Path string          // for "values", the JSON path of the filled slice or map
+    Path string          // for "values", the JSON path of the filled slice or map, e.g. a[0].s
     Body json.RawMessage // the tools/call arguments
 }
 type Heap struct {
@@ -455,6 +458,18 @@ func (Heap) Bound() uint64 // 2 × 40 × PeakLive + Baseline, held under 400 MiB
   deploys. B2 itself is a call of `RequestHeap` over the framework's
   test tools, in the external test package `mcp_test`, since a test in
   package `mcp` that imported `mcptest` would be an import cycle.
+  - One unexported function wraps an `Args.Body` into the request body,
+    and both `Heaviest`, to size its bodies, and `RequestHeap`, to send
+    them, call it: `{"jsonrpc":"2.0","id":1,"method":"tools/call",
+    "params":{"name":<name>,"arguments":<Body>}}` with no whitespace,
+    `<name>` the tool's name encoded as a JSON string and `<Body>` the
+    bytes of `Args.Body` as they are. That is 78 bytes plus the encoded
+    name plus `Body`: 81 + `len(Body)` for a tool named `t`. In this
+    rule "the body" always means that request body, the bytes `pkg/mcp`
+    reads and caps at 256 KiB, 262,144 bytes: a body of at most that is
+    read, one byte more is `413` (Body shape, step 3; M8). The name is a
+    tool's `Spec.Name`, which matches `^[a-z][a-z0-9_]{0,63}$`, so its
+    JSON encoding is the name in quotes, 3 to 66 bytes.
   - `Heaviest[In](t, tool)` builds the heaviest bodies for the tool
     named `tool`, whose input is `In`, by this rule. It starts from
     `In`'s smallest valid value: each field the schema requires at its
@@ -463,21 +478,33 @@ func (Heap) Bound() uint64 // 2 × 40 × PeakLive + Baseline, held under 400 MiB
     a struct's own smallest valid value), each optional field left
     out. Then, for each rule that applies, bodies:
     - `values`: one body for every slice and map the walk reaches from
-      `In` through struct fields and pointers, within the 32 levels,
-      element types included; none is ranked against another, since
-      `RequestHeap` measures each. A collection inside another's
-      element is reached with the outer one holding one element at its
-      smallest valid value. Each body is `In`'s smallest valid value
-      with the optional fields on the way to its collection put in, and
-      that collection filled with copies of its element's smallest valid
-      value, `{}` for a struct whose fields are all optional, until the
-      request body, its `tools/call` envelope included, holds 8,192
-      values or one more element would pass 256 KiB. A map's keys are
+      `In` through struct fields, pointers and arrays, within the 32
+      levels, element types included; none is ranked against another,
+      since `RequestHeap` measures each. The walk reads an array as it
+      reads a pointer: it enters the array's element type wherever it
+      would enter a pointer's, at any depth, so a slice or map inside an
+      array's element, such as `S` in a required `A [1]struct{ S []int
+      }`, is reached, gets its own body and counts toward the 32. A
+      collection inside another's element is reached with the outer one
+      holding one element at its smallest valid value. Each body is
+      `In`'s smallest valid value with the optional fields on the way to
+      its collection put in, each at its own smallest valid value, an
+      optional array as a required one's, and that collection filled
+      with copies of its element's smallest valid value, `{}` for a
+      struct whose fields are all optional, until the body holds 8,192
+      values or one more element would pass 256 KiB. `Args.Path` names
+      the filled collection by its JSON names joined with `.`; a step
+      into a slice's or an array's element is written `[0]`, the
+      element the rule fills there (the outer collection holds that one
+      element, and in an array it is the first, the others staying at
+      their smallest valid value), and a step into a map's value is
+      written `["0"]`, the key of the outer map's one entry. So the
+      body for `S` above is `{"a":[{"s":[0,…]}]}` with `Path` `a[0].s`. A map's keys are
       not values, so they are made to use the bytes the values leave:
       entry `i`'s key is `i` in decimal, zero-padded to one length `L`
-      for every key, `L` the largest length that keeps the request body
-      within 256 KiB once the values are placed, and never shorter than
-      the last index's digits. At most 32 collections per tool: an `In`
+      for every key, `L` the largest length that keeps the body, sized
+      by the same wrapping function, at most 256 KiB once the values
+      are placed, and never shorter than the last index's digits. At most 32 collections per tool: an `In`
       with more fails the test, `mcptest: tool <name> In has more than
       32 slices and maps; pass the bodies for it as given`, so no
       collection goes unmeasured unnoticed. A type that decodes itself
@@ -487,21 +514,30 @@ func (Heap) Bound() uint64 // 2 × 40 × PeakLive + Baseline, held under 400 MiB
       (src/encoding/json/decode.go:775-783 at go1.25.0); a slice's or a
       map's element type, the map's value, since the rule fills every
       slice and map; an array's element type when the rule writes the
-      array, which is when it is required, since jsonschema-go sets an
-      array's `minItems` and `maxItems` to its length
-      (jsonschema/infer.go:237-240 at v0.4.3), so its smallest valid
-      value holds that many elements, while an optional array is left
-      out; or a required field's type. Each of these fails with
+      array, which is when it is required or on the way to a collection,
+      since jsonschema-go sets an array's `minItems` and `maxItems` to
+      its length (jsonschema/infer.go:237-240 at v0.4.3), so its
+      smallest valid value holds that many elements, each at the
+      element's smallest valid value, recursively, while an optional
+      array off the way to a collection is left out; or a required
+      field's type, including one inside an optional field the body puts
+      in on the way to a collection. Each of these fails with
       `UnmarshalJSON` or `UnmarshalText` there, the shape walk's test,
-      read through pointers. A key type with `UnmarshalJSON` alone does
+      read through pointers and arrays: an element type that is an
+      array, at any depth, is tested as its innermost element, so
+      `[][2]time.Time`, `map[string][2]time.Time` and a required
+      `[2][2]time.Time` each fail naming `time.Time`. A key type with `UnmarshalJSON` alone does
       not fail: encoding/json never calls it for a key and sets a string
       key type from the key's text (decode.go:775-790), so the
       zero-padded keys decode. The message is `mcptest: tool <name> In
       <path> holds <type>, which decodes itself; pass the bodies for it
       as given`, `<path>` the JSON path of the required field or of the
       collection, written as `Args.Path` writes it, and `<type>` the
-      type after any pointers, as `reflect.Type` prints it, so
-      `[]*time.Time` names `time.Time`. The rule's values are not what such a
+      type after any pointers and arrays, as `reflect.Type` prints it,
+      so `[]*time.Time` and `[][2]time.Time` name `time.Time`. `<path>`
+      does not step into an array the type was read through: a
+      `[][2]time.Time` field `x` gives `x`, a required `[2][2]time.Time`
+      field `a` gives `a`. The rule's values are not what such a
       type accepts: a probe (round20-probe-summit-six/keys re-run,
       go1.25.0) shows `map[netip.Addr]bool` refusing the key
       `00000000000000000000000` (`ParseAddr(...): unable to parse IP`)
@@ -513,7 +549,15 @@ func (Heap) Bound() uint64 // 2 × 40 × PeakLive + Baseline, held under 400 MiB
       collection inside it is not measured unless the app passes a
       body for it as `given`;
     - `string`: the first string field, shallowest first, filled with
-      escaped quotes, `\"`, until the body is 256 KiB.
+      as many escaped quotes, `\"`, two bytes each, as fit with the
+      body at most 256 KiB. With `F` the bytes of the body around the
+      string's contents, the fill is `(262,144 - F) / 2` quotes, rounded
+      down, so the body is 262,144 bytes when `F` is even and 262,143
+      when it is odd. For a tool `t` whose `In` is one field `S string`
+      tagged `json:"s"`, `F` is 89 (81 + `{"s":""}`'s 8), the fill
+      131,027 quotes and the body 262,143 bytes (probe,
+      scratchpad/r17/r24-probe/envelope.py: the envelope above built,
+      measured and decoded back).
 
     An `In` with neither gets its smallest valid value alone, as
     `values`.
@@ -531,16 +575,30 @@ func (Heap) Bound() uint64 // 2 × 40 × PeakLive + Baseline, held under 400 MiB
     Every `Heap` figure comes from `runtime/metrics`, so it reads the
     same on every platform `go test` runs on; the resident set, which
     only Linux's `/proc/self/status` gives, is not in `Heap` (B2 reads
-    it itself). `RequestHeap` passes `mcp.NewHandler(logger, info,
-    tools)` and `auth.NewService(config, logger)` (pkg/auth/service.go:64
-    at 396643b) an unexported `logger.Logger` of `mcptest`'s own whose
-    four methods discard their arguments, so its figures leave out what
-    a logger costs. That cost is one line per call, the five fields of
-    Security, "Logs and errors", plus `error_types`, at most 512 bytes,
-    for a handler error, or `panic_type` and a stack of at most 32
-    frames for a panic, built when the call ends and released once
-    written, not held with the request's place; it stays outside
-    `Bound()`.
+    it itself). `RequestHeap` is one call, `requestHeap(t, discard{},
+    info, tools, args)`, of an unexported `requestHeap(t testing.TB, log
+    logger.Logger, info mcp.Info, tools []mcp.Tool, args []Args) Heap`,
+    which passes `log` to `mcp.NewHandler(log, info, tools)` and to
+    `auth.NewService(config, log)` (pkg/auth/service.go:64 at 396643b).
+    `discard` is an unexported empty struct in `mcptest` whose four
+    `logger.Logger` methods do nothing with their arguments. That
+    `RequestHeap` passes `discard{}` is one line, which the reviewer
+    reads; H3's two internal cases prove that `requestHeap` uses the
+    logger it is given and that `discard` keeps nothing. No package
+    variable is added. So `RequestHeap`'s figures leave out what the
+    production logger costs: one line per tool call, written after the
+    handler returns while the request still holds its place (Scaling,
+    "Hot path, per request"). The line stays outside `Bound()` by its
+    size. An `ok` line is the five fields of Security, "Logs and
+    errors", 187 bytes in a probe. An Error-level line, for a handler
+    error, a result too large or a panic, adds `error_types`, at most
+    512 bytes, or `panic_type` and a stack of at most 32 frames, about
+    5 KiB at 150 bytes a frame (an estimate, not measured), and zap's
+    own stacktrace of the logging goroutine, 13 frames and 2,177 bytes
+    in a probe whose whole line was 2,458 bytes. zap encodes a line
+    into a pooled buffer and drops it once written, so at most one line
+    per place is being built at a time: 40 lines of under 8 KiB are
+    under 0.4 MiB, against the 152.8 MiB the places hold.
     An app builds its tool sets with the services its own tests use,
     passes `Heaviest`'s bodies for each tool, and may add its own as
     `given`.
@@ -1439,13 +1497,42 @@ set (Infrastructure, "Host memory"; owner).
   schema check; a decode into `In`; the handler; two encodes of the
   result (structured and text); and the copy of the answer from
   `Buffered`'s buffer to the client.
+- The call's log line, after the handler returns and before the SDK
+  encodes the result, while the request holds its place
+  (pkg/mcp/call.go:54-55, `logCall` :121-137 at 4961b6d). It goes
+  through `pkg/logger`, zap's production logger
+  (pkg/logger/service.go:16-22 at 396643b), whose `stderr` sink zap
+  wraps in one mutex (`Open` and `CombineWriteSyncers`, zap v1.28.0
+  writer.go:50-56, 97) held across the write (zapcore/write_syncer.go:
+  64-68). The app builds one logger (app/app.go:42) and hands it to
+  every service, so `RequestLogger`'s line on every route
+  (pkg/http/middleware.go:109-116) takes the same mutex. So a call
+  pays one encode and one `write(2)`, serialized with every other line
+  the app writes. An `ok` line was 187 bytes in a probe. An
+  Error-level line also carries zap's stacktrace of the logging
+  goroutine, which zap's production config adds at Error and above
+  (zap config.go:275-280). That goroutine is the SDK's handler
+  goroutine, so its depth is set by the framework's and the SDK's code,
+  not by the client or the handler: 13 frames, from `pkg/logger`
+  through `pkg/mcp`'s wrapper and go-sdk v1.8.0 to
+  `jsonrpc2.(*Connection).handleAsync`, 2,177 bytes of a 2,458-byte
+  line (probe at 4961b6d, scratchpad/r17/r24-probe, a tool returning an
+  error through a real listener behind sign-in and `RequestLogger`).
+  File paths are most of those bytes and depend on where the binary was
+  built; §3's wrapper may move the depth by a frame or two. zap's
+  production config also samples: past the first 100 lines of one
+  level and message in a second, it writes every 100th (zap
+  config.go:157-169), so above 100 calls a second most calls pay the
+  sampler's check and no encode or write.
 - The framework makes no query.
 - Measured in the throwaway test of "Memory", through sign-in with an
   RS256 token and `GOMAXPROCS=1`, one request took 0.17 ms for a small
   `tools/call` and 0.19 ms for `tools/list`; at the caps, 26.5 ms with
   8,191 values, allocating 13.8 MB, and 27.7 ms with a 256 KiB body and
-  a 256 KiB result, allocating 18.1 MB. B1 re-measures each of these
-  four figures, and the scan's above, at the merged code, one case
+  a 256 KiB result, allocating 18.1 MB. The throwaway test did not
+  record which logger it used, so whether these include the log line is
+  unknown. B1 re-measures each of these four figures with the
+  production logger, and the scan's above, at the merged code, one case
   each, and adds the small call with an ES256 token; its output goes in
   the PR beside these figures (How we'll know it works). B2 measures the
   memory. The dispatch's cost is stated above and not measured
@@ -1466,8 +1553,9 @@ cut and buffer, which `Buffered` will be, and re-measured for revision
 19. B2 commits the per-request and full-places
 measurements ("How we'll know it works"). B2's figures, and an app's
 `Bound()`, are taken with `mcptest`'s discarding logger, so they leave
-out the per-call log line, which is built when a call ends and released
-once written, not held with a place (API contract, "Go surface").
+out the per-call log line. It is written while the call holds its
+place, but at most one line a place is being built, under 8 KiB, so
+40 of them are under 0.4 MiB (API contract, "Go surface").
 
 - **Reading.** `pkg/mcp` reads the body with `io.ReadAll`, which grows
   its buffer as bytes arrive. A 256 KiB body ends in a buffer of 278,528
@@ -1524,7 +1612,9 @@ once written, not held with a place (API contract, "Go surface").
   connector's share of the heap goal. With the baseline B2 measures in
   the same run, 12.3 to 12.8 MiB taken from the OS
   (`/memory/classes/total:bytes`) before the first request, the bound is
-  318.4 MiB. That is 81.6 MiB under the 400 MiB `GOMEMLIMIT`
+  318.4 MiB. B2 holds the framework to this with `PeakLive`, 40 ×
+  `PeakLive` and `GoalPeak` against `Baseline` (How we'll know it works,
+  B2). That is 81.6 MiB under the 400 MiB `GOMEMLIMIT`
   (Infrastructure, "Host memory"), room for about 40 MiB of an app's own
   live heap, and 193.6 MiB under the host's 512 MiB. For an app, the
   share is 40 × its own heaviest shape and the baseline its own
@@ -1550,7 +1640,10 @@ where a bullet says otherwise:
   collector took 3.8 to 7.1% of the CPU.
 - Every place full (B2), from 5 subjects: 8 places holding answers for
   clients that do not read and 32 handlers returning `both` together,
-  over 9 runs: a heap goal of 118.9 to 164.2 MiB, at most 81.9 MiB live,
+  over 9 runs: a heap goal of 118.9 to 164.2 MiB, at most 81.9 MiB live
+  (the peak of `/gc/heap/live:bytes` while every place was full, which
+  `mcptest.Heap` has no field for; evidence, under 40 × the heaviest
+  shape's 3.82 MiB),
   128.9 to 165.5 MiB taken from the OS by Go's own count
   (`/memory/classes/total:bytes`), and a resident set that peaked at
   135.0 to 172.9 MiB (`VmRSS` and `VmHWM` in /proc/self/status, a Linux
@@ -1697,6 +1790,22 @@ first: requests holding places hold at most 40 × the app's heaviest
 shape, 152.8 MiB live for the framework's, a heap goal of at most 318.4
 MiB under the 400 MiB `GOMEMLIMIT`, at any request rate, clients that
 never read included ("Memory").
+
+A blocked log sink fills the places too. Each call writes its line
+while it holds its place, under the logger's one mutex (Scaling, "Hot
+path, per request"), with no deadline. If stderr blocks, as a full pipe
+to the host's log collector does, the first write waits in `write(2)`
+holding the mutex, every later line waits on the mutex, and each call
+waiting holds its place. Lines zap's sampler drops take no lock, but
+the first 100 a second of each level and message do, so the 40 places
+fill within a second at the load above. The 10 s cut does not free
+them: it answers the client with `504`, but the place stays held until
+the SDK is done, and the SDK's goroutine is the one waiting (API
+contract, "Requests in progress"). Further connector requests get
+`503 connector busy` until stderr drains. `RequestLogger` writes every
+route's line under the same mutex, so a blocked sink already stops
+every other route of the app today: this is the app's existing
+dependency on its log sink, not a new one **(designer's call)**.
 
 No cache, queue or table is added.
 
@@ -1963,7 +2072,24 @@ the client's `X-Request-Id` only when that is 1 to 64 bytes of `A-Z`,
 `a-z`, `0-9`, `.`, `_` and `-`, else 16 random hex digits (Fit, the
 `pkghttp.RequestID` row), so a header's other content never reaches a
 log line. That rule applies to every app, goal 8's fourth exception
-**(owner)**.
+**(owner)**. `pkg/logger` is zap's production logger, which samples:
+past the first 100 lines of one level and message in a second it writes
+every 100th (zap v1.28.0 config.go:157-169), so under load not every
+call's line is written. That is `pkg/logger`'s behaviour today for every
+route's `request` line as well.
+
+- **zap's stacktrace.** zap's production logger adds a `stacktrace`
+  field to every Error-level line (config.go:275-280). The tool-call
+  line is Error level for every outcome but `ok`, `invalid arguments`,
+  `busy` and `caller error` (pkg/mcp/call.go:131-136 at 4961b6d). The
+  field is the logging goroutine's stack at the log call: function
+  names with file:line of the framework's and the SDK's frames, 13 for
+  a tool call (Scaling, "Hot path, per request"), with no argument
+  words, no client data and no panic value. It is not the panic's
+  stack. A panic line carries both: `stack`, at most 32 frames of where
+  the panic was raised, taken by `pkg/mcp` as below, and zap's
+  `stacktrace`, of where the line was logged. The 32-frame rule bounds
+  the first; the framework's call path fixes the second.
 
 - **Handler errors.** The log gets one field, `error_types`, a string,
   and no message. Its value is the type names, as `%T` prints them, of
@@ -3057,7 +3183,16 @@ blocks the PR.
   a 256 KiB body. It is evidence only, as C2 is: no pass line. Its
   output goes in the PR, and the final whole-branch reviewer compares
   it with Scaling's figures; a figure more than twice the one Scaling
-  states is a review finding to explain, not a block.
+  states is a review finding to explain, not a block. B1 gives the
+  handler and sign-in the production logger, `pkg/logger.NewService`,
+  writing to its usual sink, the test binary's stderr, which `go test`
+  copies into its own output, so its figures include the log line. B1
+  calls far more than 100 times a second, so zap's sampler writes about
+  one line in 100 after the first 100 each second: its per-call figures
+  hold the sampler's check on every call and the encode and write on
+  the sampled ones. At 4961b6d `BenchmarkToolCall` gave the handler a
+  recording logger (pkg/mcp/bench_test.go:13, helpers_test.go:83-93),
+  which keeps every line; B1 does not.
 - B2. `BenchmarkRequestHeap`, in the external test package `mcp_test`,
   run by hand as B1 is. It is one call of `mcptest.RequestHeap` (API
   contract, "Go surface"), behind sign-in with 40 places and the 256 KiB
@@ -3078,13 +3213,27 @@ blocks the PR.
   /proc/self/status`. No bound is on `VmHWM`, so B2's pass line reads
   the same on every platform. Its figures leave out log cost:
   `RequestHeap` serves with a discarding logger (API contract, "Go
-  surface"). Its output goes in
-  the PR, beside the bound it is held against: 3.82 MiB for one request,
-  152.8 MiB for 40, and a heap goal of at most 305.6 MiB plus the
-  baseline it measured, 318.4 MiB at 12.8 MiB (goal 10). It is a
-  reviewer-read gate, not a CI gate: these bounds are its pass line, a
-  figure over its bound blocks the PR, and the final whole-branch
-  reviewer reads B2's output against them. An app
+  surface"). Its output goes in the PR beside its pass line, three
+  comparisons of `mcptest.Heap` fields (goal 10):
+  - `PeakLive` at most 3.82 MiB, one request;
+  - 40 × `PeakLive` at most 152.8 MiB: a derived figure, the design's
+    bound for every place full at the heaviest shape, which the
+    throwaway full-places runs stayed under (81.9 MiB, below);
+  - `GoalPeak` at most 305.6 MiB plus `Baseline`, 318.4 MiB at a
+    12.8 MiB baseline. `GoalPeak` is the whole process's heap goal, so
+    it also counts what the process held before the first request;
+    `Baseline`, Go's count of memory from the OS at that point, stands
+    for that, and the bound leaves the connector's places 305.6 MiB of
+    heap goal above it.
+
+  `OSPeak` and the resident set are reported as evidence and compared
+  with nothing. So is the most heap live with every place full, which
+  `Heap` does not hold: Scaling's "at most 81.9 MiB live" is the peak
+  of `/gc/heap/live:bytes` over the throwaway test's full-places runs
+  (Scaling, "Memory"), shown to be under 40 × `PeakLive`, not a bound.
+  B2 is a reviewer-read gate, not a CI gate: the three comparisons are
+  its pass line, a figure over its bound blocks the PR, and the final
+  whole-branch reviewer reads B2's output against them. An app
   with a connector runs the same measurement over its own tools before
   it deploys, as part of its acceptance: a test of its own that calls
   `mcptest.RequestHeap` with `mcptest.Heaviest`'s bodies for each tool,
@@ -3122,8 +3271,8 @@ blocks the PR.
     with the decodes-itself message, `mcptest: tool t In m holds
     netip.Addr, which decodes itself; pass the bodies for it as given`
     and the same for `at` and `time.Time`; a required `time.Time` field
-    `at` gives the same message, and a `[]struct` whose required field
-    `when` is a `time.Time` names `when` under the slice's path. The
+    `at` gives the same message, and a `[]struct` field `rows` whose
+    required field `when` is a `time.Time` names `rows[0].when`. The
     control is the `map[string]` of the stop above. An optional
     `*time.Time` field beside a required `Name string` is left out, and
     the one body is `{"name":""}` (probe,
@@ -3142,8 +3291,24 @@ blocks the PR.
     the message for each failing case, and for the control the
     zero-padded keys `000000` to `000002` decode into `K` and pass the
     schema);
-  - one string field and nothing else: one `string` body of exactly
-    256 KiB of `\"`;
+  - tool `t` whose `In` is one field `S string` tagged `json:"s"` and
+    nothing else: one `string` body of `83 + n + f + 2q` bytes, `n` and
+    `f` the JSON encodings of the tool's name and the field's, quotes
+    included (3 bytes each here), and `q` the fill, `(262,144 - F) / 2`
+    rounded down with `F = 83 + n + f` = 89: 131,027 `\"`, a body of
+    262,143 bytes, which `pkg/mcp` reads; the test checks both numbers;
+  - a `[][2]time.Time` field `x` tagged `json:"x,omitempty"`: the test
+    fails with `mcptest: tool t In x holds time.Time, which decodes
+    itself; pass the bodies for it as given`; the same for a
+    `map[string][2]time.Time` field `m` naming `m`, and a required
+    `[2][2]time.Time` field `a` naming `a`;
+  - a required `A [1]struct{ S []int }` tagged `json:"a"`, `S` tagged
+    `json:"s"`: one `values` body, `{"a":[{"s":[0,0,…]}]}`, with `Path`
+    `a[0].s`, filled as the `IDs` case is; the same with `A` optional
+    gives the same body (probe, scratchpad/r17/r24-probe/arr, go1.25.0,
+    jsonschema-go v0.4.3: the three messages, the two paths, and the
+    body passing the schema, whose `a` has `minItems` and `maxItems` 1,
+    and decoding with `len(A[0].S)` the fill);
   - neither a slice, a map nor a string: one body, `In`'s smallest valid
     value;
   - a required nested struct: its own required fields appear at their
@@ -3162,10 +3327,23 @@ blocks the PR.
   the full-places figures only once the reader count reaches 40, and
   after it returns the counters are zero and `measure.Current` is nil;
   with a `given` body, the handler's own result is sent, and with a
-  `Heaviest` body, a result at the 256 KiB cap. Its figures are
-  measured with its discarding logger: the handler and sign-in get
-  `mcptest`'s logger, every log call returns without keeping its
-  arguments, and `PeakLive` holds no log line.
+  `Heaviest` body, a result at the 256 KiB cap. Two internal tests in
+  package `mcptest` hold its logger:
+  - `requestHeap` with a counting logger, over a tool called `n` times,
+    counts at least `n` calls, one `tool call` line from the handler
+    for each `tools/call`, so the handler uses the logger `requestHeap`
+    is given. Sign-in gets the same `log` in the same function, but
+    logs only when a key-set fetch fails (pkg/auth/keys.go:95 at
+    396643b), which `authtest`'s key server never makes it do, so no
+    count shows sign-in's use: that rests on the line of `requestHeap`
+    that builds sign-in, read with `RequestHeap`'s one line.
+  - `discard` keeps nothing: for each of its four methods, a
+    `weak.Pointer` (Go 1.24 and later; go.mod states go 1.25.0) to a
+    value passed as a log argument is nil once the test drops its own
+    reference and calls `runtime.GC()`. A logger that appends its
+    arguments leaves it set (probe, scratchpad/r17/r24-probe/weak,
+    go1.25.0, 5 runs: `discard` collected each time, an appending
+    logger never).
   `Heap` has no resident-set field, and the test reads every figure it
   checks on any platform. A second `RequestHeap`
   started while one runs, given a `testing.TB` that records failures,
@@ -3406,8 +3584,9 @@ included, so the one gate on v0.5.0 and v0.6.0 is that entry's end.
       passes that tool's bodies as `given`; that `Heap` holds only
       `runtime/metrics` figures, the same on every platform, and no
       resident set; that `RequestHeap` serves with a discarding logger,
-      so its figures leave out the per-call log line, which is not held
-      with a place; and no `t.Parallel` in a package
+      so its figures leave out the per-call log line, which is written
+      inside the place but small, at most one under 8 KiB per place at
+      a time; and no `t.Parallel` in a package
       that calls `RequestHeap`, with the reason;
     - `pkg/mcp/internal/measure/CLAUDE.md`: what `measure.Current` is
       for; the set and clear rule, `CompareAndSwap(nil, h)` by
@@ -3434,9 +3613,10 @@ included, so the one gate on v0.5.0 and v0.6.0 is that entry's end.
       timeouts", that the connector's timeout is `pkg/mcp`'s.
   - Tests M1–M23, R1, T1–T5, H1–H3, L1's `X-Request-Id` cases, L2, A18
     and D6; B1, evidence with no pass line; and B2, a reviewer-read
-    gate whose bounds are its pass line: not a CI gate, but a figure
-    over its bound blocks the PR (How we'll know it works, "Measured,
-    not CI gates"). T1 and T3's `TimeoutMW` case are committed first, against
+    gate whose pass line is `PeakLive` at most 3.82 MiB, 40 ×
+    `PeakLive` at most 152.8 MiB and `GoalPeak` at most 305.6 MiB plus
+    `Baseline`: not a CI gate, but a figure over its bound blocks the PR
+    (How we'll know it works, "Measured, not CI gates"). T1 and T3's `TimeoutMW` case are committed first, against
     today's `TimeoutMW` with only the `afterBuffered` call and the test
     `TestMain` added.
 
@@ -4379,13 +4559,36 @@ thetraveler part 3's precondition).
   `auth.NewService` need a logger, and the choice changes what is
   measured: a recording logger keeps every line live, which `GOGC=1`
   counts into `PeakLive` and `Bound()` multiplies by 80 (review
-  QLT-45). The log line is built when a call ends and released once
-  written, so it is not held with a place. Over: an exported no-op in
+  QLT-45). The line is written while the call holds its place, but at
+  most one under 8 KiB a place is being built, so it is outside the
+  bound by size (review SCL-27). `RequestHeap` is one call of
+  `requestHeap` with `discard{}`, and H3's two internal tests show the
+  logger given is the one the handler uses and that `discard` keeps
+  nothing (review FUN-77). Over: a package variable holding the logger
+  constructor, which a test swaps, writable state in a package apps
+  import. Over: an exported no-op in
   `pkg/logger`, new public surface whose guide must then say when to
   use it; and a logger parameter on `RequestHeap`, which makes the
   figure depend on the app's logger. Accepts: one more logger double in
   the repo, beside the four in test files, and figures that leave out
   log cost.
+- The tool-call line stays inside the place, written through
+  `pkg/logger`'s zap logger under its one mutex, and a blocked stderr
+  that fills the 40 places is accepted **(designer's call)**. Why: the
+  wrapper logs after the handler returns and before the SDK encodes the
+  result, so the write is on the hot path and inside the place, and a
+  sink that blocks holds every waiting call's place (review SCL-27;
+  Scaling, "Hot path, per request" and "What breaks first").
+  `RequestLogger` already writes every route's line under the same
+  mutex, so the app already stops when its sink blocks. Over: writing
+  the line after the place is released, which leaves a blocked sink
+  stopping every route at `RequestLogger` anyway, and frees the place
+  while goroutines pile up behind the mutex with no bound, worse than a
+  `503`. Over: turning off zap's stacktrace for `pkg/mcp` alone, a
+  second logger configuration. Accepts: a connector with a blocked log
+  sink answers `503 connector busy` until it drains; Error-level lines
+  carry about 2 KiB of zap's stacktrace; B1's figures include the line;
+  and zap's sampling means not every call's line is written.
 - `Heaviest`'s `values` rule builds one body for every slice and map it
   reaches, at most 32 per tool, and `RequestHeap` measures each; a
   map's keys fill the bytes its values leave, one zero-padded length
@@ -4418,6 +4621,36 @@ thetraveler part 3's precondition).
   an app with such a field writes that tool's bodies itself, and a
   collection inside an optional field that decodes itself is measured
   only by a `given` body.
+- One unexported `mcptest` function builds the request body from an
+  `Args.Body`, with no whitespace and `id` 1, and both `Heaviest` and
+  `RequestHeap` call it; every size in the rule is of that request
+  body, and the string rule fills with as many `\"` as fit at 256 KiB
+  **(designer's call)**. Why: `Heaviest` sizes bodies against the cap
+  and `RequestHeap` sends them, so the two must agree to the byte, and
+  two-byte quotes cannot always fill exactly 256 KiB (review BLD-37).
+  Over: saying only "at most 256 KiB", which leaves H1 no exact length
+  to check. Accepts: a stated byte form, and a string body one byte
+  short of the cap when the bytes around the fill are odd.
+- `Heaviest` and its decodes-itself test read through arrays as through
+  pointers **(designer's call)**. Why: an array element that is itself
+  an array, such as `[][2]time.Time`, hid its `time.Time` from the test,
+  so `RequestHeap` failed with the generic message instead of the one
+  that tells the app what to do; and a slice inside an array's element
+  went unmeasured (review FUN-76; reviewer's probe re-run on go1.25.0:
+  `parsing time ""` for all three shapes). Over: testing an array
+  element as written, which leaves both. Accepts: an optional array on
+  the way to a collection is put in whole, at its length. The shape walk
+  at startup already goes through arrays (**The shape walk**), so it is
+  unchanged.
+- B2's pass line is three comparisons: `PeakLive` at most 3.82 MiB, 40 ×
+  `PeakLive` at most 152.8 MiB, and `GoalPeak` at most 305.6 MiB plus
+  `Baseline`; `OSPeak`, the resident set and the full-places live peak
+  are evidence **(designer's call)**. Why: B2 named bounds but not the
+  `Heap` field each is held against, so a builder could not write its
+  report (review BLD-38). Over: holding `OSPeak` to 318.4 MiB as well,
+  which counts memory Go holds beyond the heap and the bound was not set
+  for. Accepts: the 40-place figure is derived from one request's, and
+  the measured full-places peak is read, not compared.
 - The measurement hook is `measure.Current`, an
   `atomic.Pointer[measure.Hook]` that `RequestHeap` sets by
   compare-and-swap before its handler and server start and clears once
