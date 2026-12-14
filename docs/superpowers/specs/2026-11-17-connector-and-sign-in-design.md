@@ -2532,7 +2532,7 @@ the SDK's client)
   - The controls start:
     - an `In` with a field whose type has its own `UnmarshalJSON` on a
       pointer receiver and holds a `json:"n,string"` field, which the
-      shape checks skip, since a pointer to the type has the method;
+      shape checks skip, since the type declares the method itself;
       its pointer field `B *string` stays out of that type's `required`
       in `tools/list`, as today, and `{"c":{"n":1}}` reaches that
       type's `UnmarshalJSON` whole; the same with a value receiver;
@@ -2944,7 +2944,8 @@ the SDK's client)
   `Worst` is the `flags` body, the map, whose `PeakLive` is above the
   `ids` body's (a probe, round19-probe-summit-six re-run on go1.25.0,
   held 502,400 bytes live with 6-byte keys and 633,280 with 24-byte
-  keys, against 76,168 for the `ids` body); a body that fails the schema
+  keys, a 269,951-byte body just over the cap the rule fills to,
+  against 76,168 for the `ids` body); a body that fails the schema
   fails the calling test.
 - H3. `RequestHeap` fills every place: with the worst shape, it reports
   the full-places figures only once the reader count reaches 40, and
@@ -4065,7 +4066,7 @@ thetraveler part 3's precondition).
   entry's key, slot and slack, so a `map[string]bool` lost to a
   `[]int64` while holding 6.6 to 8.3 times as much (review SCL-23;
   reviewer's probe re-run on go1.25.0: 502,400 and 633,280 bytes live
-  against 76,168), and the app's bound came out low. Over: a ranking
+  against 76,168, the larger from a body just over 256 KiB), and the app's bound came out low. Over: a ranking
   with a stated per-entry overhead for maps, which is one more model of
   the runtime to get wrong; and telling apps with map fields to pass
   given bodies, which leaves the default wrong. Accepts: up to 32
@@ -4123,8 +4124,8 @@ thetraveler part 3's precondition).
 - `Buffered` and `TimeoutMW` get their own tests, T1–T5 in `pkg/http`,
   in place of C1 **(designer's call)**. Why: C1 checks an app without
   sign-in is unchanged, not the middleware's cut, body or panic rules
-  (review QLT-38). T1 and T3's `TimeoutMW` case are committed first and
-  pass against today's code. Over: leaving
+  (review QLT-38). T1 and T3's `TimeoutMW` case are committed first, with the
+  `afterBuffered` call added to today's code, and pass. Over: leaving
   them to M10's connector cases, which reach them only through
   `pkg/mcp`. Accepts: five more tests.
 - thetraveler needs v0.6.0 and the tag of the `pkg/http` server-limits
