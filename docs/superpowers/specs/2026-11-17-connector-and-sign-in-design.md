@@ -640,11 +640,11 @@ func (Heap) Bound() uint64 // 2 × 40 × PeakLive + Baseline, held to at most 40
     figures leave out what the production logger costs: one line per
     tool call, written after the handler returns while the request still
     holds its place (Scaling, "Hot path, per request"). The line stays
-    outside `Bound()` by its size. An `ok` line is the five fields of
+    outside `Bound()` by its size. An `ok` line is the five keys of
     Security, "Logs and errors", 187 bytes in a probe. An Error-level
-    line, for a handler error or a result too large (message `tool
-    call`) or a panic (message `tool panic`, the call's only line), adds
-    `error_types`, at most 512 bytes, or `panic_type` and a stack of at
+    line, for outcome `error` or `result too large` (message `tool
+    call`) or `panic` (message `tool panic`, the call's only line), adds
+    `error_types`, at most 512 bytes, or `panic_type` and `stack`, at
     most 32 frames, and zap's own stacktrace of the logging goroutine,
     13 frames and 2,177 bytes in a probe whose whole line was 2,458
     bytes. A panic's stack was not measured: at the probe's 167 bytes a
@@ -1461,9 +1461,9 @@ code, not a second copy:
   goroutine returns first with no panic, `Buffered` copies the buffered
   status, headers and body to the client. When it returns first with a
   panic, a fault in `pkg/mcp` or the SDK, `Buffered`, which has
-  `pkg/mcp`'s logger, logs it as `panic before timeout` with the request
-  id, `panic_type` and the stack, the fields Security gives a tool's
-  panic, never the value, and writes the `500` problem, code `internal`,
+  `pkg/mcp`'s logger, logs it as `panic before timeout` with
+  `request_id`, `panic_type` and `stack`, in the forms Security gives
+  them, never the value, and writes the `500` problem, code `internal`,
   detail `internal server error` (`apierror.Internal`, the body `Recover`
   writes, pkg/http/middleware.go:68). It does not raise the value again,
   so `Recover`, which logs a value and `debug.Stack`, never sees it
@@ -1514,7 +1514,7 @@ code, not a second copy:
 | Body under both shape caps whose first byte that is not whitespace is `[`, a JSON-RPC batch ("Batches") | `400` problem, code `invalid`, detail `batches are not supported`. The SDK never sees the body, and `pkg/mcp` logs no tool call. |
 | No reader place free, or the caller already holds 8 | `503` problem, code `unavailable`, detail `connector busy`, header `Retry-After: 1` |
 | Any request with no identity in the context | `500` problem, code `internal`, detail `internal server error`, before the body is read. Logged as `mcp: request with no signed-in caller`. |
-| A panic on the goroutine `Buffered` starts, outside the tool wrapper, before the cut (a fault in `pkg/mcp` or the SDK) | `500` problem, code `internal`, detail `internal server error`, written by `Buffered`. Logged as `panic before timeout` with `panic_type` and the stack, never the value; `Recover` logs nothing. |
+| A panic on the goroutine `Buffered` starts, outside the tool wrapper, before the cut (a fault in `pkg/mcp` or the SDK) | `500` problem, code `internal`, detail `internal server error`, written by `Buffered`. Logged as `panic before timeout` with `request_id`, `panic_type` and `stack`, never the value; `Recover` logs nothing. |
 | Body under both shape caps that is not a JSON-RPC message, and not a batch | `400`, the SDK's plain-text body |
 | `Accept` without both `application/json` and `text/event-stream` | `400`, the SDK's plain-text body |
 | `Content-Type` other than `application/json`, on a body that passes the front ("The front, in order") | `415`, the SDK's plain-text body |
@@ -2028,7 +2028,8 @@ app's host and Postgres are chosen, priced and limited in thetraveler's
 part 3 hosting design, which must pick a host of at least 512 MiB, this
 design's precondition (owner; "Host memory"), and whose log ingest takes
 the sampler's ceiling a caller can drive, about 560 KB a second
-sustained, or drops lines without blocking the process, its second
+sustained, about 49 GB a day, or drops lines without blocking the
+process, its second
 precondition ("Log destination"; designer's call);
 the database must accept TLS. A host that sleeps when idle starts up
 before the app sees the request, so a cold start does not count against
@@ -2102,11 +2103,15 @@ estimate; API contract, "Go surface").
   Error line: about 101 `tool call` lines a second at 2,458 bytes and
   101 `request` lines at 180, about 266 KB a second, about 23 GB a day.
 - The ceiling a caller can drive, with `request`, `tool call` at Info
-  and `tool call` at Error each at 199 lines a second: about 36, 37 and
-  489 KB a second, about 560 KB a second, about 49 GB a day. With the
-  three panic messages also at 199 a second, which takes a fault that
-  panics on every call, they add about 4.7 MB a second: about 5.3 MB a
-  second, about 455 GB a day, every message at its cap.
+  and `tool call` at Error each at 199 lines a second: 199 × 180, 199 ×
+  187 and 199 × 2,458 bytes, about 36, 37 and 489 KB a second, about
+  560 KB a second, about 49 GB a day. It bounds every load of up to
+  10,000 requests a second, ten times the 1,000 a second the "Memory"
+  bullets offer; past that, each message adds one line a second for
+  each 100 more of its own. With the three panic messages also at 199
+  a second, 199 × 7.7 KiB each, which takes a fault that panics on
+  every call, they add about 4.7 MB a second: about 5.3 MB a second,
+  about 455 GB a day, every message at its cap.
 
 A signed-in caller chooses Error lines, since a handler error is one,
 and nothing here caps the volume per caller (non-goal: no per-caller
@@ -2117,8 +2122,12 @@ blocking the process, since a blocked stderr parks every request
 (Scaling, "What breaks first") **(designer's call)**. A collector sized
 for the 20 a second held to, about 4.6 GB a day, falls behind at 10
 times that load; the pipe to it fills in seconds and stderr blocks.
-Only the second branch also covers a fault that panics on every call,
-up to about 5.3 MB a second. Checking it is
+The first branch is sized at what a caller can drive, about 560 KB a
+second, and not at every message at its cap, about 5.3 MB a second,
+because the difference is the three panic messages, which no caller
+can choose: they take a fault in the app itself, or in `pkg/mcp` or
+the SDK, that panics on every call. Only the second branch, dropping
+lines, covers that fault **(designer's call)**. Checking it is
 thetraveler part 3's ("Hosting"); bounding the sink is the `pkg/http`
 server-limits design's (Non-goals, "Server-wide limits"). All these
 volumes are estimates from the line sizes above, not measured on a host.
@@ -2312,8 +2321,11 @@ as 4961b6d's `logCall` writes them (pkg/mcp/call.go:123-130 at
 | `duration_ms` | integer, `int64` milliseconds | `time.Since(start).Milliseconds()`, from when the SDK calls the tool wrapper |
 | `request_id` | string | the request's id as `pkghttp.RequestID` stores it; absent from the context, as in a test with no `RequestID` in front, it is logged as null |
 
-An `error` line adds `error_types`, a string of at most 512 bytes
-(below). A `tool panic` line has the same five keys, with `outcome`
+`ok`, `invalid arguments`, `busy` and `caller error` are logged at
+Info, `error` and `result too large` at Error, both as `tool call`, and
+`panic` at Error as `tool panic`; `error` is the outcome's name, Error
+the level. An `error` line adds `error_types`, a string of at most 512
+bytes (below). A `tool panic` line has the same five keys, with `outcome`
 `panic`, and adds `panic_type`, a string, and `stack`, one string with
 one frame per line, each frame `<function> <file>:<line>`, at most 32
 lines (pkg/mcp/errors.go:65-78 at 4961b6d). `Buffered`'s `panic before
@@ -2321,8 +2333,9 @@ timeout` and `panic after timeout` lines carry `request_id`,
 `panic_type` and `stack` in the same forms. zap adds its own `level`,
 `ts`, `caller`, `msg` and, at Error, `stacktrace`. The 187-byte `ok`
 line and the 2,458-byte Error line (Scaling, "Hot path, per request")
-were measured at 4961b6d, with these keys. It never logs a token, a header, an argument or a result, and no error text
-of any kind reaches the framework log from a tool call. The request id is
+were measured at 4961b6d, with these keys. It never logs a token, a
+header, an argument or a result, and no error text of any kind reaches
+the framework log from a tool call. The request id is
 the client's `X-Request-Id` only when that is 1 to 64 bytes of `A-Z`,
 `a-z`, `0-9`, `.`, `_` and `-`, else 16 random hex digits (Fit, the
 `pkghttp.RequestID` row), so a header's other content never reaches a
@@ -2332,16 +2345,17 @@ in a test, mean what the framework hands its logger: one call per tool
 call, per panic and per request. Every test that reads log lines reads
 a recording logger, which keeps each call (How we'll know it works,
 "Test setup"); M24 alone gives the handler a logger that blocks, and
-reads no line from it; M25 alone passes lines through zap's production
-sampler, over an observer core, and reads what the sampler lets
-through; no test reads what reaches stderr. What reaches stderr
+reads no line from it; M25 alone passes lines through a zap sampler
+with the production counts and a one-hour tick, over an observer core,
+and reads what the sampler lets through; no test reads what reaches
+stderr. What reaches stderr
 is what `pkg/logger` writes, and it is zap's production logger, which
 samples: past the first 100 lines of one level and message in a second
 it writes every 100th (zap v1.28.0 config.go:157-169). The tool
 wrapper logs a panic as `tool panic` and every other outcome as `tool
 call`, so `tool call`'s Info outcomes (`ok`, `invalid arguments`,
-`busy`, `caller error`) share one count, its Error outcomes (handler
-error, result too large) another, and `tool panic` has its own;
+`busy`, `caller error`) share one count, its Error outcomes (`error`,
+`result too large`) another, and `tool panic` has its own;
 `request`, `panic before timeout` and `panic after timeout` are counted
 apart. zap keys each count on the level and the message's `fnv32a`
 hash modulo 4,096 (zapcore/sampler.go:30, 44-62, 214-226), so two messages
@@ -2372,7 +2386,7 @@ there is no per-caller rate limit (non-goal). What a flood hides:
   too.
 - **Signed in** (sign-up is open). A caller who drives cheap handler
   errors past 100 a second hides the other Error `tool call` lines,
-  handler errors and results too large, other callers' included, and,
+  outcomes `error` and `result too large`, other callers' included, and,
   as any flood does, `request` lines. It does not hide a panic: a
   `tool panic` line has its own count, so one is dropped only past 100
   panics a second.
@@ -2389,11 +2403,11 @@ behaviour today for every route's `request` line.
 
 - **zap's stacktrace.** zap's production logger adds a `stacktrace`
   field to every Error-level line (config.go:275-280). The `tool call`
-  line is Error level for a handler error and a result too large, and
+  line is Error level for outcomes `error` and `result too large`, and
   the `tool panic` line always. At 4961b6d `logCall` logs every outcome
   but `ok`, `invalid arguments`, `busy` and `caller error` as Error
   `tool call`, a panic included (pkg/mcp/call.go:131-136); §3 gives the
-  `panic` outcome its own message, `tool panic`, with the same fields.
+  `panic` outcome its own message, `tool panic`, with the same five keys.
   The field is the logging goroutine's stack at the log call: function
   names with file:line of the framework's and the SDK's frames, 13 for
   a tool call (Scaling, "Hot path, per request"), with no argument
@@ -2421,17 +2435,17 @@ behaviour today for every route's `request` line.
 - **Panics.** A panic in the tool wrapper, in the handler, in the
   marshal of its `Out` or in the decode of its arguments, is one Error
   line with the message `tool panic`, never `tool call`. It gets the
-  tool name, the subject, the outcome `panic`, the duration, the request
-  id, one field, `panic_type`, a string holding the panic value's type
-  as `%T` prints it (for example `runtime.boundsError`, `string` or
-  `*errors.errorString`), and the stack. It never gets the value's text,
-  for any value, a `runtime.Error` included. The stack is function names
-  with file:line, taken from `runtime.Callers` and
+  five keys above, `outcome` `panic`, then `panic_type`, a string
+  holding the panic value's type as `%T` prints it (for example
+  `runtime.boundsError`, `string` or `*errors.errorString`), and
+  `stack`. It never gets the value's text, for any value, a
+  `runtime.Error` included. `stack` is one string, one frame a line,
+  each `<function> <file>:<line>`, taken from `runtime.Callers` and
   `runtime.CallersFrames`, at most 32 frames. It is never
   `runtime/debug.Stack`, whose frames print argument words. A panic on
   the goroutine `Buffered` starts, outside the tool wrapper, which only
   a fault in `pkg/mcp` or the SDK can cause, is logged by `Buffered`
-  with the request id, `panic_type` and the same stack, never the value,
+  with `request_id`, `panic_type` and `stack`, never the value,
   whenever it comes: before the cut as `panic before timeout`, after
   which `Buffered` writes the `500` problem itself, and after the `504`
   as `panic after timeout` (M10, T2, T3). It is never raised again to
@@ -2442,7 +2456,7 @@ behaviour today for every route's `request` line.
   server-limits design).
 - **`mcp.Errorf`.** The message is returned to the caller unmasked, cut at
   1 KiB. It is for messages about the caller's own request. The log
-  records it as `caller error`, with no message.
+  records it with `outcome` `caller error`, and no message.
 - **Argument decode failures** (owner). Arguments that
   fail to decode into `any`, before the schema check, or pass the schema
   but fail to decode into `In`, get a text `pkg/mcp` writes: a JSON
@@ -2453,7 +2467,7 @@ behaviour today for every route's `request` line.
   number's literal in full and names Go types
   (src/encoding/json/decode.go:135-140, 838-846 at go1.25.0), nor an
   `UnmarshalJSON` error's text reaches the caller or the log, which
-  records `invalid arguments`. Goal 9's exception covers the schema
+  records `outcome` `invalid arguments`. Goal 9's exception covers the schema
   refusal only.
 - **`401` bodies.** One of two fixed phrases, never which check failed.
 - **The subject.** The sign-in service's opaque user id, kept as long as the
@@ -2517,9 +2531,9 @@ to AuthKit, never to the app. The app never forwards a caller's token.
 | Key set hangs | The fetch gives up at 5 s. Requests whose key is held are not held up. |
 | Issuer rotates its keys | A token with an unknown `kid` starts a fetch, subject to the 10 s limit. |
 | AuthKit down for sign-in | Tokens already issued work until they expire. New sign-ins fail at AuthKit; the app does nothing. |
-| A tool handler panics, or a panic is raised while a call's arguments are decoded (an `In` field's own `UnmarshalJSON` included) or its `Out` is marshalled | The call returns `internal error`, the panic is logged with `panic_type` and the stack, and the process keeps running. A panic in the decode takes no slot, and a handler's slot is released. `pkg/mcp` recovers inside the tool wrapper, around the decode and around the handler with the marshal. `Recover` (pkg/http/middleware.go:48) cannot: go-sdk v1.8.0 runs each request on its own goroutine (internal/jsonrpc2/conn.go:684), and a panic there ended the process in a throwaway test. A goroutine the handler starts itself is the app's to guard. |
+| A tool handler panics, or a panic is raised while a call's arguments are decoded (an `In` field's own `UnmarshalJSON` included) or its `Out` is marshalled | The call returns `internal error`, the panic is logged as `tool panic` with `outcome` `panic`, `panic_type` and `stack`, and the process keeps running. A panic in the decode takes no slot, and a handler's slot is released. `pkg/mcp` recovers inside the tool wrapper, around the decode and around the handler with the marshal. `Recover` (pkg/http/middleware.go:48) cannot: go-sdk v1.8.0 runs each request on its own goroutine (internal/jsonrpc2/conn.go:684), and a panic there ended the process in a throwaway test. A goroutine the handler starts itself is the app's to guard. |
 | A tool handler runs past the connector's 10 s, counted from when its reader place was taken | `504` from `pkghttp.Buffered`, run inside the place. The handler's context is done and its slot and reader place are held until it returns. A request that first waited for the key set still gets its full 10 s after sign-in, so up to about 15 s end to end. |
-| A panic on the goroutine `Buffered` starts, outside the tool wrapper (a fault in `pkg/mcp` or the SDK) | Before the cut: logged by `Buffered` as `panic before timeout`, with `panic_type` and the stack, never the value, and answered with the `500` problem `Buffered` writes; it is not raised again, so `Recover` logs nothing; both holds drop and the next request is served. After the `504`: logged by `Buffered` as `panic after timeout`, with the same fields, and the process keeps serving (M10, T2, T3). |
+| A panic on the goroutine `Buffered` starts, outside the tool wrapper (a fault in `pkg/mcp` or the SDK) | Before the cut: logged by `Buffered` as `panic before timeout`, with `request_id`, `panic_type` and `stack`, never the value, and answered with the `500` problem `Buffered` writes; it is not raised again, so `Recover` logs nothing; both holds drop and the next request is served. After the `504`: logged by `Buffered` as `panic after timeout`, with the same fields, and the process keeps serving (M10, T2, T3). |
 | Slow handlers fill the slots | `connector busy, try again` as a tool error. |
 | Production config without TLS to Postgres | Startup panics with the `postgres_sslmode` message. |
 | A production Postgres user or password not set | Startup panics, naming the key (owner). |
@@ -2527,7 +2541,7 @@ to AuthKit, never to the app. The app never forwards a caller's token.
 | Callers sending bodies slowly, or slow handlers, fill the reader places | `503 connector busy` with `Retry-After: 1`. |
 | A client does not read its answer | Its reader place is held until the write ends, at most until the server's 15 s write timeout; then the write fails and the place is freed. One subject's 8 places fill first, and its further requests get `503 connector busy` while other subjects are served. When the kernel's send buffer takes the whole answer, as default buffers do, the place is freed at once and the bytes wait in the kernel, about 0.77 MiB a connection, until the client reads or the connection closes; only the `pkg/http` server-limits design's cap on open connections bounds them (Non-goals) **(owner)**. |
 | The process is killed for using too much memory (owner) | Every request in flight is lost, and its caller sees the connection drop. The host restarts the process, which starts with no keys held, so the first signed-in request fetches the key set, subject to the 10 s limit (Scaling, "Key set"). Today, before the `pkg/http` server-limits design, about 34 connections that each send 1 MiB of header lines, with no token, do it on a 512 MiB host whatever this design does (Scaling, "What breaks first") **(owner)**; that design gates public use. Within the connector's share, requests in progress hold at most 40 × the app's heaviest shape, 152.8 MiB live for the framework's (Scaling, "Memory"), so beyond headers and connections it takes a host under 512 MiB, an app whose `In` decodes to more than its B2 run measured, or an app whose own heap passes what the host has left, which `GOMEMLIMIT` delays by making the collector work harder (Infrastructure, "Host memory"). In production a connector does not start without a memory limit (D6). |
-| stderr blocks (the host's log collector stops reading) | The connector's 40 places fill after 40 tool calls; those calls get `504` at the cut and further connector requests `503 connector busy` (M24). In an app, every request on every route then writes its answer and parks at `RequestLogger`'s line, so no answer reaches its client until stderr drains, and parked requests hold about 20 KiB each. With the 40 places at their worst share, 152.8 MiB for the framework's shapes, the process passes the 400 MiB limit after about 12,000 parked requests, some 10 minutes in at 20 a second and about 60 s at 200 a second, and a 512 MiB host kills it some 15 minutes in (estimates; Scaling, "What breaks first"). Bounding the write is the `pkg/http` server-limits design's (Non-goals) **(designer's call, extending the owner's Q8 ruling)**. |
+| stderr blocks (the host's log collector stops reading) | The connector's 40 places fill after 40 tool calls; those calls get `504` at the cut and further connector requests `503 connector busy` (M24). In an app, every request on every route then writes its answer and parks at `RequestLogger`'s line, so no answer reaches its client until stderr drains, and parked requests hold about 20 KiB each. With the 40 places at their worst share, 152.8 MiB for the framework's shapes, the process passes the 400 MiB limit after about 12,000 parked requests, some 10 minutes in at 20 a second and about 60 s at 200 a second, and a 512 MiB host kills it past about 17,700, some 15 minutes in at 20 a second and about 90 s at 200 a second (worst-case estimates; Scaling, "What breaks first"). Bounding the write is the `pkg/http` server-limits design's (Non-goals) **(designer's call, extending the owner's Q8 ruling)**. |
 | A bad release of the framework | An app goes back to the previous tag. There is no data to undo. |
 
 **Rollback limit.** An app that moved a secret to an `env:` tag cannot go
@@ -2626,6 +2640,17 @@ M, R, T and H, B1 and B2, D6 and A18, is §3's.
   It is accepted because T2 and T5 pin "exactly one" and "never both"
   in `pkg/http` at the fixed point, and M10 checks only that
   `pkg/mcp`'s call of `Buffered` gives the line.
+- M25 alone reads its lines from a sampler, built as M25 states over
+  zap's observer core, with zap's production counts and a tick of one
+  hour instead of the production 1 s, so every line of the test falls
+  in one tick whatever the runner's speed; it checks no elapsed time
+  and never retries.
+- No test in `pkg/mcp` or `pkg/http` puts `pkghttp.RequestID` in front,
+  so a line those tests read carries the `request_id` key with the
+  value null, and a check for `request_id` there checks the key is
+  present. Through `Handler()`, L1's controls read the id itself in the
+  `request` line, and L2 checks that no `X-Request-Id` marker reaches
+  any line, a `tool call` line's `request_id` included.
 - Tests in `app/` read nothing unexported from `pkg/mcp`; what they
   count, they count in their own tools (M23).
 - B2 is in the external test package `mcp_test`, which can import
@@ -3398,7 +3423,7 @@ end to end in `app/` with the SDK's client)
     but the call's goroutine waits in the log write, so the SDK is not
     done and `Buffered`'s goroutine has not returned (API contract,
     "The cut and the answer"). A call that finds the 32 slots taken is
-    logged as `busy`, which waits too, so it gets the same `504`;
+    logged with `outcome` `busy`, which waits too, so it gets the same `504`;
   - once all 40 have returned, the reader counter reads 40, 8 for each
     subject, and the slot counter 0;
   - a 41st `tools/call`, from a 6th subject, gets `503` problem, code
@@ -3426,15 +3451,15 @@ end to end in `app/` with the SDK's client)
   it. The probe's place and cut are a simplified copy, without
   `Buffered`'s panic hand-over; §3's code is not yet written.
 - M25. A `tool panic` line survives a flood of Error `tool call` lines
-  through zap's sampler, in `pkg/mcp`. The handler's logger is the
-  sampler `pkg/logger` gets, over an observer core:
-  `zapcore.NewSamplerWithOptions(core, time.Second, cfg.Initial,
+  through zap's sampler, in `pkg/mcp`. The handler's logger is a
+  sampler with `pkg/logger`'s counts, over an observer core:
+  `zapcore.NewSamplerWithOptions(core, time.Hour, cfg.Initial,
   cfg.Thereafter)`, `core` from `observer.New(zapcore.DebugLevel)` and
   `cfg` from `zap.NewProductionConfig().Sampling`, not literals, so a
-  change in zap's defaults reaches the test. That is what
-  `zap.NewProduction()`, the call `pkg/logger` makes
-  (pkg/logger/service.go:16-22 at 396643b), builds (zap v1.28.0
-  config.go:157-169, 283-295; the 1 s tick is `Build`'s own literal).
+  change in zap's defaults reaches the test. `zap.NewProduction()`, the
+  call `pkg/logger` makes (pkg/logger/service.go:16-22 at 396643b),
+  builds the same sampler with a tick of 1 s (zap v1.28.0
+  config.go:157-169, 283-295; the 1 s is `Build`'s own literal).
   A test adapter wraps the `*zap.SugaredLogger` as a `logger.Logger`
   with the same `Infow`, `Warnw`, `Errorw` and `Fatalw` calls
   `pkg/logger`'s wrapper makes (service.go:25-39).
@@ -3446,22 +3471,31 @@ end to end in `app/` with the SDK's client)
   `string` and `stack`, and `Initial + (500 − Initial) / Thereafter`
   Error `tool call` lines, 104 with zap's 100 and 100. A count's window
   opens at its first line and lasts one tick (zapcore/sampler.go:64-81),
-  so the test times the 501 calls from before the first to after the
-  last; over 900 ms, under the 1 s tick, it runs them again with a
-  fresh core, at most 3 times, and then fails with `M25: 501 calls did
-  not fit in one sampler tick`. So it fails if the panic is logged
-  under `tool call` again, if either message is renamed into the
+  so with a tick of one hour all 501 calls fall in one window however
+  slow the runner: the test reads no clock and never retries. What that
+  gives up: the production tick, 1 s, is not exercised, so a run that
+  spreads its lines over more than a second is not what M25 checks; the
+  claim rests on the count rule within one tick, per level and message,
+  which a tick's length does not change. So it fails if the panic is
+  logged under `tool call` again, if either message is renamed into the
   other's `fnv32a` bucket, or if a zap release changes the default
   counts. It does not cover a later change to how `pkg/logger` itself
-  builds its logger, such as its own sampling options: `pkg/logger`'s
-  sink is the `pkg/http` server-limits design's (Non-goals,
-  "Server-wide limits"). A probe (scratchpad/r17/r26-probe/m25: 4961b6d's
-  `pkg/mcp` with the `panic` outcome logged as `tool panic`, go1.25.0,
-  `-race`) took under 0.5 s a run and held 104 Error `tool call`
-  lines and one `tool panic` line with `tool`, `subject`, `outcome`,
-  `duration_ms` (`int64`), `request_id`, `panic_type` and `stack`
-  (a string); with the panic logged as `tool call` it found no `tool
-  panic` line and failed.
+  builds its logger, such as its own sampling options or tick:
+  `pkg/logger`'s sink is the `pkg/http` server-limits design's
+  (Non-goals, "Server-wide limits"). A probe
+  (scratchpad/r17/r26-probe/m25: 4961b6d's `pkg/mcp` with the `panic`
+  outcome logged as `tool panic`, go1.25.0, `-race`, `-count=3`), with
+  the one-hour tick and a 1.1 s sleep after the 251st call, held 104
+  Error `tool call` lines and one `tool panic` line with `tool`,
+  `subject`, `outcome`, `duration_ms` (`int64`), `request_id` (null:
+  no `RequestID` in front), `panic_type` and `stack` (a string); with
+  the panic logged as `tool call` it found no `tool panic` line and
+  failed. A second probe (scratchpad/r17/r26-probe/m25tick, zap
+  v1.28.0 alone, `-race`, `-count=3`) sent 500 Error lines of one
+  message, spread over about 0.2 s, then one of another: 104 and 1,
+  and 150 Info lines of the first message after them: 100, a count of
+  their own; with a 1 s tick and the 500 spread over about 1.2 s, 202
+  of them.
 - R1. In `router_test.go`: a controller with an unexported field panics
   with `field <Name> of <Type> is unexported; injected fields must be
   exported`.
@@ -4412,8 +4446,8 @@ limits").
   fixing it. Accepts: `ServeHTTP` counts a hold for a goroutine that does
   not exist yet.
 - A panic on the goroutine `Buffered` starts that comes after the cut
-  is logged by `Buffered`, as `panic after timeout`, with `panic_type`
-  and the stack, never the value **(designer's call)**. Why: that
+  is logged by `Buffered`, as `panic after timeout`, with `request_id`,
+  `panic_type` and `stack`, never the value **(designer's call)**. Why: that
   goroutine is outside `Recover`'s reach, and `TimeoutMW` drops a panic
   that comes after its `504`, since its channel is buffered and no one
   reads it any more (pkg/http/middleware.go:166-178), so a fault after
@@ -4545,7 +4579,11 @@ limits").
   destination"). Over: sizing the first branch at 20 a second, which a
   host can meet and still block at 200 a second. Over: dropping the
   first branch, which leaves no host that keeps every line the sampler
-  passes. Over: capping the volume here, with zap's stacktrace
+  passes. Over: sizing the first branch at every message at its cap,
+  about 5.3 MB a second, about 455 GB a day, since the 4.7 MB a second
+  beyond what a caller can drive comes only from a fault that panics on
+  every call, which the drop branch covers. Over: capping the volume
+  here, with zap's stacktrace
   off for the connector's lines or a rate limit by subject, the first a
   second logger configuration and the second a non-goal; both are the
   `pkg/http` server-limits design's to weigh with the sink. Over:
@@ -5083,7 +5121,7 @@ limits").
 - The tool-call line stays inside the place, written through
   `pkg/logger`'s zap logger under its one mutex, and a blocked stderr
   that fills the 40 places is accepted **(designer's call)**. Why: the
-  line is part of the call: it carries the call's outcome and duration,
+  line is part of the call: it carries its `outcome` and `duration_ms`,
   so the wrapper writes it when the call ends, after the handler returns
   and before the SDK encodes the result, inside the place (review
   SCL-27; Scaling, "Hot path, per request"). Either choice parks
@@ -5120,8 +5158,9 @@ limits").
   a second hid the panic it was provoking (review SEC-25). The new
   message lands in its own bucket (Security, "Logs and errors"; probe,
   scratchpad/r17/r25-probe/bucket), as `panic before timeout` and
-  `panic after timeout` already do, and M25 holds it through zap's own
-  sampler. Over: turning sampling off for
+  `panic after timeout` already do, and M25 holds it through a zap
+  sampler with the production counts, its tick set to one hour so the
+  test needs no timing. Over: turning sampling off for
   Error in `pkg/logger`, and a `SamplerHook` that counts drops, each a
   change to every route of every app, which is that design's. Accepts:
   one more message for an operator to search; past 100 panics a second
@@ -5404,12 +5443,12 @@ limits").
 - A tool's error is masked unless built with `mcp.Errorf`. A handler's
   error is logged as the types along its `errors.Unwrap` chain, in one
   field, `error_types`, with the walk and the value bounded as Security,
-  "Logs and errors" states, and no message; an `mcp.Errorf` is logged as
-  `caller error`, with no message; and a panic is logged, in its `tool
-  panic` line, as its value's type, in one field, `panic_type`, and a
-  stack of function names with
-  file:line, never the value's
-  text, a `runtime.Error`'s included **(designer's call)**. Why: an
+  "Logs and errors" states, and no message; an `mcp.Errorf` is logged
+  with `outcome` `caller error`, and no message; and a panic is logged,
+  in its `tool panic` line, as its value's type, in one field,
+  `panic_type`, and `stack`, one frame a line, each `<function>
+  <file>:<line>`, never the value's text, a `runtime.Error`'s included
+  **(designer's call)**. Why: an
   error or panic value from app code can quote a tool argument, which
   goal 9 keeps out of error bodies and log lines, and a driver error
   quotes one by itself: Postgres quotes a bad
