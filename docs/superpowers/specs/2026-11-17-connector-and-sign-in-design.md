@@ -5022,8 +5022,15 @@ Round 20:
 - SCL-26 Heaviest's decimal keys and zero values are refused by self-decoding key and element types, failing RequestHeap: revised API contract
 
 Round 21:
-- QLT-43 New package pkg/mcp/internal/measure embodies a pattern but no CLAUDE.md or doc section is listed for it
-- QLT-44 Heap.HWM reads VmHWM from /proc/self/status; RequestHeap's behaviour where that file is absent is not stated
-- QLT-45 RequestHeap takes no logger, yet builds the handler and sign-in that need one; the measured figures depend on it
-- FUN-74 Heaviest's decodes-itself rule: map value, array, pointer-element and key-with-UnmarshalJSON-only branches have no H1 case
-- FUN-75 Own-method struct that embeds a non-struct is now refused (Decisions 'Accepts'), but no M14 case pins it
+- QLT-43 New package pkg/mcp/internal/measure embodies a pattern but no CLAUDE.md or doc section is listed for it: revised Delivery, Fit with existing features
+- QLT-44 Heap.HWM reads VmHWM from /proc/self/status; RequestHeap's behaviour where that file is absent is not stated: revised API contract, How we'll know it works
+- QLT-45 RequestHeap takes no logger, yet builds the handler and sign-in that need one; the measured figures depend on it: revised API contract, Scaling
+- FUN-74 Heaviest's decodes-itself rule: map value, array, pointer-element and key-with-UnmarshalJSON-only branches have no H1 case: revised API contract, How we'll know it works
+- FUN-75 Own-method struct that embeds a non-struct is now refused (Decisions 'Accepts'), but no M14 case pins it: revised How we'll know it works
+
+Round 22:
+- BLD-37 Heaviest sizes bodies by a tools/call envelope whose bytes the design never fixes; RequestHeap must wrap Args.Body the same way
+- BLD-38 B2's pass line names bounds (3.82, 152.8, 305.6 plus baseline = 318.4 MiB) but not which Heap field each is compared with
+- SCL-27 Per-call log write is missing from the hot path; it runs inside the place under zap's process-wide lock, and error lines carry zap's stack
+- FUN-76 Heaviest's walk and decodes-itself test read through pointers but not arrays: [][2]time.Time and a slice inside an array are unstated
+- FUN-77 H3's 'measured with its discarding logger' has no action or observable that could fail; a recording logger passes every test
