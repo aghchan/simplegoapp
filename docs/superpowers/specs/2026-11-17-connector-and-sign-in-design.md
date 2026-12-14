@@ -5870,5 +5870,10 @@ Round 25:
 - FUN-82 The five-key log table added this revision has no test for subject, duration_ms, or the ok, error and result too large outcomes and levels: revised How we'll know it works
 
 Round 26:
-- SCL-32 Connector's own log volume is worked only at 100 calls an hour, not at the 20/s held to or at 10x
-- FUN-83 'A tool panic is logged as tool panic, never tool call, with the five keys' is pinned only for a handler panic; decode and Out-marshal panics are not
+- SCL-32 Connector's own log volume is worked only at 100 calls an hour, not at the 20/s held to or at 10x: revised Infrastructure and dependencies
+- FUN-83 'A tool panic is logged as tool panic, never tool call, with the five keys' is pinned only for a handler panic; decode and Out-marshal panics are not: revised How we'll know it works
+
+Round 27:
+- SCL-33 Connector's log share at 20 and 200 a second omits the `tool panic` line, its largest line with its own sampler count
+- INF-17 Connector log-volume figures leave out `tool panic`, its largest line, yet call Error the worst case
+- FUN-84 'A panic in the tool wrapper ... is one Error line tool panic' has no recover site covering the wrapper body and no test
