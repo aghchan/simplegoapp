@@ -250,7 +250,7 @@ what its callers saw on upgrade. §3 does not change them.
 | `app` package logger | `NewApp` gets its logger from an unexported package variable, `newLogger = logger.NewService` (app/app.go:21) (owner). Only `app`'s own tests replace it. | No change: the same logger is built. |
 | `App.Run` chain (app/app.go:97-128) | Built by `Handler()` (:97-112), which `Run` serves (:116). The auth slot (:110) holds `pkghttp.Auth()` when no `auth.Service` is registered, and the service's middleware when one is. Only one of them can be set (:67-69). The chain's inner end is `App.inner` (**`mount`**, "Applies"). | Same chain for today's apps. |
 | `app` interface (app/app.go:15-18) | Has `Handler() http.Handler`, the chain `Run` serves. | Additive. Tests use it with `httptest`. |
-| `auth.Service` (pkg/auth/service.go:33-45) | Has `PublicPaths() []string` (:42-44, 85-87; API contract). | An `auth.Service` fake gains the method. v0.5.0, released at 3eeac61, is the first tag that holds the interface (Delivery). |
+| `auth.Service` (pkg/auth/service.go:33-45) | Has `PublicPaths() []string` (:42-44, 85-87; API contract). | An `auth.Service` fake gains the method. v0.5.0, which the release workflow cuts at 3eeac61 (Delivery, step 2), will be the first tag that holds the interface. |
 | Config flattening (app/config.go:29-59) | For a field with an `env:` tag, `os.LookupEnv` is read first (:47). Set and not empty: its value replaces the YAML value in the struct and in the flat map. Otherwise: the YAML value is exported (:50). `env:` is for string fields only. A tagged field of another type panics with `config: <Section>.<Field> has an env tag but is not a string` (:43-45). The config file stays required (:16-19). | Changed only when a tagged variable was already set at startup: before, YAML overwrote it; now it wins (owner). `main.go:23` (`TWILIO_PHONE_NUMBER`) was this repo's one tag before §1. |
 | `pkg/postgres` `connect` (pkg/postgres/service.go:115) | The DSN is built by an unexported function, `dsn(config map[string]interface{}) (string, error)` (pkg/postgres/dsn.go:19), which `connect` calls; `connect` panics with its error before opening anything. `dsn` escapes the user and password with `url.UserPassword` (owner), so a credential containing `@`, `/`, `:`, `?` or `#` round-trips, and a DSN whose credentials need no escaping is byte-identical to the one before §1. When the connection fails, `connect` replaces the raw password, its escaped form and the whole DSN with `xxxxx` in the error's text before logging it, and in any panic text it raises (owner). An empty password skips the raw and escaped replacements, and the whole-DSN replacement always applies. A non-empty password is replaced wherever it appears, so a short development password such as `password` also hides that word in the error text (owner). `connect` opens the driver through an unexported variable, `open` (service.go:111), which tests replace. `dsn` reads `postgres_sslmode` with a checked type assertion. Absent or empty: the DSN is byte-identical to the one before §1. One of `disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full`: the DSN ends `?sslmode=<value>`. Anything else: `postgres: postgres_sslmode must be one of disable, allow, prefer, require, verify-ca, verify-full`. With `ENV=PRODUCTION` (owner): anything but `require`, `verify-ca` or `verify-full` gives `postgres: in production postgres_sslmode must be require, verify-ca or verify-full`; an empty `postgres_user` gives `postgres: in production postgres_user must be set`, and likewise for `postgres_password`. | Outside production, no change unless a credential was stored percent-encoded, which must now be stored raw (owner). In production, an app must set a TLS mode, a user and a password (owner). |
 | `pkg/http` | `HasAuthMiddleware() bool` (middleware.go:212-213) returns whether the hook is non-nil, so `SetAuthMiddleware(nil)` clears it (owner). `GetBytes(ctx context.Context, url string, maxBytes int64) (status int, body []byte, err error)` (http.go:179-201) sends through `noRedirectClient` (:33-39), which has the shared client's transport and its fixed 10 s timeout and refuses redirects through the `noRedirect` rule it shares with `PostBytes`: a `3xx` comes back as its status, with no error, and is not followed. It ends at `ctx`'s deadline or after the fixed 10 s, whichever is first, and reads through `readBounded` (:150-177), which fails with `ErrTooLarge` before reading when `Content-Length` passes `maxBytes` and stops reading once the body passes it. | Additive. `GET` and `POST` are unchanged and still follow redirects. |
@@ -1295,10 +1295,14 @@ code, not a second copy:
   were read; then the write fails and the place is freed. One subject's 8
   places fill first, and its further requests get `503 connector busy`
   until one frees, while other subjects are served (Scaling, "Memory").
-- An unexported package variable, `afterSDK`, nil in production, is
-  called on the SDK's goroutine just after the SDK's `ServeHTTP` returns
-  and before that goroutine drops its hold, so a test can read the
-  counters there (M20) or panic there (M10).
+- An unexported package variable, `afterSDK func(*http.Request)`, nil
+  in production, is called on the SDK's goroutine just after the SDK's
+  `ServeHTTP` returns and before that goroutine drops its hold, with the
+  request `Buffered` handed that goroutine, so a test can read the
+  counters there (M20) or panic there (M10) in its own run. Only
+  `pkg/mcp`'s test `TestMain` writes it, once, before `m.Run()`; no
+  test writes it (How we'll know it works, "Test setup"). A request
+  pays one nil check.
 
 | Request | Response |
 |---|---|
@@ -1575,9 +1579,10 @@ grow with open connections, as above, and are not covered by it.
   are per instance, so instances scale side by side. The hook is set
   only inside a test's `mcptest.RequestHeap`; its result hold is under
   its own mutex, and its read of the reader count takes `pkg/mcp`'s.
-- `pkg/http`'s `afterBuffered` is nil in production. Its tests'
-  `TestMain` writes it once before any test runs, and every later access
-  is a read, so it has no guard (How we'll know it works, "Test setup").
+- `pkg/http`'s `afterBuffered` and `pkg/mcp`'s `afterSDK` are nil in
+  production. Each package's test `TestMain` writes its variable once
+  before any test runs, and every later access is a read, so neither
+  has a guard (How we'll know it works, "Test setup").
 
 **Key set** (`pkg/auth`, hand-written over jwkset's parser):
 
@@ -2085,8 +2090,31 @@ M, R, T and H, B1 and B2, D6 and A18, is §3's.
 - A test that sets a `SetAuthMiddleware` hook resets it with
   `SetAuthMiddleware(nil)` (owner).
 - Connector tests in `pkg/mcp` that need the 10 s cut set `pkg/mcp`'s
-  unexported `callDeadline` variable to 100 ms and restore it; only M10
-  and M20 set `afterSDK` (API contract, "The cut and the answer").
+  unexported `callDeadline` variable to 100 ms and restore it.
+- `pkg/mcp`'s `TestMain` sets its unexported `afterSDK` (API contract,
+  "The cut and the answer") once, before `m.Run()`, and never restores
+  it. No test writes it. Its function reads a run id from the request's
+  context, under a key of an unexported type in the test file, looks
+  the id up in a `sync.Map` from run id to the function that run
+  registered, and calls that function. A request with no id, or with an
+  id not in the map, calls nothing. M10 and M20 store a fresh id and
+  its function before they send a request carrying that id, and delete
+  it in `t.Cleanup`: M10's function panics with its marker, and M20's
+  records that test's own counters and sends them on a channel of one,
+  which the test waits on. The id survives to the hook, since `pkg/auth`'s
+  middleware and `Buffered` derive the request's context from the one
+  the test built. A goroutine an earlier test left running, such as
+  M9's, which reaches `afterSDK` after the test has seen its handler
+  return, or those of M11's released handlers that the test does not
+  wait for, calls nothing a later test registered, and its read
+  races no write. A probe (scratchpad/r17/r22-probe/aftersdk, go1.25.0,
+  `go test -race -count=20`) ran an M9 shape and an M11 shape before an
+  M10 shape and an M20 shape: with the old hook, set and restored by
+  each test, the race detector gives `WARNING: DATA RACE`, M10's write
+  against the read on M9's goroutine; with the hook above, and M10 and
+  M20 run under `t.Parallel` beside a third stray, it finds no race,
+  each of M20's 50 runs saw its own 1 reader, and the 200 fires from
+  the three strays called nothing.
 - `pkg/http`'s `TestMain` sets its unexported `afterBuffered` (Fit, the
   `pkghttp.TimeoutMW` row) once, before `m.Run()`, and never restores
   it. No test writes it. Its function reads a run id from the request's
@@ -2492,7 +2520,8 @@ the SDK's client)
     and the log line.
   - After every call has returned, errored or panicked, the counters are
     zero and the maps are empty.
-  - `afterSDK` set to panic with a string marker, on a `tools/list`:
+  - A `tools/list` whose run's `afterSDK` function panics with a
+    string marker:
     `500` problem, code `internal`, detail `internal server error`,
     written by `Buffered`; one `panic before timeout` line with
     `panic_type` `string`, the stack and the request id; no `panic
@@ -2501,7 +2530,8 @@ the SDK's client)
     `ServeHTTP` has returned, and the subject's next request gets
     `200`.
   - With `callDeadline` at 100 ms, a handler that ignores its context
-    for 300 ms, and `afterSDK` set to panic with a string marker: the
+    for 300 ms, and its run's `afterSDK` function panicking with a
+    string marker: the
     `504` at the cut, then one `panic after timeout` line with
     `panic_type` `string`, the stack and the request id, waited for on
     the logger's channel up to 2 s, and no second line in the 100 ms
@@ -2740,10 +2770,11 @@ the SDK's client)
     log line is a handler error's, with `error_types` beginning
     `*json.MarshalerError`, and the marker appears in neither the body
     nor any log line.
-- M20. A reader place covers the whole request and is released once. A
-  test sets `afterSDK` to record the reader and slot counters just after
-  the SDK returns and before the deferred release (API contract, "The
-  cut and the answer"). A tool's `In` has a field whose `UnmarshalJSON`
+- M20. A reader place covers the whole request and is released once.
+  Each run registers an `afterSDK` function that records the reader and
+  slot counters just after the SDK returns and before the deferred
+  release (API contract, "The cut and the answer"; Test setup), and
+  waits on its run's channel. A tool's `In` has a field whose `UnmarshalJSON`
   records them too, and so does its handler:
   - A call that succeeds: the decode sees 1 reader and 0 slots, the
     handler 1 and 1, `afterSDK` 1 and 0, and once `ServeHTTP` has
@@ -2754,8 +2785,8 @@ the SDK's client)
     `initialize`, `ping` and `tools/list`.
   - A batch of two calls, with no `MCP-Protocol-Version` header: `400`
     problem, code `invalid`, detail `batches are not supported`;
-    `afterSDK` is never called, neither call's decode runs, and the
-    reader counters are 0 after.
+    the run's `afterSDK` function never runs, neither call's decode
+    runs, and the reader counters are 0 after.
   - With `callDeadline` at 100 ms, a handler that ignores its context
     for 400 ms: after the `504` both counters are still 1, held by the
     goroutine `Buffered` started, `afterSDK` then sees 1 and 0, and once
@@ -3269,7 +3300,8 @@ included, so the one gate on v0.5.0 and v0.6.0 is that entry's end.
     caps, counting whatever the syntax, and its refusal of bytes after
     the first value (owner); the batch refusal; the
     10 s cut and buffer through `pkghttp.Buffered`, with the
-    `callDeadline` and `afterSDK` variables; and the decode-failure
+    `callDeadline` and `afterSDK` variables and the `TestMain` that
+    sets `afterSDK`; and the decode-failure
     text, for the decodes into `any` and into `In`. `mount`'s signature
     does not change.
   - `pkg/mcp/mcptest`, with `Heaviest` and `RequestHeap`, and
@@ -3288,7 +3320,9 @@ included, so the one gate on v0.5.0 and v0.6.0 is that entry's end.
   - The docs, each named with what changes:
     - `pkg/mcp/CLAUDE.md`, rewritten in full: reader places and their two
       holds, slots, the batch refusal and the trailing-value refusal (owner), the cut through `pkghttp.Buffered`
-      and `callDeadline`, the decode texts, a type that decodes itself
+      and `callDeadline`, that only the package's `TestMain` writes
+      `afterSDK`, so a test registers a run instead of setting it, the
+      decode texts, a type that decodes itself
       (it declares `UnmarshalJSON` or `UnmarshalText` itself) being the
       app's, which `mcptest.Heaviest` refuses to build a value of
       (`mcptest: tool <name> In <path> holds <type>, which decodes
@@ -4336,6 +4370,18 @@ thetraveler part 3's precondition).
   registry in `pkg/http`'s tests, T1's first commit adds the call and
   the `TestMain` to today's code, and M10's "no second line" is
   probabilistic, covered exactly by T2 and T5.
+- `pkg/mcp`'s `afterSDK` takes the same form as `afterBuffered`:
+  `func(*http.Request)`, written once by `pkg/mcp`'s `TestMain` before
+  `m.Run()`, calling the function a run registered under an id on the
+  request's context, and M10 and M20 register runs instead of setting
+  it **(designer's call)**. Why: M10 and M20 set it while it is read on the SDK goroutine of every request,
+  and M9's and M11's goroutines reach it after their tests return, so
+  the write raced that read under CI's `-race`, and a stray's call would
+  run M20's recorder outside M20's run (probe, Test setup). Over: making
+  every `pkg/mcp` test whose goroutine outlives `ServeHTTP` wait for
+  it, for the reason given for `afterBuffered`. Accepts: one nil check
+  per request in production and a `TestMain` and run registry in
+  `pkg/mcp`'s tests.
 - The work left ships as one PR, §3, tagged v0.6.0, carrying the
   connector, the `RequestID` rule with L1's `X-Request-Id` cases, the
   `pkg/http/CLAUDE.md` line and the §2 tests not on main
