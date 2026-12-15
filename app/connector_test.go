@@ -12,7 +12,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -858,6 +860,188 @@ func TestL2ErrorTypesBounds(t *testing.T) {
 	if n := len(strings.Split(stack, "\n")); n != 32 || !strings.Contains(stack, "deepPanic") {
 		t.Errorf("deep_panic stack has %d lines:\n%s", n, stack)
 	}
+}
+
+// quotedDate decodes itself and fails with an error that quotes its input.
+type quotedDate string
+
+func (this *quotedDate) UnmarshalJSON(b []byte) error {
+	return errors.New("bad date " + string(b))
+}
+
+type decodeIn struct {
+	Marker string `json:"marker"`
+	Count  int    `json:"count"`
+}
+
+type dateIn struct {
+	Date quotedDate `json:"date"`
+}
+
+type decodeTools struct{}
+
+func (this *decodeTools) Tools() []mcp.Tool {
+	return []mcp.Tool{
+		mcp.NewTool(mcp.Spec{Name: "dec_int", Title: "dec_int", Description: "Decodes into an int", ReadOnly: true},
+			func(ctx context.Context, in decodeIn) (markerOut, error) {
+				return markerOut{Result: "L2RESULTMARK"}, nil
+			}),
+		mcp.NewTool(mcp.Spec{Name: "dec_date", Title: "dec_date", Description: "Decodes itself", ReadOnly: true},
+			func(ctx context.Context, in dateIn) (markerOut, error) { return markerOut{Result: "L2RESULTMARK"}, nil }),
+	}
+}
+
+// TestL2RequestIDAndDecodeMarkers is L2 at revision 30: every call runs once
+// with each of L1's two X-Request-Id markers, and no marker, in any form,
+// reaches a log line, a response header or a body, except where the case
+// allows it.
+func TestL2RequestIDAndDecodeMarkers(t *testing.T) {
+	const (
+		argMark    = "L2ARGMARK"
+		resultMark = "L2RESULTMARK"
+		intMark    = 987654321
+	)
+	// L1's two markers, as TestL1RequestIDMarkers builds them.
+	requestIDs := []string{strings.Repeat("LONGMARKER", 7)[:65], "SHORT:MARKER"}
+	idRe := regexp.MustCompile(`^[0-9a-f]{16}$`)
+	bigDigits := strconv.Itoa(intMark) + strings.Repeat("0", 2000-len(strconv.Itoa(intMark)))
+	intDec, intHex := strconv.Itoa(intMark), strconv.FormatInt(intMark, 16)
+	markers := append([]string{argMark, resultMark, intDec, intHex, "987654321.0", "1e400", bigDigits}, requestIDs...)
+
+	iss := authtest.NewIssuer(t)
+	h, log := buildConnectorApp(t, iss,
+		[]interface{}{MCP("/mcp", testInfo, &markerTools{}, &decodeTools{}, &boundsTools{})}, auth.NewService)
+	token := validToken(iss, a16Resource, nil)
+
+	args := fmt.Sprintf(`{"marker":%q,"index":%d}`, argMark, intMark)
+	const countPrefix = `{"marker":"` + argMark + `","count":`
+	cases := []struct {
+		name, tool, args string
+		outcome          string // "ok", "invalid arguments", "error", "panic"
+		text             string // exact result text; "" for the success and the schema failure
+		allowedInBody    []string
+		errorTypes       string
+	}{
+		{name: "success", tool: "marker_ok", args: args, outcome: "ok", allowedInBody: []string{resultMark}},
+		// The marker field fails the schema: its marker may be in this text.
+		{name: "schema", tool: "marker_ok", args: fmt.Sprintf(`{"marker":[%q],"index":%d}`, argMark, intMark),
+			outcome: "invalid arguments", allowedInBody: []string{argMark}},
+		{name: "handler error", tool: "marker_fail", args: args, outcome: "error", text: "internal error", errorTypes: "*errors.errorString"},
+		{name: "panic", tool: "marker_panic", args: args, outcome: "panic", text: "internal error"},
+		{name: "index", tool: "marker_index", args: args, outcome: "panic", text: "internal error"},
+		{name: "lookup", tool: "marker_lookup", args: args, outcome: "error", text: "internal error", errorTypes: "*fmt.wrapError, *errors.errorString"},
+		{name: "driver", tool: "marker_driver", args: args, outcome: "error", text: "internal error", errorTypes: "app.driverError"},
+		{name: "int decode", tool: "dec_int", args: countPrefix + `987654321.0}`, outcome: "invalid arguments", text: "invalid arguments: count must be an integer"},
+		{name: "own decode", tool: "dec_date", args: `{"date":"` + argMark + `"}`, outcome: "invalid arguments", text: "invalid arguments"},
+		{name: "any decode 1e400", tool: "dec_int", args: countPrefix + `1e400}`, outcome: "invalid arguments", text: "invalid arguments"},
+		{name: "any decode 2000 digits", tool: "dec_int", args: countPrefix + bigDigits + `}`, outcome: "invalid arguments", text: "invalid arguments"},
+		{name: "1000-deep chain", tool: "deep_chain", args: `{}`, outcome: "error", text: "internal error",
+			errorTypes: strings.Repeat("*fmt.wrapError, ", 8) + "..."},
+		{name: "self unwrap", tool: "self_wrap", args: `{}`, outcome: "error", text: "internal error",
+			errorTypes: strings.Repeat("*app.selfError, ", 8) + "..."},
+		{name: "joined", tool: "joined", args: `{}`, outcome: "error", text: "internal error", errorTypes: "*errors.joinError"},
+		{name: "long names", tool: "long_names", args: `{}`, outcome: "error", text: "internal error"},
+		{name: "deep panic", tool: "deep_panic", args: `{}`, outcome: "panic", text: "internal error"},
+	}
+
+	leaks := func(where, haystack string, allowed []string) {
+		t.Helper()
+		low := strings.ToLower(haystack)
+	next:
+		for _, m := range markers {
+			for _, a := range allowed {
+				if a == m {
+					continue next
+				}
+			}
+			if strings.Contains(low, strings.ToLower(m)) {
+				t.Errorf("%s holds %.40q:\n%.2000s", where, m, haystack)
+			}
+		}
+	}
+
+	for _, c := range cases {
+		for _, rid := range requestIDs {
+			label := c.name + " rid " + rid
+			before := len(log.lines())
+			req := httptest.NewRequest(nethttp.MethodPost, "/mcp", strings.NewReader(callBody(c.tool, c.args)))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/json, text/event-stream")
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("X-Request-Id", rid)
+			w := httptest.NewRecorder()
+			done := make(chan struct{})
+			go func() { defer close(done); h.ServeHTTP(w, req) }()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatalf("%s: the call did not return", label)
+			}
+			expectStatus(t, w, 200, label)
+			id := w.Header().Get("X-Request-Id")
+			if !idRe.MatchString(id) {
+				t.Errorf("%s: response X-Request-Id %q, want 16 hex digits", label, id)
+			}
+			r := decodeToolResult(t, w)
+			if (c.outcome == "ok") == r.IsError {
+				t.Errorf("%s: isError = %v: %s", label, r.IsError, w.Body.String())
+			}
+			if c.text != "" && r.Text != c.text {
+				t.Errorf("%s: text = %q, want %q", label, r.Text, c.text)
+			}
+			if c.name == "schema" && !strings.Contains(r.Text, "marker") {
+				t.Errorf("%s: schema failure does not name the field: %q", label, r.Text)
+			}
+
+			leaks(label+" body", w.Body.String(), c.allowedInBody)
+			for k, vs := range w.Header() {
+				for _, v := range vs {
+					leaks(label+" header "+k, v, nil)
+				}
+			}
+			var lines []kvLine
+			var logText strings.Builder
+			for _, l := range log.lines()[before:] {
+				fmt.Fprintf(&logText, "%s %s", l.level, l.msg)
+				for k, v := range l.kv {
+					fmt.Fprintf(&logText, " %s=%v", k, v)
+				}
+				logText.WriteString("\n")
+				if l.msg == "tool call" || l.msg == "tool panic" {
+					lines = append(lines, l)
+				}
+			}
+			leaks(label+" log", logText.String(), nil)
+
+			msg := "tool call"
+			if c.outcome == "panic" {
+				msg = "tool panic"
+			}
+			if len(lines) != 1 || lines[0].msg != msg {
+				t.Fatalf("%s: tool lines = %v, want one %q:\n%s", label, lines, msg, logText.String())
+			}
+			kv := lines[0].kv
+			if kv["tool"] != c.tool || kv["outcome"] != c.outcome || kv["request_id"] != id {
+				t.Errorf("%s: line = %v, want tool %s outcome %s request_id %s", label, kv, c.tool, c.outcome, id)
+			}
+			if c.errorTypes != "" && kv["error_types"] != c.errorTypes {
+				t.Errorf("%s: error_types = %v, want %q", label, kv["error_types"], c.errorTypes)
+			}
+			if c.name == "long names" {
+				long, _ := kv["error_types"].(string)
+				if len(long) != 512 || !strings.HasSuffix(long, "...") {
+					t.Errorf("%s: error_types (%d bytes) = %q", label, len(long), long)
+				}
+			}
+			if c.name == "deep panic" {
+				stack, _ := kv["stack"].(string)
+				if n := len(strings.Split(stack, "\n")); n != 32 {
+					t.Errorf("%s: stack has %d lines", label, n)
+				}
+			}
+		}
+	}
+	leaks("the whole log", log.text(), nil)
 }
 
 // shapeOut carries what a shape-check control's handler saw.
