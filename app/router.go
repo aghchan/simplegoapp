@@ -3,13 +3,20 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	nethttp "net/http"
+	"net/url"
+	"os"
+	"path"
 	"reflect"
+	"runtime/debug"
+	"strings"
 
 	"github.com/aghchan/simplegoapp/pkg/auth"
 	"github.com/aghchan/simplegoapp/pkg/http"
 	"github.com/aghchan/simplegoapp/pkg/http/apierror"
 	"github.com/aghchan/simplegoapp/pkg/logger"
+	"github.com/aghchan/simplegoapp/pkg/mcp"
 	"github.com/gorilla/mux"
 )
 
@@ -34,6 +41,38 @@ func Spec(controller interface{}, mount func(router *Router)) interface{} {
 	return specRoute{controller: controller, mount: mount}
 }
 
+type mcpRoute struct {
+	path     string
+	info     mcp.Info
+	toolSets []mcp.ToolSet
+}
+
+// MCP registers the app's connector: POST path serves the tool sets' tools
+// behind sign-in. Tool sets are injected like controllers. It checks nothing;
+// NewApp does.
+func MCP(path string, info mcp.Info, toolSets ...mcp.ToolSet) interface{} {
+	return mcpRoute{path: path, info: info, toolSets: toolSets}
+}
+
+// takeMCP returns the app.MCP entry, nil when there is none, and the other
+// routes in order in a new slice.
+func takeMCP(routes []interface{}) (*mcpRoute, []interface{}) {
+	var entry *mcpRoute
+	var rest []interface{}
+	for _, route := range routes {
+		found, ok := route.(mcpRoute)
+		if !ok {
+			rest = append(rest, route)
+			continue
+		}
+		if entry != nil {
+			panic("app.MCP registered twice")
+		}
+		entry = &found
+	}
+	return entry, rest
+}
+
 type HealthController struct {
 	http.Controller
 }
@@ -52,6 +91,12 @@ func injectFields(log logger.Logger, singletons map[reflect.Type]reflect.Value, 
 	for i := 0; i < controller.NumField(); i++ {
 		field := controller.Field(i)
 		fieldName := controller.Type().Field(i).Name
+		if !field.CanSet() {
+			panic(fmt.Sprintf(
+				"field %s of %s is unexported; injected fields must be exported",
+				fieldName, controller.Type(),
+			))
+		}
 
 		var param reflect.Value
 		if field.Type() == reflect.TypeOf(new(logger.Logger)).Elem() {
@@ -156,6 +201,110 @@ func newRouter(
 	}
 
 	return router
+}
+
+// mountConnector checks the app.MCP entry, injects its tool sets, adds
+// POST <path> serving their tools and returns that route. A nil entry adds
+// nothing and returns nil.
+//
+// The clash check probes the router with a bare POST carrying only the path,
+// over plain http. A route is not seen when the probe fails one of its Host,
+// Headers, Queries, Schemes or MatcherFunc conditions, such as
+// Host("a.example") or Schemes("https"); such a route answers the requests
+// that meet it instead of the connector, with sign-in still applied.
+func mountConnector(
+	router *mux.Router,
+	entry *mcpRoute,
+	signIn auth.Service,
+	log logger.Logger,
+	singletons map[reflect.Type]reflect.Value,
+) *mux.Route {
+	if entry == nil {
+		return nil
+	}
+	if signIn == nil {
+		panic("app.MCP requires auth.NewService in the service list")
+	}
+	// SetMemoryLimit(-1) changes nothing and returns math.MaxInt64 when
+	// neither GOMEMLIMIT nor a call has set a limit.
+	if os.Getenv("ENV") == "PRODUCTION" && debug.SetMemoryLimit(-1) == math.MaxInt64 {
+		panic("app.MCP in production requires a memory limit: set GOMEMLIMIT=400MiB")
+	}
+	if !strings.HasPrefix(entry.path, "/") {
+		panic("app.MCP path " + entry.path + " must start with /")
+	}
+	// mux records a bad template on the route, which then never matches.
+	if err := mux.NewRouter().Path(entry.path).GetError(); err != nil {
+		panic("app.MCP path " + entry.path + " does not parse as a route: " + err.Error())
+	}
+	// mux redirects a path cleanPath changes and matches the decoded path,
+	// so a connector at either is never reached.
+	if strings.Contains(entry.path, "%") || cleanPath(entry.path) != entry.path {
+		panic("app.MCP path " + entry.path + " must be a clean path with no %")
+	}
+	for _, public := range signIn.PublicPaths() {
+		if entry.path == public {
+			panic("app.MCP path " + entry.path + " is a public path")
+		}
+	}
+
+	// Match returns false on a method mismatch when MethodNotAllowedHandler
+	// is nil, so the mismatch counts whatever Match returned.
+	probe := &nethttp.Request{Method: nethttp.MethodPost, URL: &url.URL{Path: entry.path}, Header: nethttp.Header{}}
+	var m mux.RouteMatch
+	if (router.Match(probe, &m) && m.MatchErr == nil) || m.MatchErr == mux.ErrMethodMismatch {
+		panic("app.MCP path " + entry.path + " is already answered by a route on the router")
+	}
+
+	if len(entry.toolSets) == 0 {
+		panic("app.MCP has no tool set")
+	}
+	if entry.info.Name == "" {
+		panic("app.MCP Info.Name is empty")
+	}
+	if entry.info.Version == "" {
+		panic("app.MCP Info.Version is empty")
+	}
+	for _, set := range entry.toolSets {
+		v := reflect.ValueOf(set)
+		if set == nil || v.Kind() != reflect.Ptr || v.IsNil() || v.Elem().Kind() != reflect.Struct {
+			panic(fmt.Sprintf("app.MCP tool set %T is not a pointer to a struct", set))
+		}
+	}
+	for _, set := range entry.toolSets {
+		injectFields(log, singletons, reflect.ValueOf(set).Elem())
+	}
+
+	var tools []mcp.Tool
+	for _, set := range entry.toolSets {
+		tools = append(tools, set.Tools()...)
+	}
+	h := mcp.NewHandler(log, entry.info, tools)
+
+	log.Info("route: ", "path", entry.path, "method", nethttp.MethodPost)
+	return router.Handle(entry.path, h).Methods(nethttp.MethodPost)
+}
+
+// cleanPath is gorilla/mux v1.8.1's rule: path.Clean, keeping a trailing
+// slash.
+func cleanPath(p string) string {
+	cleaned := path.Clean(p)
+	if strings.HasSuffix(p, "/") && cleaned != "/" {
+		cleaned += "/"
+	}
+	return cleaned
+}
+
+// connectorMatch reports whether the router hands a request to route: route
+// matches it and the router picks route first. It is nil for a nil route.
+func connectorMatch(router *mux.Router, route *mux.Route) func(*nethttp.Request) bool {
+	if route == nil {
+		return nil
+	}
+	return func(r *nethttp.Request) bool {
+		var own, first mux.RouteMatch
+		return route.Match(r, &own) && router.Match(r, &first) && first.Route == route
+	}
 }
 
 // publicPathDispatch answers the exact public paths itself, before any app

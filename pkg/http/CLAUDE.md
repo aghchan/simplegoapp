@@ -8,6 +8,10 @@ body) → `this.Problem(w, r, err)` for every failure (typed `apierror` values
 keep their status; unknown errors are logged with request ID and masked as
 500). Never write JSON or call http.Error directly.
 
+`apierror.Unavailable` (503 `unavailable`) and `apierror.TooLarge` (413
+`payload_too_large`) refuse a request on load and on size; a header such as
+`Retry-After` is set by the caller before `apierror.Write`.
+
 ## Pitfalls
 
 - `RegisterCodec` at startup only — the registry is unsynchronized.
@@ -58,4 +62,30 @@ keep their status; unknown errors are logged with request ID and masked as
   param-binding failures regress to plaintext.
 - Streaming (SSE/Flusher) is unsupported: the timeout middleware buffers
   responses; only websocket upgrades bypass (case-insensitive Upgrade check).
+  The connector's requests skip `TimeoutMW` too, and `pkg/mcp` runs
+  `Buffered` inside its reader place instead.
+- `Buffered(d, log)` is `TimeoutMW`'s body: the handler runs on a goroutine
+  into a buffer with deadline `d`; the buffer is copied out, or
+  `apierror.Timeout()` written when the deadline comes first. `TimeoutMW(d)` is
+  its `Upgrade` check plus `Buffered(d, nil)`. One lock decides which side of
+  the cut a panic is on. With nil, a panic before the cut is raised again on
+  the caller's goroutine and one after it is dropped. With a log, every panic
+  is logged at Error, never raised: `panic before timeout` (then `Buffered`
+  writes the `500` problem `Recover` writes) or `panic after timeout`, each
+  with `request_id`, `panic_type` (`%T`) and `stack` (at most 32 frames, one
+  `<function> <file>:<line>` a line), never the value. `http.ErrAbortHandler`
+  before the cut is raised again in both modes; after the cut it is dropped
+  in both, and with a log it writes no line.
+- `Buffered`'s cut is the context's end, not only the timer: when the
+  handler returns with its context already done (the deadline passed, or the
+  client went away), that is the cut, even if the handler returned first,
+  and the answer is the `504`, not what the handler buffered.
+- `afterBuffered` is a test hook, nil in production. Only the package's
+  `TestMain` writes it, once, before `m.Run()`; a test never does. A test that
+  waits on it registers a run (`newRun`) and tags its request with it.
+- `RequestID` keeps the first `X-Request-Id` header (`Header.Get`) only when it
+  is 1-64 bytes, each in `A-Z a-z 0-9 . _ -`; anything else, or no header,
+  gets 16 random hex digits. The id reaches the response header, the context
+  and every log line, so an unchecked value would be a log-injection and
+  reflection channel.
 - Recover never rewrites a committed response and re-panics ErrAbortHandler.

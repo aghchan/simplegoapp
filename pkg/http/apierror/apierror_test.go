@@ -93,3 +93,15 @@ func TestUnavailable(t *testing.T) {
 		t.Fatalf("got %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestTooLarge(t *testing.T) {
+	e := TooLarge("x")
+	if e.Status != 413 || e.Code != "payload_too_large" || e.Detail != "x" {
+		t.Fatalf("got %+v", e)
+	}
+	rec := httptest.NewRecorder()
+	Write(rec, httptest.NewRequest("POST", "/", nil), e)
+	if rec.Code != 413 || !strings.Contains(rec.Body.String(), `"code":"payload_too_large"`) {
+		t.Fatalf("got %d %s", rec.Code, rec.Body.String())
+	}
+}

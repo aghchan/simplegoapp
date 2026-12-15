@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -490,4 +491,78 @@ func TestA11DispatchEdgeRequests(t *testing.T) {
 		"Access-Control-Request-Method": "GET",
 	})
 	expectStatus(t, w, 204, "preflight on metadata")
+}
+
+func TestL1RequestIDMarkers(t *testing.T) {
+	resource := "https://a.example/v1/mcp"
+	long := strings.Repeat("LONGMARKER", 7)[:65]
+	short := "SHORT:MARKER"
+	idRe := regexp.MustCompile(`^[0-9a-f]{16}$`)
+
+	good, goodRec, iss := newSignInApp(t, resource, true)
+	token := validToken(iss, resource, nil)
+
+	down := authtest.NewIssuer(t)
+	downH, downRec := buildApp(t, down, resource, true)
+	down.Down()
+	downToken := validToken(down, resource, nil)
+
+	type call struct {
+		name   string
+		h      nethttp.Handler
+		auth   map[string]string
+		status int
+	}
+	calls := []call{
+		{"200", good, bearer(token), 200},
+		{"401", good, bearer("not-a-token"), 401},
+		{"503", downH, bearer(downToken), 503},
+	}
+	for _, c := range calls {
+		for _, marker := range []string{long, short} {
+			hdr := map[string]string{"X-Request-Id": marker}
+			for k, v := range c.auth {
+				hdr[k] = v
+			}
+			w := do(c.h, "GET", "/pair", hdr)
+			expectStatus(t, w, c.status, c.name+" "+marker)
+			if id := w.Header().Get("X-Request-Id"); !idRe.MatchString(id) {
+				t.Errorf("%s %q: response X-Request-Id %q, want 16 hex digits", c.name, marker, id)
+			}
+			if strings.Contains(w.Body.String(), marker) {
+				t.Errorf("%s: marker %q in body", c.name, marker)
+			}
+			for k, vs := range w.Header() {
+				for _, v := range vs {
+					if strings.Contains(v, marker) {
+						t.Errorf("%s: marker %q in header %s", c.name, marker, k)
+					}
+				}
+			}
+		}
+	}
+	for _, line := range append(goodRec.lines(), downRec.lines()...) {
+		if strings.Contains(line, long) || strings.Contains(line, short) {
+			t.Errorf("marker in log line %q", line)
+		}
+	}
+
+	for _, id := range []string{"abc-123_X.y", strings.Repeat("a", 64)} {
+		hdr := bearer(token)
+		hdr["X-Request-Id"] = id
+		w := do(good, "GET", "/pair", hdr)
+		expectStatus(t, w, 200, "control "+id)
+		if got := w.Header().Get("X-Request-Id"); got != id {
+			t.Errorf("control %q: response header %q", id, got)
+		}
+		found := false
+		for _, line := range goodRec.lines() {
+			if strings.HasPrefix(line, "request") && strings.HasSuffix(line, id) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("control %q: no request line ends with its request_id", id)
+		}
+	}
 }

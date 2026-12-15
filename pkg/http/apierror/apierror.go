@@ -32,6 +32,9 @@ func Internal(detail string) *Error { return &Error{Status: 500, Code: "internal
 func Unavailable(detail string) *Error {
 	return &Error{Status: 503, Code: "unavailable", Detail: detail}
 }
+func TooLarge(detail string) *Error {
+	return &Error{Status: 413, Code: "payload_too_large", Detail: detail}
+}
 func MethodNotAllowed() *Error {
 	return &Error{Status: 405, Code: "method_not_allowed", Detail: "method not allowed"}
 }
