@@ -120,10 +120,12 @@ func (this *App) runMigrations(models []interface{}) {
 // With a connector, the timeout slot lets the connector's requests past
 // TimeoutMW, since pkg/mcp cuts them itself.
 //
-// An app with a page or the sign-in callback gets three wrappers more, and
+// An app with a page or the sign-in callback gets four wrappers more, and
 // any other app none: logPathMW outside the whole chain, so every layer,
-// Recover included, reads the logged path from its own request; publicSkip
-// around the auth slot; and uncleanNotFound around the inner handler.
+// Recover included, reads the logged path from its own request;
+// publicTimeout around the timeout slot, so a page's or the callback's
+// request is cut whatever its Upgrade header; publicSkip around the auth
+// slot; and uncleanNotFound around the inner handler.
 func (this *App) Handler() http.Handler {
 	authMW := pkghttp.Auth()
 	if this.signIn != nil {
@@ -135,6 +137,7 @@ func (this *App) Handler() http.Handler {
 	}
 	inner := this.inner
 	if this.isPublic != nil {
+		timeout = publicTimeout(this.isPublic, this.budget, timeout)
 		authMW = publicSkip(this.isPublic, authMW)
 		inner = uncleanNotFound(inner)
 	}
@@ -165,6 +168,26 @@ func skipConnector(isConnector func(*http.Request) bool, timeout pkghttp.Middlew
 				return
 			}
 			cut.ServeHTTP(w, r)
+		})
+	}
+}
+
+// publicTimeout sends a request for which isPublic is true, a page's or the
+// callback's own, through Buffered whatever its headers, and every other
+// request through timeout. TimeoutMW lets an Upgrade: websocket request past
+// the cut, and a public request needs no token, so without this any caller
+// could lift the budget from a page or the callback. It wraps the whole slot,
+// skipConnector included, so a public request never meets either bypass.
+func publicTimeout(isPublic func(*http.Request) bool, budget time.Duration, timeout pkghttp.Middleware) pkghttp.Middleware {
+	return func(next http.Handler) http.Handler {
+		cut := pkghttp.Buffered(budget, nil)(next)
+		other := timeout(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if isPublic(r) {
+				cut.ServeHTTP(w, r)
+				return
+			}
+			other.ServeHTTP(w, r)
 		})
 	}
 }

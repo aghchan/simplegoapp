@@ -23,7 +23,7 @@ Startup: main.go gets host and port from `app.ListenAddr` (reads `HOST` and
    `/health` and the metadata paths itself), `connectorMatch`'s
    `isConnector`, `logged`, `isPublic` and `budget`, then runs migrations.
 
-`Handler()` wraps `inner` in the middleware chain, plus the three page
+`Handler()` wraps `inner` in the middleware chain, plus the four page
 wrappers when `isPublic` is set, and `Run()` serves it.
 
 The router's order is load-bearing: the app's routes, the connector, the
@@ -145,8 +145,13 @@ and a route that wins the match before a page is never public.
   the connector path under a condition included, keeps `TimeoutMW`. Under
   `TimeoutMW` a connector answer would leave its place once buffered, so a
   client that does not read would hold memory outside the places.
-- With a page or the callback (`App.isPublic != nil`), `Handler()` adds three
+- With a page or the callback (`App.isPublic != nil`), `Handler()` adds four
   wrappers, and with neither it adds none, so the chain is the one above:
+  - `publicTimeout(this.isPublic, this.budget, timeout)` wraps the whole
+    timeout slot, `skipConnector` included: a public request always goes
+    through `pkghttp.Buffered(this.budget, nil)`, since `TimeoutMW` lets an
+    `Upgrade: websocket` request past the cut and a page needs no token;
+    every other request meets the slot exactly as above.
   - `logPathMW(this.logged)` wraps the whole chain, outside `RequestID`. It
     stores `logPath` of the request as it arrived with `pagectx.WithLogPath`.
     It must stay outermost: `RequestLogger` and `Recover` read the logged

@@ -44,7 +44,8 @@ docs/superpowers/specs/2026-11-27-web-sign-in-and-pages-design.md §2.
 - `SignedIn` must be safe to run twice for the same `Subject`: two returns of
   one code can both reach WorkOS.
 - `SignedIn` and `Failed` honour their context's deadline; one that ignores
-  it runs into the `504`.
+  it runs into the `504`. A page's and the callback's requests are always
+  cut at the budget: an `Upgrade: websocket` header does not lift it.
 
 ## Never spend
 
