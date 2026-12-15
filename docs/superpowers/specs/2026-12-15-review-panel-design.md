@@ -420,59 +420,79 @@ That is 4.3 M a run. The `after` copy's two runs are 8.6 M, and 17.3 M when `bef
 Panel: BLD, GOAL, QLT, SCL, INF, SEC, FUN. Why: full design with no screen.
 
 Round 1:
-- BLD-1 S1 fails on gold-coast's Owns line, which quotes "Scaling" a second time
-- BLD-2 The six case files cannot be written: revision, round, changed and lenses are not given
-- BLD-3 The result file's schema is left open, though the reuse rule reads its `before` field, and "newest" is undefined
-- BLD-4 The success line compares "main's lower run", but recall is one both-runs value and duplicates have no comparison
-- BLD-5 Merged ids have no closing ending, and the patrol reads any other ending as open (granite-chief.md:30)
-- BLD-6 The verifier's re-rank of blocking to note is in no decision, and nothing records its reason
-- BLD-7 Which lenses a re-check dispatches, and what `Challenges` holds, after a merge or a drop
-- BLD-8 Verify runs after every round in the skill, but once per round with a challenge in Scaling
-- BLD-9 "A JSON object in the verifier's form" does not say whether the id-coverage rule is checked
-- BLD-10 The brake's evidence counts every challenge; its rule counts blocking ones on Changed headings
-- BLD-11 The brake's counting basis and what "go on" does are left open
-- BLD-12 Nothing says what the author does with `testNotes`, or how a line ends
-- BLD-13 A note answered by revision breaks quorum, which notes are said never to hold
-- BLD-14 magic-carpet and bluebird are re-checked every round: an unlisted choice against goal 4
-- BLD-15 Retained cross-heading lines (builder.md:11, summit-six.md:10, mainline.md:6) have no delete, keep or move
-- GOAL-1 The success line never measures the stated problem, tokens and slowness
-- GOAL-2 Success claims no owner hand step, but each repository's REVIEW.md PR must be merged by someone
-- GOAL-3 The anti-goal "the lens sees every drop" is contradicted by the re-check dispatch rule
-- GOAL-4 §3 (REVIEW.md block, hook, /code-review before every PR) is not justified by the Problem
-- GOAL-5 One verifier per round is not shown to beat owners and severity alone
-- GOAL-6 A non-goal and a decision defer to "the owner questions", which the design lacks
-- GOAL-7 Goal 1 cites a list of overlaps that "Fit with existing features" does not hold
-- GOAL-8 §3 ships a design-gate exemption and a patrol change no goal asks for
-- GOAL-9 A standing eval run for every lens or contract PR is not weighed against the token problem
-- QLT-1 The patrol template change omits its TS test (design.test.ts) and cites :28 for a rule at :30
-- QLT-2 panel-eval ships in the plugin to every account but works only inside this repository
-- QLT-3 The API-contract rebuild check moves from corduroy line 9 to builder, which gets no line for it
-- QLT-4 The check for existing config keys a design touches is dropped from every lens
-- QLT-5 /code-review and REVIEW.md are added beside the planned Corduroy code stage without dividing the work
-- QLT-6 The hook tests' helpers cannot run H1 and H2, and CLAUDE_PROJECT_DIR leaks from the environment
-- SCL-1 The eval token estimate comes from a 44 KB design; the cases read 166-406 KB designs
-- SCL-2 The verifier's cost per round and its inline Returns payload are unstated and unbounded
-- SCL-3 Counted once per round as the skill states, the verifier raises the connector's dispatches above today's
-- SCL-4 The hook's check-then-open-PR has no guard against duplicate PRs
+- BLD-1 S1 fails on gold-coast's Owns line, which quotes "Scaling" a second time: revised Fit with existing features
+- BLD-2 The six case files cannot be written: revision, round, changed and lenses are not given: revised Fit with existing features
+- BLD-3 The result file's schema is left open, though the reuse rule reads its `before` field, and "newest" is undefined: revised Fit with existing features
+- BLD-4 The success line compares "main's lower run", but recall is one both-runs value and duplicates have no comparison: revised Why, Fit with existing features
+- BLD-5 Merged ids have no closing ending, and the patrol reads any other ending as open (granite-chief.md:30): revised Fit with existing features
+- BLD-6 The verifier's re-rank of blocking to note is in no decision, and nothing records its reason: revised Fit with existing features
+- BLD-7 Which lenses a re-check dispatches, and what `Challenges` holds, after a merge or a drop: revised Fit with existing features
+- BLD-8 Verify runs after every round in the skill, but once per round with a challenge in Scaling: revised Fit with existing features
+- BLD-9 "A JSON object in the verifier's form" does not say whether the id-coverage rule is checked: revised Fit with existing features
+- BLD-10 The brake's evidence counts every challenge; its rule counts blocking ones on Changed headings: revised Fit with existing features
+- BLD-11 The brake's counting basis and what "go on" does are left open: revised Fit with existing features
+- BLD-12 Nothing says what the author does with `testNotes`, or how a line ends: revised Fit with existing features
+- BLD-13 A note answered by revision breaks quorum, which notes are said never to hold: revised Fit with existing features
+- BLD-14 magic-carpet and bluebird are re-checked every round: an unlisted choice against goal 4: revised Fit with existing features, Decisions
+- BLD-15 Retained cross-heading lines (builder.md:11, summit-six.md:10, mainline.md:6) have no delete, keep or move: revised Fit with existing features
+- GOAL-1 The success line never measures the stated problem, tokens and slowness: revised Why
+- GOAL-2 Success claims no owner hand step, but each repository's REVIEW.md PR must be merged by someone: revised Fit with existing features
+- GOAL-3 The anti-goal "the lens sees every drop" is contradicted by the re-check dispatch rule: revised Goals, non-goals, anti-goals
+- GOAL-4 §3 (REVIEW.md block, hook, /code-review before every PR) is not justified by the Problem: revised Why, Decisions
+- GOAL-5 One verifier per round is not shown to beat owners and severity alone: revised Approaches, Decisions
+- GOAL-6 A non-goal and a decision defer to "the owner questions", which the design lacks: revised Goals, non-goals, anti-goals, Decisions
+- GOAL-7 Goal 1 cites a list of overlaps that "Fit with existing features" does not hold: revised Fit with existing features, How we'll know it works
+- GOAL-8 §3 ships a design-gate exemption and a patrol change no goal asks for: revised Delivery
+- GOAL-9 A standing eval run for every lens or contract PR is not weighed against the token problem: revised Decisions
+- QLT-1 The patrol template change omits its TS test (design.test.ts) and cites :28 for a rule at :30: revised Fit with existing features
+- QLT-2 panel-eval ships in the plugin to every account but works only inside this repository: revised Fit with existing features
+- QLT-3 The API-contract rebuild check moves from corduroy line 9 to builder, which gets no line for it: revised Fit with existing features
+- QLT-4 The check for existing config keys a design touches is dropped from every lens: revised Fit with existing features
+- QLT-5 /code-review and REVIEW.md are added beside the planned Corduroy code stage without dividing the work: revised Fit with existing features, Delivery, Decisions
+- QLT-6 The hook tests' helpers cannot run H1 and H2, and CLAUDE_PROJECT_DIR leaks from the environment: revised Fit with existing features
+- SCL-1 The eval token estimate comes from a 44 KB design; the cases read 166-406 KB designs: revised Scaling
+- SCL-2 The verifier's cost per round and its inline Returns payload are unstated and unbounded: revised Scaling
+- SCL-3 Counted once per round as the skill states, the verifier raises the connector's dispatches above today's: revised Approaches
+- SCL-4 The hook's check-then-open-PR has no guard against duplicate PRs: revised Fit with existing features
 - SCL-5 The cost of /code-review high per PR is unstated, and one repo's PR rate is applied to every repo
-- SCL-6 testdata/panel-eval/results/ grows one file per qualifying PR with no retention rule
-- INF-1 No unit price or monthly total for the panel, verifier, eval or /code-review
-- INF-2 The eval estimate comes from a 400-line design, and the case table lists no lenses
-- INF-3 Unlisted run dependencies: CLAUDE_PROJECT_DIR, a network fetch of PR refs, the Agent tool's models
-- INF-4 No cap or plan-limit check on the eval, the panel loop or /code-review
+- SCL-6 testdata/panel-eval/results/ grows one file per qualifying PR with no retention rule: revised Fit with existing features
+- INF-1 No unit price or monthly total for the panel, verifier, eval or /code-review: revised Scaling
+- INF-2 The eval estimate comes from a 400-line design, and the case table lists no lenses: revised Scaling
+- INF-3 Unlisted run dependencies: CLAUDE_PROJECT_DIR, a network fetch of PR refs, the Agent tool's models: revised Infrastructure and dependencies
+- INF-4 No cap or plan-limit check on the eval, the panel loop or /code-review: revised Fit with existing features
 - INF-5 No way to switch off /code-review or undo copied REVIEW.md blocks on rollback
-- SEC-1 `Standard: review block` waives the patrol, and nothing checks the text between the markers
-- SEC-2 "A PR cannot steer its own review" fails: Important leans on CLAUDE.md read from the branch under review
-- SEC-3 The hook reads REVIEW.md with no size or file-type bound, and a FIFO or huge file stalls every session start
-- SEC-4 Which repositories the hook may direct Claude to push a PR to is unstated
-- FUN-1 S1 fails against the design's own lens text: "Scaling" is quoted on two Owns lines
+- SEC-1 `Standard: review block` waives the patrol, and nothing checks the text between the markers: revised Fit with existing features
+- SEC-2 "A PR cannot steer its own review" fails: Important leans on CLAUDE.md read from the branch under review: revised Security
+- SEC-3 The hook reads REVIEW.md with no size or file-type bound, and a FIFO or huge file stalls every session start: revised Fit with existing features
+- SEC-4 Which repositories the hook may direct Claude to push a PR to is unstated: revised Fit with existing features
+- FUN-1 S1 fails against the design's own lens text: "Scaling" is quoted on two Owns lines: revised Fit with existing features
 - FUN-2 Goals 2, 4 and 5 are proved only by string pins; no test runs routing, closing sweep, brake or quorum
-- FUN-3 E1's noise and duplicate comparisons cannot fail: before counts every challenge, after only kept blocking ones
-- FUN-4 E1's pass line and the recall definition disagree, and the holdout rests on two known points
-- FUN-5 "Hook cannot read a file: rules unchanged" is false for an unreadable REVIEW.md, and no test covers it
-- FUN-6 H1-H3 skip the stale case: a REVIEW.md holding an older or edited block
-- FUN-7 The hook reads the working tree, so older branches trigger duplicate PRs after a merge
-- FUN-8 The rollback row is false: reverting §2 also reverts the patrol's new endings
-- FUN-9 Three failure rows rest on behaviour no test or check enforces
-- FUN-10 No evidence a reviewer can see that /code-review high ran
-- FUN-11 The brake's evidence uses a different count from the brake's rule
+- FUN-3 E1's noise and duplicate comparisons cannot fail: before counts every challenge, after only kept blocking ones: revised Fit with existing features
+- FUN-4 E1's pass line and the recall definition disagree, and the holdout rests on two known points: revised Why, Fit with existing features
+- FUN-5 "Hook cannot read a file: rules unchanged" is false for an unreadable REVIEW.md, and no test covers it: revised Fit with existing features
+- FUN-6 H1-H3 skip the stale case: a REVIEW.md holding an older or edited block: revised Fit with existing features
+- FUN-7 The hook reads the working tree, so older branches trigger duplicate PRs after a merge: revised Fit with existing features
+- FUN-8 The rollback row is false: reverting §2 also reverts the patrol's new endings: revised Failure and rollback
+- FUN-9 Three failure rows rest on behaviour no test or check enforces: revised Failure and rollback
+- FUN-10 No evidence a reviewer can see that /code-review high ran: revised Fit with existing features
+- FUN-11 The brake's evidence uses a different count from the brake's rule: revised Fit with existing features
+
+Round 2:
+- BLD-16 result.json's hashes have no byte-exact definition, and the skill never says how Claude computes them
+- BLD-17 "Round 12 or later" counts absolute round numbers, which never restart on a revised design
+- BLD-18 The block refresh edits REVIEW.md in a code PR, which the patrol flags as work outside the design
+- GOAL-10 The eval gates Answer, Re-check and Quorum changes with a run that exercises only Sweep
+- GOAL-11 The rules.md block-refresh line serves no goal and adds a remote fetch to every session's rules
+- QLT-7 Design-shapes' Sign-off line still puts test notes in the PR, though every note now closes in its round
+- QLT-8 testdata/panel-eval/ and .claude/skills/panel-eval/ get no CLAUDE.md
+- SCL-7 The eval's 100,000 base is below Builder's measured 112,861, and "run" names two spans under one ceiling
+- INF-6 The block refresh fetches raw.githubusercontent.com, which Infrastructure does not list
+- INF-7 The 20 M ceiling sits 2.7 M over the heaviest invocation and discards the whole run when hit
+- SEC-5 `Review:` answers to unfixed Important findings go into PR descriptions with no rule on secrets or open holes
+- FUN-12 The eval gate has no allowance for run-to-run spread, and E0 gates main against itself
+- FUN-13 Duplicates, the stated problem, are gated by hand only
+- FUN-14 In this repository the refresh line contradicts S8 whenever a PR changes block.md
+- FUN-15 A fetched block with a wrong body or broken markers has no stated behaviour
+- FUN-16 No row for a case commit that cannot be fetched
+- FUN-17 Noise on healthy quorum cases counts real defects, so a sharper panel can fail the gate
+- FUN-18 Success "every code PR carries a Review: line" is shown only by a text pin
