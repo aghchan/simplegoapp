@@ -3,19 +3,28 @@
 ## Expected flow
 
 Startup: main.go gets host and port from `app.ListenAddr` (reads `HOST` and
-`PORT`), then passes routes and constructors → `takeMCP` first takes the
-`app.MCP` entry, if any, out of the routes slice, and `takePages` the
-`app.Page` entries and the `app.WebSignIn` entry → resolver.go topo-sorts
-(Kahn) and calls each constructor once → router.go injects singletons into
-controller fields by type → after the router is built, `mountConnector`
-checks the entry, injects its tool sets, adds `POST <path>` serving
-`mcp.NewHandler` and returns that route, which `connectorMatch` turns into
-`App.isConnector` → `mountPages` mounts each page in slice order and, last,
-`GET /auth/web/callback`, and returns the logged-route list and `isPublic`
-(`App.logged`, `App.isPublic`; both nil with no page and no entry) → `mount`
-returns the router, or, with `auth.NewService` registered, the public-path
-dispatch that answers `/health` and the metadata paths itself → `Handler()`
-wraps that (`App.inner`) in the middleware chain, and `Run()` serves it.
+`PORT`), then passes routes and constructors to `NewApp`:
+
+1. `takeMCP` takes the `app.MCP` entry, if any, out of the routes slice, and
+   `takePages` the `app.Page` entries and the `app.WebSignIn` entry, raising
+   the mistakes the slice alone shows.
+2. resolver.go topo-sorts (Kahn) and calls each constructor once.
+3. `newRouter` injects singletons into controller fields by type and mounts
+   the app's routes, then `/health`.
+4. `mountConnector` checks the `app.MCP` entry, injects its tool sets and adds
+   `POST <path>` serving `mcp.NewHandler`, returning that route.
+5. `NewApp` copies `timeoutBudget` into `budget`, and `mountPages` checks
+   that web sign-in and the `app.WebSignIn` entry go together, then mounts
+   each page in slice order and, last, `GET /auth/web/callback` (built with
+   `budget`), returning the logged-route list and `isPublic`; both nil, with
+   the router untouched, when there is no page and no entry.
+6. `App` keeps `mount`'s result as `inner` (the router, or, with
+   `auth.NewService` registered, the public-path dispatch that answers
+   `/health` and the metadata paths itself), `connectorMatch`'s
+   `isConnector`, `logged`, `isPublic` and `budget`, then runs migrations.
+
+`Handler()` wraps `inner` in the middleware chain, plus the three page
+wrappers when `isPublic` is set, and `Run()` serves it.
 
 The router's order is load-bearing: the app's routes, the connector, the
 pages, then the callback. A page never takes a path an earlier route serves,
@@ -50,46 +59,20 @@ and a route that wins the match before a page is never public.
   body is capped at 64 KiB, and a `POST`'s form is parsed into `r.PostForm`
   before the controller runs (`413 request body too large`, `415 form body
   must be application/x-www-form-urlencoded`, `400 malformed form body`).
-  `takePages` raises, per entry in slice order and in this order:
-  - `app.Page path <path>: controller must be a non-nil pointer to a struct, got <type>`
-  - `app.Page path <path> must start with /`
-  - `app.Page path <path> does not parse as a route: <error>`
-  - `app.Page path <path> holds <character>, which a page path's fixed text cannot hold`
-    (only the bytes net/url keeps as sent, and no `%`)
-  - `app.Page path <path> must be a clean path`
-  - `app.Page path <path> has a variable in its first segment`
-  - `app.Page path <path>: <type> has neither GET nor POST`
-  - `app.Page path <path>: <type> has <PUT|DELETE|SOCKET>; a page has only GET and POST`
-  - `field <Name> of <type> is <pkg>.<Type>, which a page or app.WebSignIn value never holds`
-    (`llm.Service`, `llm.ChatService`, `decide.Service`, compared as text so
-    `app` imports neither package)
-  - `app.Page paths <earlier> and <later> are the same template` (variable
-    names do not count, patterns do)
-- `app.WebSignIn`: at most one (`app.WebSignIn registered twice`), a non-nil
-  pointer to a struct implementing `auth.WebSignInResult` (`app.WebSignIn
-  value <type> must be a non-nil pointer to a struct implementing
-  auth.WebSignInResult`), with the same field rule as a page.
-- `mountPages` raises, in this order:
-  - `app.WebSignIn requires auth.NewService in the service list`
-  - `app.WebSignIn requires auth_client_id: web sign-in is off`
-  - `auth_client_id is set but the routes have no app.WebSignIn entry`
-  - `StrictSlash is refused in an app with a page or the callback: route
-    <path regexp>`, for the router's flag or any route's, subrouters
-    included: its `301` copies the path and the query into `Location`.
-  - per page, each checked, injected and mounted before the next: `app.Page
-    path <path> is a public path`; `app.Page path <path> matches the
-    connector path <connector path>`; `app.Page path <path> is already
-    served by an earlier route for <METHOD>`; then `injectFields`' messages
-  - `/auth/web/callback is already answered by a route on the router`; then
-    `injectFields`' messages for the `app.WebSignIn` value; then
-    `auth.WebCallback`'s own (`auth: WebCallback budget must be at least 8s`).
+  `takePages` and `mountPages` stop startup on each page or web sign-in
+  registration mistake; app/page/CLAUDE.md lists their messages in order.
 - The page clash check probes the router with the page's template text as
   the path, once per method the page has; a route of another method is no
   clash (a `GET /about` page beside an API `POST /about`). It tests that one
   path, so an earlier route, an earlier page included, whose pattern rejects
   the template text is not reported and serves every path it matches in
   place of the page (`GET /invite/{id:[0-9a-f]{32}}` beside a page at
-  `/invite/{code}`), with sign-in still applied to it.
+  `/invite/{code}`), with sign-in still applied to it. The probe carries no
+  host, header or query and goes over plain http, so, as for the
+  connector's, a route whose `Host`, `Headers`, `Queries`, `Schemes` or
+  `MatcherFunc` condition it fails is not seen either. The callback's check
+  probes `GET /auth/web/callback` the same way and, like the connector's,
+  counts a route of any method.
 - In an app with a page or the callback, a path `mux` would clean (`unclean`:
   empty, no leading `/`, `//`, `/./`, `/../`, or ending in `/.` or `/..`)
   gets the `404` `no such route`, with no `Location` and no `instance`, where
@@ -134,18 +117,26 @@ and a route that wins the match before a page is never public.
   and any other method with the `405` problem. Nothing at startup reports such
   a route.
 - All registration mistakes panic at startup with named messages; keep it
-  that way when editing. Two are not reported: the `/health` and metadata
-  route above, and an earlier route whose pattern rejects the text the page
-  probe tests (the page clash check above).
+  that way when editing. The stated misses, each described above, are not
+  reported: an app route on `/health` or a metadata path; a route the
+  connector's or the callback's probe does not meet; and an earlier route,
+  an earlier page included, that the page probe does not meet, whether its
+  pattern rejects the template text (`[0-9]+` or `[0-9a-z]+` before a page
+  at `/files/{n:[0-9]+}`) or the probe fails one of its conditions. Each
+  serves the paths it matches in place of the framework's route, the
+  connector, the page or the callback, with sign-in still applied to it.
 - Middleware chain order in app.go Handler() is load-bearing (logging outside
   recovery; CORS outside timeout) — do not reorder without reading the
   rationale in docs/superpowers/specs/2026-07-14-api-standard-design.md §5.
   Its auth slot holds the sign-in service's middleware, or `pkghttp.Auth()`
   when none is registered. The budget is the package variable
-  `timeoutBudget` (10 s), which `NewApp` copies once into `App.budget`;
-  `Handler()` gives that to `TimeoutMW` and `mountPages` gave it to the
-  sign-in callback, so the two cannot disagree. Its `TimeoutMW` slot holds
-  `pkghttp.TimeoutMW(this.budget)`, or, with an `app.MCP` entry,
+  `timeoutBudget` (10 s), which `NewApp` reads once, before `mountPages`,
+  into `App.budget`; `Handler()` gives that to `TimeoutMW` and `mountPages`
+  to `auth.WebCallback`, so the two cannot disagree. The callback refuses a
+  budget under 8 s and ends `SignedIn`'s context at `budget` − 2 s and
+  `Failed`'s at `budget` − 1 s, so both end before the `504`. A test that
+  replaces `timeoutBudget` after `NewApp` changes neither. Its `TimeoutMW`
+  slot holds `pkghttp.TimeoutMW(this.budget)`, or, with an `app.MCP` entry,
   `skipConnector(this.isConnector, pkghttp.TimeoutMW(this.budget))`: a
   request the router hands the connector (`connectorMatch`: the connector's
   route matches it and `router.Match` picks that route first) goes straight

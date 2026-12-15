@@ -151,8 +151,9 @@ own pages (`app.Page`); the app learns who it was once, through its
 `WebSignInResult`. `pkg/auth` keeps no session: everything the callback
 needs travels in one sealed cookie. Wiring: `auth.NewService` in the service
 slice and `app.WebSignIn(&signin.Result{})` in the routes; `mountPages`
-mounts `GET /auth/web/callback` with `WebCallback(value, App.budget)` after
-every page. A page's `GET` calls `BeginWebSignIn(w, r, data)`.
+(app/router.go) mounts `GET /auth/web/callback` with `WebCallback(value,
+App.budget)`, under the page mark, after every page and without a token. A
+page's `GET` calls `BeginWebSignIn(w, r, data)`.
 
 ### Config
 
@@ -185,7 +186,9 @@ auth_client_id`; `auth: auth_web_secret must be set with auth_client_id`;
 production auth_workos_base_url must start with https://`. `WebCallback`
 panics when it is called, at startup from `mountPages`, never per request:
 `auth: WebCallback budget must be at least 8s`, then, with web sign-in off,
-`auth: WebCallback needs auth_client_id`.
+`auth: WebCallback needs auth_client_id` (which `mountPages` never reaches:
+it stops first with `app.WebSignIn requires auth_client_id: web sign-in is
+off`).
 
 | secret | issued or made by | to rotate |
 |---|---|---|
@@ -315,7 +318,7 @@ https.
 
 ### Logs
 
-Each outcome logs a fixed message with `request_id`, plus `reason` (cookie
+Each failure logs a fixed message with `request_id`, plus `reason` (cookie
 failures), `error` (the checked `error` value), `status` and `error_class`
 (exchange failures), or `panic` (a `runtime.Error` only). Never logged:
 codes, cookies, `state`, the verifier, tokens, `error_description`, the

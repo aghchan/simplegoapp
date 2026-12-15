@@ -18,7 +18,8 @@ Owner's one-time setup: claude.ai → Customize → Plugins → Add → Add mark
 
 - **New public endpoint:** edit `api/v1/openapi.yml` → `make api` → implement
   the generated `ServerInterface` on a controller → register with `app.Spec`
-  in main.go. Never hand-register public routes. See api/CLAUDE.md.
+  in main.go. Never hand-register public API routes; pages use `app.Page`.
+  See api/CLAUDE.md.
 - **New service:** `Service` interface + unexported `service` struct +
   `NewService` constructor whose params declare its dependencies → add the
   constructor to the service slice in main.go. See domain/CLAUDE.md.
@@ -32,15 +33,19 @@ Owner's one-time setup: claude.ai → Customize → Plugins → Add → Add mark
 Go style is not restated here — `~/.claude/go-style-CLAUDE.md` owns it,
 receivers and comment policy included.
 
-- Errors to clients are always RFC 9457 problem+json via `apierror` — never
-  hand-rolled JSON or `http.Error`.
+- Errors to API clients are always RFC 9457 problem+json via `apierror` —
+  never hand-rolled JSON or `http.Error`; a page renders its own HTML screens
+  with `RenderPage`, and errors around it stay problem+json.
 - main.go is the only composition root: routes, service constructors, config
   struct, DB models all declared there.
 - Sign-in is `auth.NewService` in the service slice. Every route except
-  `/health` and the metadata paths then needs a bearer token; handlers read the
+  `/health`, the metadata paths, the pages (`app.Page`) and
+  `/auth/web/callback` then needs a bearer token; handlers read the
   caller with `auth.FromContext` (`ok == false` means no verified caller:
   refuse). **Ownership rule:** sign-up is open, so a
   valid token only says who the caller is, and every record a handler reads or
   writes is checked against `Identity.Subject`. See pkg/auth/CLAUDE.md.
+- Pages (server-rendered HTML, `app.Page`) and web sign-in
+  (`app.WebSignIn`): see app/page/CLAUDE.md.
 - Every directory embodying a distinct pattern carries a CLAUDE.md with the
   context needed to extend it; adding a new pattern includes writing one.

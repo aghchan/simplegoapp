@@ -13,7 +13,7 @@ Role id: corduroy. Challenge ids: QLT-<n>.
 - `pkg/` never imports `domain/` or `app/`.
 - Two services that depend on each other: the resolver cannot order them → `flaw`.
 - `main.go` is the only composition root. Routes, service constructors, config struct or DB models declared elsewhere → `flaw`.
-- `app/controller/` holds HTTP handlers only. Business logic there → `flaw`.
-- Client errors are RFC 9457 problem+json via `apierror`. A hand-rolled error body or `http.Error` → `flaw`.
-- A public endpoint outside `api/v1/openapi.yml` and `app.Spec` → `flaw`.
+- `app/controller/` and `app/page/` hold HTTP handlers only. Business logic there → `flaw`.
+- Errors to API clients are RFC 9457 problem+json via `apierror`; a page renders its own HTML screens with `RenderPage`. A hand-rolled error body or `http.Error` → `flaw`.
+- A public API endpoint outside `api/v1/openapi.yml` and `app.Spec` → `flaw`. Pages registered with `app.Page` are the exception.
 - A new service without a `Service` interface, an unexported `service` struct and a `NewService` constructor added to main.go's service slice → `flaw`.
