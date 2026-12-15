@@ -123,10 +123,10 @@ func TestH3FullPlacesGate(t *testing.T) {
 	readers.Store(40)
 	hook.Enter()
 	hook.Enter()
-	s := full.sample(goalBytes, osTotal)
+	s := full.sample(metricsSource(goalBytes, osTotal))
 	time.Sleep(20 * time.Millisecond)
-	if peaks := s.stop(); peaks[0] != 0 || peaks[1] != 0 {
-		t.Fatalf("figures kept before every handler was entered: %v", peaks)
+	if peaks, all := s.stop(); peaks[0] != 0 || peaks[1] != 0 || all[0] == 0 {
+		t.Fatalf("figures kept before every handler was entered: %v (every read: %v)", peaks, all)
 	}
 	if full.held() || !open() {
 		t.Fatal("with 2 of 3 entered: held, or the clients may read")
@@ -145,8 +145,8 @@ func TestH3FullPlacesGate(t *testing.T) {
 	if !full.held() {
 		t.Fatal("seen held, then not")
 	}
-	s = full.sample(goalBytes, osTotal)
-	if peaks := s.stop(); peaks[0] == 0 || peaks[1] == 0 {
+	s = full.sample(metricsSource(goalBytes, osTotal))
+	if peaks, _ := s.stop(); peaks[0] == 0 || peaks[1] == 0 {
 		t.Fatalf("figures not kept once held: %v", peaks)
 	}
 
@@ -161,6 +161,36 @@ func TestH3FullPlacesGate(t *testing.T) {
 	}
 }
 
+// TestH3FullPlacesKeepsAfter40 drives the full-places sampler with a source
+// that reads high while fewer than 40 places are held and low from then on:
+// the peak it reports is the low one, the high one only among every read.
+func TestH3FullPlacesKeepsAfter40(t *testing.T) {
+	const high, low = 900, 100
+	var readers atomic.Int64
+	hook := &measure.Hook{}
+	hook.SetReaders(func() int { return int(readers.Load()) })
+	hook.Enter()
+	full := newFullPlaces(hook, 1, time.Now().Add(time.Hour))
+	values := make([]uint64, 1)
+	source := func() []uint64 {
+		values[0] = high
+		if readers.Load() == places {
+			values[0] = low
+		}
+		return values
+	}
+
+	readers.Store(places - 1)
+	s := full.sample(source)
+	time.Sleep(20 * time.Millisecond)
+	readers.Store(places)
+	time.Sleep(20 * time.Millisecond)
+	kept, all := s.stop()
+	if kept[0] != low || all[0] != high {
+		t.Fatalf("kept peak %d, every read %d; want %d and %d", kept[0], all[0], low, high)
+	}
+}
+
 const firstInProcess = "MCPTEST_FIRST_IN_PROCESS"
 
 // TestH3FullPlacesFigures checks the full-places figures against what the
@@ -169,7 +199,7 @@ const firstInProcess = "MCPTEST_FIRST_IN_PROCESS"
 // rise.
 func TestH3FullPlacesFigures(t *testing.T) {
 	if os.Getenv(firstInProcess) == "" {
-		cmd := exec.Command(os.Args[0], "-test.run=^TestH3FullPlacesFigures$", "-test.count=1", "-test.v")
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestH3FullPlacesFigures$", "-test.count=1", "-test.v", "-test.timeout=5m")
 		cmd.Env = append(os.Environ(), firstInProcess+"=1")
 		out, err := cmd.CombinedOutput()
 		t.Logf("in its own process:\n%s", out)
@@ -187,12 +217,17 @@ func TestH3FullPlacesFigures(t *testing.T) {
 		defer s.close()
 		return s.measure(discard{}, testInfo, []mcp.Tool{emptyTool[bigIn]("big")}, Heaviest[bigIn](t, "big"))
 	}()
+	after := readMetrics(osTotal)[0]
 	goal, total := s.before[0], s.before[1]
-	t.Logf("before the 32: goal %d, total %d; GoalPeak %d, OSPeak %d, Baseline %d", goal, total, heap.GoalPeak, heap.OSPeak, heap.Baseline)
-	if heap.GoalPeak <= goal || heap.GoalPeak > 1<<30 {
-		t.Fatalf("GoalPeak %d, want above the %d goal before the 32 and under 1 GiB", heap.GoalPeak, goal)
+	t.Logf("before the 32: goal %d, total %d; GoalPeak %d (every read %d), OSPeak %d (every read %d), total after %d, Baseline %d",
+		goal, total, heap.GoalPeak, s.unfiltered[0], heap.OSPeak, s.unfiltered[1], after, heap.Baseline)
+	// The 40 answers, at least 256 KiB each, are live together once every
+	// place is held, so the goal rises by at least their size.
+	if low := goal + places*256<<10; heap.GoalPeak < low || heap.GoalPeak > s.unfiltered[0] {
+		t.Fatalf("GoalPeak %d, want from %d (the goal before the 32 and 40 answers) to %d (the peak over every read)", heap.GoalPeak, low, s.unfiltered[0])
 	}
-	if heap.OSPeak <= total || total < heap.Baseline {
-		t.Fatalf("OSPeak %d, want above the %d taken before the 32, itself at least Baseline %d", heap.OSPeak, total, heap.Baseline)
+	// The memory from the OS never falls.
+	if heap.OSPeak <= total || heap.OSPeak > after || total < heap.Baseline {
+		t.Fatalf("OSPeak %d, want above the %d taken before the 32 (itself at least Baseline %d) and at most the %d after", heap.OSPeak, total, heap.Baseline, after)
 	}
 }

@@ -122,6 +122,9 @@ type session struct {
 	// before is the heap goal and the memory from the OS just before the 32
 	// reading clients are sent, which the full-places peaks cannot be under.
 	before []uint64
+	// unfiltered is the full-places sampler's peaks over every read, before
+	// and after the 40 are held.
+	unfiltered []uint64
 }
 
 func (this *session) serve(log logger.Logger, info mcp.Info, tools []mcp.Tool) {
@@ -165,9 +168,10 @@ func (this *session) eachAlone(args []Args) (worst Args, peak, baseline uint64) 
 
 		runtime.GC()
 		floor := readMetrics(heapLive)[0]
-		s := startSampling(nil, heapLive)
+		s := startSampling(nil, metricsSource(heapLive))
 		status := this.post(token, body)
-		live := s.stop()[0]
+		peaks, _ := s.stop()
+		live := peaks[0]
 
 		if this.hook.Entered() != entered+1 {
 			this.t.Fatalf("mcptest: tool %s %s body did not reach the handler: status %d", a.Tool, a.Rule, status)
@@ -205,9 +209,10 @@ func (this *session) everyPlace(worst Args) (goal, os uint64) {
 	for i := range heldResults {
 		tokens = append(tokens, this.token(fmt.Sprintf("s%d", 1+i/placesPerOwner)))
 	}
-	full := newFullPlaces(this.hook, this.hook.Entered()+heldResults, time.Now().Add(waitLimit))
+	holdFrom := this.hook.Entered()
+	full := newFullPlaces(this.hook, holdFrom+heldResults, time.Now().Add(waitLimit))
 	this.before = readMetrics(goalBytes, osTotal)
-	s := full.sample(goalBytes, osTotal)
+	s := full.sample(metricsSource(goalBytes, osTotal))
 	var wg sync.WaitGroup
 	for _, token := range tokens {
 		wg.Add(1)
@@ -221,18 +226,32 @@ func (this *session) everyPlace(worst Args) (goal, os uint64) {
 		wg.Wait()
 		close(answered)
 	}()
-	<-full.read
+	// The sampler decides; this is the backstop should it never run.
+	select {
+	case <-full.read:
+	case <-time.After(waitLimit + time.Second):
+		full.decide()
+	}
+	late := false
 	if full.seen.Load() {
 		select {
 		case <-answered:
 		case <-time.After(waitLimit):
+			late = true
 		}
 	}
-	peaks := s.stop()
-	this.unstick(answered, body)
+	peaks, all := s.stop()
+	this.unfiltered = all
+	entered := this.hook.Entered() - holdFrom
+	if this.unstick(answered, body) > 0 {
+		late = true
+	}
 	<-answered
 	if !full.seen.Load() {
-		this.t.Fatalf("mcptest: tool %s %s body: reader places did not reach %d (%d held)", worst.Tool, worst.Rule, places, full.most.Load())
+		this.t.Fatalf("mcptest: tool %s %s body: reader places did not reach %d (%d held), %d of %d handlers entered", worst.Tool, worst.Rule, places, full.most.Load(), entered, heldResults)
+	}
+	if late {
+		this.t.Fatalf("mcptest: tool %s %s body: with every place held, the %d held calls did not all return a result within %v", worst.Tool, worst.Rule, heldResults, waitLimit)
 	}
 
 	this.closeQuiet()
@@ -243,36 +262,41 @@ func (this *session) everyPlace(worst Args) (goal, os uint64) {
 
 // unstick releases a hold that cannot fill, because some of the 32 never
 // reached the handler or never returned a result, so no handler stays in
-// Result. It is done once the 32 are answered and only the 8 quiet places are
-// held; until then, every 100 ms, it sends one more call of body from a
-// subject of its own, at most 32. Every request is bounded by the client's
-// time limit.
-func (this *session) unstick(answered <-chan struct{}, body []byte) {
+// Result. It is done once the 32 are answered and no place is held but the 8
+// quiet ones and its own calls'. It gives that a second, then every 100 ms
+// sends one more call of body from a subject of its own, at most 32, and
+// returns how many it sent. Every request is bounded by the client's time
+// limit.
+func (this *session) unstick(answered <-chan struct{}, body []byte) int {
+	var sending atomic.Int64
 	done := func() bool {
 		select {
 		case <-answered:
-			return this.hook.Readers() <= placesPerOwner
+			return int64(this.hook.Readers())-sending.Load() <= placesPerOwner
 		default:
 			return false
 		}
+	}
+	for settle := time.Now().Add(time.Second); !done() && time.Now().Before(settle); {
+		time.Sleep(time.Millisecond)
 	}
 	var fills sync.WaitGroup
 	defer fills.Wait()
 	for i := range heldResults {
 		if done() {
-			return
-		}
-		time.Sleep(fillEvery)
-		if done() {
-			return
+			return i
 		}
 		token := this.token(fmt.Sprintf("fill%d", i))
 		fills.Add(1)
+		sending.Add(1)
 		go func() {
 			defer fills.Done()
+			defer sending.Add(-1)
 			this.post(token, body)
 		}()
+		time.Sleep(fillEvery)
 	}
+	return heldResults
 }
 
 // fullPlaces decides when every place is held: once all 32 handlers are
@@ -306,21 +330,26 @@ func (this *fullPlaces) held() bool {
 	}
 	if this.hook.Entered() < this.entered {
 		if !time.Now().Before(this.deadline) {
-			this.once.Do(func() { close(this.read) })
+			this.decide()
 		}
 		return false
 	}
 	if readers == places {
 		this.seen.Store(true)
 	}
-	this.once.Do(func() { close(this.read) })
+	this.decide()
 	return this.seen.Load()
 }
 
-// sample samples names from now on, keeping only what is read once every
-// place has been seen held.
-func (this *fullPlaces) sample(names ...string) *sampling {
-	return startSampling(this.held, names...)
+// sample samples read from now on, keeping only what is read once every place
+// has been seen held.
+func (this *fullPlaces) sample(read func() []uint64) *sampling {
+	return startSampling(this.held, read)
+}
+
+// decide lets the reading clients read, if the sampler has not already.
+func (this *fullPlaces) decide() {
+	this.once.Do(func() { close(this.read) })
 }
 
 func (this *session) setStandIn(a Args) {
@@ -529,27 +558,44 @@ func readMetrics(names ...string) []uint64 {
 	return out
 }
 
-// sampling reads metrics every 100 µs on its own goroutine and keeps each
-// one's peak over the samples keep allows (every sample when keep is nil).
+// sampling reads its source every 100 µs on its own goroutine and keeps each
+// value's peak twice: over every read, and over the reads keep allows (every
+// read when keep is nil).
 type sampling struct {
 	done  chan struct{}
-	ended chan []uint64
+	ended chan [2][]uint64
 }
 
-func startSampling(keep func() bool, names ...string) *sampling {
-	this := &sampling{done: make(chan struct{}), ended: make(chan []uint64, 1)}
+// metricsSource reads names from runtime/metrics into one slice it reuses.
+func metricsSource(names ...string) func() []uint64 {
 	samples := make([]metrics.Sample, len(names))
 	for i, n := range names {
 		samples[i].Name = n
 	}
-	peaks := make([]uint64, len(names))
-	take := func() {
-		if keep != nil && !keep() {
-			return
-		}
+	values := make([]uint64, len(names))
+	return func() []uint64 {
 		metrics.Read(samples)
 		for i, s := range samples {
-			peaks[i] = max(peaks[i], s.Value.Uint64())
+			values[i] = s.Value.Uint64()
+		}
+		return values
+	}
+}
+
+func startSampling(keep func() bool, read func() []uint64) *sampling {
+	this := &sampling{done: make(chan struct{}), ended: make(chan [2][]uint64, 1)}
+	var kept, all []uint64
+	take := func() {
+		ok := keep == nil || keep()
+		values := read()
+		if all == nil {
+			kept, all = make([]uint64, len(values)), make([]uint64, len(values))
+		}
+		for i, v := range values {
+			all[i] = max(all[i], v)
+			if ok {
+				kept[i] = max(kept[i], v)
+			}
 		}
 	}
 	take()
@@ -558,7 +604,7 @@ func startSampling(keep func() bool, names ...string) *sampling {
 			select {
 			case <-this.done:
 				take()
-				this.ended <- peaks
+				this.ended <- [2][]uint64{kept, all}
 				return
 			case <-time.After(sampleEvery):
 				take()
@@ -568,10 +614,12 @@ func startSampling(keep func() bool, names ...string) *sampling {
 	return this
 }
 
-// stop ends the sampling and returns the peaks.
-func (this *sampling) stop() []uint64 {
+// stop ends the sampling and returns the kept peaks and the peaks over every
+// read.
+func (this *sampling) stop() (kept, all []uint64) {
 	close(this.done)
-	return <-this.ended
+	ended := <-this.ended
+	return ended[0], ended[1]
 }
 
 // discard is the logger RequestHeap serves with: it keeps nothing.

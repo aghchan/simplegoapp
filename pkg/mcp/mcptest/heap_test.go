@@ -302,6 +302,43 @@ func TestH3StuckHoldFailsInTime(t *testing.T) {
 	settled(t, before)
 }
 
+// Every place is held, but one of the 32 calls fails instead of returning a
+// result: it keeps its place until all 32 are in and the count has been read,
+// then errors. The 31 others wait in the hold, which cannot fill. The run must
+// fail, not report figures, in bounded time and with nothing left running.
+func TestH3LateAnswerFails(t *testing.T) {
+	before := runtime.NumGoroutine()
+	var failed atomic.Bool
+	// Entered by then: one call alone, the 8 quiet clients, and the 32.
+	const allIn = 1 + 8 + 32
+	late := mcp.NewTool(spec("late"), func(ctx context.Context, in bigIn) (empty, error) {
+		h := measure.Current.Load()
+		id, _ := auth.FromContext(ctx)
+		if h == nil || id.Subject < "s1" || id.Subject > "s4" || h.Entered() < 2 || !failed.CompareAndSwap(false, true) {
+			return empty{}, nil
+		}
+		for deadline := time.Now().Add(waitLimit); h.Entered() < allIn && time.Now().Before(deadline); {
+			time.Sleep(time.Millisecond)
+		}
+		time.Sleep(time.Second)
+		return empty{}, errors.New("late")
+	})
+	began := time.Now()
+	heap, failure := requestHeapTB(t, []mcp.Tool{late}, Heaviest[bigIn](t, "late"))
+	took := time.Since(began)
+	t.Logf("failed after %v: %s", took, failure)
+	if want := "mcptest: tool late string body: with every place held, the 32 held calls did not all return a result within 10s"; failure != want {
+		t.Fatalf("failure = %q, want %q", failure, want)
+	}
+	if limit := waitLimit + clientLimit; took > limit {
+		t.Fatalf("the run took %v, over %v", took, limit)
+	}
+	if !reflect.DeepEqual(heap, Heap{}) {
+		t.Fatalf("a failed run returned %+v", heap)
+	}
+	settled(t, before)
+}
+
 func TestH3Bound(t *testing.T) {
 	if got := (Heap{PeakLive: 3, Baseline: 5}).Bound(); got != 2*40*3+5 {
 		t.Fatalf("Bound = %d, want 245", got)
