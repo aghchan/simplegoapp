@@ -42,17 +42,20 @@ its acceptance, before it deploys, and holds `Heap.Bound()` (2 × 40 ×
   8 clients that never read and 32 handlers held to return together. That
   needs answers big enough to stay in their places through 16 KiB socket
   buffers; a worst body whose answer is small fails with
-  `mcptest: tool <name> <rule> body: reader places did not reach <n> (<held> held)`.
+  `mcptest: tool <name> <rule> body: reader places did not reach 8 (<held> held)`,
+  and one whose 40 places are never all held with
+  `mcptest: tool <name> <rule> body: reader places did not reach 40 (<held> held), <e> of 32 handlers entered`.
   The 32 reading clients read their answers once all 32 handlers have been
   entered, when the 40 places are counted, or once 10 s have passed without;
   the heap goal and the memory from the OS are kept only from the moment the
   count reads 40.
 - Every body must reach the handler (`mcptest: tool <name> <rule> body did not reach the handler: status <code>`),
   and the worst body's calls must succeed. A hold armed over calls that
-  never reach `Result` cannot fill: `RequestHeap` then sends one more call of
-  the worst body every 100 ms, up to 32, until the held handlers are released,
-  and fails: with the places message, which adds how many of the 32 handlers
-  were entered, when the 40 were never counted, or with
+  never reach `Result` cannot fill. When any of the 32 answers is not a 200
+  (a 200 is written only after its call has left `Result`), `RequestHeap`
+  sends one more call of the worst body every 100 ms, up to 32, until the held
+  handlers are released, and fails: with the 40-places message when the 40
+  were never counted, or with
   `mcptest: tool <name> <rule> body: with every place held, the 32 held calls did not all return a result within 10s`
   when they were. If those calls fail too, the held handlers stay parked and
   the run also reports `mcptest: reader places did not empty (<n> held)`.

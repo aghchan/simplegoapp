@@ -125,6 +125,8 @@ type session struct {
 	// unfiltered is the full-places sampler's peaks over every read, before
 	// and after the 40 are held.
 	unfiltered []uint64
+	// released is how many calls unstick sent to release a held handler.
+	released int
 }
 
 func (this *session) serve(log logger.Logger, info mcp.Info, tools []mcp.Tool) {
@@ -214,11 +216,14 @@ func (this *session) everyPlace(worst Args) (goal, os uint64) {
 	this.before = readMetrics(goalBytes, osTotal)
 	s := full.sample(metricsSource(goalBytes, osTotal))
 	var wg sync.WaitGroup
+	var unanswered atomic.Int64 // answers other than a 200 read in full
 	for _, token := range tokens {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			this.postAfter(token, body, full.read)
+			if !this.postAfter(token, body, full.read) {
+				unanswered.Add(1)
+			}
 		}()
 	}
 	answered := make(chan struct{})
@@ -232,21 +237,19 @@ func (this *session) everyPlace(worst Args) (goal, os uint64) {
 	case <-time.After(waitLimit + time.Second):
 		full.decide()
 	}
-	late := false
-	if full.seen.Load() {
-		select {
-		case <-answered:
-		case <-time.After(waitLimit):
-			late = true
-		}
-	}
+	// Every answer comes: a held call's after the hold releases, or as the
+	// cut's 504, and each request is bounded by the client's limit.
+	<-answered
 	peaks, all := s.stop()
 	this.unfiltered = all
 	entered := this.hook.Entered() - holdFrom
-	if this.unstick(answered, body) > 0 {
-		late = true
+	// A 200 is written only once its call has left Result, or never reached
+	// it, so with 32 of them no held handler waits. Any other answer may
+	// leave one waiting on a hold that cannot fill.
+	late := unanswered.Load() > 0
+	if late {
+		this.released = this.unstick(body)
 	}
-	<-answered
 	if !full.seen.Load() {
 		this.t.Fatalf("mcptest: tool %s %s body: reader places did not reach %d (%d held), %d of %d handlers entered", worst.Tool, worst.Rule, places, full.most.Load(), entered, heldResults)
 	}
@@ -262,20 +265,16 @@ func (this *session) everyPlace(worst Args) (goal, os uint64) {
 
 // unstick releases a hold that cannot fill, because some of the 32 never
 // reached the handler or never returned a result, so no handler stays in
-// Result. It is done once the 32 are answered and no place is held but the 8
-// quiet ones and its own calls'. It gives that a second, then every 100 ms
+// Result. It runs only once the 32 are answered and some answer was not a 200.
+// It is done once no place is held but the 8 quiet ones and its own calls'.
+// It gives that a second, then every 100 ms
 // sends one more call of body from a subject of its own, at most 32, and
 // returns how many it sent. Every request is bounded by the client's time
 // limit.
-func (this *session) unstick(answered <-chan struct{}, body []byte) int {
+func (this *session) unstick(body []byte) int {
 	var sending atomic.Int64
 	done := func() bool {
-		select {
-		case <-answered:
-			return int64(this.hook.Readers())-sending.Load() <= placesPerOwner
-		default:
-			return false
-		}
+		return int64(this.hook.Readers())-sending.Load() <= placesPerOwner
 	}
 	for settle := time.Now().Add(time.Second); !done() && time.Now().Before(settle); {
 		time.Sleep(time.Millisecond)
@@ -387,15 +386,17 @@ func (this *session) post(token string, body []byte) int {
 	return resp.StatusCode
 }
 
-// postAfter sends body and reads the answer once read is closed.
-func (this *session) postAfter(token string, body []byte, read <-chan struct{}) {
+// postAfter sends body and reads the answer once read is closed. It reports
+// whether the answer was a 200 read in full.
+func (this *session) postAfter(token string, body []byte, read <-chan struct{}) bool {
 	resp, err := this.client.Do(this.request(token, body))
 	if err != nil {
-		return
+		return false
 	}
 	defer resp.Body.Close()
 	<-read
-	_, _ = io.Copy(io.Discard, resp.Body)
+	_, err = io.Copy(io.Discard, resp.Body)
+	return err == nil && resp.StatusCode == http.StatusOK
 }
 
 // sendQuiet writes the request on a connection with a 16 KiB receive buffer

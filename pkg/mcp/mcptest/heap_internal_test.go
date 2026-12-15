@@ -1,6 +1,7 @@
 package mcptest
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -193,6 +194,10 @@ func TestH3FullPlacesKeepsAfter40(t *testing.T) {
 
 const firstInProcess = "MCPTEST_FIRST_IN_PROCESS"
 
+// riseShare is, in tenths, the share of a figure's measured rise its
+// full-places peak must carry.
+const riseShare = 9
+
 // TestH3FullPlacesFigures checks the full-places figures against what the
 // process held just before the 32 were sent. It runs in a process of its own,
 // where its RequestHeap is the first, so the memory from the OS has room to
@@ -208,19 +213,14 @@ func TestH3FullPlacesFigures(t *testing.T) {
 		}
 		return
 	}
-	hook := &measure.Hook{}
-	if !measure.Current.CompareAndSwap(nil, hook) {
-		t.Fatal("measure.Current already set")
-	}
-	s := &session{t: t, hook: hook, gcPercent: -2}
-	heap := func() Heap {
-		defer s.close()
-		return s.measure(discard{}, testInfo, []mcp.Tool{emptyTool[bigIn]("big")}, Heaviest[bigIn](t, "big"))
-	}()
+	heap, s := measured(t, []mcp.Tool{emptyTool[bigIn]("big")}, Heaviest[bigIn](t, "big"))
 	after := readMetrics(osTotal)[0]
 	goal, total := s.before[0], s.before[1]
 	t.Logf("before the 32: goal %d, total %d; GoalPeak %d (every read %d), OSPeak %d (every read %d), total after %d, Baseline %d",
 		goal, total, heap.GoalPeak, s.unfiltered[0], heap.OSPeak, s.unfiltered[1], after, heap.Baseline)
+	if s.released != 0 {
+		t.Fatalf("a healthy run sent %d release calls", s.released)
+	}
 	// The 40 answers, at least 256 KiB each, are live together once every
 	// place is held, so the goal rises by at least their size.
 	if low := goal + places*256<<10; heap.GoalPeak < low || heap.GoalPeak > s.unfiltered[0] {
@@ -229,5 +229,43 @@ func TestH3FullPlacesFigures(t *testing.T) {
 	// The memory from the OS never falls.
 	if heap.OSPeak <= total || heap.OSPeak > after || total < heap.Baseline {
 		t.Fatalf("OSPeak %d, want above the %d taken before the 32 (itself at least Baseline %d) and at most the %d after", heap.OSPeak, total, heap.Baseline, after)
+	}
+	// The peaks come after the 40 are held, so each figure carries nearly all
+	// of the rise measured in this run: 0.9 of it leaves a tenth for a peak
+	// reached before the count read 40, while a fixed figure cannot follow a
+	// rise that moves about 18% between runs.
+	if low := goal + riseShare*(s.unfiltered[0]-goal)/10; heap.GoalPeak < low {
+		t.Fatalf("GoalPeak %d, want at least %d, 0.9 of the rise from %d to %d", heap.GoalPeak, low, goal, s.unfiltered[0])
+	}
+	if low := total + riseShare*(after-total)/10; heap.OSPeak < low {
+		t.Fatalf("OSPeak %d, want at least %d, 0.9 of the rise from %d to %d", heap.OSPeak, low, total, after)
+	}
+}
+
+// measured runs requestHeap's flow on a session the test keeps, so it can
+// read what the session saw.
+func measured(t *testing.T, tools []mcp.Tool, args []Args) (Heap, *session) {
+	t.Helper()
+	hook := &measure.Hook{}
+	if !measure.Current.CompareAndSwap(nil, hook) {
+		t.Fatal("measure.Current already set")
+	}
+	s := &session{t: t, hook: hook, gcPercent: -2}
+	defer s.close()
+	return s.measure(discard{}, testInfo, tools, args), s
+}
+
+// TestH3SlowHealthyRunReleasesNothing: handlers that take their time but all
+// return a result are a healthy run. It succeeds, and no release call is sent.
+func TestH3SlowHealthyRunReleasesNothing(t *testing.T) {
+	slow := mcp.NewTool(spec("slow"), func(ctx context.Context, in bigIn) (empty, error) {
+		if h := measure.Current.Load(); h != nil && h.Entered() > 1+placesPerOwner {
+			time.Sleep(2 * time.Second)
+		}
+		return empty{}, nil
+	})
+	heap, s := measured(t, []mcp.Tool{slow}, Heaviest[bigIn](t, "slow"))
+	if s.released != 0 || heap.GoalPeak == 0 {
+		t.Fatalf("released %d, GoalPeak %d", s.released, heap.GoalPeak)
 	}
 }
