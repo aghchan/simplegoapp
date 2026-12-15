@@ -13,6 +13,7 @@ import (
 	"time"
 
 	pkghttp "github.com/aghchan/simplegoapp/pkg/http"
+	"github.com/aghchan/simplegoapp/pkg/mcp/internal/wire"
 )
 
 const capBytes = 262144
@@ -127,7 +128,7 @@ func awaitStatus(t *testing.T, ch <-chan *http.Response, status int) {
 func TestM8BodySize(t *testing.T) {
 	c := newConnector(t, echoTool())
 	call := func(text string) string {
-		return toolCall("echo", `{"text":"`+text+`","nested":{"flag":true}}`)
+		return wire.ToolCall("echo", `{"text":"`+text+`","nested":{"flag":true}}`)
 	}
 	pad := strings.Repeat("a", capBytes-len(call("")))
 	atCap, overCap := call(pad), call(pad+"a")

@@ -15,6 +15,7 @@ import (
 	"github.com/aghchan/simplegoapp/pkg/auth"
 	"github.com/aghchan/simplegoapp/pkg/auth/authtest"
 	"github.com/aghchan/simplegoapp/pkg/logger"
+	"github.com/aghchan/simplegoapp/pkg/mcp/internal/wire"
 )
 
 const testResource = "https://a.example/mcp"
@@ -118,21 +119,9 @@ func (this *connector) post(subject, body string) *httptest.ResponseRecorder {
 	return w
 }
 
-func rpc(method, params string) string {
-	s := `{"jsonrpc":"2.0","id":1,"method":"` + method + `"`
-	if params != "" {
-		s += `,"params":` + params
-	}
-	return s + `}`
-}
+func rpc(method, params string) string { return wire.Request(method, params) }
 
-func toolCall(name, args string) string {
-	p := `{"name":"` + name + `"`
-	if args != "" {
-		p += `,"arguments":` + args
-	}
-	return rpc("tools/call", p+`}`)
-}
+func toolCall(name, args string) string { return wire.ToolCall(name, args) }
 
 type callResult struct {
 	IsError    bool
