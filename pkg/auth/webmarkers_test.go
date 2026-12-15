@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -130,12 +131,15 @@ func TestG1AuthMarkers(t *testing.T) {
 			ft := newFlowTest(t)
 			state := ft.b.begin(t, ft.svc, testData)
 			cookie := ft.b.cookies[flowCookieName]
+			// Opened before the run, which may move the clock past expiry.
+			f, reason := ft.svc.openFlow(cookie)
+			if reason != "" {
+				t.Fatalf("the begin's cookie does not open: %s", reason)
+			}
+			verifier := base64.RawURLEncoding.EncodeToString(f.verifier[:])
 			rec := tt.run(t, ft, state)
 
-			markers := append([]string{cookie, state}, g1Markers...)
-			for _, seen := range ft.fake.exchanges() {
-				markers = append(markers, seen.body["code_verifier"])
-			}
+			markers := append([]string{cookie, state, verifier}, g1Markers...)
 			wantNoMarkers(t, ft.log, rec, markers)
 
 			calls := ft.result.recorded()

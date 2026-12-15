@@ -352,6 +352,11 @@ func TestW5ErrorParam(t *testing.T) {
 	})
 }
 
+// errorClassField is the exchange line's error_class key and its value as the
+// recording logger writes them, so a row matches its class and not the words
+// of the message.
+func errorClassField(class string) string { return fmt.Sprint("error_class", class) }
+
 // padTo pads the JSON answer body with trailing spaces to n bytes.
 func padTo(body string, n int) []byte {
 	return append([]byte(body), bytes.Repeat([]byte(" "), n-len(body))...)
@@ -377,13 +382,13 @@ func TestW6Exchange(t *testing.T) {
 		}, []string{"200"}},
 		{"65,537 bytes", func(_ *testing.T, ft *flowTest) {
 			ft.fake.configure(func(f *fakeWorkOS) { f.body = padTo(fakeAnswer, 65537) })
-		}, []string{"200", "too large"}},
+		}, []string{"200", errorClassField("too large")}},
 		{"stalled body", func(_ *testing.T, ft *flowTest) {
 			ft.fake.configure(func(f *fakeWorkOS) { f.mode = "stall" })
-		}, []string{"200", "ended"}},
+		}, []string{"200", errorClassField("ended")}},
 		{"hangs up", func(_ *testing.T, ft *flowTest) {
 			ft.fake.configure(func(f *fakeWorkOS) { f.mode = "hangup" })
-		}, []string{"failed"}},
+		}, []string{errorClassField("failed")}},
 		{"302", func(t *testing.T, ft *flowTest) {
 			second := newFakeWorkOS(t)
 			t.Cleanup(func() { wantRequests(t, second, 0) })
@@ -418,7 +423,7 @@ func TestW6Exchange(t *testing.T) {
 		wantAnswer(t, rec, "/failed")
 		wantCleared(t, rec)
 		ft.result.wantOnly(t, failed(FailUnavailable, testData))
-		logHas(t, ft.log, "ended")
+		logHas(t, ft.log, errorClassField("ended"))
 	})
 
 	t.Run("65,536 bytes", func(t *testing.T) {
@@ -438,7 +443,7 @@ func TestW6Exchange(t *testing.T) {
 		wantAnswer(t, rec, "/failed")
 		wantCleared(t, rec)
 		ft.result.wantOnly(t, failed(FailUnavailable, testData))
-		logHas(t, ft.log, "not sent")
+		logHas(t, ft.log, errorClassField("not sent"))
 		logLacks(t, ft.log, "refused", "dial", "127.0.0.1")
 	})
 }
@@ -452,11 +457,11 @@ func TestW6StatusFirst(t *testing.T) {
 		{"400 and 65,537 bytes", func(f *fakeWorkOS) {
 			f.status = http.StatusBadRequest
 			f.body = padTo(fakeAnswer, 65537)
-		}, []string{"400", "too large"}},
+		}, []string{"400", errorClassField("too large")}},
 		{"400 and a stalled body", func(f *fakeWorkOS) {
 			f.status = http.StatusBadRequest
 			f.mode = "stall"
-		}, []string{"400", "ended"}},
+		}, []string{"400", errorClassField("ended")}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -630,6 +635,9 @@ func TestW18Deadlines(t *testing.T) {
 	off := NewService(authtest.NewIssuer(t).Config(testResource), &recordingLogger{})
 	if msg := panicMessage(t, func() { off.WebCallback(newResultRecorder(), 10*time.Second) }); msg != "auth: WebCallback needs auth_client_id" {
 		t.Fatalf("WebCallback with web sign-in off panic = %v", msg)
+	}
+	if msg := panicMessage(t, func() { off.WebCallback(newResultRecorder(), 7*time.Second) }); msg != "auth: WebCallback budget must be at least 8s" {
+		t.Fatalf("WebCallback(7s) with web sign-in off panic = %v, want the budget message first", msg)
 	}
 }
 
