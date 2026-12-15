@@ -73,6 +73,145 @@ func takeMCP(routes []interface{}) (*mcpRoute, []interface{}) {
 	return entry, rest
 }
 
+// pageRoute is an app.Page entry. methods holds GET and POST as the
+// controller has them, in that order; prefix is splitTemplate's.
+type pageRoute struct {
+	path       string
+	controller interface{}
+	prefix     string
+	methods    []string
+}
+
+type webSignInRoute struct {
+	result interface{}
+}
+
+// Page registers a server-rendered page at path: the controller's exported
+// fields are injected, and its value-receiver GET and POST methods serve the
+// page without a token. It checks nothing; NewApp does.
+func Page(path string, controller interface{}) interface{} {
+	return pageRoute{path: path, controller: controller}
+}
+
+// WebSignIn registers the app's web sign-in result, a struct pointer
+// implementing auth.WebSignInResult whose exported fields are injected. It
+// checks nothing; NewApp does.
+func WebSignIn(result interface{}) interface{} {
+	return webSignInRoute{result: result}
+}
+
+// takePages returns the app.Page entries in order, the app.WebSignIn entry,
+// nil when there is none, and the other routes in order in a new slice. It
+// raises the registration mistakes the slice alone shows.
+func takePages(routes []interface{}) ([]*pageRoute, *webSignInRoute, []interface{}) {
+	var pages []*pageRoute
+	var regexps []string
+	var signIn *webSignInRoute
+	var rest []interface{}
+	for _, route := range routes {
+		switch entry := route.(type) {
+		case pageRoute:
+			page, expr := checkPage(entry)
+			for i, earlier := range regexps {
+				if earlier == expr {
+					panic("app.Page paths " + pages[i].path + " and " + page.path + " are the same template")
+				}
+			}
+			pages = append(pages, page)
+			regexps = append(regexps, expr)
+		case webSignInRoute:
+			if signIn != nil {
+				panic("app.WebSignIn registered twice")
+			}
+			v := reflect.ValueOf(entry.result)
+			if _, ok := entry.result.(auth.WebSignInResult); !ok ||
+				v.Kind() != reflect.Ptr || v.IsNil() || v.Elem().Kind() != reflect.Struct {
+				panic(fmt.Sprintf(
+					"app.WebSignIn value %T must be a non-nil pointer to a struct implementing auth.WebSignInResult",
+					entry.result,
+				))
+			}
+			checkPageFields(v.Elem().Type())
+			signIn = &entry
+		default:
+			rest = append(rest, route)
+		}
+	}
+	return pages, signIn, rest
+}
+
+// checkPage raises the slice-only mistakes of one app.Page entry, messages
+// 1-9 in order, and returns the entry with its prefix and methods filled in
+// and the path regexp mux builds for its template, in which variable names
+// vanish and patterns stay.
+func checkPage(entry pageRoute) (*pageRoute, string) {
+	path := entry.path
+	v := reflect.ValueOf(entry.controller)
+	if entry.controller == nil || v.Kind() != reflect.Ptr || v.IsNil() || v.Elem().Kind() != reflect.Struct {
+		panic(fmt.Sprintf("app.Page path %s: controller must be a non-nil pointer to a struct, got %T", path, entry.controller))
+	}
+	if !strings.HasPrefix(path, "/") {
+		panic("app.Page path " + path + " must start with /")
+	}
+	sample, prefix, err := splitTemplate(path)
+	if err != nil {
+		panic("app.Page path " + path + " does not parse as a route: " + err.Error())
+	}
+	// splitTemplate accepts what mux refuses, such as {} or a pattern that
+	// does not compile.
+	expr, err := mux.NewRouter().NewRoute().Path(path).GetPathRegexp()
+	if err != nil {
+		panic("app.Page path " + path + " does not parse as a route: " + err.Error())
+	}
+	for _, c := range sample {
+		if c >= 0x80 || !pagePathChar(byte(c)) {
+			panic(fmt.Sprintf("app.Page path %s holds %q, which a page path's fixed text cannot hold", path, c))
+		}
+	}
+	if unclean(sample) {
+		panic("app.Page path " + path + " must be a clean path")
+	}
+	if prefix == "/" {
+		panic("app.Page path " + path + " has a variable in its first segment")
+	}
+
+	// Methods are read on the struct value, as a path pair's are, so a
+	// pointer-receiver GET is not found and says so here.
+	controller := v.Elem()
+	var methods []string
+	for _, name := range []string{nethttp.MethodGet, nethttp.MethodPost} {
+		if controller.MethodByName(name).IsValid() {
+			methods = append(methods, name)
+		}
+	}
+	if len(methods) == 0 {
+		panic(fmt.Sprintf("app.Page path %s: %s has neither GET nor POST", path, controller.Type()))
+	}
+	for _, name := range []string{nethttp.MethodPut, nethttp.MethodDelete, Socket} {
+		if controller.MethodByName(name).IsValid() {
+			panic(fmt.Sprintf("app.Page path %s: %s has %s; a page has only GET and POST", path, controller.Type(), name))
+		}
+	}
+	checkPageFields(controller.Type())
+
+	return &pageRoute{path: path, controller: entry.controller, prefix: prefix, methods: methods}, expr
+}
+
+// checkPageFields refuses a page or app.WebSignIn field whose type is one
+// refusedField names: a paid call must never run on a request without a
+// token.
+func checkPageFields(t reflect.Type) {
+	for i := 0; i < t.NumField(); i++ {
+		field := t.Field(i)
+		if refusedField(field.Type.PkgPath(), field.Type.Name()) {
+			panic(fmt.Sprintf(
+				"field %s of %s is %s, which a page or app.WebSignIn value never holds",
+				field.Name, t, field.Type,
+			))
+		}
+	}
+}
+
 type HealthController struct {
 	http.Controller
 }
