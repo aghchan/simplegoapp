@@ -5,8 +5,11 @@
 package shape
 
 import (
+	"encoding"
+	"encoding/json"
 	"fmt"
 	"reflect"
+	"runtime"
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -24,7 +27,7 @@ func Check(tool string, in reflect.Type) (*jsonschema.Schema, *jsonschema.Resolv
 		return nil, nil, fmt.Errorf("app.MCP tool %s In has no JSON schema: %v", tool, err)
 	}
 	// The walk drops pointer fields before Resolve, which reads required.
-	walkErr := checkIn(schema, in, tool)
+	walkErr := checkIn(schema, in, tool, false)
 	resolved, err := schema.Resolve(nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("app.MCP tool %s In has no JSON schema: %v", tool, err)
@@ -51,27 +54,69 @@ func JSONName(field reflect.StructField) (name string, ok bool) {
 	return name, true
 }
 
+// Decodes reports whether encoding/json decodes t through its own method:
+// UnmarshalJSON, UnmarshalText in *t's method set.
+func Decodes(t reflect.Type) (json, text bool) {
+	p := reflect.PointerTo(t)
+	return p.Implements(jsonUnmarshaler), p.Implements(textUnmarshaler)
+}
+
+var (
+	jsonUnmarshaler = reflect.TypeFor[json.Unmarshaler]()
+	textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
+)
+
 // checkIn walks t with its schema s, which may be nil. It goes through
 // pointers, slices, arrays and map values, and on entering a struct makes the
-// shape checks and drops pointer fields from s's required.
-func checkIn(s *jsonschema.Schema, t reflect.Type, tool string) error {
+// shape checks and drops pointer fields from s's required. Inside a type
+// that decodes itself (own) it drops pointer fields alone.
+func checkIn(s *jsonschema.Schema, t reflect.Type, tool string, own bool) error {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	switch t.Kind() {
 	case reflect.Slice, reflect.Array:
-		return checkIn(items(s), t.Elem(), tool)
+		return checkIn(items(s), t.Elem(), tool, own)
 	case reflect.Map:
-		return checkIn(additional(s), t.Elem(), tool)
+		return checkIn(additional(s), t.Elem(), tool, own)
 	case reflect.Struct:
+		if own {
+			return dropPointers(s, t, tool)
+		}
 		return checkStruct(s, t, tool)
 	}
+	return nil
+}
+
+// dropPointers is the walk inside a type that decodes itself: it drops
+// pointer fields from required and makes no check.
+func dropPointers(s *jsonschema.Schema, t reflect.Type, tool string) error {
+	var pointers []string
+	for _, field := range reflect.VisibleFields(t) {
+		name, ok := JSONName(field)
+		if field.Anonymous || !ok || !field.IsExported() {
+			continue
+		}
+		if err := checkIn(property(s, name), field.Type, tool, true); err != nil {
+			return err
+		}
+		if field.Type.Kind() == reflect.Pointer {
+			pointers = append(pointers, name)
+		}
+	}
+	dropRequired(s, pointers)
 	return nil
 }
 
 func checkStruct(s *jsonschema.Schema, t reflect.Type, tool string) error {
 	if err := embeddedNonStruct(t, tool, map[reflect.Type]bool{}); err != nil {
 		return err
+	}
+	if method := decodingMethod(t); method != "" {
+		if declares(t, method) {
+			return dropPointers(s, t, tool)
+		}
+		return fmt.Errorf("app.MCP tool %s In embeds %s in %s, which decodes itself with %s", tool, declarer(t, method), t, method)
 	}
 	visible := reflect.VisibleFields(t)
 	decoded := jsonFields(t, map[reflect.Type]bool{})
@@ -104,7 +149,7 @@ func checkStruct(s *jsonschema.Schema, t reflect.Type, tool string) error {
 			return fmt.Errorf("app.MCP tool %s In has two fields named %s in %s: %s and %s", tool, name, t, first, field.Name)
 		}
 		named[name] = field.Name
-		if err := checkIn(property(s, name), field.Type, tool); err != nil {
+		if err := checkIn(property(s, name), field.Type, tool, false); err != nil {
 			return err
 		}
 		if field.Type.Kind() == reflect.Pointer {
@@ -114,20 +159,96 @@ func checkStruct(s *jsonschema.Schema, t reflect.Type, tool string) error {
 	if err := droppedField(t, tool, visible, decoded); err != nil {
 		return err
 	}
-	if s != nil && len(s.Properties) > 0 {
-		var required []string
-		for _, name := range s.Required {
-			isPointer := false
-			for _, p := range pointers {
-				isPointer = isPointer || p == name
+	dropRequired(s, pointers)
+	return nil
+}
+
+// dropRequired takes the pointer fields' names out of s's required.
+func dropRequired(s *jsonschema.Schema, pointers []string) {
+	if s == nil || len(s.Properties) == 0 {
+		return
+	}
+	var required []string
+	for _, name := range s.Required {
+		isPointer := false
+		for _, p := range pointers {
+			isPointer = isPointer || p == name
+		}
+		if !isPointer {
+			required = append(required, name)
+		}
+	}
+	s.Required = required
+}
+
+// decodingMethod is the method encoding/json decodes t through,
+// UnmarshalJSON before UnmarshalText, or "" for none.
+func decodingMethod(t reflect.Type) string {
+	switch jsonOwn, textOwn := Decodes(t); {
+	case jsonOwn:
+		return "UnmarshalJSON"
+	case textOwn:
+		return "UnmarshalText"
+	}
+	return ""
+}
+
+// declares reports whether the struct t declares method itself, on either
+// receiver. Go wraps a promoted method, and the pointer form of a
+// value-receiver method, in a function whose file is <autogenerated>.
+func declares(t reflect.Type, method string) bool {
+	for _, form := range []reflect.Type{t, reflect.PointerTo(t)} {
+		m, ok := form.MethodByName(method)
+		if !ok {
+			continue
+		}
+		fn := runtime.FuncForPC(m.Func.Pointer())
+		if file, _ := fn.FileLine(fn.Entry()); file != "<autogenerated>" {
+			return true
+		}
+	}
+	return false
+}
+
+// declarer is the embedded field of t that method is promoted through: it
+// goes down the embedded fields a level at a time to the shallowest type
+// that declares method, and names t's field that leads there. Every
+// embedded field is a struct or a pointer to one (the first check ran).
+func declarer(t reflect.Type, method string) (field string) {
+	type step struct {
+		typ   reflect.Type
+		field string
+	}
+	var level []step
+	seen := map[reflect.Type]bool{t: true}
+	for i := 0; i < t.NumField(); i++ {
+		if f := t.Field(i); f.Anonymous {
+			level = append(level, step{typ: f.Type, field: f.Name})
+		}
+	}
+	for len(level) > 0 {
+		var next []step
+		for _, l := range level {
+			et := l.typ
+			if et.Kind() == reflect.Pointer {
+				et = et.Elem()
 			}
-			if !isPointer {
-				required = append(required, name)
+			if seen[et] {
+				continue
+			}
+			seen[et] = true
+			if declares(et, method) {
+				return l.field
+			}
+			for i := 0; i < et.NumField(); i++ {
+				if f := et.Field(i); f.Anonymous {
+					next = append(next, step{typ: f.Type, field: l.field})
+				}
 			}
 		}
-		s.Required = required
+		level = next
 	}
-	return nil
+	return ""
 }
 
 // embeddedNonStruct finds the first field embedded in t, at any depth, that

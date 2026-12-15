@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1176,6 +1177,284 @@ func TestM14ShapeChecks(t *testing.T) {
 			expectStatus(t, w, 200, "tools/call t")
 			if res := decodeToolResult(t, w); !res.IsError || len(res.Structured) != 0 {
 				t.Fatalf("result = %+v, want the schema's refusal", res)
+			}
+		})
+	}
+}
+
+// shDecodeCalls counts the calls of D1's and D2's decoding methods.
+var shDecodeCalls atomic.Int32
+
+type Date struct {
+	V string `json:"v"`
+}
+
+func (this *Date) UnmarshalJSON(b []byte) error {
+	this.V = string(b)
+	return nil
+}
+
+type shDateIn struct {
+	Date
+	Name string `json:"name"`
+}
+
+type shDatePtrIn struct {
+	*Date
+	Name string `json:"name"`
+}
+
+type shDateWrap struct {
+	Date
+	Name string `json:"name"`
+}
+
+type shDateNestedIn struct {
+	W shDateWrap `json:"w"`
+}
+
+type Mid struct {
+	Date
+}
+
+type shMidIn struct {
+	Mid
+	Name string `json:"name"`
+}
+
+type TextDate struct {
+	V string `json:"v"`
+}
+
+func (this *TextDate) UnmarshalText(b []byte) error {
+	this.V = string(b)
+	return nil
+}
+
+type shTextDateIn struct {
+	TextDate
+	Name string `json:"name"`
+}
+
+type OwnPage struct {
+	Page
+	N string `json:"n"`
+}
+
+func (this *OwnPage) UnmarshalJSON(b []byte) error {
+	this.N = string(b)
+	return nil
+}
+
+type shOwnPageIn struct {
+	O OwnPage `json:"o"`
+}
+
+type OwnIface struct {
+	json.Unmarshaler
+	N string `json:"n"`
+}
+
+func (this *OwnIface) UnmarshalJSON(b []byte) error {
+	this.N = string(b)
+	return nil
+}
+
+type shOwnIfaceIn struct {
+	O OwnIface `json:"o"`
+}
+
+type OwnC struct {
+	N   int     `json:"n,string"`
+	B   *string `json:"b"`
+	raw string
+}
+
+func (this *OwnC) UnmarshalJSON(b []byte) error {
+	this.raw = string(b)
+	return nil
+}
+
+type shOwnCIn struct {
+	C OwnC `json:"c"`
+}
+
+// ownVRaw is what OwnV's value-receiver method last saw.
+var ownVRaw atomic.Value
+
+type OwnV struct {
+	N int     `json:"n,string"`
+	B *string `json:"b"`
+}
+
+func (this OwnV) UnmarshalJSON(b []byte) error {
+	ownVRaw.Store(string(b))
+	return nil
+}
+
+type shOwnVIn struct {
+	C OwnV `json:"c"`
+}
+
+type D1 struct {
+	A string `json:"a"`
+}
+
+func (this *D1) UnmarshalJSON(b []byte) error {
+	shDecodeCalls.Add(1)
+	return nil
+}
+
+type D2 struct {
+	B string `json:"b"`
+}
+
+func (this *D2) UnmarshalJSON(b []byte) error {
+	shDecodeCalls.Add(1)
+	return nil
+}
+
+type shAmbIn struct {
+	D1
+	D2
+}
+
+type OwnD struct {
+	D1
+	N   string  `json:"n"`
+	P   *string `json:"p"`
+	raw string
+}
+
+func (this *OwnD) UnmarshalJSON(b []byte) error {
+	this.raw = string(b)
+	return nil
+}
+
+type shOwnDIn struct {
+	O OwnD `json:"o"`
+}
+
+// toolRequired is the required list of tool t's input property prop, read
+// from tools/list.
+func toolRequired(t *testing.T, h nethttp.Handler, token, prop string) []string {
+	t.Helper()
+	w := mcpPost(h, "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, token)
+	expectStatus(t, w, 200, "tools/list")
+	var env struct {
+		Result struct {
+			Tools []struct {
+				InputSchema struct {
+					Properties map[string]struct {
+						Required []string `json:"required"`
+					} `json:"properties"`
+				} `json:"inputSchema"`
+			} `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil || len(env.Result.Tools) != 1 {
+		t.Fatalf("tools/list = %s, err %v", w.Body.String(), err)
+	}
+	return env.Result.Tools[0].InputSchema.Properties[prop].Required
+}
+
+func TestM14DecodesItself(t *testing.T) {
+	name := func(v any) string { return reflect.TypeOf(v).String() }
+	decodes := func(field string, in any, method string) string {
+		return "app.MCP tool t In embeds " + field + " in " + name(in) + ", which decodes itself with " + method
+	}
+	ownControl := shapeTool(func(in shOwnCIn) string { return in.C.raw })
+	rControl := shapeTool(func(in R) string { return in.N })
+
+	rows := []struct {
+		name      string
+		want      string
+		bad, good mcp.Tool
+		args, got string
+	}{
+		{"check 7 Date", decodes("Date", shDateIn{}, "UnmarshalJSON"), shapeBad[shDateIn](), ownControl, `{"c":{"n":1}}`, `{\"n\":1}`},
+		{"check 7 *Date", decodes("Date", shDatePtrIn{}, "UnmarshalJSON"), shapeBad[shDatePtrIn](), ownControl, `{"c":{"n":1}}`, `{\"n\":1}`},
+		{"check 7 nested", decodes("Date", shDateWrap{}, "UnmarshalJSON"), shapeBad[shDateNestedIn](), ownControl, `{"c":{"n":1}}`, `{\"n\":1}`},
+		{"check 7 Mid", decodes("Mid", shMidIn{}, "UnmarshalJSON"), shapeBad[shMidIn](), ownControl, `{"c":{"n":1}}`, `{\"n\":1}`},
+		{"check 7 UnmarshalText", decodes("TextDate", shTextDateIn{}, "UnmarshalText"), shapeBad[shTextDateIn](), ownControl, `{"c":{"n":1}}`, `{\"n\":1}`},
+		{"order OwnPage", "app.MCP tool t In embeds Page in " + name(OwnPage{}) + ", which is not a struct",
+			shapeBad[shOwnPageIn](), rControl, `{"n":"x"}`, "x"},
+		{"order OwnIface", "app.MCP tool t In embeds Unmarshaler in " + name(OwnIface{}) + ", which is not a struct",
+			shapeBad[shOwnIfaceIn](), rControl, `{"n":"x"}`, "x"},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			iss := authtest.NewIssuer(t)
+			routes := []interface{}{MCP("/mcp", testInfo, &caseToolSet{})}
+
+			caseTools = []mcp.Tool{r.bad}
+			if got := panicOf(func() { buildConnectorApp(t, iss, routes, auth.NewService) }); got != r.want {
+				t.Fatalf("panic = %#v, want %q", got, r.want)
+			}
+
+			caseTools = []mcp.Tool{r.good}
+			var h nethttp.Handler
+			if got := panicOf(func() { h, _ = buildConnectorApp(t, iss, routes, auth.NewService) }); got != nil {
+				t.Fatalf("the fixed app did not start: %v", got)
+			}
+			w := mcpPost(h, "/mcp", callBody("t", r.args), validToken(iss, a16Resource, nil))
+			expectStatus(t, w, 200, "tools/call t")
+			if res := decodeToolResult(t, w); res.IsError || string(res.Structured) != `{"got":"`+r.got+`"}` {
+				t.Fatalf("result = %+v, want got %q", res, r.got)
+			}
+		})
+	}
+
+	controls := []struct {
+		name     string
+		tool     mcp.Tool
+		prop     string
+		required []string
+		args     string
+		got      string
+		check    func(t *testing.T)
+	}{
+		{"control own pointer method", ownControl, "c", []string{"n"}, `{"c":{"n":1}}`, `{\"n\":1}`, nil},
+		{"control own value method", shapeTool(func(in shOwnVIn) string { return fmt.Sprint(ownVRaw.Load()) }),
+			"c", []string{"n"}, `{"c":{"n":1}}`, `{\"n\":1}`, nil},
+		{"control ambiguous pair", shapeTool(func(in shAmbIn) string { return in.A + "|" + in.B }),
+			"", nil, `{"a":"x","b":"y"}`, "x|y", func(t *testing.T) {
+				if n := shDecodeCalls.Load(); n != 0 {
+					t.Fatalf("D1 and D2 methods called %d times", n)
+				}
+			}},
+		// No call: the schema requires D1's a, so it refuses {"o":{"n":"x"}}.
+		{"control own method embedding D1", shapeTool(func(in shOwnDIn) string { return in.O.raw }),
+			"o", []string{"a", "n"}, "", "", nil},
+	}
+	for _, c := range controls {
+		t.Run(c.name, func(t *testing.T) {
+			ownVRaw.Store("")
+			shDecodeCalls.Store(0)
+			iss := authtest.NewIssuer(t)
+			caseTools = []mcp.Tool{c.tool}
+			var h nethttp.Handler
+			if got := panicOf(func() {
+				h, _ = buildConnectorApp(t, iss, []interface{}{MCP("/mcp", testInfo, &caseToolSet{})}, auth.NewService)
+			}); got != nil {
+				t.Fatalf("the app did not start: %v", got)
+			}
+			token := validToken(iss, a16Resource, nil)
+			if c.prop != "" {
+				if got := toolRequired(t, h, token, c.prop); !slices.Equal(got, c.required) {
+					t.Fatalf("%s required = %v, want %v", c.prop, got, c.required)
+				}
+			}
+			if c.args == "" {
+				return
+			}
+			w := mcpPost(h, "/mcp", callBody("t", c.args), token)
+			expectStatus(t, w, 200, "tools/call t")
+			if res := decodeToolResult(t, w); res.IsError || string(res.Structured) != `{"got":"`+c.got+`"}` {
+				t.Fatalf("result = %+v, want got %q", res, c.got)
+			}
+			if c.check != nil {
+				c.check(t)
 			}
 		})
 	}
