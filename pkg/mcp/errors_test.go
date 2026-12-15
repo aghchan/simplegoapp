@@ -550,7 +550,8 @@ type stopIn struct {
 
 type itemsIn struct {
 	Items []struct {
-		N uint8 `json:"n"`
+		N uint8   `json:"n"`
+		M *uint64 `json:"m"`
 	} `json:"items"`
 }
 
@@ -626,6 +627,8 @@ func TestM18DecodeTexts(t *testing.T) {
 		// M18 names {"items":[{"n":300}]}; jsonschema-go v0.4.3 gives a uint8
 		// maximum 255, so 300 is a schema refusal. 1e2 passes the schema.
 		{"items", `{"items":[{"n":1e2}]}`, "invalid arguments: items.n must be an integer"},
+		// Out of the Go type's range and inside the schema: uint64 has no maximum.
+		{"items", `{"items":[{"n":1,"m":18446744073709551616}]}`, "invalid arguments: items.m must be an integer"},
 		{"date", `{"date":"short"}`, "bad date"},
 		{"date", `{"date":"long"}`, padded("M18LONG", 1500)[:1024]},
 		{"date", `{"date":"plain"}`, "invalid arguments"},
@@ -652,7 +655,7 @@ func TestM18DecodeTexts(t *testing.T) {
 		}
 	}
 	all := texts.String() + c.log.text()
-	for _, bad := range []string{"cannot unmarshal", "3.0", "300", "1e2", "1e39", "1e400", marker, "MARKER-m18p",
+	for _, bad := range []string{"cannot unmarshal", "3.0", "1e2", "18446744073709551616", "1e39", "1e400", marker, "MARKER-m18p",
 		"uint8", "float32", "float64", "mcp.", "json.", "Go value"} {
 		if strings.Contains(all, bad) {
 			t.Fatalf("text or log holds %q:\n%s", bad, all)
