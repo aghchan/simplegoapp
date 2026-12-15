@@ -2511,4 +2511,4 @@ Round 36:
 - FUN-102 publicTimeout's Buffered logger is unstated; every page panic now skips TimeoutMW, so the Recover claim is unanchored: revised Fit with existing features
 - FUN-103 W22's new five-log-line case names no route or request that makes Upgrade, ParseParams, ParseBody or Respond fail: revised How we'll know it works
 
-Quorum: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear on revision 38
+Quorum: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear on revision 39
