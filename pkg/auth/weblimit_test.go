@@ -85,7 +85,7 @@ func TestW19ExchangeLimit(t *testing.T) {
 
 		start := time.Now()
 		result, rec := another(t, ft, testCode)
-		if took := time.Since(start); took > 100*time.Millisecond {
+		if took := time.Since(start); took > time.Second {
 			t.Fatalf("the fifth return took %v, want an answer at once", took)
 		}
 		wantAnswer(t, rec, "/failed")

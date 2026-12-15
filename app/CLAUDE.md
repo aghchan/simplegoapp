@@ -39,8 +39,9 @@ and a route that wins the match before a page is never public.
   constructor never runs (use to swap fakes in after defaults).
 - Init order is registration order among independents — fully deterministic.
 - postgres.NewService is mandatory (migrations run at startup).
-- `auth.NewService` is optional. When registered, every route except `/health`
-  and the metadata paths needs a token, and `NewApp` panics if a
+- `auth.NewService` is optional. When registered, every route except `/health`,
+  the metadata paths, the pages (`app.Page`) and `/auth/web/callback` needs
+  a token, and `NewApp` panics if a
   `SetAuthMiddleware` hook is also set. When not registered, it logs
   `auth: not registered, every route is public`.
 

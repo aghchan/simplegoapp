@@ -1080,3 +1080,28 @@ func TestG1WebSignInAndPages(t *testing.T) {
 		}
 	})
 }
+
+// pkg/auth and package app each hold the callback path; this ties the
+// redirect_uri sent to WorkOS to the route the app mounts.
+func TestW2RedirectURIReachesCallback(t *testing.T) {
+	env := newE2E(t)
+	rec, state := env.begin(t, env.b, "/invite/abc?data=trip%3D42")
+	location, err := url.Parse(rec.Header().Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	redirect, err := url.Parse(location.Query().Get("redirect_uri"))
+	if err != nil || redirect.Path == "" {
+		t.Fatalf("redirect_uri = %q: %v", location.Query().Get("redirect_uri"), err)
+	}
+	if redirect.Path != webCallbackPath {
+		t.Errorf("redirect_uri path = %q, the app mounts the callback on %q", redirect.Path, webCallbackPath)
+	}
+
+	r := httptest.NewRequest(nethttp.MethodGet, "https://a.example"+redirect.Path+"?code=MARKER-code-7f3a&state="+state, nil)
+	got := env.send(env.b, r)
+	wantLocation(t, got, "/done")
+	if call := env.script.next(t); !call.signedIn || call.data != "trip=42" {
+		t.Errorf("the result got %+v, want SignedIn with trip=42", call)
+	}
+}

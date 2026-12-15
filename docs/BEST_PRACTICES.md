@@ -265,30 +265,31 @@ everything else.
 
 ### Spec-first APIs (the standard for public endpoints)
 
-Public API endpoints are contract-first. The one exception is a page: a
-server-rendered HTML screen registered with `app.Page`, served without a
-token and outside the contract, which renders its own screens with
+Public API endpoints are contract-first. Pages are the one exception: a page
+is a server-rendered HTML screen registered with `app.Page`, served without
+a token and outside the contract, that renders its own screens with
 `this.RenderPage` (see [app/page/CLAUDE.md](../app/page/CLAUDE.md)); errors
-from around a page stay problem+json. For an API endpoint: author `api/v1/openapi.yml`, run
-`make api`, and implement the generated `apiv1.ServerInterface` on a
-controller registered with `app.Spec(...)` in `main.go` (pass
-`pkghttp.SpecErrorHandler` as the `ErrorHandlerFunc` so parameter-binding
-failures stay problem+json). Bodies come in via `this.Bind`, responses go
-out via `this.Respond(w, r, status, v)` (JSON by default, negotiated by
-`Accept`), and failures via `this.Problem(w, r, err)` — RFC 9457
-`application/problem+json` with a stable `code`. Unmatched routes and wrong
-methods also return problems (the router installs 404/405 handlers). Every
-route gets request IDs, panic recovery, request logging, timeouts, CORS,
-and the auth hook automatically. (The connector's timeout is `pkg/mcp`'s:
-its requests skip `TimeoutMW`, and `pkg/mcp` cuts them at 10 s with
-`pkghttp.Buffered` inside its reader place.) Validation belongs at the edge:
-generated code binds but does not validate, so controllers enforce the
-contract's constraints (see the limit clamp and sku/quantity checks in the
-reference); domain services own only invariants that must hold for every
-caller. `make check-api` (run by CI) fails if `api/` drifts from the spec.
-The verb-method convention below remains for websockets and out-of-contract
-endpoints (`/health` is framework-registered). See `app/controller/orders/`
-for the reference implementation.
+from around a page stay problem+json. For an API endpoint, author
+`api/v1/openapi.yml`, run `make api`, and implement the generated
+`apiv1.ServerInterface` on a controller registered with `app.Spec(...)` in
+`main.go` (pass `pkghttp.SpecErrorHandler` as the `ErrorHandlerFunc` so
+parameter-binding failures stay problem+json). Bodies come in via
+`this.Bind`, responses go out via `this.Respond(w, r, status, v)` (JSON by
+default, negotiated by `Accept`), and failures via
+`this.Problem(w, r, err)` — RFC 9457 `application/problem+json` with a
+stable `code`. Unmatched routes and wrong methods also return problems (the
+router installs 404/405 handlers). Every route gets request IDs, panic
+recovery, request logging, timeouts, CORS, and the auth hook automatically.
+(The connector's timeout is `pkg/mcp`'s: its requests skip `TimeoutMW`, and
+`pkg/mcp` cuts them at 10 s with `pkghttp.Buffered` inside its reader
+place.) Validation belongs at the edge: generated code binds but does not
+validate, so controllers enforce the contract's constraints (see the limit
+clamp and sku/quantity checks in the reference); domain services own only
+invariants that must hold for every caller. `make check-api` (run by CI)
+fails if `api/` drifts from the spec. The verb-method convention below
+remains for websockets and out-of-contract endpoints (`/health` is
+framework-registered). See `app/controller/orders/` for the reference
+implementation.
 
 ### Sign-in (pkg/auth)
 

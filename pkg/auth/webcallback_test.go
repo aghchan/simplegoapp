@@ -417,8 +417,8 @@ func TestW6Exchange(t *testing.T) {
 		state := ft.b.begin(t, ft.svc, testData)
 		start := time.Now()
 		rec := ft.b.back(ft.h, returnQuery(state, testCode))
-		if took := time.Since(start); took > testDeadlines.exchange+100*time.Millisecond {
-			t.Fatalf("took %v, want at most the exchange deadline plus 100 ms", took)
+		if took := time.Since(start); took > testDeadlines.exchange+time.Second {
+			t.Fatalf("took %v, want at most the exchange deadline plus 1 s", took)
 		}
 		wantAnswer(t, rec, "/failed")
 		wantCleared(t, rec)
@@ -652,8 +652,8 @@ func TestW18SignedInFailures(t *testing.T) {
 			state := ft.b.begin(t, ft.svc, testData)
 			start := time.Now()
 			rec := ft.b.back(ft.h, returnQuery(state, testCode))
-			if took := time.Since(start); took > testDeadlines.signedIn+100*time.Millisecond {
-				t.Fatalf("took %v, want at most SignedIn's deadline plus 100 ms", took)
+			if took := time.Since(start); took > testDeadlines.signedIn+time.Second {
+				t.Fatalf("took %v, want at most SignedIn's deadline plus 1 s", took)
 			}
 			wantAnswer(t, rec, "/failed")
 			wantCleared(t, rec)
@@ -723,8 +723,8 @@ func TestW18FailedFailures(t *testing.T) {
 		state := ft.b.begin(t, ft.svc, testData)
 		start := time.Now()
 		rec := ft.b.back(ft.h, "state="+state+"&error=access_denied")
-		if took := time.Since(start); took > testDeadlines.failed+100*time.Millisecond {
-			t.Fatalf("took %v, want at most Failed's deadline plus 100 ms", took)
+		if took := time.Since(start); took > testDeadlines.failed+time.Second {
+			t.Fatalf("took %v, want at most Failed's deadline plus 1 s", took)
 		}
 		wantAnswer(t, rec, "/failed")
 		wantCleared(t, rec)

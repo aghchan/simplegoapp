@@ -46,6 +46,10 @@ docs/superpowers/specs/2026-11-27-web-sign-in-and-pages-design.md §2.
 - `SignedIn` and `Failed` honour their context's deadline; one that ignores
   it runs into the `504`. A page's and the callback's requests are always
   cut at the budget: an `Upgrade: websocket` header does not lift it.
+- `Failed`, like `SignedIn`, runs on a context detached from the client's: it
+  can run until `budget` − 1 s after the client has gone, and any anonymous
+  `GET` to the callback reaches it. Keep it cheap, and never call a paid
+  service from it.
 
 ## Never spend
 
