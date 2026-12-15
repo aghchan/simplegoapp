@@ -4,7 +4,10 @@ package auth
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
+	"io"
+	"net/http"
 	"sync"
 	"time"
 
@@ -42,14 +45,30 @@ type Service interface {
 	// PublicPaths are the paths sign-in leaves public: /health, then
 	// MetadataPaths(); a fresh copy.
 	PublicPaths() []string
+	// BeginWebSignIn starts a web sign-in from a person's click on the app's
+	// own page: it sets the flow cookie, carrying data (at most 1,024 bytes)
+	// to the callback, and redirects to WorkOS. It returns ErrWebSignInOff,
+	// ErrDataTooLarge or ErrCrossSite, in that order, having written nothing.
+	BeginWebSignIn(w http.ResponseWriter, r *http.Request, data string) error
+	// WebSignInOn reports whether auth_client_id is set.
+	WebSignInOn() bool
+	// WebCallback is the handler for GET /auth/web/callback: it ends each
+	// flow in one call to result and answers 303 to the path result
+	// returns. budget is the request's TimeoutMW budget; the callback's
+	// deadlines are 5 s, budget - 2 s and budget - 1 s from its start. It
+	// panics, when called, on a budget under 8 s or with web sign-in off.
+	WebCallback(result WebSignInResult, budget time.Duration) http.Handler
 }
 
 type service struct {
 	settings
 	logger logger.Logger
 
-	now     func() time.Time
-	timeout time.Duration
+	now       func() time.Time
+	timeout   time.Duration
+	rand      io.Reader          // state, verifier and nonces; crypto/rand.Reader in production
+	deadlines *callbackDeadlines // nil in production; tests in package auth replace the derived deadlines
+	exchanges *exchangeLimit
 
 	keysMu      sync.RWMutex
 	keys        map[string]any // kid -> *rsa.PublicKey or *ecdsa.PublicKey
@@ -63,10 +82,12 @@ type service struct {
 // NewService reads config and panics on a misconfiguration. It fetches nothing.
 func NewService(config map[string]interface{}, logger logger.Logger) Service {
 	return &service{
-		settings: readConfig(config),
-		logger:   logger,
-		now:      time.Now,
-		timeout:  5 * time.Second,
+		settings:  readConfig(config),
+		logger:    logger,
+		now:       time.Now,
+		timeout:   5 * time.Second,
+		rand:      rand.Reader,
+		exchanges: &exchangeLimit{},
 	}
 }
 

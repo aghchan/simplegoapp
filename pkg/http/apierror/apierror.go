@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+
+	"github.com/aghchan/simplegoapp/pkg/pagectx"
 )
 
 type Error struct {
@@ -49,11 +51,18 @@ type problem struct {
 }
 
 // Write renders err as an RFC 9457 problem; unknown errors become a generic
-// 500 so internals never reach clients.
+// 500 so internals never reach clients. On a request with a logged path it
+// omits instance: the path can hold a page's capability, and a template is
+// not a URI.
 func Write(w http.ResponseWriter, r *http.Request, err error) {
 	e := &Error{}
 	if !errors.As(err, &e) {
 		e = &Error{Status: 500, Code: "internal", Detail: "internal server error"}
+	}
+
+	instance := r.URL.Path
+	if _, ok := pagectx.LogPath(r.Context()); ok {
+		instance = ""
 	}
 
 	w.Header().Set("Content-Type", "application/problem+json")
@@ -64,6 +73,6 @@ func Write(w http.ResponseWriter, r *http.Request, err error) {
 		Status:   e.Status,
 		Detail:   e.Detail,
 		Code:     e.Code,
-		Instance: r.URL.Path,
+		Instance: instance,
 	})
 }

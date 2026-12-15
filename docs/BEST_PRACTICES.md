@@ -22,6 +22,7 @@ can wire everything automatically.
 │   ├── app.go                 # Framework core: DI container, config loading, server lifecycle
 │   ├── router.go              # Route registration, controller injection, health check
 │   ├── controller/<name>/     # HTTP controllers, one package per resource
+│   ├── page/<name>/           # Server-rendered pages (app.Page), one package per page
 │   └── tool/<name>/           # Connector tool sets (app.MCP), one package per set
 ├── domain/<name>/             # Business-logic services (application-specific)
 └── pkg/<name>/                # Infrastructure & integration services (reusable)
@@ -41,8 +42,9 @@ can wire everything automatically.
   third-party API clients. They must not import from `domain/` or `app/`.
 - `domain/` holds business logic. Domain services may depend on `pkg/` services
   and on each other.
-- `app/controller/` holds HTTP handlers only. Controllers call domain services;
-  they should not contain business logic themselves.
+- `app/controller/` and `app/page/` hold HTTP handlers only. Controllers and
+  pages call domain services; they should not contain business logic
+  themselves.
 - `app/tool/` holds connector tool sets, which call domain services as
   controllers do.
 - `main.go` is the single composition root — the only place where the full
@@ -263,31 +265,37 @@ everything else.
 
 ### Spec-first APIs (the standard for public endpoints)
 
-Public endpoints are contract-first: author `api/v1/openapi.yml`, run
-`make api`, and implement the generated `apiv1.ServerInterface` on a
-controller registered with `app.Spec(...)` in `main.go` (pass
-`pkghttp.SpecErrorHandler` as the `ErrorHandlerFunc` so parameter-binding
-failures stay problem+json). Bodies come in via `this.Bind`, responses go
-out via `this.Respond(w, r, status, v)` (JSON by default, negotiated by
-`Accept`), and failures via `this.Problem(w, r, err)` — RFC 9457
-`application/problem+json` with a stable `code`. Unmatched routes and wrong
-methods also return problems (the router installs 404/405 handlers). Every
-route gets request IDs, panic recovery, request logging, timeouts, CORS,
-and the auth hook automatically. (The connector's timeout is `pkg/mcp`'s:
-its requests skip `TimeoutMW`, and `pkg/mcp` cuts them at 10 s with
-`pkghttp.Buffered` inside its reader place.) Validation belongs at the edge:
-generated code binds but does not validate, so controllers enforce the
-contract's constraints (see the limit clamp and sku/quantity checks in the
-reference); domain services own only invariants that must hold for every
-caller. `make check-api` (run by CI) fails if `api/` drifts from the spec.
-The verb-method convention below remains for websockets and out-of-contract
-endpoints (`/health` is framework-registered). See `app/controller/orders/`
-for the reference implementation.
+Public API endpoints are contract-first. Pages are the one exception: a page
+is a server-rendered HTML screen registered with `app.Page`, served without
+a token and outside the contract, that renders its own screens with
+`this.RenderPage` (see [app/page/CLAUDE.md](../app/page/CLAUDE.md)); errors
+from around a page stay problem+json. For an API endpoint, author
+`api/v1/openapi.yml`, run `make api`, and implement the generated
+`apiv1.ServerInterface` on a controller registered with `app.Spec(...)` in
+`main.go` (pass `pkghttp.SpecErrorHandler` as the `ErrorHandlerFunc` so
+parameter-binding failures stay problem+json). Bodies come in via
+`this.Bind`, responses go out via `this.Respond(w, r, status, v)` (JSON by
+default, negotiated by `Accept`), and failures via
+`this.Problem(w, r, err)` — RFC 9457 `application/problem+json` with a
+stable `code`. Unmatched routes and wrong methods also return problems (the
+router installs 404/405 handlers). Every route gets request IDs, panic
+recovery, request logging, timeouts, CORS, and the auth hook automatically.
+(The connector's timeout is `pkg/mcp`'s: its requests skip `TimeoutMW`, and
+`pkg/mcp` cuts them at 10 s with `pkghttp.Buffered` inside its reader
+place.) Validation belongs at the edge: generated code binds but does not
+validate, so controllers enforce the contract's constraints (see the limit
+clamp and sku/quantity checks in the reference); domain services own only
+invariants that must hold for every caller. `make check-api` (run by CI)
+fails if `api/` drifts from the spec. The verb-method convention below
+remains for websockets and out-of-contract endpoints (`/health` is
+framework-registered). See `app/controller/orders/` for the reference
+implementation.
 
 ### Sign-in (pkg/auth)
 
 Register `auth.NewService` in the service slice in main.go and every route
-except `/health` and the protected-resource metadata paths then needs a
+except `/health`, the protected-resource metadata paths, the pages
+(`app.Page`) and the web sign-in callback `/auth/web/callback` then needs a
 bearer token. Without it, the app logs `auth: not registered, every route is
 public` and nothing changes.
 
@@ -661,6 +669,22 @@ change:
 5. Before deploying, measure the tools with `mcptest.RequestHeap` over
    `mcptest.Heaviest`'s bodies and hold `Heap.Bound()` to at most 400 MiB;
    the host sets `GOMEMLIMIT=400MiB` (§4).
+
+**A new page**
+
+1. Create `app/page/<name>/` with a controller struct embedding
+   `http.Controller`, exported domain-service fields, and value-receiver
+   `GET` and/or `POST` methods (see `app/page/CLAUDE.md`).
+2. Put its templates beside it under `//go:embed`, with a package-level
+   `var x = pkghttp.NewPage(fs, "name.html")`, and render every screen with
+   `this.RenderPage`.
+3. Add `app.Page(path, &<name>.Ctrl{})` to `routes` in `main.go`.
+4. For web sign-in: `auth.NewService` in the service slice, the four keys
+   `auth_client_id`, `auth_api_key`, `auth_web_secret` and
+   `auth_workos_base_url` in the config struct and config files (the two
+   secrets empty in `config.yml`, with `env:` tags), and
+   `app.WebSignIn(&signin.Result{})` in `routes`, its type in
+   `app/page/signin/`.
 
 **A new third-party integration**
 

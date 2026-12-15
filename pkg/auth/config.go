@@ -1,6 +1,8 @@
 package auth
 
 import (
+	"crypto/hkdf"
+	"crypto/sha256"
 	"fmt"
 	"net/url"
 	"os"
@@ -10,6 +12,13 @@ import (
 
 const metadataRoot = "/.well-known/oauth-protected-resource"
 
+const (
+	defaultWorkOSBaseURL = "https://api.workos.com"
+	webCallbackPath      = "/auth/web/callback"
+	webKeyInfo           = "simplegoapp auth web sign-in v1"
+	minWebSecret         = 32
+)
+
 type settings struct {
 	issuer        string
 	resource      string
@@ -17,6 +26,11 @@ type settings struct {
 	metadataURL   string
 	metadataPaths []string
 	publicPaths   []string
+
+	clientID, apiKey string
+	webKey           []byte // the flow cookie's AES-256 key; nil when web sign-in is off
+	workosBaseURL    string
+	redirectURI      string
 }
 
 func readConfig(config map[string]interface{}) settings {
@@ -76,14 +90,52 @@ func readConfig(config map[string]interface{}) settings {
 		metadataURL += u.EscapedPath()
 	}
 
-	return settings{
+	s := settings{
 		issuer:        issuer,
 		resource:      resource,
 		jwksURL:       jwksURL,
 		metadataURL:   metadataURL,
 		metadataPaths: paths,
 		publicPaths:   append([]string{"/health"}, paths...),
+		redirectURI:   u.Scheme + "://" + u.Host + webCallbackPath,
 	}
+	readWebConfig(config, &s)
+	return s
+}
+
+// readWebConfig fills the web sign-in settings. Its checks run only when
+// auth_client_id is set, so an app without web sign-in starts whatever the
+// other web keys hold.
+func readWebConfig(config map[string]interface{}, s *settings) {
+	s.clientID, _ = config["auth_client_id"].(string)
+	s.apiKey, _ = config["auth_api_key"].(string)
+	secret, _ := config["auth_web_secret"].(string)
+	s.workosBaseURL, _ = config["auth_workos_base_url"].(string)
+	if s.workosBaseURL == "" {
+		s.workosBaseURL = defaultWorkOSBaseURL
+	}
+	if s.clientID == "" {
+		return
+	}
+
+	if s.apiKey == "" {
+		panic("auth: auth_api_key must be set with auth_client_id")
+	}
+	if secret == "" {
+		panic("auth: auth_web_secret must be set with auth_client_id")
+	}
+	if len(secret) < minWebSecret {
+		panic("auth: auth_web_secret must be at least 32 bytes")
+	}
+	if os.Getenv("ENV") == "PRODUCTION" && !strings.HasPrefix(s.workosBaseURL, "https://") {
+		panic("auth: in production auth_workos_base_url must start with https://")
+	}
+
+	key, err := hkdf.Key(sha256.New, []byte(secret), nil, webKeyInfo, 32)
+	if err != nil {
+		panic(fmt.Sprintf("auth: deriving the web sign-in key: %v", err))
+	}
+	s.webKey = key
 }
 
 func isAbsoluteURL(value string) bool {

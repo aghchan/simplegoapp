@@ -12,6 +12,26 @@ keep their status; unknown errors are logged with request ID and masked as
 `payload_too_large`) refuse a request on load and on size; a header such as
 `Retry-After` is set by the caller before `apierror.Write`.
 
+A page (`app.Page`) is the one HTML path. Its template is parsed once, by a
+package-level `var x = pkghttp.NewPage(fs, "name.html")` beside the
+`//go:embed` line, so a template that does not parse panics with its name
+when the program starts; a `*Page` is safe for concurrent use. Every screen
+of a page, its error screens included, goes through
+`this.RenderPage(w, r, status, page, data)`. `status` must be 200-599 and
+not 204 or 304; anything else panics with the page's name before a byte is
+written. The template runs into a buffer that refuses any write past 1 MiB
+(1,048,576 bytes), which ends the run there. On success it sets
+`Content-Type: text/html; charset=utf-8`, `Content-Security-Policy: default-src
+'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; form-action
+'self'; frame-ancestors 'none'; base-uri 'none'`, `X-Content-Type-Options:
+nosniff`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, then
+the status and the body. A template that fails, or a page over 1 MiB, logs
+one Error line `page render failed` with `page` (the template's name) and
+`request_id` only, never the error text, which can hold the page's data, and
+answers `this.Problem` with `apierror.Internal("internal server error")`, so
+`Problem` logs nothing more and no byte of the page is sent. `NewPage` takes
+no func map: a value the template computes is a method on the data.
+
 ## Pitfalls
 
 - `RegisterCodec` at startup only — the registry is unsynchronized.
@@ -89,3 +109,13 @@ keep their status; unknown errors are logged with request ID and masked as
   and every log line, so an unchecked value would be a log-injection and
   reflection channel.
 - Recover never rewrites a committed response and re-panics ErrAbortHandler.
+- Seven sites read the logged path (`pagectx.LogPath`) first. Without one,
+  each is unchanged. With one: `RequestLogger`'s `path` is the logged path
+  (else `r.URL.Path`); `Controller`'s five lines (`Upgrade`, `ParseParams`,
+  `ParseBody`, `Respond`, `Problem`) keep only their message, `path` as the
+  logged path (else `req.RequestURI`) and `err_type` (`%T`), plus
+  `request_id` for `Problem`, dropping `err`/`error`, `params` and `body`;
+  `apierror.Write` omits `instance` (else `r.URL.Path`); `Recover` logs
+  `stack` and `request_id`, and `panic` only for a `runtime.Error`. So a
+  route under a page's path, an API route included, loses its address and
+  its error text in logs.

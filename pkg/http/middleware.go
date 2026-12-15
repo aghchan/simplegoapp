@@ -18,6 +18,7 @@ import (
 
 	"github.com/aghchan/simplegoapp/pkg/http/apierror"
 	"github.com/aghchan/simplegoapp/pkg/logger"
+	"github.com/aghchan/simplegoapp/pkg/pagectx"
 )
 
 type Middleware func(http.Handler) http.Handler
@@ -78,12 +79,18 @@ func Recover(log logger.Logger) Middleware {
 					panic(rec)
 				}
 
-				log.Error(
-					"panic recovered",
-					"panic", rec,
+				kv := []interface{}{"panic", rec}
+				if _, ok := pagectx.LogPath(r.Context()); ok {
+					// On a logged-path request the value can quote a page's
+					// capability; a runtime.Error's text is the runtime's own.
+					if _, isRuntime := rec.(runtime.Error); !isRuntime {
+						kv = nil
+					}
+				}
+				log.Error("panic recovered", append(kv,
 					"stack", string(debug.Stack()),
 					"request_id", r.Context().Value(RequestIDKey),
-				)
+				)...)
 				if sw.status == 0 {
 					apierror.Write(w, r, apierror.Internal("internal server error"))
 				}
@@ -126,10 +133,14 @@ func RequestLogger(log logger.Logger) Middleware {
 			if status == 0 {
 				status = 200
 			}
+			path, ok := pagectx.LogPath(r.Context())
+			if !ok {
+				path = r.URL.Path
+			}
 			log.Info(
 				"request",
 				"method", r.Method,
-				"path", r.URL.Path,
+				"path", path,
 				"status", status,
 				"duration_ms", time.Since(start).Milliseconds(),
 				"request_id", r.Context().Value(RequestIDKey),

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 	"github.com/aghchan/simplegoapp/pkg/auth"
 	pkghttp "github.com/aghchan/simplegoapp/pkg/http"
 	"github.com/aghchan/simplegoapp/pkg/logger"
+	"github.com/aghchan/simplegoapp/pkg/pagectx"
 	"github.com/aghchan/simplegoapp/pkg/postgres"
 )
 
@@ -20,6 +22,11 @@ type app interface {
 // newLogger is a seam so tests can record what NewApp logs.
 var newLogger = logger.NewService
 
+// timeoutBudget is how long a request may take. NewApp copies it once into
+// App.budget, so TimeoutMW and the sign-in callback cannot disagree; tests set
+// it before NewApp.
+var timeoutBudget = 10 * time.Second
+
 type App struct {
 	host     string
 	port     int
@@ -30,6 +37,11 @@ type App struct {
 	// isConnector reports the requests the router hands the connector; nil
 	// without an app.MCP entry.
 	isConnector func(*http.Request) bool
+	// logged and isPublic are mountPages' results, both nil in an app with no
+	// page and no app.WebSignIn entry.
+	logged   []loggedRoute
+	isPublic func(*http.Request) bool
+	budget   time.Duration
 }
 
 // creates instance of app with singletons of services and initializes router
@@ -43,6 +55,7 @@ func NewApp(
 	config ...interface{},
 ) app {
 	entry, routes := takeMCP(routes)
+	pages, webSignIn, routes := takePages(routes)
 	log := newLogger()
 
 	configs := make(map[string]interface{})
@@ -77,6 +90,8 @@ func NewApp(
 
 	router := newRouter(log, singletons, routes)
 	connector := mountConnector(router, entry, signIn, log, singletons)
+	budget := timeoutBudget
+	logged, isPublic := mountPages(router, pages, webSignIn, entry, signIn, budget, log, singletons)
 
 	app := &App{
 		logger:      log,
@@ -86,6 +101,9 @@ func NewApp(
 		inner:       mount(router, signIn),
 		signIn:      signIn,
 		isConnector: connectorMatch(router, connector),
+		logged:      logged,
+		isPublic:    isPublic,
+		budget:      budget,
 	}
 
 	app.runMigrations(models)
@@ -102,18 +120,31 @@ func (this *App) runMigrations(models []interface{}) {
 // service's middleware when one is registered, else the SetAuthMiddleware hook.
 // With a connector, the timeout slot lets the connector's requests past
 // TimeoutMW, since pkg/mcp cuts them itself.
+//
+// An app with a page or the sign-in callback gets four wrappers more, and
+// any other app none: logPathMW outside the whole chain, so every layer,
+// Recover included, reads the logged path from its own request;
+// publicTimeout around the timeout slot, so a page's or the callback's
+// request is cut whatever its Upgrade header; publicSkip around the auth
+// slot; and uncleanNotFound around the inner handler.
 func (this *App) Handler() http.Handler {
 	authMW := pkghttp.Auth()
 	if this.signIn != nil {
 		authMW = this.signIn.Middleware()
 	}
-	timeout := pkghttp.TimeoutMW(10 * time.Second)
+	timeout := pkghttp.TimeoutMW(this.budget)
 	if this.isConnector != nil {
 		timeout = skipConnector(this.isConnector, timeout)
 	}
+	inner := this.inner
+	if this.isPublic != nil {
+		timeout = publicTimeout(this.isPublic, this.budget, timeout)
+		authMW = publicSkip(this.isPublic, authMW)
+		inner = uncleanNotFound(inner)
+	}
 
-	return pkghttp.Chain(
-		this.inner,
+	chain := pkghttp.Chain(
+		inner,
 		pkghttp.RequestID,
 		pkghttp.RequestLogger(this.logger),
 		pkghttp.Recover(this.logger),
@@ -121,6 +152,10 @@ func (this *App) Handler() http.Handler {
 		timeout,
 		authMW,
 	)
+	if this.isPublic != nil {
+		chain = logPathMW(this.logged)(chain)
+	}
+	return chain
 }
 
 // skipConnector sends a request for which isConnector is true straight to
@@ -136,6 +171,83 @@ func skipConnector(isConnector func(*http.Request) bool, timeout pkghttp.Middlew
 			cut.ServeHTTP(w, r)
 		})
 	}
+}
+
+// publicKey is the context key under which publicTimeout stores the
+// request's public check for publicSkip.
+type publicKey struct{}
+
+// publicTimeout runs the request's one public check and stores the answer
+// under publicKey. It sends a request for which isPublic is true, a page's or
+// the callback's own, through Buffered whatever its headers, and every other
+// request through timeout. TimeoutMW lets an Upgrade: websocket request past
+// the cut, and a public request needs no token, so without this any caller
+// could lift the budget from a page or the callback. It wraps the whole slot,
+// skipConnector included, so a public request never meets either bypass.
+func publicTimeout(isPublic func(*http.Request) bool, budget time.Duration, timeout pkghttp.Middleware) pkghttp.Middleware {
+	return func(next http.Handler) http.Handler {
+		cut := pkghttp.Buffered(budget, nil)(next)
+		other := timeout(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			public := isPublic(r)
+			r = r.WithContext(context.WithValue(r.Context(), publicKey{}, public))
+			if public {
+				cut.ServeHTTP(w, r)
+				return
+			}
+			other.ServeHTTP(w, r)
+		})
+	}
+}
+
+// logPathMW stores the request's logged path, computed once from the request
+// as it arrived, so no log line or problem shows a page's path as sent. A
+// request with no logged path goes on as it came, with no copy made.
+func logPathMW(routes []loggedRoute) pkghttp.Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			path := logPath(routes, r.URL.Path)
+			if path == "" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			next.ServeHTTP(w, r.WithContext(pagectx.WithLogPath(r.Context(), path)))
+		})
+	}
+}
+
+// publicSkip sends a request for which isPublic is true, a page's or the
+// callback's own, straight to the next handler, and every other request
+// through auth. It reads the answer publicTimeout stored, and runs isPublic
+// itself only when none is stored, so a missing answer never counts as public.
+func publicSkip(isPublic func(*http.Request) bool, auth pkghttp.Middleware) pkghttp.Middleware {
+	return func(next http.Handler) http.Handler {
+		guarded := auth(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			public, stored := r.Context().Value(publicKey{}).(bool)
+			if !stored {
+				public = isPublic(r)
+			}
+			if public {
+				next.ServeHTTP(w, r)
+				return
+			}
+			guarded.ServeHTTP(w, r)
+		})
+	}
+}
+
+// uncleanNotFound answers a path mux would clean with the 404 in place of
+// mux's redirect, whose Location would copy a page's capability or the
+// callback's query, and in place of any route a SkipClean mount serves there.
+func uncleanNotFound(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if unclean(r.URL.Path) {
+			notFound(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (this *App) Run() {
