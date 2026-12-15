@@ -16,6 +16,7 @@ import (
 	"github.com/aghchan/simplegoapp/pkg/auth/authtest"
 	pkghttp "github.com/aghchan/simplegoapp/pkg/http"
 	"github.com/aghchan/simplegoapp/pkg/http/apierror"
+	"github.com/aghchan/simplegoapp/pkg/pagectx"
 	"github.com/gorilla/mux"
 )
 
@@ -652,4 +653,35 @@ func TestC1NoPagesUnchanged(t *testing.T) {
 	a = bed.send("GET", "/nope", true)
 	wantProblem(t, a.ResponseRecorder, 404, detailNoRoute, "GET /nope")
 	a.wantInstance(t, "/nope", "GET /nope")
+}
+
+func TestLogPathMWNoLoggedPath(t *testing.T) {
+	routes := []loggedRoute{{template: "/invite/{code}", re: pathRegexp("/invite/{code}"), prefix: "/invite/", masked: "/invite/…"}}
+	var got *nethttp.Request
+	h := logPathMW(routes)(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) { got = r }))
+
+	sent := httptest.NewRequest("GET", "/orders?q=x", nil)
+	h.ServeHTTP(httptest.NewRecorder(), sent)
+	if got != sent {
+		t.Error("a request with no logged path was not passed through unchanged")
+	}
+	if path, ok := pagectx.LogPath(got.Context()); ok {
+		t.Errorf("GET /orders: logged path %q, want none", path)
+	}
+
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/invite/abc", nil))
+	if path, ok := pagectx.LogPath(got.Context()); !ok || path != "/invite/{code}" {
+		t.Errorf("GET /invite/abc: logged path %q, %t; want /invite/{code}", path, ok)
+	}
+
+	// Through Handler(), an API request outside every page prefix reaches
+	// its route and logs its own path.
+	bed := newPagesBed(t, false, specMount(get("/orders")), Page("/invite/{code}", &invitePage{}))
+	before := appHits.Load()
+	a := bed.send("GET", "/orders?q="+pathMarker, true)
+	expectStatus(t, a.ResponseRecorder, 200, "GET /orders")
+	if got := appHits.Load() - before; got != 1 {
+		t.Errorf("the /orders route ran %d times, want 1", got)
+	}
+	a.wantLogged(t, "/orders", "GET /orders")
 }

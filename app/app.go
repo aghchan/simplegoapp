@@ -170,11 +170,17 @@ func skipConnector(isConnector func(*http.Request) bool, timeout pkghttp.Middlew
 }
 
 // logPathMW stores the request's logged path, computed once from the request
-// as it arrived, so no log line or problem shows a page's path as sent.
+// as it arrived, so no log line or problem shows a page's path as sent. A
+// request with no logged path goes on as it came, with no copy made.
 func logPathMW(routes []loggedRoute) pkghttp.Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			next.ServeHTTP(w, r.WithContext(pagectx.WithLogPath(r.Context(), logPath(routes, r.URL.Path))))
+			path := logPath(routes, r.URL.Path)
+			if path == "" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			next.ServeHTTP(w, r.WithContext(pagectx.WithLogPath(r.Context(), path)))
 		})
 	}
 }
