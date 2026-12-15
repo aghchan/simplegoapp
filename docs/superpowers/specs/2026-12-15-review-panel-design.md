@@ -460,7 +460,7 @@ Round 1:
 - INF-2 The eval estimate comes from a 400-line design, and the case table lists no lenses: revised Scaling
 - INF-3 Unlisted run dependencies: CLAUDE_PROJECT_DIR, a network fetch of PR refs, the Agent tool's models: revised Infrastructure and dependencies
 - INF-4 No cap or plan-limit check on the eval, the panel loop or /code-review: revised Fit with existing features
-- INF-5 No way to switch off /code-review or undo copied REVIEW.md blocks on rollback
+- INF-5 No way to switch off /code-review or undo copied REVIEW.md blocks on rollback: revised Failure and rollback
 - SEC-1 `Standard: review block` waives the patrol, and nothing checks the text between the markers: revised Fit with existing features
 - SEC-2 "A PR cannot steer its own review" fails: Important leans on CLAUDE.md read from the branch under review: revised Security
 - SEC-3 The hook reads REVIEW.md with no size or file-type bound, and a FIFO or huge file stalls every session start: revised Fit with existing features
@@ -478,21 +478,29 @@ Round 1:
 - FUN-11 The brake's evidence uses a different count from the brake's rule: revised Fit with existing features
 
 Round 2:
-- BLD-16 result.json's hashes have no byte-exact definition, and the skill never says how Claude computes them
-- BLD-17 "Round 12 or later" counts absolute round numbers, which never restart on a revised design
-- BLD-18 The block refresh edits REVIEW.md in a code PR, which the patrol flags as work outside the design
-- GOAL-10 The eval gates Answer, Re-check and Quorum changes with a run that exercises only Sweep
-- GOAL-11 The rules.md block-refresh line serves no goal and adds a remote fetch to every session's rules
-- QLT-7 Design-shapes' Sign-off line still puts test notes in the PR, though every note now closes in its round
-- QLT-8 testdata/panel-eval/ and .claude/skills/panel-eval/ get no CLAUDE.md
-- SCL-7 The eval's 100,000 base is below Builder's measured 112,861, and "run" names two spans under one ceiling
-- INF-6 The block refresh fetches raw.githubusercontent.com, which Infrastructure does not list
-- INF-7 The 20 M ceiling sits 2.7 M over the heaviest invocation and discards the whole run when hit
-- SEC-5 `Review:` answers to unfixed Important findings go into PR descriptions with no rule on secrets or open holes
-- FUN-12 The eval gate has no allowance for run-to-run spread, and E0 gates main against itself
-- FUN-13 Duplicates, the stated problem, are gated by hand only
-- FUN-14 In this repository the refresh line contradicts S8 whenever a PR changes block.md
-- FUN-15 A fetched block with a wrong body or broken markers has no stated behaviour
-- FUN-16 No row for a case commit that cannot be fetched
+- BLD-16 result.json's hashes have no byte-exact definition, and the skill never says how Claude computes them: revised Fit with existing features
+- BLD-17 "Round 12 or later" counts absolute round numbers, which never restart on a revised design: revised Fit with existing features, Decisions
+- BLD-18 The block refresh edits REVIEW.md in a code PR, which the patrol flags as work outside the design: revised Fit with existing features, Approaches
+- GOAL-10 The eval gates Answer, Re-check and Quorum changes with a run that exercises only Sweep: revised Goals, non-goals, anti-goals, Fit with existing features, Decisions
+- GOAL-11 The rules.md block-refresh line serves no goal and adds a remote fetch to every session's rules: revised Fit with existing features, Approaches, Decisions
+- QLT-7 Design-shapes' Sign-off line still puts test notes in the PR, though every note now closes in its round: revised Fit with existing features
+- QLT-8 testdata/panel-eval/ and .claude/skills/panel-eval/ get no CLAUDE.md: revised Fit with existing features, Delivery
+- SCL-7 The eval's 100,000 base is below Builder's measured 112,861, and "run" names two spans under one ceiling: revised Scaling
+- INF-6 The block refresh fetches raw.githubusercontent.com, which Infrastructure does not list: revised Fit with existing features, Security, Failure and rollback
+- INF-7 The 20 M ceiling sits 2.7 M over the heaviest invocation and discards the whole run when hit: revised Fit with existing features, Scaling
+- SEC-5 `Review:` answers to unfixed Important findings go into PR descriptions with no rule on secrets or open holes: revised Fit with existing features, Security
+- FUN-12 The eval gate has no allowance for run-to-run spread, and E0 gates main against itself: revised Fit with existing features, Decisions
+- FUN-13 Duplicates, the stated problem, are gated by hand only: revised Why, Fit with existing features, How we'll know it works
+- FUN-14 In this repository the refresh line contradicts S8 whenever a PR changes block.md: revised Fit with existing features
+- FUN-15 A fetched block with a wrong body or broken markers has no stated behaviour: revised Failure and rollback
+- FUN-16 No row for a case commit that cannot be fetched: revised Fit with existing features, Failure and rollback
 - FUN-17 Noise on healthy quorum cases counts real defects, so a sharper panel can fail the gate: noted: noise is a before-and-after comparison on the same cases, so a real defect counts on both sides alike
-- FUN-18 Success "every code PR carries a Review: line" is shown only by a text pin
+- FUN-18 Success "every code PR carries a Review: line" is shown only by a text pin: revised Why
+
+Round 3:
+- INF-8 An 11.7-30 M eval invocation is not checked against the five-hour usage limit the patrol shares, and a limit hit loses the whole invocation
+- QLT-9 Design-shapes' test pins on text this design replaces or cuts are not named, so standard_test.go fails after §2
+- GOAL-12 The pass line is 'no worse within tolerance', so a PR with no gain meets Success
+- FUN-19 TestPanelEvalResult's gate logic has no failing fixture, and E0's identical runs pass any comparator bug
+- FUN-20 A false-positive access-control, secret or personal-data Important blocks the PR with no way out
+- FUN-21 The Review: line has no stated form for a missing or too-old /code-review
