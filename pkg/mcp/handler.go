@@ -15,6 +15,7 @@ import (
 	pkghttp "github.com/aghchan/simplegoapp/pkg/http"
 	"github.com/aghchan/simplegoapp/pkg/http/apierror"
 	"github.com/aghchan/simplegoapp/pkg/logger"
+	"github.com/aghchan/simplegoapp/pkg/mcp/internal/measure"
 	"github.com/aghchan/simplegoapp/pkg/mcp/internal/shape"
 	"github.com/google/jsonschema-go/jsonschema"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -51,6 +52,9 @@ func NewHandler(log logger.Logger, info Info, tools []Tool) http.Handler {
 	schemas, resolvedSchemas := checkTools(tools)
 
 	this := &handler{log: log, limits: newLimits()}
+	if h := measure.Current.Load(); h != nil {
+		h.SetReaders(this.readerCount)
+	}
 	server := sdk.NewServer(&sdk.Implementation{Name: info.Name, Version: info.Version}, nil)
 	for i, tool := range tools {
 		server.AddTool(&sdk.Tool{
@@ -228,4 +232,10 @@ func readBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 		return nil, apierror.Invalid("request body could not be read")
 	}
 	return body, nil
+}
+
+// readerCount is the number of reader places the handler holds now.
+func (this *handler) readerCount() int {
+	_, _, readers, _ := this.limits.snapshot()
+	return readers
 }

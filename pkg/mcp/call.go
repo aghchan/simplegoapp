@@ -8,6 +8,7 @@ import (
 
 	"github.com/aghchan/simplegoapp/pkg/auth"
 	pkghttp "github.com/aghchan/simplegoapp/pkg/http"
+	"github.com/aghchan/simplegoapp/pkg/mcp/internal/measure"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -47,11 +48,16 @@ func (this *handler) toolHandler(tool Tool, resolved *jsonschema.Resolved) sdk.T
 			return call(ctx)
 		}
 
+		hook := measure.Current.Load()
+		if hook != nil {
+			hook.Enter()
+		}
+
 		callCtx, cancel := context.WithCancel(rc)
 		defer cancel()
 		defer context.AfterFunc(ctx, cancel)()
 
-		res, outcome, extra = run(callCtx, held)
+		res, outcome, extra = run(callCtx, held, hook)
 		logged(outcome, extra...)
 		return res, nil
 	}
@@ -92,7 +98,7 @@ func panicked(v any) (*sdk.CallToolResult, string, []any) {
 
 // run calls the tool and shapes its result. A panic in the call or in the
 // marshal of its Out becomes "internal error".
-func run(ctx context.Context, call func(context.Context) (any, error)) (res *sdk.CallToolResult, outcome string, extra []any) {
+func run(ctx context.Context, call func(context.Context) (any, error), hook *measure.Hook) (res *sdk.CallToolResult, outcome string, extra []any) {
 	defer func() {
 		if v := recover(); v != nil {
 			res, outcome, extra = panicked(v)
@@ -109,6 +115,9 @@ func run(ctx context.Context, call func(context.Context) (any, error)) (res *sdk
 	b, err := json.Marshal(out)
 	if err != nil {
 		return toolError("internal error"), "error", []any{"error_types", errorTypes(err)}
+	}
+	if hook != nil {
+		b = hook.Result(b)
 	}
 	if len(b) > maxResultBytes {
 		return toolError("result too large"), "result too large", nil
