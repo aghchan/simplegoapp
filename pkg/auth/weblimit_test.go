@@ -70,6 +70,15 @@ func another(t *testing.T, ft *flowTest, code string) (*resultRecorder, *httptes
 func TestW19ExchangeLimit(t *testing.T) {
 	t.Run("4 in flight", func(t *testing.T) {
 		ft := newFlowTest(t)
+		// The four hung exchanges end at the exchange deadline, so it is
+		// long enough here for the returns below to run while they hang,
+		// with margin under -race.
+		ft.svc.deadlines = &callbackDeadlines{
+			exchange: time.Second,
+			signedIn: 1100 * time.Millisecond,
+			failed:   1200 * time.Millisecond,
+		}
+		ft.h = ft.svc.WebCallback(ft.result, 10*time.Second)
 		ft.fake.configure(func(f *fakeWorkOS) { f.mode = "hang" })
 		wait := backAll(t, ft, 4, testCode)
 		waitRequests(t, ft.fake, 4)
@@ -169,6 +178,12 @@ func TestW18SlotsFreed(t *testing.T) {
 		result, _ := another(t, ft, testCode)
 		wantRequests(t, ft.fake, 5)
 		result.wantOnly(t, failed(FailUnavailable, testData))
+		ft.result.mu.Lock()
+		returned := ft.result.returned
+		ft.result.mu.Unlock()
+		if returned != 0 {
+			t.Fatalf("%d Failed calls returned before the fifth return, want 0", returned)
+		}
 	})
 }
 
