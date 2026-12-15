@@ -85,6 +85,24 @@ func (this *lpAPI) body(w nethttp.ResponseWriter, r *nethttp.Request) {
 	w.WriteHeader(nethttp.StatusNoContent)
 }
 
+// upgrade calls Upgrade, which fails on a request with no handshake headers.
+func (this *lpAPI) upgrade(w nethttp.ResponseWriter, r *nethttp.Request) {
+	appHits.Add(1)
+	this.Upgrade(w, r)
+}
+
+// lpUnencodable fails to encode, with the marker in its error's text.
+type lpUnencodable struct{}
+
+func (lpUnencodable) MarshalJSON() ([]byte, error) {
+	return nil, errors.New("cannot encode " + pathMarker)
+}
+
+func (this *lpAPI) encode(w nethttp.ResponseWriter, r *nethttp.Request) {
+	appHits.Add(1)
+	this.Respond(w, r, nethttp.StatusOK, lpUnencodable{})
+}
+
 // lpSpec is an app.Spec entry whose mount gets the injected controller.
 func lpSpec(mount func(r *Router, api *lpAPI)) interface{} {
 	api := &lpAPI{}
@@ -233,18 +251,31 @@ func TestW22LoggedPath(t *testing.T) {
 		})
 
 		t.Run("a panic", func(t *testing.T) {
-			a := bed.row(t, lpRow{method: "GET", target: invite + q + "&mode=panic", status: 500, logged: tmpl})
-			wantProblem(t, a.ResponseRecorder, 500, "internal server error", "a panic")
-			line := a.one(t, "panic recovered", "a panic")
-			wantKeys(t, line, "a panic", "stack", "request_id")
-			// The page's own frame is never here: TimeoutMW's Buffered runs
-			// the page on its own goroutine and raises the panic again on the
-			// caller's, so Recover's stack shows that re-raise.
-			stack := fmt.Sprint(line.kv["stack"])
-			for _, frame := range []string{"simplegoapp/pkg/http.Buffered.", "\npanic("} {
-				if !strings.Contains(stack, frame) {
-					t.Errorf("a panic: stack lacks %q: %q", frame, stack)
-				}
+			// The panic value holds the marker and is not a runtime.Error,
+			// so Recover logs neither it nor any part of it.
+			for name, upgrade := range map[string]string{"no Upgrade": "", "Upgrade websocket": "websocket"} {
+				t.Run(name, func(t *testing.T) {
+					what := "a panic, " + name
+					r := httptest.NewRequest("GET", invite+q+"&mode=panic", nil)
+					if upgrade != "" {
+						r.Header.Set("Upgrade", upgrade)
+					}
+					a := bed.serve(r, false)
+					lpRow{method: "GET", target: what, status: 500, logged: tmpl}.check(t, a)
+					wantProblem(t, a.ResponseRecorder, 500, "internal server error", what)
+					line := a.one(t, "panic recovered", what)
+					wantKeys(t, line, what, "stack", "request_id")
+					// The page's own frame is never here: publicTimeout's
+					// Buffered runs the page on its own goroutine and raises
+					// the panic again on the caller's, so Recover's stack
+					// shows that re-raise, whatever the Upgrade header.
+					stack := fmt.Sprint(line.kv["stack"])
+					for _, frame := range []string{"simplegoapp/pkg/http.Buffered.", "\npanic("} {
+						if !strings.Contains(stack, frame) {
+							t.Errorf("%s: stack lacks %q: %q", what, frame, stack)
+						}
+					}
+				})
 			}
 		})
 
@@ -459,6 +490,10 @@ func TestW22LoggedPath(t *testing.T) {
 				r.HandleFunc("/invite/a/b", api.body).Methods("POST")
 				r.HandleFunc("/orders/a/b", api.params).Methods("GET")
 				r.HandleFunc("/orders/a/b", api.body).Methods("POST")
+				r.HandleFunc("/invite/{code}/ws", api.upgrade).Methods("GET")
+				r.HandleFunc("/orders/ws", api.upgrade).Methods("GET")
+				r.HandleFunc("/invite/{code}/enc", api.encode).Methods("GET")
+				r.HandleFunc("/orders/enc", api.encode).Methods("GET")
 			}),
 			Page(tmpl, &lpModePage{}),
 		)
@@ -501,6 +536,42 @@ func TestW22LoggedPath(t *testing.T) {
 		wantKeys(t, line, "POST /orders/a/b", "err", "body", "path")
 		if line.kv["path"] != "/orders/a/b" || line.kv["err"] == nil {
 			t.Errorf("POST /orders/a/b: parsing payload line = %v, want main's", line.kv)
+		}
+
+		// Upgrade on a request with no handshake headers: the upgrader
+		// answers its own plain-text 400, not a problem.
+		before := appHits.Load()
+		target := invite + "/ws" + q
+		a = bed.send("GET", target, true)
+		what := "GET /invite/<marker>/ws"
+		expectStatus(t, a.ResponseRecorder, 400, what)
+		a.wantLogged(t, masked, what)
+		a.wantNoMarker(t, what)
+		wantTypeOnly(t, a.one(t, "upgrading to socket", what), masked, "websocket.HandshakeError", what)
+
+		a = bed.send("GET", "/orders/ws", true)
+		expectStatus(t, a.ResponseRecorder, 400, "GET /orders/ws")
+		a.wantLogged(t, "/orders/ws", "GET /orders/ws")
+		line = a.one(t, "upgrading to socket", "GET /orders/ws")
+		wantKeys(t, line, "GET /orders/ws", "error", "path")
+		if line.kv["path"] != "/orders/ws" || line.kv["error"] == nil {
+			t.Errorf("GET /orders/ws: upgrading to socket line = %v, want main's", line.kv)
+		}
+
+		// Respond with a value whose MarshalJSON fails with the marker in
+		// its text: the status is already sent, so only the line tells.
+		target = invite + "/enc" + q
+		a = bed.row(t, lpRow{method: "GET", target: target, token: true, status: 200, logged: masked})
+		wantTypeOnly(t, a.one(t, "encoding response", "GET /invite/<marker>/enc"), masked, "*json.MarshalerError", "GET /invite/<marker>/enc")
+
+		a = bed.row(t, lpRow{method: "GET", target: "/orders/enc", token: true, status: 200, logged: "/orders/enc", raw: true})
+		line = a.one(t, "encoding response", "GET /orders/enc")
+		wantKeys(t, line, "GET /orders/enc", "err", "path")
+		if line.kv["path"] != "/orders/enc" || !strings.Contains(fmt.Sprint(line.kv["err"]), M) {
+			t.Errorf("GET /orders/enc: encoding response line = %v, want main's", line.kv)
+		}
+		if got := appHits.Load() - before; got != 4 {
+			t.Errorf("the Upgrade and Respond handlers ran %d times, want 4", got)
 		}
 	})
 
