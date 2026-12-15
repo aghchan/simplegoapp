@@ -2,8 +2,8 @@
   "version": 0.6,
   "generator": "Overpass API 0.7.62.11 87bfad18",
   "osm3s": {
-    "timestamp_osm_base": "2026-11-02T20:51:49Z",
-    "timestamp_areas_base": "2026-11-02T18:09:35Z",
+    "timestamp_osm_base": "2026-12-15T07:00:46Z",
+    "timestamp_areas_base": "2026-12-15T02:46:50Z",
     "copyright": "The data included in this document is from www.openstreetmap.org. The data is made available under ODbL."
   },
   "elements": [
@@ -526,28 +526,10 @@
   "type": "way",
   "id": 564199044,
   "tags": {
-    "piste:difficulty": "intermediate",
-    "piste:type": "downhill",
-    "ski": "designated"
-  }
-},
-{
-  "type": "way",
-  "id": 564199045,
-  "tags": {
     "name": "Sleepy Hollow",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill",
     "ski": "designated"
-  }
-},
-{
-  "type": "way",
-  "id": 564199046,
-  "tags": {
-    "name": "Upper Sleepy Hollow",
-    "piste:difficulty": "advanced",
-    "piste:type": "downhill"
   }
 },
 {
@@ -643,7 +625,7 @@
   "type": "way",
   "id": 564199057,
   "tags": {
-    "name": "Upper Big Dipper",
+    "name": "Big Dipper",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill",
     "ski": "designated"
@@ -654,16 +636,6 @@
   "id": 564199058,
   "tags": {
     "name": "Rock 'n Roll",
-    "piste:difficulty": "intermediate",
-    "piste:type": "downhill",
-    "ski": "designated"
-  }
-},
-{
-  "type": "way",
-  "id": 564199059,
-  "tags": {
-    "name": "Big Dipper",
     "piste:difficulty": "intermediate",
     "piste:type": "downhill",
     "ski": "designated"
@@ -791,15 +763,6 @@
 },
 {
   "type": "way",
-  "id": 776839636,
-  "tags": {
-    "name": "Sunset",
-    "piste:difficulty": "advanced",
-    "piste:type": "downhill"
-  }
-},
-{
-  "type": "way",
   "id": 776839637,
   "tags": {
     "name": "Last Chance",
@@ -838,16 +801,7 @@
   "type": "way",
   "id": 776839641,
   "tags": {
-    "name": "Pine Glade",
-    "piste:difficulty": "advanced",
-    "piste:type": "downhill"
-  }
-},
-{
-  "type": "way",
-  "id": 776839642,
-  "tags": {
-    "name": "Supreme Challenge",
+    "name": "Piney Glade",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -865,16 +819,8 @@
   "type": "way",
   "id": 776839644,
   "tags": {
-    "name": "White Squaw Areae",
+    "name": "Aviary",
     "piste:difficulty": "advanced",
-    "piste:type": "downhill"
-  }
-},
-{
-  "type": "way",
-  "id": 776839645,
-  "tags": {
-    "name": "Vicky's",
     "piste:type": "downhill"
   }
 },
@@ -901,15 +847,6 @@
   "id": 776839648,
   "tags": {
     "name": "Back Forty",
-    "piste:difficulty": "advanced",
-    "piste:type": "downhill"
-  }
-},
-{
-  "type": "way",
-  "id": 776839649,
-  "tags": {
-    "name": "Spiney Chutes Area",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -1202,7 +1139,7 @@
   "type": "way",
   "id": 776844940,
   "tags": {
-    "name": "Black Jack Snowbird Return",
+    "name": "Blackjack Snowbird Return",
     "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
@@ -1286,16 +1223,9 @@
 },
 {
   "type": "way",
-  "id": 1335849271,
-  "tags": {
-    "piste:difficulty": "advanced",
-    "piste:type": "downhill"
-  }
-},
-{
-  "type": "way",
   "id": 1335849272,
   "tags": {
+    "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
 },
@@ -1323,23 +1253,8 @@
 },
 {
   "type": "way",
-  "id": 1335849277,
-  "tags": {
-    "piste:type": "downhill"
-  }
-},
-{
-  "type": "way",
   "id": 1336684445,
   "tags": {
-    "piste:type": "downhill"
-  }
-},
-{
-  "type": "way",
-  "id": 1336684446,
-  "tags": {
-    "piste:difficulty": "advanced",
     "piste:type": "downhill"
   }
 },
@@ -1371,14 +1286,6 @@
 },
 {
   "type": "way",
-  "id": 1336684450,
-  "tags": {
-    "piste:difficulty": "intermediate",
-    "piste:type": "downhill"
-  }
-},
-{
-  "type": "way",
   "id": 1336684451,
   "tags": {
     "piste:type": "downhill"
@@ -1405,6 +1312,80 @@
     "piste:difficulty": "intermediate",
     "piste:type": "downhill",
     "ski": "designated"
+  }
+},
+{
+  "type": "way",
+  "id": 1593164407,
+  "tags": {
+    "name": "Thirds",
+    "piste:difficulty": "advanced",
+    "piste:type": "downhill"
+  }
+},
+{
+  "type": "way",
+  "id": 1593164408,
+  "tags": {
+    "piste:difficulty": "advanced",
+    "piste:type": "downhill"
+  }
+},
+{
+  "type": "way",
+  "id": 1593557151,
+  "tags": {
+    "name": "Sidewinder",
+    "piste:difficulty": "advanced",
+    "piste:type": "downhill"
+  }
+},
+{
+  "type": "way",
+  "id": 1593557152,
+  "tags": {
+    "name": "Supreme Challenge",
+    "piste:difficulty": "advanced",
+    "piste:type": "downhill"
+  }
+},
+{
+  "type": "way",
+  "id": 1593557153,
+  "tags": {
+    "area": "yes",
+    "name": "Spiney Chutes Area",
+    "piste:difficulty": "advanced",
+    "piste:type": "downhill"
+  }
+},
+{
+  "type": "way",
+  "id": 1593695350,
+  "tags": {
+    "name": "Catherine's Area Traverse",
+    "piste:difficulty": "advanced",
+    "piste:type": "downhill"
+  }
+},
+{
+  "type": "way",
+  "id": 1593695351,
+  "tags": {
+    "name": "Sunset",
+    "oneway": "yes",
+    "piste:difficulty": "advanced",
+    "piste:type": "downhill"
+  }
+},
+{
+  "type": "way",
+  "id": 1593716580,
+  "tags": {
+    "area": "yes",
+    "name": "White Squaw Area",
+    "piste:difficulty": "advanced",
+    "piste:type": "downhill"
   }
 },
 {
