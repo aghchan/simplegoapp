@@ -27,7 +27,7 @@ This design saves in three ways: fewer repeated challenges to answer, fewer lens
 
 **Success.**
 - §2 merges only when `TestPanelEvalResult` passes (S6) on a result recorded against §2's contract and Sweep section, within the tolerances in **Panel eval**: holdout recall, noise, tokens and duplicates no worse than main's.
-- After merge, as evidence and not a gate: the next full design's PR description gives its rounds and its lens dispatches per re-check round, against 7 today.
+- The eval gates "no worse" only; §2's gain is not gated by it, because sweeps cannot show it. The gain is judged on the next full design's record against two figures: mean lens dispatches per re-check round below today's 7 (4.2 is expected, not a gate), and same-round duplicate challenges below the connector record's 15%. If it shows neither, the follow-up is a revision of this design.
 - rules.md requires every code PR in a repository on the standard to carry a `Review:` line (S7 pins the rule). The check is the first five code PRs after §3 merges ("Evidence after merge").
 
 ## Goals, non-goals, anti-goals
@@ -47,7 +47,7 @@ This design saves in three ways: fewer repeated challenges to answer, fewer lens
 | Nine lenses | Each gains an `Owns:` line as line 3, and seven change the lines under **Lens changes**. |
 | `skills/system-design/template.md`, "Design review" sample | Gains `- <id> <title>: noted: <reason>`, `Test note: <text>: added <test id>` and `Test note: <text>: declined: <reason>`. The headings do not change. |
 | `.basetobase/patrol/granite-chief.md:30` | The endings it accepts gain `: noted: <reason>`. basetobase/shared/test/design.test.ts gains a pin for that text. The template keeps its 33 non-empty lines, within that test's 40-line cap (:39-42). basetobase-ci runs `npm test` on any change under `.basetobase/**` (.github/workflows/basetobase-ci.yml). |
-| New `.claude/skills/panel-eval/SKILL.md`, `testdata/panel-eval/cases/*.json`, `testdata/panel-eval/result.json`, `testdata/panel-eval/CLAUDE.md` | **Panel eval** below. They live in this repository, not the plugin, because the cases are this repository's history. |
+| New `.claude/skills/panel-eval/SKILL.md`, `testdata/panel-eval/cases/*.json`, `testdata/panel-eval/result.json`, `testdata/panel-eval/CLAUDE.md`; `.gitignore` gains `testdata/panel-eval/partial.json` | **Panel eval** below. They live in this repository, not the plugin, because the cases are this repository's history. |
 | New `plugins/standard/review/block.md`; new root `REVIEW.md` | **Review block** below. |
 | `plugins/standard/rules.md` | Gains the line under **Review block**: 20 lines become 21, within the 40-line cap (standard_test.go:159). |
 | `standard_test.go`, `doc.go`, `plugins/CLAUDE.md` | The tests in "How we'll know it works". The coverage lines (doc.go:1-4, plugins/CLAUDE.md:13) name the new files. |
@@ -202,8 +202,9 @@ description: Use before opening a PR that changes `_challenge.md` or the system-
 - Cases: `testdata/panel-eval/cases/*.json`. Result: `testdata/panel-eval/result.json`.
 - `after`: the branch's `plugins/standard/`. `before`: origin/main's, in a worktree in your scratch directory.
 - When `result.json`'s hashes equal origin/main's contract and Sweep section, reuse its `after` runs as `before`; otherwise run `before` too.
-- Before starting, state the dispatches and the token estimate. Before each case's batch, stop when the tokens so far plus that batch's estimate pass 30,000,000; a stopped invocation writes no result and is run again whole.
-- Per case, add a worktree of its `commit` in your scratch directory; a commit that cannot be fetched stops the invocation with no result. Remove each worktree after.
+- Before starting, state the dispatches and the token estimate. Before each case's batch, stop when the tokens so far plus that batch's estimate pass 30,000,000.
+- Score case by case, keeping each finished case's scores in `testdata/panel-eval/partial.json` (git-ignored), keyed by the two hashes and each side's commit. An invocation stopped by the usage limit, the ceiling or a failed fetch resumes at the next unfinished case. Write `result.json` only when every case has finished.
+- Per case, add a worktree of its `commit` in your scratch directory; a commit that cannot be fetched stops the invocation. Remove each worktree after.
 - Per case and copy, twice: dispatch that copy's Sweep for the case's `lenses`, on the case's design in its worktree, with `Revision: 1. Round: 1. Changed: all.`
 - Never answer, revise or record.
 
@@ -266,7 +267,7 @@ The holdout holds 8 known points.
 <!-- /standard:review-block -->
 ```
 - The root `REVIEW.md` of this repository: `# Review instructions`; a blank line; block.md, byte for byte; a blank line; `## This repository`, with one line: `- A public route registered outside `api/v1/openapi.yml` and `app.Spec` is Important (CLAUDE.md, "The two golden flows").` Apps cloned from this template start with it. Another repository adopts the block by a one-time copy, in a PR of its own, when it adopts the standard's code review. A block change is a design's code PR that changes block.md and this REVIEW.md together.
-- `rules.md` gains one line after line 12: ``Before opening a code PR, run `/code-review high` on its branch, fix or answer each Important finding, and put `Review: /code-review high, <n> Important, <m> Nit` in the description, zeros included, with each unfixed Important answered beneath by file:line and kind only, never quoting a secret, token or personal data value; an Important of the access-control, secret or personal-data kind is fixed before the PR opens, never answered.``
+- `rules.md` gains one line after line 12: ``Before opening a code PR, run `/code-review high` on its branch, fix or answer each Important finding, and put `Review: /code-review high, <n> Important, <m> Nit` in the description, zeros included, or `Review: not run: <reason>` when it cannot run; answer each unfixed Important beneath by file:line and kind only, never quoting a secret, token or personal data value; a real Important of the access-control, secret or personal-data kind is fixed before the PR opens, and one the code disproves is answered only with the file:line that disproves it.``
 
 ## API contract
 
@@ -304,7 +305,7 @@ Each re-check prompt carries only that lens's challenges; in round 1 of the conn
 
 That is 5.9 M a run. An invocation is 11.7 M when `before` is reused, and 23.5 M when it must also run. The ceiling is 30 M per invocation, 28% over the heaviest. Revision 1's round-16 and round-25 connector cases (166 KB and 406 KB designs) were replaced by smaller ones to stay under it.
 
-**`/code-review high`.** One review per code PR, in every repository on the standard. The owner's plan is flat-rate usage, but its five-hour usage limit binds (docs/superpowers/specs/2026-12-03-usage-limit-hold-design.md:11, :37). No measured token figure exists for one `/code-review high`, and no PR rate across repositories exists beyond this repository's about 5 a day (staged-review design, "Scaling"). The first five code PRs after §3 merges record the session's reported figure. Whether to ship it unmeasured on that basis is with the owner (SCL-5).
+**`/code-review high`.** One review per code PR, in every repository on the standard. The owner's plan is flat-rate usage, but its five-hour usage limit binds (docs/superpowers/specs/2026-12-03-usage-limit-hold-design.md:11, :37). No measured token figure exists for one `/code-review high`, and no PR rate across repositories exists beyond this repository's about 5 a day (staged-review design, "Scaling"). The first five code PRs after §3 merges record the session's reported figure. Whether to ship it unmeasured on that basis is with the owner (SCL-5). The five-hour limit has no published token size, so this design cannot state whether an eval invocation or a review fits in it; the eval resumes per case instead.
 
 ## Infrastructure and dependencies
 
@@ -319,7 +320,7 @@ That is 5.9 M a run. An invocation is 11.7 M when `before` is reused, and 23.5 M
 ## Security
 
 - `REVIEW.md` is read from the default branch, never from the PR. The block's Important line leans on CLAUDE.md, which the review reads from the branch under review, so a PR could weaken its own review by editing an "Architecture rules" section. The block's last "Always check" line makes any such edit Important.
-- A `Review:` answer names a finding by file:line and kind only, and an access-control, secret or personal-data Important is fixed before the PR opens, so a public PR description never carries an open hole or a secret.
+- A `Review:` answer names a finding by file:line and kind only, and a real access-control, secret or personal-data Important is fixed before the PR opens (one the code disproves is answered only with that file:line), so a public PR description never carries an open hole or a secret.
 - The eval reads designs already in the repository. Its result holds scores, not challenge text.
 
 ## Failure and rollback
@@ -328,26 +329,28 @@ That is 5.9 M a run. An invocation is 11.7 M when `before` is reused, and 23.5 M
 |---|---|
 | A lens with no open challenge misses a break caused by another lens's fix | The closing sweep, with `Changed: all`, finds it before quorum. |
 | A note answered at a closing sweep | It is closed `noted:`, and a revision owes a new closing sweep (Answer). |
-| The eval reaches its token ceiling, or a case commit cannot be fetched | The invocation stops and writes no result; it is lost and run again whole, and `TestPanelEvalResult` fails until a full one passes. |
+| The eval reaches its token ceiling or the usage limit, or a case commit cannot be fetched | The invocation stops with finished cases kept in `partial.json`, and resumes at the next case; `TestPanelEvalResult` fails until every case has finished. |
+| An eval runs while a patrol review is queued | It can exhaust the shared five-hour limit; the patrol's usage-limit hold (2026-12-03 design) retries the review. Run the eval when no PR is waiting on review. |
 | The eval scores worse | `TestPanelEvalResult` fails, and §2 does not merge. |
-| `/code-review` is missing or too old | The `Review:` line says so. The patrol gate is unchanged. This is evidence a reader sees, not a gate. |
+| `/code-review` is missing or too old | The PR carries `Review: not run: <reason>`. The patrol gate is unchanged. This is evidence a reader sees, not a gate. |
+| An access-control, secret or personal-data Important that the code disproves | Answered under `Review:` with the disproving file:line, and the PR opens; the patrol and the owner see the answer. Nothing else answers such a finding. |
 | §2 is reverted | A partial revert: the patrol template keeps accepting `noted:`, so records that use it stay valid. plugin.json is raised again. |
 | §3 is reverted | The revert PR raises plugin.json's version, so the rules.md line leaves accounts at the next plugin sync. REVIEW.md copies stay as harmless text. |
 
 ## How we'll know it works
 
 - **S1.** New `TestSectionOwners`: Each lens has one line starting `Owns:`; Across `builder`, `granite-chief`, `corduroy`, `summit-six`, `gold-coast`, `kt-22` and `mainline`, the quoted headings on those lines are the template's headings except "Design review", each exactly once. `magic-carpet` and `bluebird` quote none; Each removed text in **Overlaps removed** is absent from its file.
-- **S2.** `TestChallengeContract` also: pins `"severity":"<blocking|note>"`, `"testNotes":`, the blocking line and the two `From round 3` lines; checks `Re-attack every section of your lens on each revision` is absent.
+- **S2.** `TestChallengeContract` drops design-shapes' S3 pins (its new line 14 and four triage lines; the whole contract is replaced) and: pins `"severity":"<blocking|note>"`, `"testNotes":`, the blocking line and the two `From round 3` lines; checks `Re-attack every section of your lens on each revision` is absent.
 - **S3.** `TestTemplateSections` pins the three new sample lines.
-- **S4.** `TestSkillReferences`: Two `- Prompt each:` lines remain, each holding `Round: <n>.`, `Changed: <headings>.` and `Next id: <PREFIX>-<n>.`; It pins the closing-sweep line, the quorum line, the round-cap line, the repeat line, the two note lines, the test-note line and the re-check dispatch line; It checks `open challenges or not` is absent. These pin text only. Whether the loop routes, sweeps, caps and counts quorum as written is checked by hand against the next design's record; proposed to the owner as accepted (FUN-2).
+- **S4.** `TestSkillReferences`: Two `- Prompt each:` lines remain, each holding `Round: <n>.`, `Changed: <headings>.` and `Next id: <PREFIX>-<n>.`; It pins the closing-sweep line, the quorum line, the round-cap line, the repeat line, the two note lines, the test-note line and the re-check dispatch line; It checks `open challenges or not` is absent. S4 replaces design-shapes' S2 pins on the seven rewritten sections: its Sign-off test-notes line, `Test notes` line and `Test notes: <JSON>.` are dropped, and the model line, the `Round`, `Changed` and `testNotes`-absent lines, Re-check's order line, the revision rule and Record's count line are pinned in their new wording. Design-shapes' pins on the checklist path, Draft, the pre-check lines and SKILL.md:48's absence stay. These pin text only. Whether the loop routes, sweeps, caps and counts quorum as written is checked by hand against the next design's record; proposed to the owner as accepted (FUN-2).
 - **S5.** basetobase/shared/test/design.test.ts pins `: noted: <reason>`.
-- **S6.** New `TestPanelEvalCases` and `TestPanelEvalResult`: Each case file parses into the case shape: a 40-hex `commit`, a `design` path under `docs/superpowers/specs/`, roster `lenses`, and a `split` of `train` or `holdout`; Across the files, each split holds a healthy case and a known case, and the holdout holds at least 8 known points; The result gate is as **Panel eval** states; Commits are not resolved, because CI checks out one commit.
-- **S7.** `TestRulesStateTheStandard` pins `/code-review high`, `Review: /code-review high, <n> Important, <m> Nit`, `by file:line and kind only, never quoting a secret, token or personal data value` and `fixed before the PR opens, never answered`.
+- **S6.** New `TestPanelEvalCases` and `TestPanelEvalResult`: Each case file parses into the case shape: a 40-hex `commit`, a `design` path under `docs/superpowers/specs/`, roster `lenses`, and a `split` of `train` or `holdout`; Across the files, each split holds a healthy case and a known case, and the holdout holds at least 8 known points; The result gate is a function the test calls, as **Panel eval** states; table-driven cases on in-test values run it once just inside and once just outside each of the four tolerances, and once on a hash mismatch; the committed `result.json` is one more case; Commits are not resolved, because CI checks out one commit.
+- **S7.** `TestRulesStateTheStandard` pins `/code-review high`, `Review: /code-review high, <n> Important, <m> Nit`, `Review: not run: <reason>`, `by file:line and kind only, never quoting a secret, token or personal data value`, `is fixed before the PR opens` and `answered only with the file:line that disproves it`.
 - **S8.** New `TestReviewBlock`: `review/block.md` starts `<!-- standard:review-block v1` and ends `<!-- /standard:review-block -->` followed by a newline; the root `REVIEW.md` contains it byte for byte.
 - **E0, §1's PR.** The first `result.json`: two runs on main, written as both `before` and `after`.
 - **E1, §2's PR.** A new `result.json`; S6 holds its pass line.
 - `claude plugin validate --strict` on the marketplace and the plugin, in §2 and §3.
-- **Evidence after merge:** the next full design's rounds and its lens dispatches per re-check round; the first five code PRs' `Review:` lines, each with the session's token figure for the review.
+- **Evidence after merge:** the next full design's lens dispatches per re-check round and its share of same-round duplicates; the first five code PRs' `Review:` lines, each with the session's token figure for the review.
 
 ## Approaches
 
@@ -382,7 +385,7 @@ That is 5.9 M a run. An invocation is 11.7 M when `before` is reused, and 23.5 M
 - **§1 The panel eval:** `.claude/skills/panel-eval/SKILL.md`; `testdata/panel-eval/CLAUDE.md`; the six cases; E0's `result.json`; `TestPanelEvalCases`, and `TestPanelEvalResult` against main's text; plugins/CLAUDE.md's eval line.
 - **§2 The panel:** `_challenge.md`, the SKILL.md sections, the nine lenses and the template's sample lines; the patrol template's `noted:` ending and its design.test.ts pin; S1-S5, the coverage lines, and a minor bump; E1. It starts after §1 and design-shapes §1 merge.
 - **§3 Code review:** `review/block.md`, the root `REVIEW.md` and the rules.md line; S7, S8, and a minor bump. It may land before or after §2.
-- **Follow-ups, not in this design:** a revision of the staged-review design, through its own loop, that ends or keeps its Corduroy code stage; a block-refresh rule once a second repository holds the markers.
+- **Follow-ups, not in this design:** a revision of the staged-review design, through its own loop, that ends or keeps its Corduroy code stage; a block-refresh rule once a second repository holds the markers; a revision of this design if the next design's record shows neither gain in Success.
 
 ## Decisions
 
@@ -400,8 +403,9 @@ That is 5.9 M a run. An invocation is 11.7 M when `before` is reused, and 23.5 M
 - The eval lives in this repository, runs sweeps only, compares raw challenges, and gates through a Go test **(designer's call)**. Why: the cases are this repository's history, and a test is the only gate CI enforces. Over: a plugin skill, or eval-builder's 20 cases and three runs. Accepts: loop behaviour past the sweep is checked by hand, and only large changes show above the spread.
 - The eval is required only for changes to `_challenge.md` or the Sweep section, and optional for one lens **(designer's call)**. Why: it runs sweeps only, at 11.7-23.5 M an invocation. Over: gating Answer, Re-check and Quorum too, which it cannot measure. Accepts: those sections are checked by the next design's record.
 - Gate tolerances set by judgement (one holdout point, half a challenge per dispatch, 10% tokens, one duplicate), and no re-run **(designer's call)**. Why: no two-run spread is measured yet, and a re-run to pass invites trying until it passes. Over: wider tolerances, or more runs at 5.9 M each. Accepts: a change that misses by more than one unit is revised even when the miss is noise.
-- A `Review:` answer names findings by file:line and kind only, and access-control, secret and personal-data Importants are fixed before the PR opens **(designer's call)**. Why: PR descriptions are public here. Over: free-text answers. Accepts: such a finding blocks opening the PR.
+- A `Review:` answer names findings by file:line and kind only, and access-control, secret and personal-data Importants are fixed before the PR opens **(designer's call)**. Why: PR descriptions are public here. Over: free-text answers. Accepts: a real one blocks opening the PR, and a disproved one is answered in public by file:line.
 - Design-shapes' test-notes Sign-off line is cut **(designer's call)**. Why: every note closes in its round. Over: listing declined notes at sign-off. Accepts: plan authors read "How we'll know it works".
+- An eval invocation resumes per case from a git-ignored `partial.json` **(designer's call)**. Why: a usage-limit stop would otherwise repeat up to 23.5 M. Over: losing a stopped invocation. Accepts: a local file the skill must key correctly.
 - No block-refresh rule: one copy here, and a one-time copy elsewhere **(designer's call)**. See "Approaches".
 - The block makes breaks of CLAUDE.md's "Architecture rules" Important, and edits to them too, without copying the rules **(designer's call)**. Why: CLAUDE.md is their one source. Over: copying the rules into the block. Accepts: a rule outside that heading needs a line in the repository's own section.
 - `/code-review` owns code hygiene, and Corduroy's code stage stays unbuilt while it does **(designer's call)**. Why: two reviews of the same code duplicate each other. Over: building both. Accepts: the staged-review design waits for its own revision.
@@ -503,4 +507,4 @@ Round 3:
 - GOAL-12 The pass line is 'no worse within tolerance', so a PR with no gain meets Success
 - FUN-19 TestPanelEvalResult's gate logic has no failing fixture, and E0's identical runs pass any comparator bug
 - FUN-20 A false-positive access-control, secret or personal-data Important blocks the PR with no way out
-- FUN-21 The Review: line has no stated form for a missing or too-old /code-review
+- FUN-21 The Review: line has no stated form for a missing or too-old /code-review: revised Fit with existing features, Failure and rollback, How we'll know it works
