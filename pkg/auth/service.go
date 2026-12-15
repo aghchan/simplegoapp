@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"io"
+	"net/http"
 	"sync"
 	"time"
 
@@ -44,6 +45,13 @@ type Service interface {
 	// PublicPaths are the paths sign-in leaves public: /health, then
 	// MetadataPaths(); a fresh copy.
 	PublicPaths() []string
+	// BeginWebSignIn starts a web sign-in from a person's click on the app's
+	// own page: it sets the flow cookie, carrying data (at most 1,024 bytes)
+	// to the callback, and redirects to WorkOS. It returns ErrWebSignInOff,
+	// ErrDataTooLarge or ErrCrossSite, in that order, having written nothing.
+	BeginWebSignIn(w http.ResponseWriter, r *http.Request, data string) error
+	// WebSignInOn reports whether auth_client_id is set.
+	WebSignInOn() bool
 }
 
 type service struct {
