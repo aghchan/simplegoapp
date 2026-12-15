@@ -68,6 +68,7 @@ type service struct {
 	timeout   time.Duration
 	rand      io.Reader          // state, verifier and nonces; crypto/rand.Reader in production
 	deadlines *callbackDeadlines // nil in production; tests in package auth replace the derived deadlines
+	exchanges *exchangeLimit
 
 	keysMu      sync.RWMutex
 	keys        map[string]any // kid -> *rsa.PublicKey or *ecdsa.PublicKey
@@ -81,11 +82,12 @@ type service struct {
 // NewService reads config and panics on a misconfiguration. It fetches nothing.
 func NewService(config map[string]interface{}, logger logger.Logger) Service {
 	return &service{
-		settings: readConfig(config),
-		logger:   logger,
-		now:      time.Now,
-		timeout:  5 * time.Second,
-		rand:     rand.Reader,
+		settings:  readConfig(config),
+		logger:    logger,
+		now:       time.Now,
+		timeout:   5 * time.Second,
+		rand:      rand.Reader,
+		exchanges: &exchangeLimit{},
 	}
 }
 

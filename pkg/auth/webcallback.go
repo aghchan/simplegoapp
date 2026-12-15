@@ -182,7 +182,18 @@ type exchangeAnswer struct {
 // exchange trades code for the WorkOS user id. It is the one call to WorkOS,
 // and reason is "" on success. It logs the status and a fixed word for the
 // error, never the error's text or the answer.
+//
+// It first takes a slot in the exchange limit, and gives it back when
+// PostBytes returns, on every path, so a SignedIn or Failed that ignores its
+// context holds none.
 func (this *service) exchange(ctx context.Context, code, verifier string) (subject string, reason FailReason) {
+	release, ok := this.exchanges.start(this.now())
+	if !ok {
+		this.logger.Warn("auth: web sign-in exchange limit reached", "request_id", ctx.Value(pkghttp.RequestIDKey))
+		return "", FailUnavailable
+	}
+	defer release()
+
 	// Marshal cannot fail on a struct of strings.
 	body, _ := json.Marshal(exchangeRequest{
 		ClientID:     this.clientID,
