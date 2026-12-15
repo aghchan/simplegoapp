@@ -23,6 +23,8 @@ import (
 const (
 	maxTools     = 64
 	maxBodyBytes = 262144
+	maxValues    = 8192
+	maxDepth     = 32
 )
 
 var toolNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
@@ -167,8 +169,8 @@ func (this closeOnTimeout) WriteHeader(code int) {
 // Unwrap lets http.ResponseController reach the server's writer.
 func (this closeOnTimeout) Unwrap() http.ResponseWriter { return this.ResponseWriter }
 
-// serve reads the body and hands the request to the SDK, unless the cut has
-// passed. It drops its hold on the reader place when it returns, however it
+// serve reads the body, refuses one too complex, with bytes after its first
+// value, or a batch, and hands the rest to the SDK, unless the cut has passed. It drops its hold on the reader place when it returns, however it
 // returns.
 func (this *handler) serve(subject string, drop func()) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -178,7 +180,17 @@ func (this *handler) serve(subject string, drop func()) http.HandlerFunc {
 			refuse(w, r, err)
 			return
 		}
-		// Task 10 inserts the body scan and the batch refusal here.
+		switch _, _, v := scan(body, maxValues, maxDepth); {
+		case v == scanTooComplex:
+			apierror.Write(w, r, apierror.TooLarge("request body too complex"))
+			return
+		case v == scanTrailing:
+			apierror.Write(w, r, apierror.Invalid("request body is not one JSON value"))
+			return
+		case firstByte(body) == '[':
+			apierror.Write(w, r, apierror.Invalid("batches are not supported"))
+			return
+		}
 		if r.Context().Err() != nil {
 			return
 		}
