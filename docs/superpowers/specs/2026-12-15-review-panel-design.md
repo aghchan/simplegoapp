@@ -502,9 +502,12 @@ Round 2:
 - FUN-18 Success "every code PR carries a Review: line" is shown only by a text pin: revised Why
 
 Round 3:
-- INF-8 An 11.7-30 M eval invocation is not checked against the five-hour usage limit the patrol shares, and a limit hit loses the whole invocation
-- QLT-9 Design-shapes' test pins on text this design replaces or cuts are not named, so standard_test.go fails after §2
-- GOAL-12 The pass line is 'no worse within tolerance', so a PR with no gain meets Success
-- FUN-19 TestPanelEvalResult's gate logic has no failing fixture, and E0's identical runs pass any comparator bug
-- FUN-20 A false-positive access-control, secret or personal-data Important blocks the PR with no way out
+- INF-8 An 11.7-30 M eval invocation is not checked against the five-hour usage limit the patrol shares, and a limit hit loses the whole invocation: revised Scaling, Fit with existing features, Failure and rollback, Decisions
+- QLT-9 Design-shapes' test pins on text this design replaces or cuts are not named, so standard_test.go fails after §2: revised How we'll know it works
+- GOAL-12 The pass line is 'no worse within tolerance', so a PR with no gain meets Success: revised Why, Delivery, How we'll know it works
+- FUN-19 TestPanelEvalResult's gate logic has no failing fixture, and E0's identical runs pass any comparator bug: revised How we'll know it works
+- FUN-20 A false-positive access-control, secret or personal-data Important blocks the PR with no way out: revised Fit with existing features, Security, Failure and rollback, Decisions
 - FUN-21 The Review: line has no stated form for a missing or too-old /code-review: revised Fit with existing features, Failure and rollback, How we'll know it works
+
+Round 4:
+- FUN-22 partial.json is not keyed by the case files, so a resume after a case edit mixes old and new scores
