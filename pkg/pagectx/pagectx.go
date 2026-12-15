@@ -13,6 +13,8 @@ import (
 
 type pageKey struct{}
 
+type logPathKey struct{}
+
 // ErrFromPage is what Guard returns for a page request.
 var ErrFromPage = errors.New("pagectx: a page request cannot make a paid call")
 
@@ -27,4 +29,21 @@ func Guard(ctx context.Context) error {
 		return ErrFromPage
 	}
 	return nil
+}
+
+// WithLogPath returns ctx carrying path as the one path a log line or problem
+// may show for this request, in place of the real URL. An empty path returns
+// ctx itself. It does not mark ctx: Guard still passes.
+func WithLogPath(ctx context.Context, path string) context.Context {
+	if path == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, logPathKey{}, path)
+}
+
+// LogPath returns the path stored by WithLogPath on ctx or an ancestor; ok is
+// true exactly when a non-empty path was stored.
+func LogPath(ctx context.Context) (path string, ok bool) {
+	path, ok = ctx.Value(logPathKey{}).(string)
+	return path, ok && path != ""
 }
