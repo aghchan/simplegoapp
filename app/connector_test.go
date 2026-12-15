@@ -22,6 +22,7 @@ import (
 	pkghttp "github.com/aghchan/simplegoapp/pkg/http"
 	"github.com/aghchan/simplegoapp/pkg/logger"
 	"github.com/aghchan/simplegoapp/pkg/mcp"
+	"github.com/aghchan/simplegoapp/pkg/mcp/testdata/vetfix"
 	"github.com/aghchan/simplegoapp/pkg/postgres"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -946,10 +947,6 @@ type shStringSliceIn struct {
 	Items []ShItem `json:"items"`
 }
 
-type shPlainIn struct {
-	N int `json:"n"`
-}
-
 type base struct {
 	X int `json:"x"`
 }
@@ -969,7 +966,7 @@ func TestM14ShapeChecks(t *testing.T) {
 		return "app.MCP tool t In embeds " + field + " in " + name(in) + ", which is not a struct"
 	}
 	rControl := shapeTool(func(in R) string { return in.N })
-	stringControl := shapeTool(func(in shPlainIn) string { return fmt.Sprint(in.N) })
+	stringControl := shapeTool(func(in vetfix.StringUnexported) string { return fmt.Sprint(in.M) })
 
 	rows := []struct {
 		name      string
@@ -992,9 +989,9 @@ func TestM14ShapeChecks(t *testing.T) {
 		{"check 2 Inner hidden", notStruct("Unmarshaler", Inner{}), shapeBad[shInnerHiddenIn](), rControl, `{"n":"x"}`, "x"},
 		{"check 2 TextUnmarshaler", notStruct("TextUnmarshaler", shTextIn{}), shapeBad[shTextIn](), rControl, `{"n":"x"}`, "x"},
 		{"check 3 top", "app.MCP tool t In field N in app.shStringIn has the json option string",
-			shapeBad[shStringIn](), stringControl, `{"n":7}`, "7"},
+			shapeBad[shStringIn](), stringControl, `{"m":7}`, "7"},
 		{"check 3 slice", "app.MCP tool t In field N in app.ShItem has the json option string",
-			shapeBad[shStringSliceIn](), stringControl, `{"n":7}`, "7"},
+			shapeBad[shStringSliceIn](), stringControl, `{"m":7}`, "7"},
 		{"check 6", "app.MCP tool t In embeds *app.base in app.shUnexportedPtrIn, which is unexported",
 			shapeBad[shUnexportedPtrIn](), shapeTool(func(in shUnexportedValueIn) string { return fmt.Sprint(in.X) }), `{"x":1}`, "1"},
 	}

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/aghchan/simplegoapp/pkg/mcp/internal/shape/testdata/vetfix"
+	"github.com/aghchan/simplegoapp/pkg/mcp/testdata/vetfix"
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
