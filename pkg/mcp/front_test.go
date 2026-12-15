@@ -368,3 +368,43 @@ func TestM16ReaderPlaces(t *testing.T) {
 		}
 	})
 }
+
+// TestM16SlowBodyCutOnRealListener: on a real server, a body still pending at
+// the cut gets its 504 at the cut, not when the body ends, and the answer
+// closes the connection.
+func TestM16SlowBodyCutOnRealListener(t *testing.T) {
+	c := newConnector(t, echoTool())
+	if w := c.post("A", rpc("ping", "")); w.Code != 200 {
+		t.Fatalf("priming the key set: %d", w.Code)
+	}
+	srv := httptest.NewServer(c.h)
+	t.Cleanup(srv.Close)
+	withCallDeadline(t, 100*time.Millisecond)
+	echoRuns.Store(0)
+
+	body := toolCall("echo", `{"text":"hi","nested":{"flag":true}}`)
+	start := time.Now()
+	w, resp := c.slowPost(t, srv, "A")
+	if _, err := io.WriteString(w, body[:10]); err != nil {
+		t.Fatal(err)
+	}
+	r := awaitProblem(t, resp, 504, "timeout", "request timed out")
+	if got := time.Since(start); got > time.Second {
+		t.Fatalf("504 after %v, with the body still pending", got)
+	}
+	if !r.Close {
+		t.Fatalf("the 504 does not close the connection: %v", r.Header)
+	}
+	eventually(t, "the place to be freed", func() bool { n, by := readers(c); return n == 0 && len(by) == 0 })
+	t.Logf("place freed %v after the request started, body still pending", time.Since(start))
+
+	// Hold the body for 3 s in all, then send the rest of it.
+	time.Sleep(time.Until(start.Add(3 * time.Second)))
+	_, _ = io.WriteString(w, body[10:])
+	_ = w.Close()
+	time.Sleep(50 * time.Millisecond)
+	if n := echoRuns.Load(); n != 0 || len(c.log.find("tool call")) != 0 {
+		t.Fatalf("the body reached the SDK: echo %d, log\n%s", n, c.log.text())
+	}
+	drained(t, c)
+}

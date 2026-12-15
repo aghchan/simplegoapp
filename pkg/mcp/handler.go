@@ -149,8 +149,23 @@ func (this *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer drop()
-	pkghttp.Buffered(callDeadline, this.log)(this.serve(identity.Subject, drop)).ServeHTTP(w, r)
+	pkghttp.Buffered(callDeadline, this.log)(this.serve(identity.Subject, drop)).ServeHTTP(closeOnTimeout{w}, r)
 }
+
+// closeOnTimeout adds Connection: close to a 504. At the cut a body may still
+// be read on Buffered's goroutine; without the close, net/http would wait to
+// discard the rest of that body before it sent the 504.
+type closeOnTimeout struct{ http.ResponseWriter }
+
+func (this closeOnTimeout) WriteHeader(code int) {
+	if code == http.StatusGatewayTimeout {
+		this.Header().Set("Connection", "close")
+	}
+	this.ResponseWriter.WriteHeader(code)
+}
+
+// Unwrap lets http.ResponseController reach the server's writer.
+func (this closeOnTimeout) Unwrap() http.ResponseWriter { return this.ResponseWriter }
 
 // serve reads the body and hands the request to the SDK, unless the cut has
 // passed. It drops its hold on the reader place when it returns, however it
