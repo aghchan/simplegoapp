@@ -125,3 +125,150 @@ func TestCheckStringOption(t *testing.T) {
 		}
 	})
 }
+
+type refBase struct {
+	Ref int `json:"id"`
+}
+
+type idRefIn struct {
+	ID string `json:"id"`
+	refBase
+}
+
+type NameBase struct {
+	Name string `json:"name"`
+}
+
+type nameHiddenIn struct {
+	Name string `json:"n"`
+	NameBase
+}
+
+type nameN struct {
+	Name string `json:"n"`
+}
+
+type nameBothIn struct {
+	Name string `json:"n"`
+	nameN
+}
+
+type aID struct {
+	ID string `json:"a_id"`
+}
+
+type bID struct {
+	ID string `json:"b_id"`
+}
+
+type idsIn struct {
+	aID
+	bID
+}
+
+type UA struct {
+	Name string
+}
+
+type UB struct {
+	Name string `json:"Name"`
+}
+
+type UC struct {
+	Name string
+}
+
+type InU struct {
+	UA
+	UB
+}
+
+type uacIn struct {
+	UA
+	UC
+}
+
+type DB struct {
+	Name string `json:"name"`
+}
+
+type InD struct {
+	Name string `json:"-"`
+	DB
+}
+
+type nameBase struct {
+	Name string `json:"name"`
+}
+
+type nameUnexportedIn struct {
+	Name string `json:"n"`
+	nameBase
+}
+
+type GA struct {
+	Y string
+}
+
+type GB struct {
+	Y string
+}
+
+type GC struct {
+	Z string `json:"Y"`
+}
+
+type InG struct {
+	GA
+	GB
+	GC
+}
+
+type dashPairIn struct {
+	A string `json:"-"`
+	B string `json:"-"`
+	N string `json:"n"`
+}
+
+func TestCheckNames(t *testing.T) {
+	cases := []struct {
+		name string
+		in   reflect.Type
+		want string
+	}{
+		{"two fields one depth", reflect.TypeFor[vetfix.TwoX](), "app.MCP tool t In has two fields named x in vetfix.TwoX: A and B"},
+		{"two fields two depths", reflect.TypeFor[idRefIn](), "app.MCP tool t In has two fields named id in shape.idRefIn: ID and Ref"},
+		{"two fields embedded", reflect.TypeFor[vetfix.TripStop](), "app.MCP tool t In has two fields named id in vetfix.TripStop: TripID and StopID"},
+		{"hidden", reflect.TypeFor[nameHiddenIn](), "app.MCP tool t In field Name in shape.NameBase is hidden by a field with the same Go name"},
+		{"hidden first of two", reflect.TypeFor[idsIn](), "app.MCP tool t In field ID in shape.aID is hidden by a field with the same Go name"},
+		{"hidden InU", reflect.TypeFor[InU](), "app.MCP tool t In field Name in shape.UB is hidden by a field with the same Go name"},
+		{"hidden InD", reflect.TypeFor[InD](), "app.MCP tool t In field Name in shape.DB is hidden by a field with the same Go name"},
+		{"hidden unexported", reflect.TypeFor[nameUnexportedIn](), "app.MCP tool t In field Name in shape.nameBase is hidden by a field with the same Go name"},
+		{"dropped InH", reflect.TypeFor[vetfix.InH](), "app.MCP tool t In field Y in vetfix.HC is dropped by encoding/json"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, _, err := Check("t", tc.in); err == nil || err.Error() != tc.want {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+
+	controls := []struct {
+		name string
+		in   reflect.Type
+	}{
+		{"two dash", reflect.TypeFor[dashPairIn]()},
+		{"both n", reflect.TypeFor[nameBothIn]()},
+		{"UA and UC", reflect.TypeFor[uacIn]()},
+		{"UB and UD", reflect.TypeFor[vetfix.UBD]()},
+		{"InG", reflect.TypeFor[InG]()},
+	}
+	for _, tc := range controls {
+		t.Run("control "+tc.name, func(t *testing.T) {
+			if _, _, err := Check("t", tc.in); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

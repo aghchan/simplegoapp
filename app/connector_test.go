@@ -959,6 +959,110 @@ type shUnexportedValueIn struct {
 	base
 }
 
+type shRefBase struct {
+	Ref int `json:"id"`
+}
+
+type shIDRefIn struct {
+	ID string `json:"id"`
+	shRefBase
+}
+
+type NameBase struct {
+	Name string `json:"name"`
+}
+
+type shNameHiddenIn struct {
+	Name string `json:"n"`
+	NameBase
+}
+
+type shNameN struct {
+	Name string `json:"n"`
+}
+
+type shNameBothIn struct {
+	Name string `json:"n"`
+	shNameN
+}
+
+type ShAID struct {
+	ID string `json:"a_id"`
+}
+
+type ShBID struct {
+	ID string `json:"b_id"`
+}
+
+type shIDsIn struct {
+	ShAID
+	ShBID
+}
+
+type UA struct {
+	Name string
+}
+
+type UB struct {
+	Name string `json:"Name"`
+}
+
+type UC struct {
+	Name string
+}
+
+type InU struct {
+	UA
+	UB
+}
+
+type shUACIn struct {
+	UA
+	UC
+}
+
+type DB struct {
+	Name string `json:"name"`
+}
+
+type InD struct {
+	Name string `json:"-"`
+	DB
+}
+
+type nameBase struct {
+	Name string `json:"name"`
+}
+
+type shNameUnexportedIn struct {
+	Name string `json:"n"`
+	nameBase
+}
+
+type GA struct {
+	Y string
+}
+
+type GB struct {
+	Y string
+}
+
+type GC struct {
+	Z string `json:"Y"`
+}
+
+type InG struct {
+	GA
+	GB
+	GC
+}
+
+type shDashPairIn struct {
+	A string `json:"-"`
+	B string `json:"-"`
+	N string `json:"n"`
+}
+
 func TestM14ShapeChecks(t *testing.T) {
 	name := func(v any) string { return reflect.TypeOf(v).String() }
 	tagControl := shapeTool(func(in shTagOptionsIn) string { return fmt.Sprint(in.X) })
@@ -967,6 +1071,11 @@ func TestM14ShapeChecks(t *testing.T) {
 	}
 	rControl := shapeTool(func(in R) string { return in.N })
 	stringControl := shapeTool(func(in vetfix.StringUnexported) string { return fmt.Sprint(in.M) })
+	dashControl := shapeTool(func(in shDashPairIn) string { return in.A + in.B + in.N })
+	bothControl := shapeTool(func(in shNameBothIn) string { return in.Name + "|" + in.shNameN.Name })
+	hidden := func(in any) string {
+		return "app.MCP tool t In field Name in " + name(in) + " is hidden by a field with the same Go name"
+	}
 
 	rows := []struct {
 		name      string
@@ -994,6 +1103,20 @@ func TestM14ShapeChecks(t *testing.T) {
 			shapeBad[shStringSliceIn](), stringControl, `{"m":7}`, "7"},
 		{"check 6", "app.MCP tool t In embeds *app.base in app.shUnexportedPtrIn, which is unexported",
 			shapeBad[shUnexportedPtrIn](), shapeTool(func(in shUnexportedValueIn) string { return fmt.Sprint(in.X) }), `{"x":1}`, "1"},
+		{"check 4 one depth", "app.MCP tool t In has two fields named x in vetfix.TwoX: A and B",
+			shapeBad[vetfix.TwoX](), dashControl, `{"n":"x"}`, "x"},
+		{"check 4 two depths", "app.MCP tool t In has two fields named id in app.shIDRefIn: ID and Ref",
+			shapeBad[shIDRefIn](), dashControl, `{"n":"x"}`, "x"},
+		{"check 4 embedded", "app.MCP tool t In has two fields named id in vetfix.TripStop: TripID and StopID",
+			shapeBad[vetfix.TripStop](), dashControl, `{"n":"x"}`, "x"},
+		{"check 5 hidden", hidden(NameBase{}), shapeBad[shNameHiddenIn](), bothControl, `{"n":"x"}`, "x|"},
+		{"check 5 hidden first", "app.MCP tool t In field ID in app.ShAID is hidden by a field with the same Go name",
+			shapeBad[shIDsIn](), bothControl, `{"n":"x"}`, "x|"},
+		{"check 5 InU", hidden(UB{}), shapeBad[InU](), bothControl, `{"n":"x"}`, "x|"},
+		{"check 5 InD", hidden(DB{}), shapeBad[InD](), bothControl, `{"n":"x"}`, "x|"},
+		{"check 5 nameBase", hidden(nameBase{}), shapeBad[shNameUnexportedIn](), bothControl, `{"n":"x"}`, "x|"},
+		{"check 5 dropped", "app.MCP tool t In field Y in vetfix.HC is dropped by encoding/json",
+			shapeBad[vetfix.InH](), shapeTool(func(in InG) string { return in.GA.Y + in.GB.Y + "|" + in.Z }), `{"Y":"v"}`, "|v"},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
@@ -1014,6 +1137,45 @@ func TestM14ShapeChecks(t *testing.T) {
 			expectStatus(t, w, 200, "tools/call t")
 			if res := decodeToolResult(t, w); res.IsError || string(res.Structured) != `{"got":"`+r.got+`"}` {
 				t.Fatalf("result = %+v, want got %q", res, r.got)
+			}
+		})
+	}
+
+	// Same-depth pairs both untagged, or both tagged with one name, read
+	// alike: the schema refuses the name and encoding/json sets neither.
+	pairs := []struct {
+		name    string
+		tool    mcp.Tool
+		decoded func() (string, error)
+	}{
+		{"control UA and UC", shapeTool(func(in shUACIn) string { return "ran" }), func() (string, error) {
+			var in shUACIn
+			err := json.Unmarshal([]byte(`{"Name":"z"}`), &in)
+			return in.UA.Name + in.UC.Name, err
+		}},
+		{"control UB and UD", shapeTool(func(in vetfix.UBD) string { return "ran" }), func() (string, error) {
+			var in vetfix.UBD
+			err := json.Unmarshal([]byte(`{"Name":"z"}`), &in)
+			return in.UB.Name + in.UD.Name, err
+		}},
+	}
+	for _, p := range pairs {
+		t.Run(p.name, func(t *testing.T) {
+			if got, err := p.decoded(); err != nil || got != "" {
+				t.Fatalf("encoding/json set %q, err %v", got, err)
+			}
+			iss := authtest.NewIssuer(t)
+			caseTools = []mcp.Tool{p.tool}
+			var h nethttp.Handler
+			if got := panicOf(func() {
+				h, _ = buildConnectorApp(t, iss, []interface{}{MCP("/mcp", testInfo, &caseToolSet{})}, auth.NewService)
+			}); got != nil {
+				t.Fatalf("the app did not start: %v", got)
+			}
+			w := mcpPost(h, "/mcp", callBody("t", `{"Name":"z"}`), validToken(iss, a16Resource, nil))
+			expectStatus(t, w, 200, "tools/call t")
+			if res := decodeToolResult(t, w); !res.IsError || len(res.Structured) != 0 {
+				t.Fatalf("result = %+v, want the schema's refusal", res)
 			}
 		})
 	}
