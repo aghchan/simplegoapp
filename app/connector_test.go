@@ -1113,18 +1113,18 @@ type shTagOptionsIn struct {
 	Base `json:",omitempty"`
 }
 
-type Page int
+type PageNo int
 
 type TripID string
 
 type shPageIn struct {
-	Page
+	PageNo
 	N string `json:"n"`
 }
 
 type shPageOptionsIn struct {
-	Page `json:",omitempty"`
-	N    string `json:"n"`
+	PageNo `json:",omitempty"`
+	N      string `json:"n"`
 }
 
 type shTripIn struct {
@@ -1320,8 +1320,8 @@ func TestM14ShapeChecks(t *testing.T) {
 			shapeBad[shTagDashIn](), tagControl, `{"x":1}`, "1"},
 		{"check 1 nested", `app.MCP tool t In embeds Base in app.shTagOuter with json tag "base"`,
 			shapeBad[shTagNestedIn](), tagControl, `{"x":1}`, "1"},
-		{"check 2 Page", notStruct("Page", shPageIn{}), shapeBad[shPageIn](), rControl, `{"n":"x"}`, "x"},
-		{"check 2 Page omitempty", notStruct("Page", shPageOptionsIn{}), shapeBad[shPageOptionsIn](), rControl, `{"n":"x"}`, "x"},
+		{"check 2 Page", notStruct("PageNo", shPageIn{}), shapeBad[shPageIn](), rControl, `{"n":"x"}`, "x"},
+		{"check 2 Page omitempty", notStruct("PageNo", shPageOptionsIn{}), shapeBad[shPageOptionsIn](), rControl, `{"n":"x"}`, "x"},
 		{"check 2 TripID", notStruct("TripID", shTripIn{}), shapeBad[shTripIn](), rControl, `{"n":"x"}`, "x"},
 		{"check 2 Unmarshaler", notStruct("Unmarshaler", shUnmarshalerIn{}), shapeBad[shUnmarshalerIn](), rControl, `{"n":"x"}`, "x"},
 		{"check 2 Inner", notStruct("Unmarshaler", Inner{}), shapeBad[shInnerIn](), rControl, `{"n":"x"}`, "x"},
@@ -1467,7 +1467,7 @@ type shTextDateIn struct {
 }
 
 type OwnPage struct {
-	Page
+	PageNo
 	N string `json:"n"`
 }
 
@@ -1607,7 +1607,7 @@ func TestM14DecodesItself(t *testing.T) {
 		{"check 7 nested", decodes("Date", shDateWrap{}, "UnmarshalJSON"), shapeBad[shDateNestedIn](), ownControl, `{"c":{"n":1}}`, `{\"n\":1}`},
 		{"check 7 Mid", decodes("Mid", shMidIn{}, "UnmarshalJSON"), shapeBad[shMidIn](), ownControl, `{"c":{"n":1}}`, `{\"n\":1}`},
 		{"check 7 UnmarshalText", decodes("TextDate", shTextDateIn{}, "UnmarshalText"), shapeBad[shTextDateIn](), ownControl, `{"c":{"n":1}}`, `{\"n\":1}`},
-		{"order OwnPage", "app.MCP tool t In embeds Page in " + name(OwnPage{}) + ", which is not a struct",
+		{"order OwnPage", "app.MCP tool t In embeds PageNo in " + name(OwnPage{}) + ", which is not a struct",
 			shapeBad[shOwnPageIn](), rControl, `{"n":"x"}`, "x"},
 		{"order OwnIface", "app.MCP tool t In embeds Unmarshaler in " + name(OwnIface{}) + ", which is not a struct",
 			shapeBad[shOwnIfaceIn](), rControl, `{"n":"x"}`, "x"},
