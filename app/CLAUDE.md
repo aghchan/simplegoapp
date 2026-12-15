@@ -41,8 +41,8 @@ and a route that wins the match before a page is never public.
 - postgres.NewService is mandatory (migrations run at startup).
 - `auth.NewService` is optional. When registered, every route except `/health`,
   the metadata paths, the pages (`app.Page`) and `/auth/web/callback` needs
-  a token, and `NewApp` panics if a
-  `SetAuthMiddleware` hook is also set. When not registered, it logs
+  a token, and `NewApp` panics if a `SetAuthMiddleware` hook is also set.
+  When not registered, it logs
   `auth: not registered, every route is public`.
 
 ## Router rules (router.go)

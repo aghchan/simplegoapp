@@ -34,24 +34,27 @@ func TestW18PageTimeoutIgnoresUpgrade(t *testing.T) {
 	h, _ := buildPagesApp(t, nil, nil, []interface{}{Page("/slow", &w18SlowPage{})})
 
 	for _, upgrade := range []string{"", "websocket", "WebSocket"} {
-		r := httptest.NewRequest(nethttp.MethodGet, "/slow", nil)
-		if upgrade != "" {
-			r.Header.Set("Upgrade", upgrade)
-		}
-		what := "GET /slow with Upgrade " + upgrade
-		start := time.Now()
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
-		took := time.Since(start)
-		wantProblem(t, w, nethttp.StatusGatewayTimeout, "request timed out", what)
-		if took >= 400*time.Millisecond {
-			t.Errorf("%s: answered after %s, want the cut at about 100 ms", what, took)
-		}
-		select {
-		case <-w18SlowDone:
-		case <-time.After(10 * time.Second):
-			t.Fatalf("%s: the page did not return", what)
-		}
+		// A subtest each, so one case failing does not hide the next.
+		t.Run("Upgrade "+upgrade, func(t *testing.T) {
+			r := httptest.NewRequest(nethttp.MethodGet, "/slow", nil)
+			if upgrade != "" {
+				r.Header.Set("Upgrade", upgrade)
+			}
+			what := "GET /slow with Upgrade " + upgrade
+			start := time.Now()
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			took := time.Since(start)
+			select {
+			case <-w18SlowDone:
+			case <-time.After(10 * time.Second):
+				t.Fatalf("%s: the page did not return", what)
+			}
+			wantProblem(t, w, nethttp.StatusGatewayTimeout, "request timed out", what)
+			if took >= 400*time.Millisecond {
+				t.Errorf("%s: answered after %s, want the cut at about 100 ms", what, took)
+			}
+		})
 	}
 }
 
