@@ -381,6 +381,26 @@ type deep33In struct {
 	X [1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][]int `json:"x,omitempty"`
 }
 
+// structDeep32In's slice of objects sits at level 31, its elements at 32;
+// structDeep33In's one level further.
+type structDeep32In struct {
+	X [1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][]struct{} `json:"x,omitempty"`
+}
+
+type structDeep33In struct {
+	X [1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][]struct{} `json:"x,omitempty"`
+}
+
+// nestedDeep32In's outer slice sits at level 31 and its inner one at 32;
+// nestedDeep33In's one level further, the outer's [] element at 33.
+type nestedDeep32In struct {
+	X [1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][][]int `json:"x,omitempty"`
+}
+
+type nestedDeep33In struct {
+	X [1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][][]int `json:"x,omitempty"`
+}
+
 type mapValueIn struct {
 	M map[string]struct {
 		S []int `json:"s"`
@@ -575,9 +595,10 @@ func wantFailure[In any](t *testing.T, msg string) {
 	}
 }
 
-// TestH1DepthCap pins "within the 32 levels": a collection whose own level in
-// the request is at most 32 gets a values body; one at level 33 is not
-// recorded, so an In with nothing else gets its smallest valid value.
+// TestH1DepthCap pins "within the 32 levels": a collection is recorded only
+// when its filled body is at most 32 levels deep, its element's own nesting
+// counted; one level further it is not recorded, so an In with nothing else
+// gets its smallest valid value.
 func TestH1DepthCap(t *testing.T) {
 	a := one(t, bodies[deep32In](t))
 	if want := "x" + strings.Repeat("[0]", 28); a.Rule != "values" || a.Path != want {
@@ -590,8 +611,35 @@ func TestH1DepthCap(t *testing.T) {
 		t.Fatalf("%d elements, %d values", n, values(t, a))
 	}
 
-	a = one(t, bodies[deep33In](t))
-	if a.Rule != "values" || a.Path != "" || string(a.Body) != `{}` {
-		t.Fatalf("Rule %q Path %q Body %s, want values, no path, {}", a.Rule, a.Path, a.Body)
+	empty := func(args []Args) {
+		t.Helper()
+		a := one(t, args)
+		if a.Rule != "values" || a.Path != "" || string(a.Body) != `{}` {
+			t.Fatalf("Rule %q Path %q Body %s, want values, no path, {}", a.Rule, a.Path, a.Body)
+		}
 	}
+	empty(bodies[deep33In](t))
+
+	// An element that nests counts: the body's deepest level, not the
+	// collection's own, is held to 32.
+	a = one(t, bodies[structDeep32In](t))
+	if want := "x" + strings.Repeat("[0]", 27); a.Path != want {
+		t.Fatalf("Path %q, want %s", a.Path, want)
+	}
+	if _, depth := tokenCounts(t, wire.ToolCall("t", string(a.Body))); depth != 32 {
+		t.Fatalf("depth %d, want 32", depth)
+	}
+	empty(bodies[structDeep33In](t))
+
+	args := bodies[nestedDeep32In](t)
+	outer := "x" + strings.Repeat("[0]", 27)
+	if len(args) != 2 || args[0].Path != outer || args[1].Path != outer+"[0]" {
+		t.Fatalf("bodies %v, want values %s and %s[0]", rules(args), outer, outer)
+	}
+	for _, a := range args {
+		if _, depth := tokenCounts(t, wire.ToolCall("t", string(a.Body))); depth != 32 {
+			t.Fatalf("%s: depth %d, want 32", a.Path, depth)
+		}
+	}
+	empty(bodies[nestedDeep33In](t))
 }

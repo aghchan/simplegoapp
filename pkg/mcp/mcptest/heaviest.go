@@ -59,11 +59,13 @@ func Heaviest[In any](t testing.TB, tool string) []Args {
 	schema, _, err := shape.Check(tool, in)
 	if err != nil {
 		t.Fatalf("%s", err)
+		return nil
 	}
 	b := builder{tool: tool}
 	args, err := b.build(in, schema)
 	if err != nil {
 		t.Fatalf("%s", err)
+		return nil
 	}
 	return args
 }
@@ -119,8 +121,10 @@ func (this *builder) build(in reflect.Type, schema *jsonschema.Schema) ([]Args, 
 }
 
 // reach records every slice and map the walk reaches from t, outer before
-// inner, through struct fields, pointers and arrays, within the depth cap.
-// It does not enter a type that decodes itself.
+// inner, through struct fields, pointers and arrays, whose filled body stays
+// within 32 levels: depth is the level t's own brackets take in the request,
+// and a collection's elements nest below it. It does not enter a type that
+// decodes itself.
 func (this *builder) reach(t reflect.Type, s *jsonschema.Schema, way []step, path string, depth int) {
 	t = deref(t)
 	if depth > maxDepth || decodes(t) {
@@ -133,16 +137,33 @@ func (this *builder) reach(t reflect.Type, s *jsonschema.Schema, way []step, pat
 			this.reach(f.Type, property(s, name), with(way, step{field: name}), join(path, name), depth+1)
 		}
 	case reflect.Slice:
-		this.targets = append(this.targets, target{way: way, path: path, typ: t, schema: s})
+		if depth+this.nesting(t.Elem(), items(s)) <= maxDepth {
+			this.targets = append(this.targets, target{way: way, path: path, typ: t, schema: s})
+		}
 		this.reach(t.Elem(), items(s), with(way, step{elem: true}), path+"[0]", depth+1)
 	case reflect.Map:
-		this.targets = append(this.targets, target{way: way, path: path, typ: t, schema: s})
+		if depth+this.nesting(t.Elem(), additional(s)) <= maxDepth {
+			this.targets = append(this.targets, target{way: way, path: path, typ: t, schema: s})
+		}
 		this.reach(t.Elem(), additional(s), with(way, step{elem: true}), path+`["0"]`, depth+1)
 	case reflect.Array:
 		if t.Len() > 0 {
 			this.reach(t.Elem(), items(s), with(way, step{elem: true}), path+"[0]", depth+1)
 		}
 	}
+}
+
+// nesting is how many levels an element's smallest valid value takes: 0 for
+// a scalar, 1 for {} or [], more as it nests. An element the rule cannot
+// write (one that decodes itself) counts 0, so its collection is recorded
+// and fill fails naming it.
+func (this *builder) nesting(elem reflect.Type, s *jsonschema.Schema) int {
+	v, err := this.smallest(elem, s, "")
+	if err != nil {
+		return 0
+	}
+	_, depth := countValues(v)
+	return depth
 }
 
 // fill is the values body for tg: In's smallest valid value with the way to
@@ -169,7 +190,9 @@ func (this *builder) fill(in reflect.Type, schema *jsonschema.Schema, tg target)
 	}
 	prefix, suffix, _ := strings.Cut(around, hole)
 	empty := wire.ToolCall(this.tool, prefix+open+closing+suffix)
-	n := max((maxValues-countValues(empty))/countValues(elem), 0)
+	emptyValues, _ := countValues(empty)
+	elemValues, _ := countValues(elem)
+	n := max((maxValues-emptyValues)/elemValues, 0)
 	// Each entry costs its element, a comma after the first, and for a map
 	// its key in quotes and a colon.
 	size := func(n, keyLen int) int {
@@ -364,16 +387,15 @@ func fields(t reflect.Type) []reflect.StructField {
 }
 
 // countValues counts a JSON text's values, an object's keys not among them,
-// with json.Decoder.Token, which the body scan agrees with on valid JSON.
-func countValues(body string) int {
+// and its deepest level, with json.Decoder.Token, which the body scan agrees with on valid JSON.
+func countValues(body string) (values, depth int) {
 	dec := json.NewDecoder(strings.NewReader(body))
 	var objects []bool // per open level: an object, and whether a key is next
 	var keyNext []bool
-	values := 0
 	for {
 		tok, err := dec.Token()
 		if errors.Is(err, io.EOF) {
-			return values
+			return values, depth
 		}
 		if err != nil {
 			panic(fmt.Sprintf("mcptest: counting the values of a body it built: %v", err))
@@ -392,6 +414,7 @@ func countValues(body string) int {
 		values++
 		if d, ok := tok.(json.Delim); ok {
 			objects, keyNext = append(objects, d == '{'), append(keyNext, d == '{')
+			depth = max(depth, len(objects))
 		}
 	}
 }
