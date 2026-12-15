@@ -1,0 +1,61 @@
+# pkg/mcp/mcptest
+
+Test support for an app's connector tools. Import it from `_test.go` files
+only; it starts servers, sets the process-wide measurement hook and changes
+the collector's settings while it runs.
+
+## Acceptance before deploying
+
+An app runs `RequestHeap` over `Heaviest`'s bodies for every tool, as part of
+its acceptance, before it deploys, and holds `Heap.Bound()` (2 × 40 ×
+`PeakLive` + `Baseline`) to at most 400 MiB. It may add its own bodies as
+`given`.
+
+## `Heaviest`
+
+- It first runs startup's `In` checks (`internal/shape`'s `Check`) and fails
+  the test with startup's own message on a mistake.
+- The body rule: one `values` body per slice and map reached from `In`
+  through struct fields, pointers and arrays (at most 32), each filled with
+  its element's smallest valid value up to 8,192 values or 256 KiB, named by
+  a `Path` such as `a[0].s`; one `string` body for the first string field,
+  shallowest first, filled with `\"`. An `In` with neither gets its smallest
+  valid value as `values`.
+- A map key, element or required field that decodes itself, read through
+  pointers and arrays, fails the test with
+  `mcptest: tool <name> In <path> holds <type>, which decodes itself; pass the bodies for it as given`.
+  The app then passes that tool's bodies as `given`.
+
+## `RequestHeap`
+
+- `Heap` holds only `runtime/metrics` figures, which read the same on every
+  platform, and no resident set.
+- `Baseline`, and so `Bound()`, mean something only for the first
+  `RequestHeap` in a process: `/memory/classes/total:bytes` counts mapped
+  memory, released or not, and does not fall. Measure an app's tools in a
+  test binary of their own, with one call.
+- It serves with a discarding logger (`discard`), so its figures leave out
+  the per-call log line. That line is written inside the place but is small:
+  at most one under 8 KiB per place at a time (an estimate).
+- A `Heaviest` body's result is replaced by one at the 256 KiB result cap; a
+  `given` body keeps the handler's own. The worst body fills every place:
+  8 clients that never read and 32 handlers held to return together. That
+  needs answers big enough to stay in their places through 16 KiB socket
+  buffers; a worst body whose answer is small fails with
+  `mcptest: tool <name> <rule> body: reader places did not reach <n> (<held> held)`.
+  The 32 reading clients read only once all 40 places have been seen held.
+- Every body must reach the handler (`mcptest: tool <name> <rule> body did not reach the handler: status <code>`),
+  and the worst body's calls must succeed: a hold armed over calls that
+  never reach `Result` would wait for ever.
+- When it returns, failed or not, `measure.Current` is nil, the places are
+  empty, and its server, issuer and samplers are gone.
+
+## No `t.Parallel`
+
+Do not use `t.Parallel` in a package that calls `RequestHeap`. While it runs,
+every connector in the process gets its stand-in result and waits on its
+32-result hold, so a test beside it would be measured or hang; a second
+`RequestHeap` fails with
+`mcptest: RequestHeap is already running in this process; do not use t.Parallel with it`.
+`go test` runs each package in its own process, so other packages are not
+touched.
