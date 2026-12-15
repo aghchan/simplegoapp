@@ -8,9 +8,11 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/aghchan/simplegoapp/pkg/auth"
 	"github.com/aghchan/simplegoapp/pkg/mcp"
 	"github.com/aghchan/simplegoapp/pkg/mcp/internal/measure"
 )
@@ -80,7 +82,8 @@ func inMiB(n uint64) float64 { return float64(n) / mib }
 // carries upward sampling noise, as a sample can land on either side of a
 // collection. The factors are this plan's tolerance. Measured through
 // RequestHeap: 5.36 MiB typical and up to 7.15 MiB at 4 CPUs, 4.21 to
-// 5.87 MiB at GOMAXPROCS=1.
+// 5.87 MiB at GOMAXPROCS=1, and 5.57 to 7.04 MiB beside a go test ./pkg/mcp
+// -race load.
 const (
 	stopLowMiB     = 4.17
 	stopHighMiB    = 5.32
@@ -91,8 +94,9 @@ const (
 func TestH2Worst(t *testing.T) {
 	t.Run("the stop beside the 8-byte element", func(t *testing.T) {
 		before := runtime.NumGoroutine()
-		args := append(Heaviest[stopsIn](t, "stops"), Heaviest[intsIn](t, "ints")...)
-		heap := RequestHeap(t, testInfo, []mcp.Tool{emptyTool[stopsIn]("stops"), emptyTool[intsIn]("ints")}, args)
+		// ints first, so a measurement that cannot tell bodies apart names it.
+		args := append(Heaviest[intsIn](t, "ints"), Heaviest[stopsIn](t, "stops")...)
+		heap := RequestHeap(t, testInfo, []mcp.Tool{emptyTool[intsIn]("ints"), emptyTool[stopsIn]("stops")}, args)
 		settled(t, before)
 		t.Logf("Worst %s %s %s, PeakLive %.4f MiB (%d B), GoalPeak %.1f MiB, OSPeak %.1f MiB, Baseline %.1f MiB, Bound %.1f MiB",
 			heap.Worst.Tool, heap.Worst.Rule, heap.Worst.Path, inMiB(heap.PeakLive), heap.PeakLive, inMiB(heap.GoalPeak), inMiB(heap.OSPeak), inMiB(heap.Baseline), inMiB(heap.Bound()))
@@ -248,8 +252,9 @@ func TestH3FullPlaces(t *testing.T) {
 		before := runtime.NumGoroutine()
 		fail := mcp.NewTool(spec("fail"), func(context.Context, bigIn) (empty, error) { return empty{}, errors.New("no") })
 		heap, failure := requestHeapTB(t, []mcp.Tool{fail}, []Args{{Tool: "fail", Rule: "given", Body: json.RawMessage(`{"s":"x"}`)}})
-		if !strings.HasPrefix(failure, "mcptest: tool fail given body: reader places did not reach 8 (") &&
-			!strings.HasPrefix(failure, "mcptest: tool fail given body: reader places did not reach 40 (") {
+		// The 8 quiet clients' answers are errors, too small to stay in their
+		// places, so the run fails before the 32 are sent.
+		if !strings.HasPrefix(failure, "mcptest: tool fail given body: reader places did not reach 8 (") {
 			t.Fatalf("failure = %q", failure)
 		}
 		if !reflect.DeepEqual(heap, Heap{}) {
@@ -257,6 +262,44 @@ func TestH3FullPlaces(t *testing.T) {
 		}
 		settled(t, before)
 	})
+}
+
+// One of the 32 reading clients never reaches the handler: a quiet client's
+// call fails once its request is cut, holding its slot till then, and each of
+// the 32 holds its own till its cut and then succeeds, so the last finds the
+// 32 slots taken and is answered busy. The 31 others wait in the hold, which
+// cannot fill. The run must still fail in bounded time, with the held
+// handlers released and nothing left running.
+func TestH3StuckHoldFailsInTime(t *testing.T) {
+	before := runtime.NumGoroutine()
+	var blocked atomic.Bool
+	stuck := mcp.NewTool(spec("stuck"), func(ctx context.Context, in bigIn) (empty, error) {
+		h := measure.Current.Load()
+		id, _ := auth.FromContext(ctx)
+		switch {
+		case h == nil:
+		case id.Subject == "s5" && blocked.CompareAndSwap(false, true):
+			<-ctx.Done()
+			return empty{}, ctx.Err()
+		case id.Subject >= "s1" && id.Subject <= "s4" && h.Entered() > 1:
+			<-ctx.Done()
+		}
+		return empty{}, nil
+	})
+	began := time.Now()
+	heap, failure := requestHeapTB(t, []mcp.Tool{stuck}, Heaviest[bigIn](t, "stuck"))
+	took := time.Since(began)
+	t.Logf("failed after %v: %s", took, failure)
+	if !strings.HasPrefix(failure, "mcptest: tool stuck string body: reader places did not reach 40 (") {
+		t.Fatalf("failure = %q", failure)
+	}
+	if limit := waitLimit + clientLimit; took > limit {
+		t.Fatalf("the run took %v, over %v", took, limit)
+	}
+	if !reflect.DeepEqual(heap, Heap{}) {
+		t.Fatalf("a failed run returned %+v", heap)
+	}
+	settled(t, before)
 }
 
 func TestH3Bound(t *testing.T) {

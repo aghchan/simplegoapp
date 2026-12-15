@@ -43,10 +43,16 @@ its acceptance, before it deploys, and holds `Heap.Bound()` (2 × 40 ×
   needs answers big enough to stay in their places through 16 KiB socket
   buffers; a worst body whose answer is small fails with
   `mcptest: tool <name> <rule> body: reader places did not reach <n> (<held> held)`.
-  The 32 reading clients read only once all 40 places have been seen held.
+  The 32 reading clients read their answers once all 32 handlers have been
+  entered, when the 40 places are counted, or once 10 s have passed without;
+  the heap goal and the memory from the OS are kept only from the moment the
+  count reads 40.
 - Every body must reach the handler (`mcptest: tool <name> <rule> body did not reach the handler: status <code>`),
-  and the worst body's calls must succeed: a hold armed over calls that
-  never reach `Result` would wait for ever.
+  and the worst body's calls should succeed. A hold armed over calls that
+  never reach `Result` cannot fill: `RequestHeap` then sends one more call of
+  the worst body every 100 ms, up to 32, until the held handlers are released;
+  if the 40 were never counted it then fails with the places message. Every request it makes is bounded by
+  30 s, so a stuck run ends in a failure, not a hang.
 - When it returns, failed or not, `measure.Current` is nil, the places are
   empty, and its server, issuer and samplers are gone.
 

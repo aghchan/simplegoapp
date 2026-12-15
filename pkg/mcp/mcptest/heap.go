@@ -46,6 +46,9 @@ const (
 	writeTimeout   = 15 * time.Second
 	sampleEvery    = 100 * time.Microsecond
 	waitLimit      = 10 * time.Second
+	steadyFor      = 250 * time.Millisecond
+	fillEvery      = 100 * time.Millisecond
+	clientLimit    = 3 * waitLimit // no request of RequestHeap's waits longer
 	resource       = "https://mcptest.example/mcp"
 )
 
@@ -92,8 +95,13 @@ func requestHeap(t testing.TB, log logger.Logger, info mcp.Info, tools []mcp.Too
 
 	this := &session{t: t, hook: hook, gcPercent: -2}
 	defer this.close()
-	this.serve(log, info, tools)
+	return this.measure(log, info, tools, args)
+}
 
+// measure serves tools and takes every figure.
+func (this *session) measure(log logger.Logger, info mcp.Info, tools []mcp.Tool, args []Args) Heap {
+	this.t.Helper()
+	this.serve(log, info, tools)
 	var heap Heap
 	heap.Worst, heap.PeakLive, heap.Baseline = this.eachAlone(args)
 	heap.GoalPeak, heap.OSPeak = this.everyPlace(heap.Worst)
@@ -111,6 +119,9 @@ type session struct {
 	client    *http.Client
 	quiet     []net.Conn // the clients that never read
 	gcPercent int        // to restore; -2 while unchanged
+	// before is the heap goal and the memory from the OS just before the 32
+	// reading clients are sent, which the full-places peaks cannot be under.
+	before []uint64
 }
 
 func (this *session) serve(log logger.Logger, info mcp.Info, tools []mcp.Tool) {
@@ -131,7 +142,7 @@ func (this *session) serve(log logger.Logger, info mcp.Info, tools []mcp.Tool) {
 	this.srv.Listener = smallSends{ln}
 	this.srv.Config.WriteTimeout = writeTimeout
 	this.srv.Start()
-	this.client = &http.Client{Transport: &http.Transport{
+	this.client = &http.Client{Timeout: clientLimit, Transport: &http.Transport{
 		DisableCompression: true,
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			return dialSmall(ctx, addr)
@@ -194,8 +205,9 @@ func (this *session) everyPlace(worst Args) (goal, os uint64) {
 	for i := range heldResults {
 		tokens = append(tokens, this.token(fmt.Sprintf("s%d", 1+i/placesPerOwner)))
 	}
-	full := &fullPlaces{hook: this.hook, entered: this.hook.Entered() + heldResults, read: make(chan struct{})}
-	s := startSampling(full.held, goalBytes, osTotal)
+	full := newFullPlaces(this.hook, this.hook.Entered()+heldResults, time.Now().Add(waitLimit))
+	this.before = readMetrics(goalBytes, osTotal)
+	s := full.sample(goalBytes, osTotal)
 	var wg sync.WaitGroup
 	for _, token := range tokens {
 		wg.Add(1)
@@ -204,8 +216,21 @@ func (this *session) everyPlace(worst Args) (goal, os uint64) {
 			this.postAfter(token, body, full.read)
 		}()
 	}
-	wg.Wait()
+	answered := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(answered)
+	}()
+	<-full.read
+	if full.seen.Load() {
+		select {
+		case <-answered:
+		case <-time.After(waitLimit):
+		}
+	}
 	peaks := s.stop()
+	this.unstick(answered, body)
+	<-answered
 	if !full.seen.Load() {
 		this.t.Fatalf("mcptest: tool %s %s body: reader places did not reach %d (%d held)", worst.Tool, worst.Rule, places, full.most.Load())
 	}
@@ -216,17 +241,57 @@ func (this *session) everyPlace(worst Args) (goal, os uint64) {
 	return peaks[0], peaks[1]
 }
 
+// unstick releases a hold that cannot fill, because some of the 32 never
+// reached the handler or never returned a result, so no handler stays in
+// Result. It is done once the 32 are answered and only the 8 quiet places are
+// held; until then, every 100 ms, it sends one more call of body from a
+// subject of its own, at most 32. Every request is bounded by the client's
+// time limit.
+func (this *session) unstick(answered <-chan struct{}, body []byte) {
+	done := func() bool {
+		select {
+		case <-answered:
+			return this.hook.Readers() <= placesPerOwner
+		default:
+			return false
+		}
+	}
+	var fills sync.WaitGroup
+	defer fills.Wait()
+	for i := range heldResults {
+		if done() {
+			return
+		}
+		time.Sleep(fillEvery)
+		if done() {
+			return
+		}
+		token := this.token(fmt.Sprintf("fill%d", i))
+		fills.Add(1)
+		go func() {
+			defer fills.Done()
+			this.post(token, body)
+		}()
+	}
+}
+
 // fullPlaces decides when every place is held: once all 32 handlers are
 // entered, the 40 places must be held then. Until it decides, the reading
 // clients do not read their answers, so an answer cannot leave its place
-// before the count is read.
+// before the count is read. Past its deadline with fewer entered, it decides
+// that the places never filled.
 type fullPlaces struct {
-	hook    *measure.Hook
-	entered int
-	read    chan struct{}
-	once    sync.Once
-	seen    atomic.Bool
-	most    atomic.Int64
+	hook     *measure.Hook
+	entered  int
+	deadline time.Time
+	read     chan struct{}
+	once     sync.Once
+	seen     atomic.Bool
+	most     atomic.Int64
+}
+
+func newFullPlaces(hook *measure.Hook, entered int, deadline time.Time) *fullPlaces {
+	return &fullPlaces{hook: hook, entered: entered, deadline: deadline, read: make(chan struct{})}
 }
 
 // held reports whether every place has been seen held; it is the sampler's
@@ -240,6 +305,9 @@ func (this *fullPlaces) held() bool {
 		this.most.Store(int64(readers))
 	}
 	if this.hook.Entered() < this.entered {
+		if !time.Now().Before(this.deadline) {
+			this.once.Do(func() { close(this.read) })
+		}
 		return false
 	}
 	if readers == places {
@@ -247,6 +315,12 @@ func (this *fullPlaces) held() bool {
 	}
 	this.once.Do(func() { close(this.read) })
 	return this.seen.Load()
+}
+
+// sample samples names from now on, keeping only what is read once every
+// place has been seen held.
+func (this *fullPlaces) sample(names ...string) *sampling {
+	return startSampling(this.held, names...)
 }
 
 func (this *session) setStandIn(a Args) {
@@ -320,14 +394,19 @@ func (this *session) closeQuiet() {
 }
 
 // waitHeld waits until the handler has been entered entered times and then
-// requires n places held.
+// requires n places held, and still held 250 ms on: answers small enough to
+// leave their places would have left by then.
 func (this *session) waitHeld(a Args, entered, n int) {
 	this.t.Helper()
 	deadline := time.Now().Add(waitLimit)
 	for this.hook.Entered() < entered && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
-	if got := this.hook.Readers(); this.hook.Entered() < entered || got != n {
+	got := this.hook.Readers()
+	for steady := time.Now().Add(steadyFor); got == n && time.Now().Before(steady); got = this.hook.Readers() {
+		time.Sleep(time.Millisecond)
+	}
+	if this.hook.Entered() < entered || got != n {
 		this.t.Fatalf("mcptest: tool %s %s body: reader places did not reach %d (%d held)", a.Tool, a.Rule, n, got)
 	}
 }
