@@ -7,8 +7,9 @@ Startup: main.go gets host and port from `app.ListenAddr` (reads `HOST` and
 `app.MCP` entry, if any, out of the routes slice → resolver.go topo-sorts
 (Kahn) and calls each constructor once → router.go injects singletons into
 controller fields by type → after the router is built, `mountConnector`
-checks the entry, injects its tool sets, and adds `POST <path>` serving
-`mcp.NewHandler` → `mount` returns the router, or, with `auth.NewService`
+checks the entry, injects its tool sets, adds `POST <path>` serving
+`mcp.NewHandler` and returns that route, which `connectorMatch` turns into
+`App.isConnector` → `mount` returns the router, or, with `auth.NewService`
 registered, the public-path dispatch that answers `/health` and the metadata
 paths itself → `Handler()` wraps that (`App.inner`) in the middleware chain,
 and `Run()` serves it.
@@ -34,9 +35,19 @@ and `Run()` serves it.
   pairs whose exported fields are injected and verb-named methods
   (GET/POST/PUT/DELETE/SOCKET) become routes, and `app.MCP(path, info,
   toolSets...)`, the connector.
-- `app.MCP`: at most one entry, and it requires `auth.NewService`. Its path
-  starts with `/` and is never a public path. Tool sets are pointers to
-  structs, injected like controllers (app/tool/CLAUDE.md). Its mistakes
+- `app.MCP`: at most one entry, and it requires `auth.NewService`. With
+  `ENV=PRODUCTION` it also requires a memory limit (`app.MCP in production
+  requires a memory limit: set GOMEMLIMIT=400MiB`, read with
+  `debug.SetMemoryLimit(-1)`). Its path starts with `/`, parses as a mux
+  route (`app.MCP path <path> does not parse as a route: <error>`; mux
+  records a bad template such as `/mcp{` on the route, which then never
+  matches), is clean with no `%` (`app.MCP path <path> must be a clean path
+  with no %`: mux redirects a path its `cleanPath` changes, such as `/a//b`,
+  and matches the decoded path, so `/mcp%2F` is never reached; `/mcp/` and
+  `/{x}` are fine), and is never a public path. `mountConnector` checks in
+  that order: sign-in, memory limit, `/`, parse, clean, public, clash.
+  Tool sets are pointers to structs, injected like controllers
+  (app/tool/CLAUDE.md). Its mistakes
   panic at startup: in router.go (`takeMCP` raises `app.MCP registered
   twice`, `mountConnector` the rest), or in `mcp.NewHandler` for a per-tool
   mistake (pkg/mcp/CLAUDE.md).
@@ -67,7 +78,16 @@ and `Run()` serves it.
   recovery; CORS outside timeout) — do not reorder without reading the
   rationale in docs/superpowers/specs/2026-07-14-api-standard-design.md §5.
   Its auth slot holds the sign-in service's middleware, or `pkghttp.Auth()`
-  when none is registered.
+  when none is registered. Its `TimeoutMW` slot holds
+  `pkghttp.TimeoutMW(10*time.Second)`, or, with an `app.MCP` entry,
+  `skipConnector(this.isConnector, pkghttp.TimeoutMW(10*time.Second))`: a
+  request the router hands the connector (`connectorMatch`: the connector's
+  route matches it and `router.Match` picks that route first) goes straight
+  on, since `pkg/mcp` cuts and buffers it itself with `pkghttp.Buffered`
+  inside its reader place; every other request, an app route that shadows
+  the connector path under a condition included, keeps `TimeoutMW`. Under
+  `TimeoutMW` a connector answer would leave its place once buffered, so a
+  client that does not read would hold memory outside the places.
 
 ## Tests
 
@@ -75,4 +95,5 @@ End-to-end tests use `NewApp` with a fake `postgres.Service` and a `local.yml`
 written after `t.Chdir`. They swap `newLogger` for a recording logger and call
 `Handler()`; tokens come from `authtest`. Connector tests (connector_test.go)
 build with `buildConnectorApp`, which records key/value log lines in a
-`kvLogger`, and send MCP requests with `mcpPost`.
+`kvLogger`, and send MCP requests with `mcpPost`. `TestD6MemoryLimit` sets
+the process's memory limit and restores it; no test here uses `t.Parallel`.

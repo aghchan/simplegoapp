@@ -27,6 +27,9 @@ type App struct {
 	postgres postgres.Service
 	inner    http.Handler
 	signIn   auth.Service
+	// isConnector reports the requests the router hands the connector; nil
+	// without an app.MCP entry.
+	isConnector func(*http.Request) bool
 }
 
 // creates instance of app with singletons of services and initializes router
@@ -73,15 +76,16 @@ func NewApp(
 	}
 
 	router := newRouter(log, singletons, routes)
-	mountConnector(router, entry, signIn, log, singletons)
+	connector := mountConnector(router, entry, signIn, log, singletons)
 
 	app := &App{
-		logger:   log,
-		host:     host,
-		port:     port,
-		postgres: postgresService.Interface().(postgres.Service),
-		inner:    mount(router, signIn),
-		signIn:   signIn,
+		logger:      log,
+		host:        host,
+		port:        port,
+		postgres:    postgresService.Interface().(postgres.Service),
+		inner:       mount(router, signIn),
+		signIn:      signIn,
+		isConnector: connectorMatch(router, connector),
 	}
 
 	app.runMigrations(models)
@@ -96,10 +100,16 @@ func (this *App) runMigrations(models []interface{}) {
 // Handler is the router, or with sign-in the public-path dispatch in front of
 // it, wrapped in the middleware chain. The auth slot holds the sign-in
 // service's middleware when one is registered, else the SetAuthMiddleware hook.
+// With a connector, the timeout slot lets the connector's requests past
+// TimeoutMW, since pkg/mcp cuts them itself.
 func (this *App) Handler() http.Handler {
 	authMW := pkghttp.Auth()
 	if this.signIn != nil {
 		authMW = this.signIn.Middleware()
+	}
+	timeout := pkghttp.TimeoutMW(10 * time.Second)
+	if this.isConnector != nil {
+		timeout = skipConnector(this.isConnector, timeout)
 	}
 
 	return pkghttp.Chain(
@@ -108,9 +118,24 @@ func (this *App) Handler() http.Handler {
 		pkghttp.RequestLogger(this.logger),
 		pkghttp.Recover(this.logger),
 		pkghttp.CORS,
-		pkghttp.TimeoutMW(10*time.Second),
+		timeout,
 		authMW,
 	)
+}
+
+// skipConnector sends a request for which isConnector is true straight to
+// the next handler, and every other request through timeout.
+func skipConnector(isConnector func(*http.Request) bool, timeout pkghttp.Middleware) pkghttp.Middleware {
+	return func(next http.Handler) http.Handler {
+		cut := timeout(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if isConnector(r) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			cut.ServeHTTP(w, r)
+		})
+	}
 }
 
 func (this *App) Run() {

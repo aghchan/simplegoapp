@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	nethttp "net/http"
 	"net/http/httptest"
 	"os"
@@ -1470,5 +1471,254 @@ func TestM14DecodesItself(t *testing.T) {
 				c.check(t)
 			}
 		})
+	}
+}
+
+func TestM14PathChecks(t *testing.T) {
+	rows := []struct{ path, want string }{
+		{"/mcp{", `app.MCP path /mcp{ does not parse as a route: mux: unbalanced braces in "/mcp{"`},
+		{"/a//b", "app.MCP path /a//b must be a clean path with no %"},
+		{"/a/../b", "app.MCP path /a/../b must be a clean path with no %"},
+		{"/mcp%2F", "app.MCP path /mcp%2F must be a clean path with no %"},
+		{"/mcp/", ""},
+		{"/{x}", ""},
+	}
+	for _, r := range rows {
+		t.Run(r.path, func(t *testing.T) {
+			got := panicOf(func() {
+				buildConnectorApp(t, authtest.NewIssuer(t), []interface{}{MCP(r.path, testInfo, &whoamiTools{})}, auth.NewService)
+			})
+			if r.want == "" && got != nil {
+				t.Fatalf("the app did not start: %v", got)
+			}
+			if r.want != "" && got != r.want {
+				t.Fatalf("panic = %#v, want %q", got, r.want)
+			}
+		})
+	}
+}
+
+// reportDeadline reports, in X-Deadline-Ms, how far ahead the request's
+// deadline is, or "none".
+func reportDeadline(w nethttp.ResponseWriter, r *nethttp.Request) {
+	ahead := "none"
+	if dl, ok := r.Context().Deadline(); ok {
+		ahead = fmt.Sprint(time.Until(dl).Milliseconds())
+	}
+	w.Header().Set("X-Deadline-Ms", ahead)
+	w.WriteHeader(nethttp.StatusOK)
+}
+
+// wantDeadlineAbout10s requires a deadline between 9 s and 10 s ahead.
+func wantDeadlineAbout10s(t *testing.T, got, what string) {
+	t.Helper()
+	var ms int64
+	if _, err := fmt.Sscan(got, &ms); err != nil || ms <= 9000 || ms > 10000 {
+		t.Fatalf("%s: deadline %q ms ahead, want about 10 s", what, got)
+	}
+}
+
+type fillIn struct{}
+
+type fillOut struct {
+	S string `json:"s"`
+}
+
+var (
+	// fillEntered counts fill handlers entered; fillGate releases them.
+	fillEntered atomic.Int32
+	fillGate    chan struct{}
+	// fillText makes fill's result JSON exactly the 262,144-byte cap.
+	fillText = strings.Repeat("a", 262144-len(`{"s":""}`))
+)
+
+type fillTools struct{}
+
+func (this *fillTools) Tools() []mcp.Tool {
+	return []mcp.Tool{mcp.NewTool(mcp.Spec{Name: "fill", Title: "Fill", Description: "Returns a result at the cap once the gate opens"},
+		func(ctx context.Context, in fillIn) (fillOut, error) {
+			fillEntered.Add(1)
+			select {
+			case <-fillGate:
+			case <-ctx.Done():
+				return fillOut{}, ctx.Err()
+			}
+			return fillOut{S: fillText}, nil
+		})}
+}
+
+// smallSendListener gives every accepted connection a 16 KiB send buffer.
+type smallSendListener struct{ net.Listener }
+
+func (this smallSendListener) Accept() (net.Conn, error) {
+	c, err := this.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	if tc, ok := c.(*net.TCPConn); ok {
+		_ = tc.SetWriteBuffer(16 << 10)
+	}
+	return c, nil
+}
+
+// waitFor polls cond every millisecond until it holds or limit passes.
+func waitFor(limit time.Duration, cond func() bool) bool {
+	for deadline := time.Now().Add(limit); !cond(); time.Sleep(time.Millisecond) {
+		if !time.Now().Before(deadline) {
+			return false
+		}
+	}
+	return true
+}
+
+func TestM23AppSkipsTimeout(t *testing.T) {
+	const quietHeader = "X-M23-Quiet"
+	iss := authtest.NewIssuer(t)
+	fillEntered.Store(0)
+	fillGate = make(chan struct{})
+	var once sync.Once
+	openGate := func() { once.Do(func() { close(fillGate) }) }
+
+	h, _ := buildConnectorApp(t, iss, []interface{}{
+		specMount(func(r *Router) {
+			r.HandleFunc("/v1/deadline", reportDeadline).Methods("GET")
+			r.HandleFunc("/mcp", reportDeadline).Methods("POST").Host("a.example")
+		}),
+		MCP("/mcp", testInfo, &fillTools{}),
+	}, auth.NewService)
+
+	var returns atomic.Int32
+	counted := nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+		h.ServeHTTP(w, r)
+		if r.Header.Get(quietHeader) != "" {
+			returns.Add(1)
+		}
+	})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(counted)
+	_ = srv.Listener.Close()
+	srv.Listener = smallSendListener{ln}
+	srv.Config.WriteTimeout = 10 * time.Second
+	srv.Start()
+	t.Cleanup(srv.Close)
+
+	token := validToken(iss, a16Resource, nil)
+	body := callBody("fill", "{}")
+	var quiet []net.Conn
+	closeQuiet := func() {
+		for _, c := range quiet {
+			_ = c.Close()
+		}
+		quiet = nil
+	}
+	// Runs before srv.Close, which waits for the quiet clients' handlers.
+	t.Cleanup(func() { openGate(); closeQuiet() })
+
+	for i := 0; i < 8; i++ {
+		c, err := net.Dial("tcp", ln.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = c.(*net.TCPConn).SetReadBuffer(16 << 10)
+		quiet = append(quiet, c)
+		_, err = fmt.Fprintf(c, "POST /mcp HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nAuthorization: Bearer %s\r\n%s: 1\r\nContent-Length: %d\r\n\r\n%s",
+			ln.Addr(), token, quietHeader, len(body), body)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !waitFor(5*time.Second, func() bool { return fillEntered.Load() == 8 }) {
+		t.Fatalf("%d fill handlers entered, want 8", fillEntered.Load())
+	}
+	openGate()
+	// The first byte of each answer shows Buffered's goroutine has returned
+	// and the copy to the client has begun, so closing the client later
+	// cannot be a cut; under TimeoutMW the connector would have returned and
+	// freed the place by then. One byte read cannot open a 16 KiB window, so
+	// the rest of the answer, about 512 KiB, stays in its place.
+	for i, c := range quiet {
+		first := make([]byte, 1)
+		_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if _, err := io.ReadFull(c, first); err != nil || first[0] != 'H' {
+			t.Fatalf("quiet client %d: first answer byte %q, %v; want H", i, first, err)
+		}
+	}
+
+	post := func(host, target, body string) *nethttp.Response {
+		t.Helper()
+		req, err := nethttp.NewRequest(nethttp.MethodPost, srv.URL+target, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if host != "" {
+			req.Host = host
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = resp.Body.Close() })
+		return resp
+	}
+
+	resp := post("", "/mcp", body)
+	var problem struct{ Code, Detail string }
+	raw, _ := io.ReadAll(resp.Body)
+	_ = json.Unmarshal(raw, &problem)
+	if resp.StatusCode != 503 || problem.Code != "unavailable" || problem.Detail != "connector busy" || resp.Header.Get("Retry-After") != "1" {
+		t.Fatalf("9th request: status %d, Retry-After %q, %d body bytes starting %q; want 503 connector busy",
+			resp.StatusCode, resp.Header.Get("Retry-After"), len(raw), raw[:min(len(raw), 120)])
+	}
+
+	closeQuiet()
+	if !waitFor(5*time.Second, func() bool { return returns.Load() == 8 }) {
+		t.Fatalf("%d of the 8 quiet requests returned within 5 s", returns.Load())
+	}
+	resp = post("", "/mcp", body)
+	raw, _ = io.ReadAll(resp.Body)
+	if resp.StatusCode != 200 || !strings.Contains(string(raw), fillText) {
+		t.Fatalf("after the clients closed: status %d, %d body bytes starting %q; want 200 with the fill", resp.StatusCode, len(raw), raw[:min(len(raw), 200)])
+	}
+
+	req, err := nethttp.NewRequest(nethttp.MethodGet, srv.URL+"/v1/deadline", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	got, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = got.Body.Close()
+	wantDeadlineAbout10s(t, got.Header.Get("X-Deadline-Ms"), "app.Spec route")
+
+	resp = post("a.example", "/mcp", body)
+	wantDeadlineAbout10s(t, resp.Header.Get("X-Deadline-Ms"), "POST /mcp on a.example")
+}
+
+func TestM23NoConnectorChain(t *testing.T) {
+	iss := authtest.NewIssuer(t)
+	h, _ := buildConnectorApp(t, iss, []interface{}{
+		specMount(func(r *Router) { r.HandleFunc("/mcp", reportDeadline).Methods("POST") }),
+	}, auth.NewService)
+	token := validToken(iss, a16Resource, nil)
+
+	w := mcpPost(h, "/mcp", whoamiCall, token)
+	expectStatus(t, w, 200, "POST /mcp")
+	wantDeadlineAbout10s(t, w.Header().Get("X-Deadline-Ms"), "POST /mcp")
+
+	req := httptest.NewRequest(nethttp.MethodPost, "/mcp", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Upgrade", "websocket")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if got := w.Header().Get("X-Deadline-Ms"); w.Code != 200 || got != "none" {
+		t.Fatalf("Upgrade: websocket: status %d, deadline %q; want 200 and none, as TimeoutMW lets it through", w.Code, got)
 	}
 }

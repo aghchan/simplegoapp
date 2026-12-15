@@ -3,9 +3,13 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	nethttp "net/http"
 	"net/url"
+	"os"
+	"path"
 	"reflect"
+	"runtime/debug"
 	"strings"
 
 	"github.com/aghchan/simplegoapp/pkg/auth"
@@ -199,8 +203,9 @@ func newRouter(
 	return router
 }
 
-// mountConnector checks the app.MCP entry, injects its tool sets and adds
-// POST <path> serving their tools. A nil entry adds nothing.
+// mountConnector checks the app.MCP entry, injects its tool sets, adds
+// POST <path> serving their tools and returns that route. A nil entry adds
+// nothing and returns nil.
 //
 // The clash check probes the router with a bare POST carrying only the path,
 // over plain http. A route is not seen when the probe fails one of its Host,
@@ -213,15 +218,29 @@ func mountConnector(
 	signIn auth.Service,
 	log logger.Logger,
 	singletons map[reflect.Type]reflect.Value,
-) {
+) *mux.Route {
 	if entry == nil {
-		return
+		return nil
 	}
 	if signIn == nil {
 		panic("app.MCP requires auth.NewService in the service list")
 	}
+	// SetMemoryLimit(-1) changes nothing and returns math.MaxInt64 when
+	// neither GOMEMLIMIT nor a call has set a limit.
+	if os.Getenv("ENV") == "PRODUCTION" && debug.SetMemoryLimit(-1) == math.MaxInt64 {
+		panic("app.MCP in production requires a memory limit: set GOMEMLIMIT=400MiB")
+	}
 	if !strings.HasPrefix(entry.path, "/") {
 		panic("app.MCP path " + entry.path + " must start with /")
+	}
+	// mux records a bad template on the route, which then never matches.
+	if err := mux.NewRouter().Path(entry.path).GetError(); err != nil {
+		panic("app.MCP path " + entry.path + " does not parse as a route: " + err.Error())
+	}
+	// mux redirects a path cleanPath changes and matches the decoded path,
+	// so a connector at either is never reached.
+	if strings.Contains(entry.path, "%") || cleanPath(entry.path) != entry.path {
+		panic("app.MCP path " + entry.path + " must be a clean path with no %")
 	}
 	for _, public := range signIn.PublicPaths() {
 		if entry.path == public {
@@ -263,7 +282,29 @@ func mountConnector(
 	h := mcp.NewHandler(log, entry.info, tools)
 
 	log.Info("route: ", "path", entry.path, "method", nethttp.MethodPost)
-	router.Handle(entry.path, h).Methods(nethttp.MethodPost)
+	return router.Handle(entry.path, h).Methods(nethttp.MethodPost)
+}
+
+// cleanPath is gorilla/mux v1.8.1's rule: path.Clean, keeping a trailing
+// slash.
+func cleanPath(p string) string {
+	cleaned := path.Clean(p)
+	if strings.HasSuffix(p, "/") && cleaned != "/" {
+		cleaned += "/"
+	}
+	return cleaned
+}
+
+// connectorMatch reports whether the router hands a request to route: route
+// matches it and the router picks route first. It is nil for a nil route.
+func connectorMatch(router *mux.Router, route *mux.Route) func(*nethttp.Request) bool {
+	if route == nil {
+		return nil
+	}
+	return func(r *nethttp.Request) bool {
+		var own, first mux.RouteMatch
+		return route.Match(r, &own) && router.Match(r, &first) && first.Route == route
+	}
 }
 
 // publicPathDispatch answers the exact public paths itself, before any app
