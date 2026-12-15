@@ -200,6 +200,7 @@ answers, not this package's contract.
 | The cut (`callDeadline`) | 10 s from the place being taken |
 | Tools per endpoint | 64 |
 | `mcp.Errorf` message | 1 KiB |
+| Schema refusal text | 1 KiB |
 | `error_types` | 8 types, 512 bytes |
 | Stack in a panic line | 32 frames |
 | Bearer token | 8 KiB |
@@ -220,8 +221,9 @@ instance; `limits` holds them under one mutex.
   `an array`, `an object`; `invalid arguments` when `Field` is empty (every
   decode into `any`) or the type has none; an `mcp.Errorf` on the chain
   (from an `In` field's own `UnmarshalJSON`) cut at 1 KiB; anything else
-  `invalid arguments`. A schema refusal sends the validator's message. All
-  are logged with outcome `invalid arguments`; no slot is taken.
+  `invalid arguments`. A schema refusal sends the validator's message, cut at
+  1 KiB on a rune boundary. All are logged with outcome `invalid arguments`;
+  no slot is taken.
 - `mcp.Errorf` is for a mistake in the caller's request. Its text reaches
   Claude, cut at 1 KiB on a rune boundary. `%w` wraps, and a wrapped
   `Errorf` is found along the `Unwrap` tree (at most 64 errors are visited,

@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	pkghttp "github.com/aghchan/simplegoapp/pkg/http"
+	"github.com/aghchan/simplegoapp/pkg/mcp/internal/shape"
 )
 
 type msgIn struct {
@@ -751,5 +752,63 @@ func TestM18JSONType(t *testing.T) {
 	both := errors.Join(Errorf("caller"), &json.UnmarshalTypeError{Field: "n", Type: reflect.TypeFor[int]()})
 	if got := decodeText(both); got != "invalid arguments: n must be an integer" {
 		t.Fatalf("type error before caller error: %q", got)
+	}
+}
+
+// TestSchemaRefusalCut: a schema refusal that echoes a huge offending value is
+// cut at 1 KiB, so its whole answer stays small.
+func TestSchemaRefusalCut(t *testing.T) {
+	c := newConnector(t, echoTool())
+	body := toolCall("echo", `{"text":"x","nested":{"flag":true},"`+strings.Repeat("<", 200000)+`":1}`)
+	if len(body) > maxBodyBytes {
+		t.Fatalf("body is %d bytes, over the body limit", len(body))
+	}
+	before := echoRuns.Load()
+	w := c.post("A", body)
+	if n := w.Body.Len(); n >= 16*1024 {
+		t.Fatalf("answer is %d bytes", n)
+	}
+	r := decodeCall(t, w)
+	if !r.IsError || r.Text == "" || len(r.Text) > 1024 {
+		t.Fatalf("isError %v, text %d bytes: %.200q", r.IsError, len(r.Text), r.Text)
+	}
+	if echoRuns.Load() != before {
+		t.Fatal("handler ran")
+	}
+	if l := onlyLine(t, c); l.kv["outcome"] != "invalid arguments" {
+		t.Fatalf("line = %+v", l)
+	}
+}
+
+// TestSchemaRefusalShortUnchanged: a short schema refusal sends the
+// validator's message as it is, runs no handler and takes no slot.
+func TestSchemaRefusalShortUnchanged(t *testing.T) {
+	c := newConnector(t, echoTool())
+	args := `{"nested":{"flag":true}}`
+	_, resolved, err := shape.Check("echo", reflect.TypeOf(echoIn{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v any
+	if err := json.Unmarshal([]byte(args), &v); err != nil {
+		t.Fatal(err)
+	}
+	verr := resolved.Validate(&v)
+	if verr == nil {
+		t.Fatal("arguments pass the schema")
+	}
+	before := echoRuns.Load()
+	r := decodeCall(t, c.post("A", toolCall("echo", args)))
+	if !r.IsError || r.Text != verr.Error() {
+		t.Fatalf("got %+v, want text %q", r, verr.Error())
+	}
+	if echoRuns.Load() != before {
+		t.Fatal("handler ran")
+	}
+	if slots, by, _, _ := c.inner.limits.snapshot(); slots != 0 || len(by) != 0 {
+		t.Fatalf("slots = %d %v", slots, by)
+	}
+	if l := onlyLine(t, c); l.kv["outcome"] != "invalid arguments" {
+		t.Fatalf("line = %+v", l)
 	}
 }

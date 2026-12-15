@@ -155,7 +155,7 @@ func (this *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer drop()
-	pkghttp.Buffered(callDeadline, this.log)(this.serve(identity.Subject, drop)).ServeHTTP(closeOnTimeout{w}, r)
+	pkghttp.Buffered(callDeadline, this.log)(this.serve(drop)).ServeHTTP(closeOnTimeout{w}, r)
 }
 
 // closeOnTimeout adds Connection: close to a 504. At the cut a body may still
@@ -174,9 +174,10 @@ func (this closeOnTimeout) WriteHeader(code int) {
 func (this closeOnTimeout) Unwrap() http.ResponseWriter { return this.ResponseWriter }
 
 // serve reads the body, refuses one too complex, with bytes after its first
-// value, or a batch, and hands the rest to the SDK, unless the cut has passed. It drops its hold on the reader place when it returns, however it
+// value, or a batch, and hands the rest to the SDK, unless the cut has
+// passed. It drops its hold on the reader place when it returns, however it
 // returns.
-func (this *handler) serve(subject string, drop func()) http.HandlerFunc {
+func (this *handler) serve(drop func()) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		defer drop()
 		body, err := readBody(w, r)

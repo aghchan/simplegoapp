@@ -375,9 +375,10 @@ with the 10 s deadline, and must return when it is done.
 **Bounds a caller can hit.** A call that finds no free slot (32 running calls
 per instance, 8 per subject) gets `connector busy, try again`, and a result
 whose JSON is over 256 KiB gets `result too large`; both are tool results with
-`isError: true`. A request body over 256 KiB gets `413` `request body too
-large`, and one over 8,192 JSON values or 32 levels deep `413` `request body
-too complex`. A body with anything after its first JSON value gets `400`
+`isError: true`. Arguments the schema refuses get the validator's message, cut
+at 1 KiB. A request body over 256 KiB gets `413` `request body too large`,
+and one over 8,192 JSON values or 32 levels deep `413` `request body too
+complex`. A body with anything after its first JSON value gets `400`
 `request body is not one JSON value`, and a batch `400` `batches are not
 supported`. A request that finds no reader place free (40 per instance, 8 per
 subject) gets `503` `connector busy` with `Retry-After: 1`, and one still in

@@ -408,3 +408,23 @@ func TestM16SlowBodyCutOnRealListener(t *testing.T) {
 	}
 	drained(t, c)
 }
+
+type failingBody struct{}
+
+func (failingBody) Read([]byte) (int, error) { return 0, errors.New("read failed") }
+
+// TestBodyReadFails: a body read that fails with the context live, and not for
+// the size limit, is answered 400 request body could not be read.
+func TestBodyReadFails(t *testing.T) {
+	c := newConnector(t, echoTool())
+	req := mcpRequest(c.token("A"), "")
+	req.Body = io.NopCloser(failingBody{})
+	req.ContentLength = -1
+	w := httptest.NewRecorder()
+	c.h.ServeHTTP(w, req)
+	checkProblem(t, w.Code, w.Header(), w.Body.Bytes(), 400, "invalid", "request body could not be read")
+	if got := w.Header().Get("Connection"); got != "close" {
+		t.Fatalf("Connection = %q", got)
+	}
+	eventually(t, "the place to be freed", func() bool { return readersHeld(c, "A") == 0 })
+}

@@ -65,8 +65,8 @@ func (this *handler) toolHandler(tool Tool, resolved *jsonschema.Resolved) sdk.T
 
 // decode checks the arguments against the schema and prepares the call. On
 // failure it returns the result to send and its log outcome: a schema refusal
-// sends the validator's message, a decode failure decodeText's. A panic in
-// the decode is answered like one in the handler.
+// sends the validator's message cut at 1 KiB, a decode failure decodeText's.
+// A panic in the decode is answered like one in the handler.
 func decode(tool Tool, resolved *jsonschema.Resolved, args json.RawMessage) (call func(context.Context) (any, error), res *sdk.CallToolResult, outcome string, extra []any) {
 	defer func() {
 		if v := recover(); v != nil {
@@ -82,7 +82,7 @@ func decode(tool Tool, resolved *jsonschema.Resolved, args json.RawMessage) (cal
 		return nil, toolError(decodeText(err)), "invalid arguments", nil
 	}
 	if err := resolved.Validate(&v); err != nil {
-		return nil, toolError(err.Error()), "invalid arguments", nil
+		return nil, toolError(cut(err.Error(), maxCallerErrorBytes)), "invalid arguments", nil
 	}
 	call, err := tool.prepare(args)
 	if err != nil {
