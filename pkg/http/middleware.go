@@ -148,6 +148,11 @@ func (this *bufferedWriter) flush(w http.ResponseWriter) {
 	w.Write(this.buf.Bytes())
 }
 
+// afterBuffered is a test hook: nil in production, set once by the package's
+// TestMain. It runs after the handler goroutine has reported, with the request
+// the handler got.
+var afterBuffered func(*http.Request)
+
 // TimeoutMW buffers responses and emits a 504 problem on deadline; websocket
 // upgrades bypass it (buffering breaks hijacking). Handler goroutines keep
 // running after a timeout until they observe ctx cancellation.
@@ -165,8 +170,14 @@ func TimeoutMW(d time.Duration) Middleware {
 			buffered := &bufferedWriter{header: http.Header{}}
 			done := make(chan interface{}, 1)
 			go func() {
-				defer func() { done <- recover() }()
-				next.ServeHTTP(buffered, r.WithContext(ctx))
+				rr := r.WithContext(ctx)
+				defer func() {
+					done <- recover()
+					if afterBuffered != nil {
+						afterBuffered(rr)
+					}
+				}()
+				next.ServeHTTP(buffered, rr)
 			}()
 
 			select {
