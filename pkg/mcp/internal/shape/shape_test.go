@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/aghchan/simplegoapp/pkg/mcp/internal/shape/testdata/vetfix"
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
@@ -79,4 +80,48 @@ func TestCheckPointerRequired(t *testing.T) {
 	if want := []string{"name", "leaf", "leaves", "arr", "by_key"}; !slices.Equal(schema.Required, want) {
 		t.Fatalf("top required = %v, want %v", schema.Required, want)
 	}
+}
+
+type stringTopIn struct {
+	N int `json:"n,string"`
+}
+
+type stringItem struct {
+	N int `json:"n,string"`
+}
+
+type stringSliceIn struct {
+	Items []stringItem `json:"items"`
+}
+
+func TestCheckStringOption(t *testing.T) {
+	cases := []struct {
+		name string
+		in   reflect.Type
+		want string
+	}{
+		{"top", reflect.TypeFor[stringTopIn](), "app.MCP tool t In field N in shape.stringTopIn has the json option string"},
+		{"through a slice", reflect.TypeFor[stringSliceIn](), "app.MCP tool t In field N in shape.stringItem has the json option string"},
+		{"embedded", reflect.TypeFor[vetfix.StringEmbedded](), "app.MCP tool t In field StringBase in vetfix.StringEmbedded has the json option string"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, _, err := Check("t", tc.in); err == nil || err.Error() != tc.want {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+
+	t.Run("control unexported", func(t *testing.T) {
+		schema, _, err := Check("t", reflect.TypeFor[vetfix.StringUnexported]())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, has := schema.Properties["n"]; has || schema.Properties["m"] == nil {
+			t.Fatalf("properties = %v", schema.Properties)
+		}
+		if got := (vetfix.StringUnexported{}).GetN(); got != 0 {
+			t.Fatalf("GetN = %d", got)
+		}
+	})
 }

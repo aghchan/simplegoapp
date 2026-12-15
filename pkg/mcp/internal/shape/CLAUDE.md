@@ -38,3 +38,11 @@ puts it, with an M14 row and a control in `app/connector_test.go`.
 
 One way: `encoding`, `encoding/json`, `fmt`, `reflect`, `runtime`,
 `strings` and jsonschema-go only. Never `pkg/mcp`, `mcptest` or the SDK.
+
+## Fixtures vet rejects
+
+An `In` type that `go vet` or staticcheck rejects (an unexported field with
+a `json` tag, `,string` on an embedded struct) goes in `testdata/vetfix`,
+which `./...` skips, so no check is weakened. Tests import it by its full
+path. Being under `internal/`, only `pkg/mcp` and below can import it; it
+is not reachable from `app/`.
