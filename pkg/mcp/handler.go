@@ -14,6 +14,7 @@ import (
 	pkghttp "github.com/aghchan/simplegoapp/pkg/http"
 	"github.com/aghchan/simplegoapp/pkg/http/apierror"
 	"github.com/aghchan/simplegoapp/pkg/logger"
+	"github.com/aghchan/simplegoapp/pkg/mcp/internal/shape"
 	"github.com/google/jsonschema-go/jsonschema"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -87,13 +88,9 @@ func checkTools(tools []Tool) ([]*jsonschema.Schema, []*jsonschema.Resolved) {
 			panic(fmt.Sprintf("app.MCP tool %s Out is not a struct", spec.Name))
 		}
 		seen[spec.Name] = true
-		schema, err := inputSchema(tool.in)
+		schema, resolved, err := shape.Check(spec.Name, tool.in)
 		if err != nil {
-			panic(fmt.Sprintf("app.MCP tool %s In has no JSON schema: %v", spec.Name, err))
-		}
-		resolved, err := schema.Resolve(nil)
-		if err != nil {
-			panic(fmt.Sprintf("app.MCP tool %s In has no JSON schema: %v", spec.Name, err))
+			panic(err.Error())
 		}
 		schemas = append(schemas, schema)
 		resolvedSchemas = append(resolvedSchemas, resolved)

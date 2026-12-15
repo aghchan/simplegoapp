@@ -21,7 +21,8 @@ handler. `NewHandler` checks every tool and panics at startup on a mistake
 ## The schema rules
 
 A `json` tag names a field and a `jsonschema` tag describes it. A pointer
-field is optional (`inputSchema` drops it from `required` at every level).
+field is optional (`shape.Check` drops it from `required` at every level;
+the `In` rules live in `internal/shape`, see its CLAUDE.md).
 Unknown fields are refused at every level, and arguments are validated before
 the handler runs, so a handler never sees a bad shape. There are no length or
 range limits; a handler checks them.

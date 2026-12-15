@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -837,5 +838,186 @@ func TestL2ErrorTypesBounds(t *testing.T) {
 	stack, _ := call("deep_panic", "panic").kv["stack"].(string)
 	if n := len(strings.Split(stack, "\n")); n != 32 || !strings.Contains(stack, "deepPanic") {
 		t.Errorf("deep_panic stack has %d lines:\n%s", n, stack)
+	}
+}
+
+// shapeOut carries what a shape-check control's handler saw.
+type shapeOut struct {
+	Got string `json:"got"`
+}
+
+// shapeTool is a tool t whose handler reports got(in).
+func shapeTool[In any](got func(In) string) mcp.Tool {
+	return mcp.NewTool(mcp.Spec{Name: "t", Title: "T", Description: "Shape"},
+		func(ctx context.Context, in In) (shapeOut, error) { return shapeOut{Got: got(in)}, nil })
+}
+
+// shapeBad is a tool t whose In fails a shape check; it never runs.
+func shapeBad[In any]() mcp.Tool {
+	return shapeTool(func(In) string { return "" })
+}
+
+type Base struct {
+	X int `json:"x"`
+}
+
+type shTagPtrIn struct {
+	*Base `json:"base"`
+}
+
+type shTagDashIn struct {
+	Base `json:"-"`
+}
+
+type shTagOuter struct {
+	*Base `json:"base"`
+}
+
+type shTagNestedIn struct {
+	Nest shTagOuter `json:"nest"`
+}
+
+type shTagOptionsIn struct {
+	Base `json:",omitempty"`
+}
+
+type Page int
+
+type TripID string
+
+type shPageIn struct {
+	Page
+	N string `json:"n"`
+}
+
+type shPageOptionsIn struct {
+	Page `json:",omitempty"`
+	N    string `json:"n"`
+}
+
+type shTripIn struct {
+	TripID `json:"trip_id"`
+	N      string `json:"n"`
+}
+
+type shUnmarshalerIn struct {
+	json.Unmarshaler
+	Name string `json:"name"`
+}
+
+type Inner struct {
+	json.Unmarshaler
+}
+
+type shInnerIn struct {
+	Inner
+	Name string `json:"name"`
+}
+
+type shInnerPtrIn struct {
+	*Inner
+	Name string `json:"name"`
+}
+
+type shInnerHiddenIn struct {
+	Inner
+	Unmarshaler string `json:"u"`
+}
+
+type shTextIn struct {
+	encoding.TextUnmarshaler
+	Name string `json:"name"`
+}
+
+type R struct {
+	*R
+	N string `json:"n"`
+}
+
+type shStringIn struct {
+	N int `json:"n,string"`
+}
+
+type ShItem struct {
+	N int `json:"n,string"`
+}
+
+type shStringSliceIn struct {
+	Items []ShItem `json:"items"`
+}
+
+type shPlainIn struct {
+	N int `json:"n"`
+}
+
+type base struct {
+	X int `json:"x"`
+}
+
+type shUnexportedPtrIn struct {
+	*base
+}
+
+type shUnexportedValueIn struct {
+	base
+}
+
+func TestM14ShapeChecks(t *testing.T) {
+	name := func(v any) string { return reflect.TypeOf(v).String() }
+	tagControl := shapeTool(func(in shTagOptionsIn) string { return fmt.Sprint(in.X) })
+	notStruct := func(field string, in any) string {
+		return "app.MCP tool t In embeds " + field + " in " + name(in) + ", which is not a struct"
+	}
+	rControl := shapeTool(func(in R) string { return in.N })
+	stringControl := shapeTool(func(in shPlainIn) string { return fmt.Sprint(in.N) })
+
+	rows := []struct {
+		name      string
+		want      string
+		bad, good mcp.Tool
+		args, got string
+	}{
+		{"check 1 pointer named", `app.MCP tool t In embeds Base in app.shTagPtrIn with json tag "base"`,
+			shapeBad[shTagPtrIn](), tagControl, `{"x":1}`, "1"},
+		{"check 1 value dash", `app.MCP tool t In embeds Base in app.shTagDashIn with json tag "-"`,
+			shapeBad[shTagDashIn](), tagControl, `{"x":1}`, "1"},
+		{"check 1 nested", `app.MCP tool t In embeds Base in app.shTagOuter with json tag "base"`,
+			shapeBad[shTagNestedIn](), tagControl, `{"x":1}`, "1"},
+		{"check 2 Page", notStruct("Page", shPageIn{}), shapeBad[shPageIn](), rControl, `{"n":"x"}`, "x"},
+		{"check 2 Page omitempty", notStruct("Page", shPageOptionsIn{}), shapeBad[shPageOptionsIn](), rControl, `{"n":"x"}`, "x"},
+		{"check 2 TripID", notStruct("TripID", shTripIn{}), shapeBad[shTripIn](), rControl, `{"n":"x"}`, "x"},
+		{"check 2 Unmarshaler", notStruct("Unmarshaler", shUnmarshalerIn{}), shapeBad[shUnmarshalerIn](), rControl, `{"n":"x"}`, "x"},
+		{"check 2 Inner", notStruct("Unmarshaler", Inner{}), shapeBad[shInnerIn](), rControl, `{"n":"x"}`, "x"},
+		{"check 2 *Inner", notStruct("Unmarshaler", Inner{}), shapeBad[shInnerPtrIn](), rControl, `{"n":"x"}`, "x"},
+		{"check 2 Inner hidden", notStruct("Unmarshaler", Inner{}), shapeBad[shInnerHiddenIn](), rControl, `{"n":"x"}`, "x"},
+		{"check 2 TextUnmarshaler", notStruct("TextUnmarshaler", shTextIn{}), shapeBad[shTextIn](), rControl, `{"n":"x"}`, "x"},
+		{"check 3 top", "app.MCP tool t In field N in app.shStringIn has the json option string",
+			shapeBad[shStringIn](), stringControl, `{"n":7}`, "7"},
+		{"check 3 slice", "app.MCP tool t In field N in app.ShItem has the json option string",
+			shapeBad[shStringSliceIn](), stringControl, `{"n":7}`, "7"},
+		{"check 6", "app.MCP tool t In embeds *app.base in app.shUnexportedPtrIn, which is unexported",
+			shapeBad[shUnexportedPtrIn](), shapeTool(func(in shUnexportedValueIn) string { return fmt.Sprint(in.X) }), `{"x":1}`, "1"},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			iss := authtest.NewIssuer(t)
+			routes := []interface{}{MCP("/mcp", testInfo, &caseToolSet{})}
+
+			caseTools = []mcp.Tool{r.bad}
+			if got := panicOf(func() { buildConnectorApp(t, iss, routes, auth.NewService) }); got != r.want {
+				t.Fatalf("panic = %#v, want %q", got, r.want)
+			}
+
+			caseTools = []mcp.Tool{r.good}
+			var h nethttp.Handler
+			if got := panicOf(func() { h, _ = buildConnectorApp(t, iss, routes, auth.NewService) }); got != nil {
+				t.Fatalf("the fixed app did not start: %v", got)
+			}
+			w := mcpPost(h, "/mcp", callBody("t", r.args), validToken(iss, a16Resource, nil))
+			expectStatus(t, w, 200, "tools/call t")
+			if res := decodeToolResult(t, w); res.IsError || string(res.Structured) != `{"got":"`+r.got+`"}` {
+				t.Fatalf("result = %+v, want got %q", res, r.got)
+			}
+		})
 	}
 }
