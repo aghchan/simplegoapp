@@ -2495,16 +2495,18 @@ Round 35:
 Quorum: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear on revision 36
 
 Round 36:
-- BLD-66 publicTimeout's Buffered call: logger argument not stated, and it changes panic behaviour
-- BLD-67 Type-only log lines: the field key for the error type is not named
-- BLD-68 Hot paths still lists three per-request steps and one public check; publicTimeout adds a fourth and a second isPublic
-- GOAL-50 publicTimeout is delivered under no goal or anti-goal
-- GOAL-51 Is a fourth Handler() wrapper worth it against leaving the websocket bypass alone?
-- GOAL-52 Type-only masking widened from Problem's line to all five Controller lines; Why does not justify the extra four
-- GOAL-53 The Page to PageNo fixture rename is in no Delivery part, and C1 carries its exception into §1
-- QLT-77 publicTimeout's call to pkghttp.Buffered leaves its log argument unstated
-- QLT-78 Three passages still describe the pre-revision-37 logging rule and budget sharing
-- SCL-22 Hot paths still list three per-request steps; publicTimeout adds a second isPublic (Match + scans) that is not costed
-- SCL-23 isPublic is evaluated twice per request on an unchanged path; computing it once is not considered
-- FUN-102 publicTimeout's Buffered logger is unstated; every page panic now skips TimeoutMW, so the Recover claim is unanchored
-- FUN-103 W22's new five-log-line case names no route or request that makes Upgrade, ParseParams, ParseBody or Respond fail
+- BLD-66 publicTimeout's Buffered call: logger argument not stated, and it changes panic behaviour: revised Fit with existing features
+- BLD-67 Type-only log lines: the field key for the error type is not named: revised Fit with existing features
+- BLD-68 Hot paths still lists three per-request steps and one public check; publicTimeout adds a fourth and a second isPublic: revised Scaling
+- GOAL-50 publicTimeout is delivered under no goal or anti-goal: revised Goals, non-goals, anti-goals
+- GOAL-51 Is a fourth Handler() wrapper worth it against leaving the websocket bypass alone?: revised Decisions
+- GOAL-52 Type-only masking widened from Problem's line to all five Controller lines; Why does not justify the extra four: revised Decisions
+- GOAL-53 The Page to PageNo fixture rename is in no Delivery part, and C1 carries its exception into §1: revised Delivery
+- QLT-77 publicTimeout's call to pkghttp.Buffered leaves its log argument unstated: revised Fit with existing features
+- QLT-78 Three passages still describe the pre-revision-37 logging rule and budget sharing: revised Security
+- SCL-22 Hot paths still list three per-request steps; publicTimeout adds a second isPublic (Match + scans) that is not costed: revised Scaling
+- SCL-23 isPublic is evaluated twice per request on an unchanged path; computing it once is not considered: revised Fit with existing features
+- FUN-102 publicTimeout's Buffered logger is unstated; every page panic now skips TimeoutMW, so the Recover claim is unanchored: revised Fit with existing features
+- FUN-103 W22's new five-log-line case names no route or request that makes Upgrade, ParseParams, ParseBody or Respond fail: revised How we'll know it works
+
+Quorum: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear on revision 38
