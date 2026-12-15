@@ -203,7 +203,7 @@ description: Use before opening a PR that changes `_challenge.md` or the system-
 - `after`: the branch's `plugins/standard/`. `before`: origin/main's, in a worktree in your scratch directory.
 - When `result.json`'s hashes equal origin/main's contract and Sweep section, reuse its `after` runs as `before`; otherwise run `before` too.
 - Before starting, state the dispatches and the token estimate. Before each case's batch, stop when the tokens so far plus that batch's estimate pass 30,000,000.
-- Score case by case, keeping each finished case's scores in `testdata/panel-eval/partial.json` (git-ignored), keyed by the two hashes and each side's commit. An invocation stopped by the usage limit, the ceiling or a failed fetch resumes at the next unfinished case. Write `result.json` only when every case has finished.
+- Score case by case, keeping each finished case's scores in `testdata/panel-eval/partial.json` (git-ignored), keyed by the two hashes, each side's commit and a sha256 over the files under `cases/` in name order, bytes as on disk. An invocation stopped by the usage limit, the ceiling or a failed fetch resumes at the next unfinished case. Write `result.json` only when every case has finished.
 - Per case, add a worktree of its `commit` in your scratch directory; a commit that cannot be fetched stops the invocation. Remove each worktree after.
 - Per case and copy, twice: dispatch that copy's Sweep for the case's `lenses`, on the case's design in its worktree, with `Revision: 1. Round: 1. Changed: all.`
 - Never answer, revise or record.
@@ -238,7 +238,7 @@ The holdout holds 8 known points.
 - The gate, `TestPanelEvalResult` in standard_test.go, fails when the hashes differ from the files on the branch (printing the expected ones), or when, beyond its tolerance: after's lower `recallHoldout` is below before's lower one (tolerance 0.125, one of the 8 holdout points); after's higher `noise` is above before's higher one (0.5 per dispatch); after's higher `tokens` is above before's higher one (10%); or after's mean `duplicates` is above before's mean (1). No two-run spread has been measured yet; the tolerances are set by judgement, and E0's spread is reported beside them. A failing gate means revise the change; there is no re-run to pass.
 - E0 writes its two runs on main as both `before` and `after`, so §1's gate passes by construction. The numbers are Claude's record of the run. The test checks that they agree with each other and with the current text; it cannot check that the run took place.
 - plugins/CLAUDE.md gains: "A PR that changes `_challenge.md` or the system-design skill's Sweep section commits a new `testdata/panel-eval/result.json` from the project skill `panel-eval`; a change to one lens may." Changes to Answer, Re-check and Quorum are checked by the next design's record.
-- `testdata/panel-eval/CLAUDE.md` states the case shape, how a case commit is picked, the result schema and hash rule, and when to rerun (the plugins/CLAUDE.md line above).
+- `testdata/panel-eval/CLAUDE.md` states the case shape, how a case commit is picked, the result schema, the hash rule, `partial.json`'s key (with the case files' sha256), and when to rerun (the plugins/CLAUDE.md line above).
 
 **Review block** (§3)
 - `plugins/standard/review/block.md`, whole text:
@@ -329,7 +329,7 @@ That is 5.9 M a run. An invocation is 11.7 M when `before` is reused, and 23.5 M
 |---|---|
 | A lens with no open challenge misses a break caused by another lens's fix | The closing sweep, with `Changed: all`, finds it before quorum. |
 | A note answered at a closing sweep | It is closed `noted:`, and a revision owes a new closing sweep (Answer). |
-| The eval reaches its token ceiling or the usage limit, or a case commit cannot be fetched | The invocation stops with finished cases kept in `partial.json`, and resumes at the next case; `TestPanelEvalResult` fails until every case has finished. |
+| The eval reaches its token ceiling or the usage limit, or a case commit cannot be fetched | The invocation stops with finished cases kept in `partial.json`, and resumes at the next case; a key that differs, as after a case edit, discards it; `TestPanelEvalResult` fails until every case has finished. |
 | An eval runs while a patrol review is queued | It can exhaust the shared five-hour limit; the patrol's usage-limit hold (2026-12-03 design) retries the review. Run the eval when no PR is waiting on review. |
 | The eval scores worse | `TestPanelEvalResult` fails, and §2 does not merge. |
 | `/code-review` is missing or too old | The PR carries `Review: not run: <reason>`. The patrol gate is unchanged. This is evidence a reader sees, not a gate. |
@@ -510,4 +510,4 @@ Round 3:
 - FUN-21 The Review: line has no stated form for a missing or too-old /code-review: revised Fit with existing features, Failure and rollback, How we'll know it works
 
 Round 4:
-- FUN-22 partial.json is not keyed by the case files, so a resume after a case edit mixes old and new scores
+- FUN-22 partial.json is not keyed by the case files, so a resume after a case edit mixes old and new scores: revised Fit with existing features, Failure and rollback
