@@ -133,6 +133,8 @@ The first real sign-in through Google is thetraveler's acceptance (owner).
   handler the app writes is the app's own; `app/page/CLAUDE.md` says it
   never echoes a path under a page's prefix (designer's call).
 - A page request spending on AI: `Complete`, `Chat` or `Decide`.
+- An anonymous caller lifting the 10 s cut from a page or the callback,
+  whatever its headers (W18).
 - An existing consumer breaking on upgrade.
 - A paid resource appearing without the owner opting in.
 
@@ -148,9 +150,9 @@ parts needs. Line numbers in this design are as on main at 3eeac61.
 | Thing | Change | What existing callers see |
 |---|---|---|
 | `pkg/auth` (connector design) | Gains web sign-in, switched on when `auth_client_id` is set (config keys below). New on `auth.Service`: `BeginWebSignIn`, `WebSignInOn` and `WebCallback`. New: the `WebSignInResult` interface. `Middleware()` is unchanged. | Nothing unless the keys are set. |
-| `Handler()` (connector design §2) | In an app with a page or the callback, four wrappers join the chain. Each is unexported in `app/app.go` and built only when `mountPages` returned a non-nil `isPublic` (designer's call):<ul><li>`logPathMW`, outside the chain, computes the logged path once from the unmodified request (`logPath`, "The logged path") and stores it with `pagectx.WithLogPath`.</li><li>`publicTimeout` wraps the whole timeout slot, `skipConnector` included. `TimeoutMW` passes a request with `Upgrade: websocket`, in any letter case, on uncut, and a page or the callback needs no token, so without this wrapper any caller could lift the cut from one with that header. A request for which `App.isPublic` is true goes through `pkghttp.Buffered` with `App.budget`, the cut and buffer `TimeoutMW` applies, whatever its headers. Any other request meets the slot as before. A page cannot have `SOCKET`, so a page loses nothing.</li><li>`publicSkip` fills the auth slot. On each request it calls `App.isPublic`, which `mountPages` returned (owner). A request is public when its decoded path is clean (`unclean`, "The logged path"), `mux.Router.Match` returns one of the page and callback routes `mountPages` mounted, method included, found by `*mux.Route` identity in a `map[*mux.Route]*regexp.Regexp`, and that route's regexp, from the map, also matches the decoded `r.URL.Path`. So an encoded slash in a variable (`/invite/a%2Fb`) or a dot segment is never public, whatever flags an `app.Spec` mount set. An escaped byte in the fixed text (`/invite%2Fabc`, `/auth/web%2Fcallback`, `/%69nvite/abc`) decodes to a path the route's regexp matches. On the default router, where `mux` matches the decoded path, it is the page's or the callback's own request and public. Under a `UseEncodedPath` mount no route matches it and it is not public. A public request skips whichever layer the slot would hold, pkg/auth's middleware or the `SetAuthMiddleware` hook (pkg/http/middleware.go:206-219). Any other request goes through that layer unchanged. An earlier route that wins the match is never public, even at a page's path.</li><li>`uncleanNotFound` wraps `this.inner`, the chain's inner end. A request whose decoded path is unclean gets `router.go`'s `notFound`, the `404` problem `no such route` that `newRouter`'s `NotFoundHandler` writes too (app/router.go:94-96), with no `instance`, since such a path always has a logged path, and no `Location`. It reads only `r.URL.Path`, so nothing is carried to it from `logPathMW`. Each literal `/` and `.` of the escaped path stands, in order, in the decoded one, and the escaped path is empty or starts with `/` exactly when the decoded one does, so a path `mux` would clean under `UseEncodedPath` is unclean decoded too. So `mux` never sends its cleaning `301` in such an app, a callback path's query included. Under a mount that set `SkipClean(true)`, where `mux` cleans and redirects nothing, the wrapper still answers every unclean path: a page never runs on one (`/invite/..`), and a route such a mount serves there (`/fetch/http://x/`) gets the `404` too, which `app/page/CLAUDE.md` says (designer's call).</li></ul>`TimeoutMW`'s 10 s becomes an unexported package variable in `app`, `timeoutBudget`. `NewApp` copies it once into `App.budget`, which `Handler()` gives `TimeoutMW` and `mountPages` receives, so the two cannot disagree. | Apps with no pages and no web sign-in: unchanged. `mountPages` returns a nil list and a nil `isPublic`, and `Handler()` adds no wrapper. `App` gains three unexported fields: `logged`, `isPublic` and `budget`. In an app with a page or the callback, a token holder's unclean API path (`//orders`) gets the `404` where `mux` gave a `301`, a route that a `SkipClean(true)` mount serves on an unclean path (`/fetch/http://x/`) gets it too (W22), and a mount that turns `StrictSlash` on, or adds a route with it, stops startup (W13). |
-| `router.go` | Gains the entry kinds `app.Page(path, controller)` and `app.WebSignIn(result)` (owner). A page controller's exported fields are injected by `injectFields`, as a path pair's are, and its `GET` and `POST` methods become routes. A page controller with `PUT`, `DELETE` or `SOCKET` stops startup (owner). Page routes and the callback are mounted after every other route (owner): as for `app.MCP`, `NewApp` takes the `app.Page` and `app.WebSignIn` entries out of the routes slice and passes the rest to `newRouter` unchanged, so its signature and its callers (app/app.go:74, app/router_test.go) are untouched. `router.go`'s `takePages(routes []interface{}) ([]*pageRoute, *webSignInRoute, []interface{})` takes them out, in order, beside the connector design's `takeMCP` and before `resolve`. After the connector design's `mountConnector`, `NewApp` calls `router.go`'s `mountPages`, which mounts the pages in slice order and then the callback on the router `newRouter` returned, and returns what `NewApp` keeps on `App` for `Handler()`: the logged-path list (`[]loggedRoute`, "The logged path") and `isPublic func(*http.Request) bool`, which closes over the router and a `map[*mux.Route]*regexp.Regexp` of the routes it mounted, each mapped to the regexp its `loggedRoute` holds. With no page and no callback it returns a nil list and a nil `isPublic`, and leaves the router as it found it. Before mounting its first route, page or callback, it walks the router for a route made with `StrictSlash`, a registration mistake in such an app ("Registration mistakes"). `mux` copies the router's flags into each route made later (mux v1.8.1 mux.go:245-247, :281), and `newRouter` makes `/health` after every mount (app/router.go:90, :102), so a mount that left the flag on shows in `/health`'s regexp and stops startup too. Left on, the flag would give each page a `301` from `/invite/<code>/` to `/invite/<code>`, with the code in `Location`, and the callback one from `/auth/web/callback/?code=…`, with the code too. Once the walk passes, the flag is off, so the pages and the callback are made without it and no reset is needed (designer's call). Its parameters, in order: `router *mux.Router`; the pages and the `app.WebSignIn` entry `takePages` returned, nil meaning none; `connector *mcpRoute`, the entry `takeMCP` returned, nil meaning none; `signIn auth.Service`, nil when none is registered; `budget time.Duration`, `App.budget`; `log logger.Logger`; and `singletons map[reflect.Type]reflect.Value`, as `mountConnector`'s. It returns `([]loggedRoute, func(*http.Request) bool)`. The connector design's `mount` is unchanged: with sign-in registered, its dispatch still answers `/health` and the metadata paths before the router. `newRouter`'s path-pair loop is unchanged and pages never go through it: `mountPages` mounts each page with its own short loop, which looks up `GET` and `POST` by name and wraps each in the page mark and, for `POST`, the form parse, at the cost of a second short verb lookup (designer's call). Every page request's context, and the sign-in callback's, is marked with `pagectx.Mark`. For a page `POST`, `router.go` parses the form before the controller runs (below). | `app.Spec` and path pairs unchanged. In an app with pages, a route the app puts at a page's path under another method, or that serves a path under a templated page's fixed prefix, logs the page's logged path; its problems omit `instance` and `Problem` logs its plain error by type only ("The logged path"). app/connector_test.go's test-only type `Page` becomes `PageNo` (C1). |
-| Logged paths in `pkg/http` | Each site reads `pagectx.LogPath` first ("Routes"). `RequestLogger` (pkg/http/middleware.go:109-116) falls back to `r.URL.Path` and `Controller`'s five log lines (pkg/http/http.go:165, 221, 237, 276, 288) to `req.RequestURI`, each as today. `apierror.Write` omits `instance` (pkg/http/apierror/apierror.go:64) when a logged path is set, since a template is not a URI. On such a request each of `Controller`'s five lines, `Upgrade`'s, `ParseParams`', `ParseBody`'s, `Respond`'s and `Problem`'s, logs its fixed phrase, the logged path and the error's type (`%T`), and `Problem`'s the request id too, and nothing else: never the error's text, the query values or the body. `Recover` (pkg/http/middleware.go:61-66), which sees a page's panic after `TimeoutMW` re-panics it (:168-175), logs a fixed phrase, the request id and the stack on such a request, and the panic value only when it is a `runtime.Error`, as `SignedIn`'s panic is logged. | Apps with no pages: every site as today. |
+| `Handler()` (connector design §2) | In an app with a page or the callback, four wrappers join the chain. Each is unexported in `app/app.go` and built only when `mountPages` returned a non-nil `isPublic` (designer's call):<ul><li>`logPathMW`, outside the chain, computes the logged path once from the unmodified request (`logPath`, "The logged path") and stores it with `pagectx.WithLogPath`.</li><li>`publicTimeout` wraps the timeout slot after `skipConnector` is applied, so a public request meets neither `skipConnector` nor `TimeoutMW`. `TimeoutMW` passes a request with `Upgrade: websocket`, in any letter case, on uncut, and a page or the callback needs no token, so without this wrapper any caller could lift the cut from one with that header. On each request it calls `App.isPublic`, the request's one public check, and stores the answer on the request's context under an unexported key of package `app`. A public request goes through `pkghttp.Buffered(App.budget, nil)`, the call `TimeoutMW` makes, whatever its headers: one `Buffered` value, built once per `Handler()` call and reused. With the nil logger, a page's panic before the cut is raised again on the caller's goroutine, where `Recover` logs it. Any other request meets the slot as before. `Buffered` derives its context from the request's, and `skipConnector` and `TimeoutMW`'s websocket pass-through hand the request on as it is, so the stored answer reaches the auth slot on every path. A page cannot have `SOCKET`, so a page loses nothing.</li><li>`publicSkip` fills the auth slot. On each request it reads the answer `publicTimeout` stored, and calls `App.isPublic`, which `mountPages` returned (owner), only when none is stored, which `Handler()` never produces. A request is public when its decoded path is clean (`unclean`, "The logged path"), `mux.Router.Match` returns one of the page and callback routes `mountPages` mounted, method included, found by `*mux.Route` identity in a `map[*mux.Route]*regexp.Regexp`, and that route's regexp, from the map, also matches the decoded `r.URL.Path`. So an encoded slash in a variable (`/invite/a%2Fb`) or a dot segment is never public, whatever flags an `app.Spec` mount set. An escaped byte in the fixed text (`/invite%2Fabc`, `/auth/web%2Fcallback`, `/%69nvite/abc`) decodes to a path the route's regexp matches. On the default router, where `mux` matches the decoded path, it is the page's or the callback's own request and public. Under a `UseEncodedPath` mount no route matches it and it is not public. A public request skips whichever layer the slot would hold, pkg/auth's middleware or the `SetAuthMiddleware` hook (pkg/http/middleware.go:206-219). Any other request goes through that layer unchanged. An earlier route that wins the match is never public, even at a page's path.</li><li>`uncleanNotFound` wraps `this.inner`, the chain's inner end. A request whose decoded path is unclean gets `router.go`'s `notFound`, the `404` problem `no such route` that `newRouter`'s `NotFoundHandler` writes too (app/router.go:94-96), with no `instance`, since such a path always has a logged path, and no `Location`. It reads only `r.URL.Path`, so nothing is carried to it from `logPathMW`. Each literal `/` and `.` of the escaped path stands, in order, in the decoded one, and the escaped path is empty or starts with `/` exactly when the decoded one does, so a path `mux` would clean under `UseEncodedPath` is unclean decoded too. So `mux` never sends its cleaning `301` in such an app, a callback path's query included. Under a mount that set `SkipClean(true)`, where `mux` cleans and redirects nothing, the wrapper still answers every unclean path: a page never runs on one (`/invite/..`), and a route such a mount serves there (`/fetch/http://x/`) gets the `404` too, which `app/page/CLAUDE.md` says (designer's call).</li></ul>`TimeoutMW`'s 10 s becomes an unexported package variable in `app`, `timeoutBudget`. `NewApp` copies it once into `App.budget`, which `Handler()` gives `TimeoutMW` and `publicTimeout` and `mountPages` receives, so they cannot disagree. | Apps with no pages and no web sign-in: unchanged. `mountPages` returns a nil list and a nil `isPublic`, and `Handler()` adds no wrapper. `App` gains three unexported fields: `logged`, `isPublic` and `budget`. In an app with a page or the callback, a token holder's unclean API path (`//orders`) gets the `404` where `mux` gave a `301`, a route that a `SkipClean(true)` mount serves on an unclean path (`/fetch/http://x/`) gets it too (W22), and a mount that turns `StrictSlash` on, or adds a route with it, stops startup (W13). |
+| `router.go` | Gains the entry kinds `app.Page(path, controller)` and `app.WebSignIn(result)` (owner). A page controller's exported fields are injected by `injectFields`, as a path pair's are, and its `GET` and `POST` methods become routes. A page controller with `PUT`, `DELETE` or `SOCKET` stops startup (owner). Page routes and the callback are mounted after every other route (owner): as for `app.MCP`, `NewApp` takes the `app.Page` and `app.WebSignIn` entries out of the routes slice and passes the rest to `newRouter` unchanged, so its signature and its callers (app/app.go:74, app/router_test.go) are untouched. `router.go`'s `takePages(routes []interface{}) ([]*pageRoute, *webSignInRoute, []interface{})` takes them out, in order, beside the connector design's `takeMCP` and before `resolve`. After the connector design's `mountConnector`, `NewApp` calls `router.go`'s `mountPages`, which mounts the pages in slice order and then the callback on the router `newRouter` returned, and returns what `NewApp` keeps on `App` for `Handler()`: the logged-path list (`[]loggedRoute`, "The logged path") and `isPublic func(*http.Request) bool`, which closes over the router and a `map[*mux.Route]*regexp.Regexp` of the routes it mounted, each mapped to the regexp its `loggedRoute` holds. With no page and no callback it returns a nil list and a nil `isPublic`, and leaves the router as it found it. Before mounting its first route, page or callback, it walks the router for a route made with `StrictSlash`, a registration mistake in such an app ("Registration mistakes"). `mux` copies the router's flags into each route made later (mux v1.8.1 mux.go:245-247, :281), and `newRouter` makes `/health` after every mount (app/router.go:90, :102), so a mount that left the flag on shows in `/health`'s regexp and stops startup too. Left on, the flag would give each page a `301` from `/invite/<code>/` to `/invite/<code>`, with the code in `Location`, and the callback one from `/auth/web/callback/?code=…`, with the code too. Once the walk passes, the flag is off, so the pages and the callback are made without it and no reset is needed (designer's call). Its parameters, in order: `router *mux.Router`; the pages and the `app.WebSignIn` entry `takePages` returned, nil meaning none; `connector *mcpRoute`, the entry `takeMCP` returned, nil meaning none; `signIn auth.Service`, nil when none is registered; `budget time.Duration`, `App.budget`; `log logger.Logger`; and `singletons map[reflect.Type]reflect.Value`, as `mountConnector`'s. It returns `([]loggedRoute, func(*http.Request) bool)`. The connector design's `mount` is unchanged: with sign-in registered, its dispatch still answers `/health` and the metadata paths before the router. `newRouter`'s path-pair loop is unchanged and pages never go through it: `mountPages` mounts each page with its own short loop, which looks up `GET` and `POST` by name and wraps each in the page mark and, for `POST`, the form parse, at the cost of a second short verb lookup (designer's call). Every page request's context, and the sign-in callback's, is marked with `pagectx.Mark`. For a page `POST`, `router.go` parses the form before the controller runs (below). | `app.Spec` and path pairs unchanged. In an app with pages, a route the app puts at a page's path under another method, or that serves a path under a templated page's fixed prefix, logs the page's logged path; its problems omit `instance` and `Controller`'s log lines log its errors by type only ("The logged path"). app/connector_test.go's test-only type `Page` becomes `PageNo` (C1). |
+| Logged paths in `pkg/http` | Each site reads `pagectx.LogPath` first ("Routes"). `RequestLogger` (pkg/http/middleware.go:109-116) falls back to `r.URL.Path` and `Controller`'s five log lines (pkg/http/http.go:165, 221, 237, 276, 288) to `req.RequestURI`, each as today. `apierror.Write` omits `instance` (pkg/http/apierror/apierror.go:64) when a logged path is set, since a template is not a URI. On such a request each of `Controller`'s five lines, `Upgrade`'s, `ParseParams`', `ParseBody`'s, `Respond`'s and `Problem`'s, logs its message, `path` (the logged path) and `err_type` (`fmt.Sprintf("%T", err)`), and `Problem`'s `request_id` too, and nothing else: never the error's text, the query values or the body. With no logged path each line keeps main's keys. `Recover` (pkg/http/middleware.go:61-66), which sees a page's panic after `publicTimeout`'s `Buffered` re-panics it, as `TimeoutMW` does (:168-175), logs a fixed phrase, the request id and the stack on such a request, and the panic value only when it is a `runtime.Error`, as `SignedIn`'s panic is logged. | Apps with no pages: every site as today. |
 | `pkg/http` | Gains `Controller.RenderPage(w, r, status, page *Page, data any)` and `NewPage(fs embed.FS, name string) *Page` (owner). Gains `PostBytes(ctx, url string, header Header, body []byte, maxBytes int64) (status int, respHeader Header, respBody []byte, err error)` and the alias `Header = http.Header` beside `ResponseWriter` and `Request` (pkg/http/http.go:50-51). It uses the transport and no-redirect rule of the connector design's `GetBytes`, with no fixed client timeout: the call ends at `ctx`'s deadline, and after 10 s only when `ctx` has none. `GetBytes` and `PostBytes` share one no-redirect `CheckRedirect` func and one bounded read, and nothing else: `GetBytes` keeps its own client with its fixed 10 s timeout (pkg/http/http.go:30-39), which ends a call at 10 s whatever `ctx` says. `GetBytes`'s oversize error becomes the exported `ErrTooLarge`, with the same text, and the unexported `errBodyTooLarge` stays as a second name for it (`errBodyTooLarge = ErrTooLarge`), so pkg/http/http_test.go:58 and :79 pass unedited. The shared read ends `GetBytes`'s `maxBytes+1` overflow at `math.MaxInt64` and counts a `maxBytes` below 0 as 0. Its errors are told apart with `errors.Is` ("Errors", API contract). | `GetBytes` changes in three ways. Its callers can now match `ErrTooLarge`. A `maxBytes` of `math.MaxInt64` returns the whole body, where main returns an empty one with no error (pkg/http/http.go:144). A `maxBytes` below 0 reads only an empty body, where main refuses every body (:140). A call with a `maxBytes` from 0 to below `math.MaxInt64` behaves as on main, and the one caller on main passes 65,536 (pkg/auth/keys.go:20, :86). |
 | New `pkg/pagectx` | A leaf package that imports only `context` and `errors`: `Mark`, `WithLogPath` and `LogPath` (§2; `WithLogPath` with an empty path returns its context unchanged, so `LogPath`'s `ok` means a logged path is set), and one shared sentinel `ErrFromPage` with `Guard(ctx) error`, which returns it on a marked context or any context derived from one. `pkg/http`, `apierror`, `pkg/llm`, `pkg/weather` and `pkg/decide` read it without importing each other; each spending package declares `var ErrFromPage = pagectx.ErrFromPage`, so one `errors.Is` answers for all. | New. |
 | `pkg/llm` | `Complete` calls `pagectx.Guard` first and, on a marked context, returns `llm.ErrFromPage` (declared here as `var ErrFromPage = pagectx.ErrFromPage`) before any provider request. | Callers that mark no context, recruiter included, see no change. `llm.Service`'s method set is unchanged, so its fake (recruiter's domain/triage/relevance_test.go:20) still compiles. |
@@ -174,7 +176,8 @@ code.
   `this.RenderPage` and its own template.
 - **Errors from before or around the page's code stay problem+json on
   every path** (owner): the router's 404 and 405, the form checks' 400,
-  413 and 415, the 504 from `TimeoutMW` and the 500 from `Recover`.
+  413 and 415, the 504 from `publicTimeout`'s cut and the 500 from
+  `Recover`.
 - **Sign-in starts from a link** (owner): a page links to a path of its
   own whose `GET` calls `BeginWebSignIn`. A link click on the app's own
   page is the only start that works (below). A form cannot start it: the
@@ -847,7 +850,7 @@ None. The flow cookie lives in the browser for 10 minutes.
 | Page `POST` body / rendered page | 64 KiB / 1 MiB |
 
 **Hot paths.**
-- Every request, in an app with a page or the callback, meets three
+- Every request, in an app with a page or the callback, meets four
   steps:
   - `logPathMW`: `logPath` runs each page route's and the callback's
     regexp, then the prefixes, on the path as sent. Only on a miss does it
@@ -855,8 +858,10 @@ None. The flow cookie lives in the browser for 10 minutes.
     allocates two to three times the path's length (its buffer and the
     string, and a third copy to restore a trailing slash), and a second
     pass, so at most two regexps per route.
-  - `publicSkip`: one `unclean` scan, one `mux.Router.Match`, one map
-    lookup and, on a page match, one regexp.
+  - `publicTimeout`: the public check, run once per request: one
+    `unclean` scan, one `mux.Router.Match`, one map lookup and, on a page
+    match, one regexp. It stores the answer on the request's context.
+  - `publicSkip`: one context read.
   - `uncleanNotFound`: one `unclean` scan.
 
   The regexps are compiled once by `mountPages` before serving and read
@@ -867,8 +872,8 @@ None. The flow cookie lives in the browser for 10 minutes.
   about 13 ms and the public check about 38 ms, beside the router's own
   27 ms. The stated load never comes near this.
 - A page: the match, a form parse of up to 64 KiB, a render into a
-  buffer that stops at 1 MiB, and `TimeoutMW`'s own buffer of the
-  response.
+  buffer that stops at 1 MiB, and `publicTimeout`'s `Buffered` buffer
+  of the response.
 - `Begin`: random bytes, one seal, a redirect. No outbound call.
 - The callback: one cookie open, at most one WorkOS call with a 5 s
   deadline, one app call within 8 s.
@@ -878,8 +883,8 @@ lock. `Begin`, the callback and pages are safe to call from many
 goroutines.
 
 **Memory.**
-- A page's buffer holds at most 1 MiB plus one byte, and `TimeoutMW`'s
-  holds the page sent. While a value prints, `html/template` also holds
+- A page's buffer holds at most 1 MiB plus one byte, and
+  `publicTimeout`'s `Buffered` holds the page sent. While a value prints, `html/template` also holds
   its escaped copy, built whole before the write: up to about 17 times the
   value's length (a 4 MiB value of `"` peaked about 70 MiB in a probe).
   That copy is bounded only by the page's own data, so
@@ -1027,8 +1032,8 @@ keeps the connector design's rules.
   makes `Complete`, `Chat` and `Decide` refuse (see "Pages").
 - A capability in a page path holds at least 128 random bits. It never
   reaches a log line, which writes the logged path, or a problem, which
-  omits `instance` on such a request. `Problem` logs a page's plain error
-  by type only, and `Recover` logs a page's panic value only when it is a
+  omits `instance` on such a request. `Controller`'s five log lines log a
+  page's errors by type only, and `Recover` logs a page's panic value only when it is a
   `runtime.Error`. The one exposure left: a mistyped link outside every
   page prefix (`/invited/<code>`, `/INVITE/<code>`) logs its raw path,
   since 404s keep their address (owner). In an app with a page or the
@@ -1093,7 +1098,7 @@ instance.
 | `state` wrong | `Failed(expired, "")`, cookie kept. |
 | A replayed or used code, or a second return of the same code at once | WorkOS answers `4xx`: `Failed(expired, data)`. |
 | `SignedIn` errors, panics or runs past 8 s | Logged as a fixed phrase; `Failed(unavailable, data)`. |
-| `SignedIn` or `Failed` ignores its context past 10 s | `TimeoutMW`'s cut answers `504` problem+json, whatever the request's `Upgrade` header (`publicTimeout`), and the cookie is kept; the person uses the link again. |
+| `SignedIn` or `Failed` ignores its context past 10 s | `publicTimeout`'s cut answers `504` problem+json, whatever the request's `Upgrade` header, and the cookie is kept; the person uses the link again. |
 | A page request reaches a paid call through a domain service: `Complete` (W29), or `Chat`, `Decide`, `FindPlace` or `Days` in their own designs | `ErrFromPage`, before anything is sent. G1 runs this row with W24's test domain service. |
 | A bad release | An app goes back to the previous tag. Nothing is stored, so there is nothing to undo. |
 
@@ -1390,7 +1395,9 @@ an `app.WebSignIn` value defined in the test)
   - In package `app`: with `timeoutBudget` set to 9 s before `NewApp`,
     `Handler()` gives `TimeoutMW` 9 s and `mountPages` passes
     `WebCallback` 9 s, so the callback derives 5 s, 7 s and 8 s; setting
-    the variable to 20 s after `NewApp` changes neither.
+    the variable to 20 s after `NewApp` changes neither. That
+    `publicTimeout` cuts a page at the budget `NewApp` copied is the
+    100 ms page case below.
   - A `SignedIn` that waits on its context: `303` via
     `Failed(unavailable, data)` within the deadline plus 100 ms.
   - A `SignedIn` that panics: `303` via `Failed(unavailable, data)`, the
@@ -1456,8 +1463,9 @@ an `app.WebSignIn` value defined in the test)
   - a matching `GET`, a `HEAD` and a `PUT` (each shows `/invite/{code}`)
   - a template failure, a page that passes a plain error to
     `this.Problem`, and a page handler that panics with the marker in its
-    value (the `500` has no `instance`, and `Recover`'s line holds the
-    fixed phrase and the stack, not the value)
+    value (the `500` has no `instance`, and `Recover`'s line,
+    `panic recovered`, holds the stack and `request_id`, not the value),
+    sent without and with `Upgrade: websocket`
   - a `POST` of 64 KiB plus one byte (the `413`, which has no `instance`)
   - `/invite/<marker>/`, which matches no route and shows `/invite/…`
 
@@ -1466,12 +1474,35 @@ an `app.WebSignIn` value defined in the test)
     address. A page at `/` masks nothing.
   - The plain error passed to `this.Problem` carries the marker, and
     `Problem`'s line holds the error's type only.
-  - On a request with a logged path, `Upgrade`'s, `ParseParams`',
-    `ParseBody`'s and `Respond`'s lines each hold only their fixed phrase,
-    the logged path and the error's type, and `Problem`'s only those and
-    the request id, with no marker from the path, a query value or the
-    body. With no logged path, each of the five keeps the fields it logs
-    on main.
+  - `Controller`'s five lines on a request with a logged path. Each holds
+    only its message, `path` and `err_type`, and `Problem`'s
+    `request_id` too, with no marker; each control run, with no logged
+    path, keeps main's keys. Beside the page, an `app.Spec` mount adds:
+    - `GET /invite/a/b`, whose handler calls `ParseParams` for an
+      integer `n`: `?n=<marker>` gives `parsing query params` with
+      `path` `/invite/…`. Control: the same handler at `/orders/a/b`
+      logs `err`, `params` and `path`.
+    - `POST /invite/a/b`, whose handler calls `ParseBody`: the body
+      `{"n":"<marker>"`, cut short, gives `parsing payload` with `path`
+      `/invite/…`. Control: `/orders/a/b` logs `err`, `body` and `path`.
+    - `DELETE /invite/{code}`, whose handler passes a plain error holding
+      the marker to `Problem`: `DELETE /invite/<marker>?q=<marker>` gives
+      `unhandled error` with `path` `/invite/{code}`. Control:
+      `GET /invites/<marker>` logs `err`, `path` and `request_id`.
+    - `GET /invite/<marker>/ws?q=<marker>`, whose handler calls
+      `Upgrade` on a request with no handshake headers: `upgrading to
+      socket` with `path` `/invite/…`. Control: the same handler at
+      `/orders/ws` logs `error` and `path`.
+    - `GET /invite/<marker>/enc?q=<marker>`, whose handler calls
+      `Respond` with a value whose `MarshalJSON` fails with the marker in
+      its text: `encoding response` with `path` `/invite/…`. Control:
+      `/orders/enc` logs `err` and `path`.
+
+    In package `http`, `Upgrade`, `ParseBody`, `Respond` and `Problem`
+    are also called directly on `POST /invite/<marker>?q=1`, with the
+    logged path `/invite/{code}` set and without it, and `ParseParams`
+    and `ParseBody` on `/invite/a/b` with the marker in the query and the
+    body, with `/invite/…` set, and on `/orders` without it.
   - The callback's request line reads `/auth/web/callback`, and its `504`
     has no `instance`.
   - On a non-page route with a query, `Controller`'s lines keep
@@ -1678,7 +1709,7 @@ an `app.WebSignIn` value defined in the test)
 **Compatibility**
 
 - C1. Every existing test passes, and none is edited, with one
-  exception: app/connector_test.go's test-only type `Page` is renamed
+  exception from §2, which adds `app.Page`: app/connector_test.go's test-only type `Page` is renamed
   `PageNo`, since `app.Page` takes the name, and the three expected
   messages that print the type's name follow it; no check changes. An app with no pages and no web sign-in
   behaves as before.
@@ -1754,13 +1785,14 @@ in the connector design).
     route order in `router.go`.
   - `Handler()`'s `logPathMW`, `publicTimeout`, `publicSkip` and `uncleanNotFound`,
     `mountPages`' `StrictSlash` walk,
-    and `App.budget`, copied from `timeoutBudget`, which `TimeoutMW` and
-    `WebCallback` share.
+    and `App.budget`, copied from `timeoutBudget`, which `TimeoutMW`,
+    `publicTimeout` and `WebCallback` share.
   - The logged path in `pagectx` (`WithLogPath` and `LogPath`, with W24's
     and W29's cases that use them), read by the request log, `Controller`'s log lines,
     `Problem` and `apierror.Write`.
   - `Controller.RenderPage` and `NewPage`.
   - The rewritten rules, the docs and `app/page/CLAUDE.md`.
+  - app/connector_test.go's test-only type `Page` renamed `PageNo` (C1).
   - Tests W1–W27, G1, and C1.
 
 ## Decisions
@@ -1862,8 +1894,8 @@ in the connector design).
   token holder's unclean API path gets a `404` where `mux` gave a
   `301`, or, under a `SkipClean` mount, where the route served it. A
   problem omits
-  `instance` on a page or callback path, and `Problem` logs a page's plain
-  error by type only **(designer's call)**.
+  `instance` on a page or callback path, and `Controller`'s five log lines
+  log a page's errors by type only **(designer's call)**.
 - A page path's fixed text holds only characters Go's server keeps as
   sent, and a page path's `sample` is clean. One brace-depth parse,
   `splitTemplate`, serves these two rules, the first-segment rule and
@@ -1936,10 +1968,11 @@ in the connector design).
   **(designer's call)**.
 - The callback's request is marked as a page's is, so `SignedIn` and
   `Failed` cannot spend **(designer's call)**.
-- The callback's deadlines derive from the budget `TimeoutMW` enforces:
-  `NewApp` copies the package variable `timeoutBudget` once into
-  `App.budget`, which `Handler()` gives `TimeoutMW` and `mountPages`
-  passes to `WebCallback`. Over: reading the variable at each use, which
+- The callback's deadlines derive from the budget `TimeoutMW` and
+  `publicTimeout` enforce: `NewApp` copies the package variable
+  `timeoutBudget` once into `App.budget`, which `Handler()` gives
+  `TimeoutMW` and `publicTimeout` and `mountPages` passes to
+  `WebCallback`. Over: reading the variable at each use, which
   lets the two disagree. Tests set it before `NewApp` and do not run in
   parallel **(designer's call)**.
 - PKCE and the authorize URL come from x/oauth2; the exchange stays on
@@ -2052,20 +2085,40 @@ in the connector design).
 - `FailReason`'s values are constants; `pkghttp.Header` aliases
   `http.Header` **(designer's call)**.
 - `Handler()`'s `publicTimeout` sends a page's or the callback's request
-  through `TimeoutMW`'s cut whatever its `Upgrade` header, so its `504`
-  holds; every other request meets the timeout slot as before. Over:
+  through `pkghttp.Buffered(App.budget, nil)`, `TimeoutMW`'s own cut,
+  whatever its `Upgrade` header, so its `504` holds; every other request
+  meets the timeout slot as before. It runs the public check once and
+  stores the answer for `publicSkip`. Without it, any anonymous caller
+  holds a page's or the callback's handler past the budget with one
+  header, so the Failure row's `504` fails for exactly the callers nobody
+  vouched for; a token holder doing the same on an API route is a named,
+  signed-up caller. Over: no change, with page authors told to honour
+  their context, when the Failure row exists because a handler may not;
+  `mountPages` wrapping only the page and callback handlers in
+  `Buffered`, which cuts and buffers a normal request twice (two buffers
+  of up to 1 MiB and two timers), or repeats `TimeoutMW`'s `Upgrade`
+  test in a second package, where one copy changing reopens the gap;
   changing `TimeoutMW` to cut a websocket upgrade on a public request,
   which changes `pkg/http` for every app and needs the router's
-  knowledge of what is public; and refusing `Upgrade` on a public request
-  with a `400`, a new error for a header browsers and proxies may send.
-  A page cannot have `SOCKET`, so it loses nothing **(designer's call)**.
-- On a request with a logged path, each of `Controller`'s five log lines
-  holds its fixed phrase, the logged path and the error's type, and
-  `Problem`'s the request id too; with no logged path each is as on
-  main. Over: masking only the path and keeping the error text, which
-  keeps more for debugging an API route under a page's prefix but lets a
-  page request's query value or form field into a log line
+  knowledge of what is public; refusing `Upgrade` on a public request
+  with a `400`, a new error for a header browsers and proxies may send;
+  and calling `isPublic` in both wrappers, a second `Match` and scan on
+  every request. A page cannot have `SOCKET`, so it loses nothing
   **(designer's call)**.
+- On a request with a logged path, each of `Controller`'s five log lines
+  holds its message, `path` and `err_type`, and `Problem`'s
+  `request_id` too; with no logged path each is as on main. A page
+  controller embeds `pkghttp.Controller`, so a page reaches
+  `ParseParams`, `ParseBody`, `Respond` and `Problem`, and an `app.Spec`
+  or path-pair route at a page's path or under its prefix, logged the
+  same way, reaches `Upgrade` too. On main `ParseParams`' line logs the
+  query values (pkg/http/http.go:215-220), where a capability may sit,
+  and every line logs the error's text, which the app's own error, a
+  value's `MarshalJSON` error or a JSON syntax error quoting a byte of
+  the body can fill from the request. Over: masking only the path and
+  keeping the error text, which keeps more for debugging an API route
+  under a page's prefix but lets a page request's query value or form
+  field into a log line **(designer's call)**.
 - app/connector_test.go's test-only type `Page` is renamed `PageNo`, the
   one exception to C1's unedited tests. Over: another name for
   `app.Page`, which the owner ruled out **(designer's call)**.
@@ -2440,3 +2493,18 @@ Round 35:
 - GOAL-49 Decisions bullet still says an encoded slash is never public, against revision 35's goal 2: revised Decisions
 
 Quorum: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear on revision 36
+
+Round 36:
+- BLD-66 publicTimeout's Buffered call: logger argument not stated, and it changes panic behaviour
+- BLD-67 Type-only log lines: the field key for the error type is not named
+- BLD-68 Hot paths still lists three per-request steps and one public check; publicTimeout adds a fourth and a second isPublic
+- GOAL-50 publicTimeout is delivered under no goal or anti-goal
+- GOAL-51 Is a fourth Handler() wrapper worth it against leaving the websocket bypass alone?
+- GOAL-52 Type-only masking widened from Problem's line to all five Controller lines; Why does not justify the extra four
+- GOAL-53 The Page to PageNo fixture rename is in no Delivery part, and C1 carries its exception into §1
+- QLT-77 publicTimeout's call to pkghttp.Buffered leaves its log argument unstated
+- QLT-78 Three passages still describe the pre-revision-37 logging rule and budget sharing
+- SCL-22 Hot paths still list three per-request steps; publicTimeout adds a second isPublic (Match + scans) that is not costed
+- SCL-23 isPublic is evaluated twice per request on an unchanged path; computing it once is not considered
+- FUN-102 publicTimeout's Buffered logger is unstated; every page panic now skips TimeoutMW, so the Recover claim is unanchored
+- FUN-103 W22's new five-log-line case names no route or request that makes Upgrade, ParseParams, ParseBody or Respond fail
