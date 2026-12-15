@@ -184,7 +184,7 @@ func (this answer) want404(t *testing.T, what string) {
 	this.wantInstance(t, "", what)
 }
 
-// want401 requires the auth layer's refusal, with no instance when masked.
+// want401 requires the auth layer's 401, with no Location.
 func (this answer) want401(t *testing.T, what string) {
 	t.Helper()
 	expectStatus(t, this.ResponseRecorder, 401, what)

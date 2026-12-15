@@ -768,6 +768,25 @@ func g1Check(t *testing.T, env *e2eEnv, allowPath bool) {
 	}
 }
 
+// callbackDone is a test-only app.Spec mount whose router middleware sends
+// on done once the callback's handler has returned. Under TimeoutMW the 504
+// leaves before that, and the callback still logs after its result returns,
+// so a log check waits on done first.
+func callbackDone() (mount interface{}, done chan struct{}) {
+	done = make(chan struct{}, 1)
+	mount = Spec(&struct{}{}, func(r *Router) {
+		r.Use(func(next nethttp.Handler) nethttp.Handler {
+			return nethttp.HandlerFunc(func(w nethttp.ResponseWriter, req *nethttp.Request) {
+				next.ServeHTTP(w, req)
+				if req.URL.Path == webCallbackPath {
+					done <- struct{}{}
+				}
+			})
+		})
+	})
+	return mount, done
+}
+
 // g1Call requires the result's next call to be Failed with reason and data,
 // or SignedIn when reason is "".
 func g1Call(t *testing.T, env *e2eEnv, reason auth.FailReason, data string) {
@@ -1009,9 +1028,16 @@ func TestG1WebSignInAndPages(t *testing.T) {
 			}},
 		}
 		envs := make([]*e2eEnv, len(slow))
+		dones := make([]chan struct{}, len(slow))
 		states := make([]string, len(slow))
 		for i, s := range slow {
-			envs[i] = newE2E(t)
+			if s.status == 504 {
+				var mount interface{}
+				mount, dones[i] = callbackDone()
+				envs[i] = newE2E(t, mount)
+			} else {
+				envs[i] = newE2E(t)
+			}
 			envs[i].fake.configure(func(f *fakeWorkOS) { f.body = []byte(g1Answer) })
 			envs[i].script.signedIn, envs[i].script.failed = s.signedIn, s.failed
 			states[i] = begun(t, envs[i])
@@ -1033,6 +1059,22 @@ func TestG1WebSignInAndPages(t *testing.T) {
 					wantProblem(t, recs[i], s.status, "request timed out", s.name)
 				}
 				s.after(t, envs[i])
+				if s.status == 504 {
+					select {
+					case <-dones[i]:
+					case <-time.After(10 * time.Second):
+						t.Fatal("the callback did not return")
+					}
+					// The design's failure table: the 504 keeps the flow cookie.
+					for _, c := range recs[i].Result().Cookies() {
+						if c.Name == flowCookie {
+							t.Errorf("the 504 set the flow cookie: %q", recs[i].Header().Values("Set-Cookie"))
+						}
+					}
+					if _, held := envs[i].b.cookies[flowCookie]; !held {
+						t.Error("the browser no longer holds the flow cookie after the 504")
+					}
+				}
 				g1Check(t, envs[i], false)
 			})
 		}

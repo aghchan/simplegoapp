@@ -237,8 +237,14 @@ func TestW22LoggedPath(t *testing.T) {
 			wantProblem(t, a.ResponseRecorder, 500, "internal server error", "a panic")
 			line := a.one(t, "panic recovered", "a panic")
 			wantKeys(t, line, "a panic", "stack", "request_id")
-			if stack := fmt.Sprint(line.kv["stack"]); !strings.Contains(stack, "lpModePage") && !strings.Contains(stack, "panic") {
-				t.Errorf("a panic: stack = %q", stack)
+			// The page's own frame is never here: TimeoutMW's Buffered runs
+			// the page on its own goroutine and raises the panic again on the
+			// caller's, so Recover's stack shows that re-raise.
+			stack := fmt.Sprint(line.kv["stack"])
+			for _, frame := range []string{"simplegoapp/pkg/http.Buffered.", "\npanic("} {
+				if !strings.Contains(stack, frame) {
+					t.Errorf("a panic: stack lacks %q: %q", frame, stack)
+				}
 			}
 		})
 
@@ -655,7 +661,7 @@ func TestC1NoPagesUnchanged(t *testing.T) {
 	a.wantInstance(t, "/nope", "GET /nope")
 }
 
-func TestLogPathMWNoLoggedPath(t *testing.T) {
+func TestW29LogPathMWNoLoggedPath(t *testing.T) {
 	routes := []loggedRoute{{template: "/invite/{code}", re: pathRegexp("/invite/{code}"), prefix: "/invite/", masked: "/invite/…"}}
 	var got *nethttp.Request
 	h := logPathMW(routes)(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) { got = r }))
