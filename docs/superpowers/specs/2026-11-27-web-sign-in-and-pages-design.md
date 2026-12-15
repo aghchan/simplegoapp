@@ -1,7 +1,7 @@
 # Web sign-in and pages — Design
 
 - Size: full
-- Status: in review
+- Status: approved 2026-12-15
 - From: https://claude.ai/code/session_012U8BKMDCPmZpReTXvAzVWm
 - Split from the web sign-in, AI planning and decisions design at its
   revision 5, one design per delivery part (owner, 2026-11-27). Its
