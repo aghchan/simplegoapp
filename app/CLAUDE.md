@@ -149,10 +149,15 @@ and a route that wins the match before a page is never public.
 - With a page or the callback (`App.isPublic != nil`), `Handler()` adds four
   wrappers, and with neither it adds none, so the chain is the one above:
   - `publicTimeout(this.isPublic, this.budget, timeout)` wraps the whole
-    timeout slot, `skipConnector` included: a public request always goes
-    through `pkghttp.Buffered(this.budget, nil)`, since `TimeoutMW` lets an
-    `Upgrade: websocket` request past the cut and a page needs no token;
-    every other request meets the slot exactly as above.
+    timeout slot, `skipConnector` included. It runs `isPublic`, the
+    request's one public check, and stores the answer on the request's
+    context under the unexported key type `publicKey`: a public request
+    always goes through `pkghttp.Buffered(this.budget, nil)`, since
+    `TimeoutMW` lets an `Upgrade: websocket` request past the cut and a page
+    needs no token; every other request meets the slot exactly as above.
+    `Buffered` derives its context from the request's, and `skipConnector`
+    and `TimeoutMW` hand the request on as it is, so the answer reaches the
+    auth slot on every path.
   - `logPathMW(this.logged)` wraps the whole chain, outside `RequestID`. It
     stores `logPath` of the request as it arrived with `pagectx.WithLogPath`.
     It must stay outermost: `RequestLogger` and `Recover` read the logged
@@ -165,9 +170,12 @@ and a route that wins the match before a page is never public.
     path or under its prefix is masked too (pkg/http/CLAUDE.md lists what
     each log site drops).
   - `publicSkip(this.isPublic, authMW)` fills the auth slot around whichever
-    layer it would hold. A request is public when its decoded path is clean,
-    `router.Match` picks one of the routes `mountPages` mounted, method
-    included, and that route's regexp matches the decoded path too; it goes
+    layer it would hold. It reads the answer `publicTimeout` stored and runs
+    `isPublic` itself only when none is stored, which `Handler()` never
+    produces; a missing answer is never taken as public. A request is public
+    when its decoded path is clean, `router.Match` picks one of the routes
+    `mountPages` mounted, method included, and that route's regexp matches
+    the decoded path too; it goes
     straight on, so a page never sees a verified caller, token or not. Every
     other request goes through the layer unchanged: a wrong method, a
     trailing slash, an encoded slash in a variable under a `UseEncodedPath`

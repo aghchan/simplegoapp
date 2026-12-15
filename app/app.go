@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -172,8 +173,13 @@ func skipConnector(isConnector func(*http.Request) bool, timeout pkghttp.Middlew
 	}
 }
 
-// publicTimeout sends a request for which isPublic is true, a page's or the
-// callback's own, through Buffered whatever its headers, and every other
+// publicKey is the context key under which publicTimeout stores the
+// request's public check for publicSkip.
+type publicKey struct{}
+
+// publicTimeout runs the request's one public check and stores the answer
+// under publicKey. It sends a request for which isPublic is true, a page's or
+// the callback's own, through Buffered whatever its headers, and every other
 // request through timeout. TimeoutMW lets an Upgrade: websocket request past
 // the cut, and a public request needs no token, so without this any caller
 // could lift the budget from a page or the callback. It wraps the whole slot,
@@ -183,7 +189,9 @@ func publicTimeout(isPublic func(*http.Request) bool, budget time.Duration, time
 		cut := pkghttp.Buffered(budget, nil)(next)
 		other := timeout(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if isPublic(r) {
+			public := isPublic(r)
+			r = r.WithContext(context.WithValue(r.Context(), publicKey{}, public))
+			if public {
 				cut.ServeHTTP(w, r)
 				return
 			}
@@ -210,12 +218,17 @@ func logPathMW(routes []loggedRoute) pkghttp.Middleware {
 
 // publicSkip sends a request for which isPublic is true, a page's or the
 // callback's own, straight to the next handler, and every other request
-// through auth.
+// through auth. It reads the answer publicTimeout stored, and runs isPublic
+// itself only when none is stored, so a missing answer never counts as public.
 func publicSkip(isPublic func(*http.Request) bool, auth pkghttp.Middleware) pkghttp.Middleware {
 	return func(next http.Handler) http.Handler {
 		guarded := auth(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if isPublic(r) {
+			public, stored := r.Context().Value(publicKey{}).(bool)
+			if !stored {
+				public = isPublic(r)
+			}
+			if public {
 				next.ServeHTTP(w, r)
 				return
 			}

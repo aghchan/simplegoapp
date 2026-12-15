@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -613,4 +614,67 @@ func TestW12PagePaths(t *testing.T) {
 			t.Errorf("the page ran %d times, want 0", got)
 		}
 	})
+}
+
+func TestW22PublicCheckOnce(t *testing.T) {
+	iss := authtest.NewIssuer(t)
+	app, log := newPagesApp(t, iss, nil, []interface{}{
+		specMount(get("/orders")),
+		Page("/invite/{code}", &invitePage{}),
+	}, auth.NewService)
+	// Buffered runs a public request on its own goroutine, so the count is
+	// atomic.
+	var calls atomic.Int32
+	check := app.isPublic
+	app.isPublic = func(r *nethttp.Request) bool {
+		calls.Add(1)
+		return check(r)
+	}
+	bed := &pagesBed{h: app.Handler(), log: log, token: validToken(iss, a16Resource, nil)}
+
+	for _, row := range []struct {
+		what, target string
+		token        bool
+		upgrade      string
+		status       int
+	}{
+		{"a page request", "/invite/abc", false, "", 200},
+		{"an API request with a token", "/orders", true, "", 200},
+		{"an API request with Upgrade: websocket", "/orders", true, "websocket", 200},
+	} {
+		calls.Store(0)
+		r := httptest.NewRequest("GET", row.target, nil)
+		if row.upgrade != "" {
+			r.Header.Set("Upgrade", row.upgrade)
+		}
+		a := bed.serve(r, row.token)
+		expectStatus(t, a.ResponseRecorder, row.status, row.what)
+		if got := calls.Load(); got != 1 {
+			t.Errorf("%s: the public check ran %d times, want 1", row.what, got)
+		}
+	}
+}
+
+func TestW22PublicSkipNoStoredAnswer(t *testing.T) {
+	var checks, guarded, reached int
+	isPublic := func(*nethttp.Request) bool {
+		checks++
+		return false
+	}
+	authLayer := func(next nethttp.Handler) nethttp.Handler {
+		return nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+			guarded++
+			w.WriteHeader(nethttp.StatusUnauthorized)
+		})
+	}
+	h := publicSkip(isPublic, authLayer)(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+		reached++
+	}))
+
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/orders", nil))
+	if checks != 1 || guarded != 1 || reached != 0 || w.Code != nethttp.StatusUnauthorized {
+		t.Errorf("no stored answer: %d checks, auth layer ran %d times, handler %d times, status %d; want 1, 1, 0 and 401",
+			checks, guarded, reached, w.Code)
+	}
 }
