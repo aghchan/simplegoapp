@@ -4,7 +4,9 @@ package auth
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
+	"io"
 	"sync"
 	"time"
 
@@ -50,6 +52,7 @@ type service struct {
 
 	now     func() time.Time
 	timeout time.Duration
+	rand    io.Reader // state, verifier and nonces; crypto/rand.Reader in production
 
 	keysMu      sync.RWMutex
 	keys        map[string]any // kid -> *rsa.PublicKey or *ecdsa.PublicKey
@@ -67,6 +70,7 @@ func NewService(config map[string]interface{}, logger logger.Logger) Service {
 		logger:   logger,
 		now:      time.Now,
 		timeout:  5 * time.Second,
+		rand:     rand.Reader,
 	}
 }
 
