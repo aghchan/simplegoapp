@@ -9,8 +9,10 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -131,19 +133,26 @@ func TestM5Panics(t *testing.T) {
 			t.Fatalf("%s: echo after panic: %+v", tc.name, echo)
 		}
 	}
-	var panics []logLine
-	for _, l := range c.log.find("tool call") {
-		if l.kv["outcome"] == "panic" {
-			panics = append(panics, l)
-		}
-	}
+	panics := c.log.find("tool panic")
 	if len(panics) != len(cases) {
 		t.Fatalf("panic lines = %d: %s", len(panics), c.log.text())
 	}
+	for _, l := range c.log.find("tool call") {
+		if l.kv["tool"] != "echo" {
+			t.Fatalf("tool call line for a panicking call: %+v", l.kv)
+		}
+	}
 	for i, tc := range cases {
 		l := panics[i]
-		if l.kv["tool"] != tc.name || l.kv["panic_type"] != tc.typ || l.level != "error" {
+		if l.kv["tool"] != tc.name || l.kv["subject"] != "user-1" || l.kv["outcome"] != "panic" ||
+			l.kv["panic_type"] != tc.typ || l.level != "error" || len(l.kv) != 7 {
 			t.Fatalf("%s: %+v", tc.name, l.kv)
+		}
+		if d, ok := l.kv["duration_ms"].(int64); !ok || d < 0 {
+			t.Fatalf("%s: duration_ms = %#v", tc.name, l.kv["duration_ms"])
+		}
+		if _, ok := l.kv["request_id"]; !ok {
+			t.Fatalf("%s: no request_id key: %+v", tc.name, l.kv)
 		}
 		stack, _ := l.kv["stack"].(string)
 		if stack == "" || !strings.Contains(stack, tc.fn) {
@@ -306,7 +315,7 @@ func TestPanicStackDepth(t *testing.T) {
 			return emptyOut{}, nil
 		}))
 	decodeCall(t, c.post("user-1", toolCall("deep", `{"depth":40}`)))
-	l := onlyLine(t, c)
+	l := onlyPanic(t, c)
 	stack, _ := l.kv["stack"].(string)
 	if n := len(strings.Split(stack, "\n")); n != 32 {
 		t.Fatalf("stack lines = %d: %s", n, stack)
@@ -315,27 +324,6 @@ func TestPanicStackDepth(t *testing.T) {
 
 type nanOut struct {
 	V float64 `json:"v"`
-}
-
-func TestOutMarshalFailure(t *testing.T) {
-	c := newConnector(t, NewTool(Spec{Name: "nan", Title: "NaN", Description: "unmarshalable", ReadOnly: true},
-		func(ctx context.Context, in msgIn) (nanOut, error) { return nanOut{V: math.NaN()}, nil }))
-	w := c.post("user-1", toolCall("nan", `{"mode":""}`))
-	r := decodeCall(t, w)
-	if !r.IsError || r.Text != "internal error" || r.ErrCode != 0 || len(r.Structured) != 0 {
-		t.Fatalf("result: %+v", r)
-	}
-	var raw map[string]any
-	if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil {
-		t.Fatal(err)
-	}
-	if _, has := raw["result"].(map[string]any)["structuredContent"]; has {
-		t.Fatalf("body has structuredContent: %s", w.Body.String())
-	}
-	l := onlyLine(t, c)
-	if l.kv["outcome"] != "error" || l.kv["error_types"] != "*json.UnsupportedValueError" {
-		t.Fatalf("line = %+v", l)
-	}
 }
 
 type rfOut struct {
@@ -436,7 +424,7 @@ type bombIn struct {
 	Bomb bomb `json:"bomb"`
 }
 
-func TestDecodePanicRecovered(t *testing.T) {
+func TestM17DecodePanic(t *testing.T) {
 	c := newConnector(t,
 		NewTool(Spec{Name: "bomb", Title: "Bomb", Description: "panics while decoding", ReadOnly: true},
 			func(ctx context.Context, in bombIn) (emptyOut, error) { return emptyOut{}, nil }),
@@ -446,12 +434,15 @@ func TestDecodePanicRecovered(t *testing.T) {
 	if !r.IsError || r.Text != "internal error" || r.ErrCode != 0 {
 		t.Fatalf("result: %+v", r)
 	}
-	l := onlyLine(t, c)
-	if l.level != "error" || l.kv["outcome"] != "panic" || l.kv["panic_type"] != "string" {
+	l := onlyPanic(t, c)
+	if l.level != "error" || l.kv["tool"] != "bomb" || l.kv["outcome"] != "panic" || l.kv["panic_type"] != "string" {
 		t.Fatalf("line = %+v", l)
 	}
 	if stack, _ := l.kv["stack"].(string); stack == "" {
 		t.Fatalf("no stack: %+v", l)
+	}
+	if n := len(c.log.find("tool call")); n != 0 {
+		t.Fatalf("tool call lines = %d: %s", n, c.log.text())
 	}
 	if n := totalSlots(c); n != 0 {
 		t.Fatalf("slots = %d", n)
@@ -459,37 +450,303 @@ func TestDecodePanicRecovered(t *testing.T) {
 	if r := decodeCall(t, c.post("user-1", toolCall("fine", `{"mode":""}`))); r.IsError {
 		t.Fatalf("following call: %+v", r)
 	}
+	if strings.Contains(c.log.text(), "decode bomb") {
+		t.Fatalf("log holds the panic value: %s", c.log.text())
+	}
+}
+
+// onlyPanic is the one tool panic line.
+func onlyPanic(t *testing.T, c *connector) logLine {
+	t.Helper()
+	lines := c.log.find("tool panic")
+	if len(lines) != 1 {
+		t.Fatalf("tool panic lines = %d: %s", len(lines), c.log.text())
+	}
+	return lines[0]
 }
 
 type countIn struct {
 	N int `json:"n"`
 }
 
-func TestDecodeErrorAfterSchema(t *testing.T) {
-	c := newConnector(t, NewTool(Spec{Name: "count", Title: "Count", Description: "takes an int", ReadOnly: true},
-		func(ctx context.Context, in countIn) (emptyOut, error) { return emptyOut{}, nil }))
-	r := decodeCall(t, c.post("user-1", toolCall("count", `{"n":3.0}`)))
-	if !r.IsError || !strings.Contains(r.Text, "cannot unmarshal") || r.ErrCode != 0 {
-		t.Fatalf("result: %+v", r)
-	}
-	l := onlyLine(t, c)
-	if l.level != "info" || l.kv["outcome"] != "invalid arguments" {
-		t.Fatalf("line = %+v", l)
-	}
-}
-
 type panicOut struct{}
 
 func (panicOut) MarshalJSON() ([]byte, error) { panic("marshal bomb") }
 
-func TestOutMarshalJSONPanic(t *testing.T) {
-	c := newConnector(t, NewTool(Spec{Name: "pm", Title: "PM", Description: "out panics", ReadOnly: true},
-		func(ctx context.Context, in msgIn) (panicOut, error) { return panicOut{}, nil }))
-	r := decodeCall(t, c.post("user-1", toolCall("pm", `{"mode":""}`)))
-	if !r.IsError || r.Text != "internal error" {
-		t.Fatalf("result: %+v", r)
+type errOut struct{}
+
+func (errOut) MarshalJSON() ([]byte, error) { return nil, errors.New("MARKER-m19e") }
+
+func TestM19OutMarshal(t *testing.T) {
+	c := newConnector(t,
+		NewTool(Spec{Name: "pm", Title: "PM", Description: "out panics", ReadOnly: true},
+			func(ctx context.Context, in msgIn) (panicOut, error) { return panicOut{}, nil }),
+		NewTool(Spec{Name: "nan", Title: "NaN", Description: "unmarshalable", ReadOnly: true},
+			func(ctx context.Context, in msgIn) (nanOut, error) { return nanOut{V: math.NaN()}, nil }),
+		NewTool(Spec{Name: "me", Title: "ME", Description: "out errors", ReadOnly: true},
+			func(ctx context.Context, in msgIn) (errOut, error) { return errOut{}, nil }))
+	call := func(name string) string {
+		w := c.post("user-1", toolCall(name, `{"mode":""}`))
+		r := decodeCall(t, w)
+		if !r.IsError || r.Text != "internal error" || r.ErrCode != 0 || len(r.Structured) != 0 {
+			t.Fatalf("%s: result: %+v", name, r)
+		}
+		var raw map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil {
+			t.Fatal(err)
+		}
+		if _, has := raw["result"].(map[string]any)["structuredContent"]; has {
+			t.Fatalf("%s: body has structuredContent: %s", name, w.Body.String())
+		}
+		if n := totalSlots(c); n != 0 {
+			t.Fatalf("%s: slots = %d", name, n)
+		}
+		return w.Body.String()
 	}
-	if l := onlyLine(t, c); l.kv["outcome"] != "panic" {
-		t.Fatalf("line = %+v", l)
+
+	call("pm")
+	if l := onlyPanic(t, c); l.level != "error" || l.kv["tool"] != "pm" || l.kv["outcome"] != "panic" || l.kv["panic_type"] != "string" {
+		t.Fatalf("pm: line = %+v", l)
+	}
+	if n := len(c.log.find("tool call")); n != 0 {
+		t.Fatalf("pm: tool call lines = %d: %s", n, c.log.text())
+	}
+
+	call("nan")
+	if l := onlyLine(t, c); l.level != "error" || l.kv["outcome"] != "error" || l.kv["error_types"] != "*json.UnsupportedValueError" {
+		t.Fatalf("nan: line = %+v", l)
+	}
+
+	body := call("me")
+	lines := c.log.find("tool call")
+	if len(lines) != 2 {
+		t.Fatalf("me: tool call lines = %d: %s", len(lines), c.log.text())
+	}
+	l := lines[1]
+	types, _ := l.kv["error_types"].(string)
+	if l.level != "error" || l.kv["tool"] != "me" || l.kv["outcome"] != "error" || !strings.HasPrefix(types, "*json.MarshalerError") {
+		t.Fatalf("me: line = %+v", l)
+	}
+	if strings.Contains(body, "MARKER-m19e") || strings.Contains(c.log.text(), "MARKER-m19e") {
+		t.Fatalf("marker leaked: body %s\nlog %s", body, c.log.text())
+	}
+}
+
+var m18Runs atomic.Int32
+
+func m18Tool[In any](name string) Tool {
+	return NewTool(Spec{Name: name, Title: name, Description: "decode texts", ReadOnly: true},
+		func(ctx context.Context, in In) (emptyOut, error) {
+			m18Runs.Add(1)
+			return emptyOut{}, nil
+		})
+}
+
+type stopIn struct {
+	Stop struct {
+		Kind int `json:"kind"`
+	} `json:"stop"`
+}
+
+type itemsIn struct {
+	Items []struct {
+		N uint8 `json:"n"`
+	} `json:"items"`
+}
+
+// dateArg's UnmarshalJSON fails as its value asks: "short" and "long" with
+// mcp.Errorf, "plain" with errors.New quoting a marker.
+type dateArg string
+
+func (this *dateArg) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		return err
+	}
+	switch s {
+	case "short":
+		return Errorf("bad date")
+	case "long":
+		return Errorf("%s", padded("M18LONG", 1500))
+	case "plain":
+		return errors.New("MARKER-m18p " + s)
+	}
+	*this = dateArg(s)
+	return nil
+}
+
+type dateIn struct {
+	Date dateArg `json:"date"`
+}
+
+type floatIn struct {
+	F float32 `json:"f"`
+}
+
+type FunBase struct {
+	ID int `json:"id"`
+}
+
+type funIn struct {
+	FunBase
+}
+
+// fiveString fails as decoding 5 into a string does.
+type fiveString struct{}
+
+func (this *fiveString) UnmarshalJSON([]byte) error {
+	var s string
+	return json.Unmarshal([]byte("5"), &s)
+}
+
+type fiveIn struct {
+	D fiveString `json:"d"`
+}
+
+// selfTypeErrIn decodes itself and fails with a field-less type error.
+type selfTypeErrIn struct {
+	X int `json:"x"`
+}
+
+func (this *selfTypeErrIn) UnmarshalJSON([]byte) error {
+	return &json.UnmarshalTypeError{Value: "number", Type: reflect.TypeFor[int]()}
+}
+
+func TestM18DecodeTexts(t *testing.T) {
+	const marker = "918273"
+	long := marker + strings.Repeat("7", 2000-len(marker))
+	c := newConnector(t,
+		m18Tool[countIn]("count"), m18Tool[stopIn]("stop"), m18Tool[itemsIn]("items"),
+		m18Tool[dateIn]("date"), m18Tool[floatIn]("float"), m18Tool[funIn]("fun"),
+		m18Tool[fiveIn]("five"), m18Tool[selfTypeErrIn]("self"))
+	m18Runs.Store(0)
+	cases := []struct{ tool, args, want string }{
+		{"count", `{"n":3.0}`, "invalid arguments: n must be an integer"},
+		{"stop", `{"stop":{"kind":3.0}}`, "invalid arguments: stop.kind must be an integer"},
+		// M18 names {"items":[{"n":300}]}; jsonschema-go v0.4.3 gives a uint8
+		// maximum 255, so 300 is a schema refusal. 1e2 passes the schema.
+		{"items", `{"items":[{"n":1e2}]}`, "invalid arguments: items.n must be an integer"},
+		{"date", `{"date":"short"}`, "bad date"},
+		{"date", `{"date":"long"}`, padded("M18LONG", 1500)[:1024]},
+		{"date", `{"date":"plain"}`, "invalid arguments"},
+		{"float", `{"f":1e39}`, "invalid arguments: f must be a number"},
+		{"fun", `{"id":3.0}`, "invalid arguments: FunBase.id must be an integer"},
+		{"five", `{"d":{}}`, "invalid arguments: d must be a string"},
+		{"self", `{"x":1}`, "invalid arguments"},
+		{"count", `{"n":1e400}`, "invalid arguments"},
+		{"count", `{"n":` + long + `}`, "invalid arguments"},
+	}
+	var texts strings.Builder
+	for i, tc := range cases {
+		r := decodeCall(t, c.post("user-1", toolCall(tc.tool, tc.args)))
+		if !r.IsError || r.Text != tc.want || r.ErrCode != 0 {
+			t.Fatalf("%s %s: result %+v, want %q", tc.tool, tc.args, r, tc.want)
+		}
+		texts.WriteString(r.Text + "\n")
+		lines := c.log.find("tool call")
+		if len(lines) != i+1 {
+			t.Fatalf("%s %s: tool call lines = %d: %s", tc.tool, tc.args, len(lines), c.log.text())
+		}
+		if l := lines[i]; l.level != "info" || l.kv["tool"] != tc.tool || l.kv["outcome"] != "invalid arguments" || len(l.kv) != 5 {
+			t.Fatalf("%s %s: line = %+v", tc.tool, tc.args, l)
+		}
+	}
+	all := texts.String() + c.log.text()
+	for _, bad := range []string{"cannot unmarshal", "3.0", "300", "1e2", "1e39", "1e400", marker, "MARKER-m18p",
+		"uint8", "float32", "float64", "mcp.", "json.", "Go value"} {
+		if strings.Contains(all, bad) {
+			t.Fatalf("text or log holds %q:\n%s", bad, all)
+		}
+	}
+	if n := m18Runs.Load(); n != 0 {
+		t.Fatalf("handler ran %d times", n)
+	}
+	if n := totalSlots(c); n != 0 {
+		t.Fatalf("slots = %d", n)
+	}
+}
+
+type intIn struct {
+	N int `json:"n"`
+}
+
+type uint8In struct {
+	N uint8 `json:"n"`
+}
+
+type int64In struct {
+	N int64 `json:"n"`
+}
+
+// TestM18IntegerShapedNumbers: numbers the schema's integer accepts that the
+// Go decode refuses (plan Review Focus 4).
+func TestM18IntegerShapedNumbers(t *testing.T) {
+	c := newConnector(t, m18Tool[intIn]("n_int"), m18Tool[uint8In]("n_uint8"), m18Tool[int64In]("n_int64"))
+	m18Runs.Store(0)
+	cases := []struct{ tool, literal string }{
+		{"n_int", "1e2"},
+		{"n_int", "9223372036854775808"},
+		// jsonschema-go v0.4.3 bounds a uint8 to 0..255, so -1 and
+		// 9223372036854775808 are schema refusals for it, never decode ones.
+		{"n_uint8", "1e2"},
+		{"n_int64", "1e2"},
+		{"n_int64", "9223372036854775808"},
+	}
+	for _, tc := range cases {
+		r := decodeCall(t, c.post("alice", toolCall(tc.tool, `{"n":`+tc.literal+`}`)))
+		if !r.IsError || r.Text != "invalid arguments: n must be an integer" {
+			t.Fatalf("%s %s: %+v", tc.tool, tc.literal, r)
+		}
+		if strings.Contains(r.Text, tc.literal) || strings.Contains(c.log.text(), tc.literal) {
+			t.Fatalf("%s %s: literal leaked: %q\n%s", tc.tool, tc.literal, r.Text, c.log.text())
+		}
+	}
+	if lines := c.log.find("tool call"); len(lines) != len(cases) {
+		t.Fatalf("tool call lines = %d", len(lines))
+	}
+	for _, l := range c.log.find("tool call") {
+		if l.kv["outcome"] != "invalid arguments" {
+			t.Fatalf("line = %+v", l)
+		}
+	}
+	if n := m18Runs.Load(); n != 0 {
+		t.Fatalf("handler ran %d times", n)
+	}
+	if n := totalSlots(c); n != 0 {
+		t.Fatalf("slots = %d", n)
+	}
+}
+
+func TestM18JSONType(t *testing.T) {
+	cases := []struct {
+		t    reflect.Type
+		want string
+	}{
+		{reflect.TypeFor[int8](), "an integer"},
+		{reflect.TypeFor[**uint](), "an integer"},
+		{reflect.TypeFor[float64](), "a number"},
+		{reflect.TypeFor[*string](), "a string"},
+		{reflect.TypeFor[bool](), "a boolean"},
+		{reflect.TypeFor[[]int](), "an array"},
+		{reflect.TypeFor[[2]int](), "an array"},
+		{reflect.TypeFor[map[string]int](), "an object"},
+		{reflect.TypeFor[struct{}](), "an object"},
+		{reflect.TypeFor[chan int](), ""},
+		{reflect.TypeFor[any](), ""},
+		{nil, ""},
+	}
+	for _, tc := range cases {
+		got, ok := jsonType(tc.t)
+		if got != tc.want || ok != (tc.want != "") {
+			t.Fatalf("jsonType(%v) = %q, %v; want %q", tc.t, got, ok, tc.want)
+		}
+	}
+	field := &json.UnmarshalTypeError{Field: "c", Type: reflect.TypeFor[chan int]()}
+	if got := decodeText(fmt.Errorf("w: %w", field)); got != "invalid arguments" {
+		t.Fatalf("no JSON type: %q", got)
+	}
+	both := errors.Join(Errorf("caller"), &json.UnmarshalTypeError{Field: "n", Type: reflect.TypeFor[int]()})
+	if got := decodeText(both); got != "invalid arguments: n must be an integer" {
+		t.Fatalf("type error before caller error: %q", got)
 	}
 }

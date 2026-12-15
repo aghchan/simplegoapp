@@ -714,11 +714,23 @@ func TestL2NoMarkerInLogsOrBodies(t *testing.T) {
 		}
 	}
 
-	lines := log.find("tool call")
+	var lines []kvLine
+	for _, l := range log.lines() {
+		if l.msg == "tool call" || l.msg == "tool panic" {
+			lines = append(lines, l)
+		}
+	}
 	if len(lines) != len(calls) {
-		t.Fatalf("tool call lines = %d, want %d:\n%s", len(lines), len(calls), log.text())
+		t.Fatalf("tool call and tool panic lines = %d, want %d:\n%s", len(lines), len(calls), log.text())
 	}
 	for i, c := range calls {
+		msg := "tool call"
+		if c.outcome == "panic" {
+			msg = "tool panic"
+		}
+		if lines[i].msg != msg {
+			t.Errorf("line %d message = %q, want %q", i, lines[i].msg, msg)
+		}
 		if lines[i].kv["tool"] != c.tool || lines[i].kv["outcome"] != c.outcome || lines[i].kv["request_id"] != "l2-request" {
 			t.Errorf("line %d = %v, want tool %s, outcome %s", i, lines[i].kv, c.tool, c.outcome)
 		}
@@ -812,7 +824,11 @@ func TestL2ErrorTypesBounds(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatalf("%s: the call did not return", tool)
 		}
-		for _, l := range log.find("tool call") {
+		msg := "tool call"
+		if outcome == "panic" {
+			msg = "tool panic"
+		}
+		for _, l := range log.find(msg) {
 			if l.kv["tool"] == tool {
 				if l.kv["outcome"] != outcome {
 					t.Fatalf("%s: outcome = %v, want %s", tool, l.kv["outcome"], outcome)
@@ -820,7 +836,7 @@ func TestL2ErrorTypesBounds(t *testing.T) {
 				return l
 			}
 		}
-		t.Fatalf("%s: no tool call line:\n%s", tool, log.text())
+		t.Fatalf("%s: no %s line:\n%s", tool, msg, log.text())
 		return kvLine{}
 	}
 

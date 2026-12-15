@@ -58,8 +58,9 @@ func (this *handler) toolHandler(tool Tool, resolved *jsonschema.Resolved) sdk.T
 }
 
 // decode checks the arguments against the schema and prepares the call. On
-// failure it returns the result to send and its log outcome. A panic in the
-// decode is answered like one in the handler.
+// failure it returns the result to send and its log outcome: a schema refusal
+// sends the validator's message, a decode failure decodeText's. A panic in
+// the decode is answered like one in the handler.
 func decode(tool Tool, resolved *jsonschema.Resolved, args json.RawMessage) (call func(context.Context) (any, error), res *sdk.CallToolResult, outcome string, extra []any) {
 	defer func() {
 		if v := recover(); v != nil {
@@ -72,14 +73,14 @@ func decode(tool Tool, resolved *jsonschema.Resolved, args json.RawMessage) (cal
 	}
 	var v any
 	if err := json.Unmarshal(args, &v); err != nil {
-		return nil, toolError(err.Error()), "invalid arguments", nil
+		return nil, toolError(decodeText(err)), "invalid arguments", nil
 	}
 	if err := resolved.Validate(&v); err != nil {
 		return nil, toolError(err.Error()), "invalid arguments", nil
 	}
 	call, err := tool.prepare(args)
 	if err != nil {
-		return nil, toolError(err.Error()), "invalid arguments", nil
+		return nil, toolError(decodeText(err)), "invalid arguments", nil
 	}
 	return call, nil, "", nil
 }
@@ -118,7 +119,8 @@ func run(ctx context.Context, call func(context.Context) (any, error)) (res *sdk
 	}, "ok", nil
 }
 
-// logCall writes the call's one log line. It never holds an argument, result,
+// logCall writes the call's one log line: "tool panic" for the panic
+// outcome, "tool call" for every other. It never holds an argument, result,
 // error or panic text.
 func (this *handler) logCall(ctx context.Context, tool, subject, outcome string, start time.Time, extra ...any) {
 	kvs := append([]any{
@@ -131,6 +133,8 @@ func (this *handler) logCall(ctx context.Context, tool, subject, outcome string,
 	switch outcome {
 	case "ok", "invalid arguments", "busy", "caller error":
 		this.log.Info("tool call", kvs...)
+	case "panic":
+		this.log.Error("tool panic", kvs...)
 	default:
 		this.log.Error("tool call", kvs...)
 	}

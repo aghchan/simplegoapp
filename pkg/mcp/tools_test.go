@@ -17,7 +17,9 @@ import (
 )
 
 func TestM1ListTools(t *testing.T) {
-	c := newConnector(t, echoTool(), writeNoteTool())
+	plain := NewTool(Spec{Name: "plain", Title: "Plain", Description: "Sets no hints"},
+		func(ctx context.Context, in noteIn) (noteOut, error) { return noteOut{}, nil })
+	c := newConnector(t, echoTool(), writeNoteTool(), plain)
 
 	w := c.post("user-1", rpc("initialize", `{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"1"}}`))
 	if w.Code != 200 {
@@ -62,6 +64,7 @@ func TestM1ListTools(t *testing.T) {
 	var want []map[string]any
 	for _, s := range []string{
 		`{"name":"echo","title":"Echo","description":"Echoes the text back","annotations":{"title":"Echo","readOnlyHint":true,"idempotentHint":false,"openWorldHint":false},"inputSchema":{"type":"object","additionalProperties":false,"required":["text","nested"],"properties":{"text":{"type":"string","description":"the text to echo"},"count":{"type":["null","integer"]},"nested":{"type":"object","additionalProperties":false,"required":["flag"],"properties":{"flag":{"type":"boolean"}}}}}}`,
+		`{"name":"plain","title":"Plain","description":"Sets no hints","annotations":{"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":false,"title":"Plain"},"inputSchema":{"type":"object","additionalProperties":false,"required":["note"],"properties":{"note":{"type":"string"}}}}`,
 		`{"name":"write_note","title":"Write note","description":"Writes a note","annotations":{"title":"Write note","readOnlyHint":false,"destructiveHint":true,"idempotentHint":true,"openWorldHint":false},"inputSchema":{"type":"object","additionalProperties":false,"required":["note"],"properties":{"note":{"type":"string"}}}}`,
 	} {
 		var m map[string]any

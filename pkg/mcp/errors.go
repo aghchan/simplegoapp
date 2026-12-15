@@ -1,8 +1,10 @@
 package mcp
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"runtime"
 	"strings"
 	"unicode/utf8"
@@ -104,4 +106,51 @@ func searchCallerError(err error, budget *int) *callerError {
 		}
 	}
 	return nil
+}
+
+// decodeText is the result text for arguments that fail to decode, into any
+// or into In. It never holds the decoder's own text, which quotes the literal
+// and names Go types: the first *json.UnmarshalTypeError on the chain gives
+// "invalid arguments: <Field> must be <type>", or "invalid arguments" when
+// its Field is empty or its type has no JSON type; else an mcp.Errorf on the
+// chain is sent cut at 1 KiB; else "invalid arguments".
+func decodeText(err error) string {
+	var te *json.UnmarshalTypeError
+	if errors.As(err, &te) {
+		if typ, ok := jsonType(te.Type); ok && te.Field != "" {
+			return "invalid arguments: " + te.Field + " must be " + typ
+		}
+		return "invalid arguments"
+	}
+	if ce := findCallerError(err); ce != nil {
+		return cut(ce.Error(), maxCallerErrorBytes)
+	}
+	return "invalid arguments"
+}
+
+// jsonType is the JSON type, with its article, that a Go type decodes from,
+// through pointers.
+func jsonType(t reflect.Type) (string, bool) {
+	if t == nil {
+		return "", false
+	}
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch t.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return "an integer", true
+	case reflect.Float32, reflect.Float64:
+		return "a number", true
+	case reflect.String:
+		return "a string", true
+	case reflect.Bool:
+		return "a boolean", true
+	case reflect.Slice, reflect.Array:
+		return "an array", true
+	case reflect.Map, reflect.Struct:
+		return "an object", true
+	}
+	return "", false
 }
