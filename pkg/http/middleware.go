@@ -6,11 +6,14 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
+	"runtime"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aghchan/simplegoapp/pkg/http/apierror"
@@ -158,21 +161,74 @@ var afterBuffered func(*http.Request)
 // running after a timeout until they observe ctx cancellation.
 func TimeoutMW(d time.Duration) Middleware {
 	return func(next http.Handler) http.Handler {
+		buffered := Buffered(d, nil)(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 				next.ServeHTTP(w, r)
 				return
 			}
+			buffered.ServeHTTP(w, r)
+		})
+	}
+}
 
+// maxStackFrames bounds the stack a panic line carries.
+const maxStackFrames = 32
+
+// bufferedResult is what the handler goroutine hands the caller before the
+// cut: a panic to raise again, or that a 500 is to be written.
+type bufferedResult struct {
+	panicked interface{}
+	write500 bool
+}
+
+// Buffered runs the next handler on a goroutine with a deadline d, into a
+// buffer that is copied to the client, or answers apierror.Timeout() when the
+// deadline comes first. With a nil log, a panic before the cut is raised again
+// on the caller's goroutine and one after it is dropped. With a log, a panic
+// is logged as "panic before timeout" (and answered with the 500 problem) or
+// "panic after timeout", never raised. http.ErrAbortHandler before the cut is
+// raised again in both modes.
+func Buffered(d time.Duration, log logger.Logger) Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx, cancel := context.WithTimeout(r.Context(), d)
 			defer cancel()
 
 			buffered := &bufferedWriter{header: http.Header{}}
-			done := make(chan interface{}, 1)
+			var mu sync.Mutex
+			cut, finished := false, false
+			done := make(chan bufferedResult, 1)
 			go func() {
 				rr := r.WithContext(ctx)
 				defer func() {
-					done <- recover()
+					p := recover()
+					var stack string
+					if p != nil && log != nil {
+						stack = panicStack()
+					}
+
+					// A context already done is the cut, even if the caller
+					// has not taken the lock yet: it will write the 504.
+					mu.Lock()
+					if ctx.Err() != nil {
+						cut = true
+					}
+					before := !cut
+					finished = before
+					mu.Unlock()
+
+					switch {
+					case !before:
+						if p != nil && p != http.ErrAbortHandler && log != nil {
+							logPanic(log, "panic after timeout", rr, p, stack)
+						}
+					case p != nil && p != http.ErrAbortHandler && log != nil:
+						logPanic(log, "panic before timeout", rr, p, stack)
+						done <- bufferedResult{write500: true}
+					default:
+						done <- bufferedResult{panicked: p}
+					}
 					if afterBuffered != nil {
 						afterBuffered(rr)
 					}
@@ -180,17 +236,57 @@ func TimeoutMW(d time.Duration) Middleware {
 				next.ServeHTTP(buffered, rr)
 			}()
 
+			var res bufferedResult
 			select {
-			case p := <-done:
-				if p != nil {
-					panic(p)
-				}
-				buffered.flush(w)
+			case res = <-done:
 			case <-ctx.Done():
-				apierror.Write(w, r, apierror.Timeout())
+				mu.Lock()
+				if !finished {
+					cut = true
+					mu.Unlock()
+					apierror.Write(w, r, apierror.Timeout())
+					return
+				}
+				mu.Unlock()
+				res = <-done
+			}
+
+			switch {
+			case res.panicked != nil:
+				panic(res.panicked)
+			case res.write500:
+				apierror.Write(w, r, apierror.Internal("internal server error"))
+			default:
+				buffered.flush(w)
 			}
 		})
 	}
+}
+
+func logPanic(log logger.Logger, msg string, r *http.Request, p interface{}, stack string) {
+	log.Error(
+		msg,
+		"request_id", r.Context().Value(RequestIDKey),
+		"panic_type", fmt.Sprintf("%T", p),
+		"stack", stack,
+	)
+}
+
+// panicStack lists at most 32 frames as "<function> <file>:<line>", one per
+// line. It holds no argument values.
+func panicStack() string {
+	pcs := make([]uintptr, maxStackFrames)
+	n := runtime.Callers(2, pcs)
+	frames := runtime.CallersFrames(pcs[:n])
+	var lines []string
+	for {
+		frame, more := frames.Next()
+		lines = append(lines, fmt.Sprintf("%s %s:%d", frame.Function, frame.File, frame.Line))
+		if !more || len(lines) == maxStackFrames {
+			break
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func CORS(next http.Handler) http.Handler {

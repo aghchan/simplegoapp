@@ -62,4 +62,20 @@ keep their status; unknown errors are logged with request ID and masked as
   param-binding failures regress to plaintext.
 - Streaming (SSE/Flusher) is unsupported: the timeout middleware buffers
   responses; only websocket upgrades bypass (case-insensitive Upgrade check).
+  The connector's requests skip `TimeoutMW` too, and `pkg/mcp` runs
+  `Buffered` inside its reader place instead.
+- `Buffered(d, log)` is `TimeoutMW`'s body: the handler runs on a goroutine
+  into a buffer with deadline `d`; the buffer is copied out, or
+  `apierror.Timeout()` written when the deadline comes first. `TimeoutMW(d)` is
+  its `Upgrade` check plus `Buffered(d, nil)`. One lock decides which side of
+  the cut a panic is on. With nil, a panic before the cut is raised again on
+  the caller's goroutine and one after it is dropped. With a log, every panic
+  is logged at Error, never raised: `panic before timeout` (then `Buffered`
+  writes the `500` problem `Recover` writes) or `panic after timeout`, each
+  with `request_id`, `panic_type` (`%T`) and `stack` (at most 32 frames, one
+  `<function> <file>:<line>` a line), never the value. `http.ErrAbortHandler`
+  before the cut is raised again in both modes.
+- `afterBuffered` is a test hook, nil in production. Only the package's
+  `TestMain` writes it, once, before `m.Run()`; a test never does. A test that
+  waits on it registers a run (`newRun`) and tags its request with it.
 - Recover never rewrites a committed response and re-panics ErrAbortHandler.
