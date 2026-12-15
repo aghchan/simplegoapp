@@ -81,3 +81,25 @@ func TestEntered(t *testing.T) {
 		}
 	}
 }
+
+func TestSecondHoldPanicsAndStrandsNobody(t *testing.T) {
+	h := &Hook{}
+	h.Hold(2)
+	done := make(chan struct{})
+	go func() { h.Result([]byte("a")); close(done) }()
+	time.Sleep(50 * time.Millisecond)
+	func() {
+		defer func() {
+			if v := recover(); v != "measure: Hold while a hold is pending" {
+				t.Fatalf("recovered %v", v)
+			}
+		}()
+		h.Hold(5)
+	}()
+	h.Result([]byte("b"))
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("first hold's waiter stranded")
+	}
+}

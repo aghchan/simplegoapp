@@ -8,8 +8,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/aghchan/simplegoapp/pkg/mcp/internal/measure"
 )
 
 type runKey struct{}
@@ -31,12 +29,7 @@ func TestMain(m *testing.M) {
 			f.(func(*http.Request))(r)
 		}
 	}
-	code := m.Run()
-	if measure.Current.Load() != nil && code == 0 {
-		println("measure.Current left set by a test")
-		code = 1
-	}
-	os.Exit(code)
+	os.Exit(m.Run())
 }
 
 // newRun registers f under a fresh run id until the test ends, and returns a

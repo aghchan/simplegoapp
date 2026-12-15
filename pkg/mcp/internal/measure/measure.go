@@ -52,10 +52,15 @@ func (this *Hook) SetStandIn(result []byte) {
 	this.standIn = result
 }
 
-// Hold makes the next n results wait until n are in, then go together.
+// Hold makes the next n results wait until n are in, then go together. It
+// panics while a hold is pending. An armed hold that never fills blocks its
+// waiters, which is why it is armed only over calls that succeed.
 func (this *Hook) Hold(n int) {
 	this.mu.Lock()
 	defer this.mu.Unlock()
+	if this.release != nil {
+		panic("measure: Hold while a hold is pending")
+	}
 	this.holdSize = n
 	this.arrived = 0
 	this.release = make(chan struct{})
