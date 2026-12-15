@@ -21,7 +21,7 @@ import (
 type Args struct {
 	Tool string          // a tool's Spec.Name
 	Rule string          // "values", "string" or "given": what built Body
-	Path string          // the JSON path of the filled slice, map or string, e.g. a[0].s
+	Path string          // for "values", the JSON path of the filled slice or map, e.g. a[0].s
 	Body json.RawMessage // the tools/call arguments
 }
 
@@ -106,11 +106,7 @@ func (this *builder) build(in reflect.Type, schema *jsonschema.Schema) ([]Args, 
 		if err != nil {
 			return nil, err
 		}
-		var names []string
-		for _, s := range way {
-			names = append(names, s.field)
-		}
-		args = append(args, Args{Tool: this.tool, Rule: "string", Path: strings.Join(names, "."), Body: json.RawMessage(body)})
+		args = append(args, Args{Tool: this.tool, Rule: "string", Body: json.RawMessage(body)})
 	}
 	if len(args) == 0 {
 		body, err := this.smallest(in, schema, "")

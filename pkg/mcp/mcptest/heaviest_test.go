@@ -485,8 +485,8 @@ func TestH1Heaviest(t *testing.T) {
 		// the smallest value only for an In with neither, so the rule binds
 		// (DESIGN GAP 5): one string body, F = 81 + len({"name":""}) = 92.
 		want := `{"name":"` + strings.Repeat(`\"`, 131026) + `"}`
-		if a.Rule != "string" || a.Path != "name" || string(a.Body) != want {
-			t.Fatalf("Rule %q Path %q, body of %d bytes; want string, name, 131,026 quotes", a.Rule, a.Path, len(a.Body))
+		if a.Rule != "string" || a.Path != "" || string(a.Body) != want {
+			t.Fatalf("Rule %q Path %q, body of %d bytes; want string, no path, 131,026 quotes", a.Rule, a.Path, len(a.Body))
 		}
 		if size := len(wire.ToolCall("t", string(a.Body))); size != 262144 {
 			t.Fatalf("request body %d bytes, want 262,144", size)
@@ -496,8 +496,8 @@ func TestH1Heaviest(t *testing.T) {
 	t.Run("string fills with escaped quotes", func(t *testing.T) {
 		a := one(t, bodies[stringIn](t))
 		want := `{"s":"` + strings.Repeat(`\"`, 131027) + `"}`
-		if a.Rule != "string" || a.Path != "s" || string(a.Body) != want {
-			t.Fatalf("Rule %q Path %q, body of %d bytes; want string, s, 131,027 quotes", a.Rule, a.Path, len(a.Body))
+		if a.Rule != "string" || a.Path != "" || string(a.Body) != want {
+			t.Fatalf("Rule %q Path %q, body of %d bytes; want string, no path, 131,027 quotes", a.Rule, a.Path, len(a.Body))
 		}
 		if size := len(wire.ToolCall("t", string(a.Body))); size != 262143 {
 			t.Fatalf("request body %d bytes, want 262,143", size)
