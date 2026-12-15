@@ -285,9 +285,16 @@ func mountConnector(
 	return router.Handle(entry.path, h).Methods(nethttp.MethodPost)
 }
 
-// cleanPath is gorilla/mux v1.8.1's rule: path.Clean, keeping a trailing
-// slash.
+// cleanPath is gorilla/mux v1.8.1's rule (mux.go:464-479), the path its
+// redirect names: / for an empty path, / put before a path that lacks one,
+// then path.Clean, keeping a trailing slash. unclean must agree with it.
 func cleanPath(p string) string {
+	if p == "" {
+		return "/"
+	}
+	if p[0] != '/' {
+		p = "/" + p
+	}
 	cleaned := path.Clean(p)
 	if strings.HasSuffix(p, "/") && cleaned != "/" {
 		cleaned += "/"
