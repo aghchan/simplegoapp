@@ -207,6 +207,10 @@ answers, not this package's contract.
 | Key-set response | 64 KiB |
 | Key fetches | 1 started per 10 s per instance |
 
+The two 1 KiB cuts are on the text before the SDK escapes it for JSON: it
+writes `<`, `>` and `&` as six bytes each, so the answer on the wire can reach
+about 6 KiB.
+
 The last three are `pkg/auth`'s. The counts are per handler, so per
 instance; `limits` holds them under one mutex.
 
