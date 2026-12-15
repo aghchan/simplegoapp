@@ -78,4 +78,9 @@ keep their status; unknown errors are logged with request ID and masked as
 - `afterBuffered` is a test hook, nil in production. Only the package's
   `TestMain` writes it, once, before `m.Run()`; a test never does. A test that
   waits on it registers a run (`newRun`) and tags its request with it.
+- `RequestID` keeps the first `X-Request-Id` header (`Header.Get`) only when it
+  is 1-64 bytes, each in `A-Z a-z 0-9 . _ -`; anything else, or no header,
+  gets 16 random hex digits. The id reaches the response header, the context
+  and every log line, so an unchecked value would be a log-injection and
+  reflection channel.
 - Recover never rewrites a committed response and re-panics ErrAbortHandler.

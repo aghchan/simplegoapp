@@ -239,3 +239,53 @@ func TestHasAuthMiddleware(t *testing.T) {
 		t.Fatal("true after SetAuthMiddleware(nil)")
 	}
 }
+
+func TestRequestIDRule(t *testing.T) {
+	hex16 := func(s string) bool {
+		if len(s) != 16 {
+			return false
+		}
+		for _, c := range s {
+			if !strings.ContainsRune("0123456789abcdef", c) {
+				return false
+			}
+		}
+		return true
+	}
+	kept := []string{"a", "abc-123_X.y", strings.Repeat("a", 64), ".", "_", "-"}
+	replaced := []string{strings.Repeat("a", 65), "é", "a b", "a+b", "a/b", "a:b", "a\nb", "a\x00b"}
+
+	run := func(headers ...string) (header, ctx string) {
+		h := RequestID(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx, _ = r.Context().Value(RequestIDKey).(string)
+		}))
+		r := httptest.NewRequest("GET", "/x", nil)
+		for _, v := range headers {
+			r.Header.Add("X-Request-Id", v)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Header().Get("X-Request-Id"), ctx
+	}
+
+	for _, id := range kept {
+		if header, ctx := run(id); header != id || ctx != id {
+			t.Errorf("%q: header %q ctx %q, want kept", id, header, ctx)
+		}
+	}
+	for _, id := range replaced {
+		header, ctx := run(id)
+		if !hex16(header) || header != ctx {
+			t.Errorf("%q: header %q ctx %q, want 16 hex digits in both", id, header, ctx)
+		}
+	}
+	if header, _ := run(); !hex16(header) {
+		t.Errorf("absent: header %q, want 16 hex digits", header)
+	}
+	if header, _ := run("first-id", "second:id"); header != "first-id" {
+		t.Errorf("two headers: got %q, want the first", header)
+	}
+	if header, _ := run("bad:id", "second-id"); !hex16(header) {
+		t.Errorf("two headers, first invalid: got %q, want generated", header)
+	}
+}
