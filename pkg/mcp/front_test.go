@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -232,25 +233,25 @@ func TestM16ReaderPlaces(t *testing.T) {
 			resp <-chan *http.Response
 		}
 		var held []slow
-		for _, s := range []string{"s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8"} {
+		for _, s := range []string{"s1", "s2", "s3", "s4", "s5"} {
 			for i := 0; i < 8; i++ {
 				w, resp := c.slowPost(t, srv, s)
 				held = append(held, slow{w, resp})
 			}
 		}
-		eventually(t, "64 places held", func() bool { n, _ := readers(c); return n == 64 })
+		eventually(t, "40 places held", func() bool { n, _ := readers(c); return n == 40 })
 
-		_, refused := c.slowPost(t, srv, "s9")
+		_, refused := c.slowPost(t, srv, "s6")
 		if got := awaitProblem(t, refused, 503, "unavailable", "connector busy").Header.Get("Retry-After"); got != "1" {
 			t.Fatalf("Retry-After = %q", got)
 		}
 
 		finish(held[0].w, rpc("ping", ""))
 		awaitStatus(t, held[0].resp, 200)
-		eventually(t, "63 places held", func() bool { n, _ := readers(c); return n == 63 })
+		eventually(t, "39 places held", func() bool { n, _ := readers(c); return n == 39 })
 
-		w, next := c.slowPost(t, srv, "s9")
-		eventually(t, "s9 to hold a place", func() bool { return readersHeld(c, "s9") == 1 })
+		w, next := c.slowPost(t, srv, "s6")
+		eventually(t, "s6 to hold a place", func() bool { return readersHeld(c, "s6") == 1 })
 		finish(w, rpc("ping", ""))
 		awaitStatus(t, next, 200)
 
@@ -292,8 +293,10 @@ func TestM16ReaderPlaces(t *testing.T) {
 			timed.Start()
 			t.Cleanup(timed.Close)
 
+			// net/http cancels the request's context when the read fails, and
+			// Buffered answers a done context with its 504.
 			_, resp := c.slowPost(t, timed, "A")
-			awaitProblem(t, resp, 400, "invalid", "request body could not be read")
+			awaitProblem(t, resp, 504, "timeout", "request timed out")
 			drained(t, c)
 		})
 
@@ -325,19 +328,29 @@ func TestM16ReaderPlaces(t *testing.T) {
 		if w := c.post("A", rpc("ping", "")); w.Code != 200 {
 			t.Fatalf("priming the key set: %d", w.Code)
 		}
+		withCallDeadline(t, 100*time.Millisecond)
+		var fired atomic.Int32
+		tag := newRun(t, func(*http.Request) { fired.Add(1) })
 		pr, pw := io.Pipe()
 		t.Cleanup(func() { _ = pw.Close() })
-		req := mcpRequest(c.token("A"), "")
+		req := tag(mcpRequest(c.token("A"), ""))
 		req.Body = pr
 		req.ContentLength = -1
 
 		w := httptest.NewRecorder()
-		pkghttp.TimeoutMW(100*time.Millisecond)(c.h).ServeHTTP(w, req)
+		c.h.ServeHTTP(w, req)
 		checkProblem(t, w.Code, w.Header(), w.Body.Bytes(), 504, "timeout", "request timed out")
-		eventually(t, "A to hold its place past the cut", func() bool { return readersHeld(c, "A") == 1 })
+		time.Sleep(50 * time.Millisecond)
+		if n := readersHeld(c, "A"); n != 1 {
+			t.Fatalf("A holds %d places while its body is read", n)
+		}
 
-		_ = pw.Close()
+		echoRuns.Store(0)
+		finish(pw, toolCall("echo", `{"text":"hi","nested":{"flag":true}}`))
 		drained(t, c)
+		if fired.Load() != 0 || echoRuns.Load() != 0 {
+			t.Fatalf("the body reached the SDK: afterSDK %d, echo %d", fired.Load(), echoRuns.Load())
+		}
 	})
 
 	t.Run("no identity takes no place", func(t *testing.T) {

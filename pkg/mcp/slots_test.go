@@ -5,12 +5,11 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	pkghttp "github.com/aghchan/simplegoapp/pkg/http"
 )
 
 const busyText = "connector busy, try again"
@@ -99,20 +98,15 @@ func TestM10Slots(t *testing.T) {
 	startBlocked(t, c, c.h, "A", 8)
 
 	echoRuns.Store(0)
-	if r := echoText(t, c, "A"); !r.IsError || r.Text != busyText {
-		t.Fatalf("A 9th: %+v", r)
-	}
-	if echoRuns.Load() != 0 {
-		t.Fatalf("echo ran for a busy call")
-	}
-	var busy logLine
-	for _, l := range c.log.find("tool call") {
-		if l.kv["outcome"] == "busy" {
-			busy = l
+	for _, body := range []string{toolCall("echo", `{"text":"hi","nested":{"flag":true}}`), rpc("tools/list", "")} {
+		w := c.post("A", body)
+		checkProblem(t, w.Code, w.Header(), w.Body.Bytes(), 503, "unavailable", "connector busy")
+		if got := w.Header().Get("Retry-After"); got != "1" {
+			t.Fatalf("A 9th: Retry-After = %q", got)
 		}
 	}
-	if busy.level != "info" || busy.kv["subject"] != "A" || busy.kv["tool"] != "echo" {
-		t.Fatalf("busy line = %+v", busy)
+	if echoRuns.Load() != 0 {
+		t.Fatalf("echo ran for a refused request")
 	}
 
 	if r := echoText(t, c, "B"); r.IsError || r.Text == busyText {
@@ -127,6 +121,15 @@ func TestM10Slots(t *testing.T) {
 	}
 	if r := echoText(t, c, "E"); !r.IsError || r.Text != busyText {
 		t.Fatalf("E echo at 32: %+v", r)
+	}
+	var busy logLine
+	for _, l := range c.log.find("tool call") {
+		if l.kv["outcome"] == "busy" {
+			busy = l
+		}
+	}
+	if busy.level != "info" || busy.kv["subject"] != "E" || busy.kv["tool"] != "echo" {
+		t.Fatalf("busy line = %+v", busy)
 	}
 
 	for _, body := range []string{
@@ -162,13 +165,14 @@ func TestM10Slots(t *testing.T) {
 func TestM3SchemaFailureTakesNoSlot(t *testing.T) {
 	c := newConnector(t, blockTool(), echoTool())
 	newRelease(t, c)
-	startBlocked(t, c, c.h, "A", 8)
+	// 7, not 8: each blocked call also holds one of A's 8 reader places.
+	startBlocked(t, c, c.h, "A", 7)
 
 	r := decodeCall(t, c.post("A", toolCall("echo", `{"nested":{"flag":true}}`)))
 	if !r.IsError || r.Text == "" || r.Text == busyText {
 		t.Fatalf("missing text: %+v", r)
 	}
-	if n := slotsHeld(c, "A"); n != 8 {
+	if n := slotsHeld(c, "A"); n != 7 {
 		t.Fatalf("A slots = %d", n)
 	}
 }
@@ -197,28 +201,28 @@ func TestM5PanicsReleaseSlots(t *testing.T) {
 func TestM11SlotOutlivesCut(t *testing.T) {
 	c := newConnector(t, blockTool(), echoTool())
 	newRelease(t, c)
-	cut := pkghttp.TimeoutMW(100 * time.Millisecond)(c.h)
+	withCallDeadline(t, 100*time.Millisecond)
 
-	done := startBlocked(t, c, cut, "A", 8)
+	done := startBlocked(t, c, c.h, "A", 8)
 	for i := 0; i < 8; i++ {
 		select {
 		case w := <-done:
-			if w.Code != http.StatusGatewayTimeout {
-				t.Fatalf("call %d: status %d", i, w.Code)
-			}
+			checkProblem(t, w.Code, w.Header(), w.Body.Bytes(), 504, "timeout", "request timed out")
 		case <-time.After(2 * time.Second):
 			t.Fatalf("call %d never cut", i)
 		}
 	}
-	if n := slotsHeld(c, "A"); n != 8 {
-		t.Fatalf("A slots after cut = %d", n)
+	if s, r := slotsHeld(c, "A"), readersHeld(c, "A"); s != 8 || r != 8 {
+		t.Fatalf("A after the cut: slots %d, readers %d", s, r)
 	}
-	if r := echoText(t, c, "A"); !r.IsError || r.Text != busyText {
-		t.Fatalf("A echo after cut: %+v", r)
-	}
+	w := c.post("A", toolCall("echo", `{"text":"hi","nested":{"flag":true}}`))
+	checkProblem(t, w.Code, w.Header(), w.Body.Bytes(), 503, "unavailable", "connector busy")
 
 	closeRelease()
-	eventually(t, "slots to drain", func() bool { return totalSlots(c) == 0 })
+	eventually(t, "slots and places to drain", func() bool {
+		slots, _, readers, _ := c.inner.limits.snapshot()
+		return slots == 0 && readers == 0
+	})
 	if r := echoText(t, c, "A"); r.IsError {
 		t.Fatalf("A echo after drain: %+v", r)
 	}
@@ -246,6 +250,18 @@ func TestM13Concurrent(t *testing.T) {
 					defer wg.Done()
 					w := httptest.NewRecorder()
 					c.h.ServeHTTP(w, mcpRequest(tokens[s], toolCall("echo", `{"text":"hi","nested":{"flag":true}}`)))
+					if w.Code == http.StatusServiceUnavailable {
+						// 50 requests at once can find the 40 reader places taken.
+						if !strings.Contains(w.Body.String(), `"detail":"connector busy"`) {
+							t.Errorf("503 body = %s", w.Body.String())
+						}
+						busyN.Add(1)
+						return
+					}
+					if w.Code != http.StatusOK {
+						t.Errorf("status = %d: %s", w.Code, w.Body.String())
+						return
+					}
 					r := decodeCall(t, w)
 					switch {
 					case !r.IsError && r.Text != "":

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"reflect"
 	"regexp"
+	"time"
 
 	"github.com/aghchan/simplegoapp/pkg/auth"
 	pkghttp "github.com/aghchan/simplegoapp/pkg/http"
@@ -25,6 +26,16 @@ const (
 )
 
 var toolNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+
+// callDeadline is the connector's cut, counted from when a request's reader
+// place is taken. Tests set it to 100 ms and restore it.
+var callDeadline = 10 * time.Second
+
+// afterSDK is a test hook: nil in production, set once by the package's
+// TestMain. It runs on the goroutine Buffered starts, just after the SDK
+// returns and before that goroutine drops its hold on the reader place, with
+// the request that goroutine got.
+var afterSDK func(*http.Request)
 
 type handler struct {
 	log    logger.Logger
@@ -120,8 +131,10 @@ func requestContext(ctx context.Context) context.Context {
 	return ctx
 }
 
-// ServeHTTP refuses a request with no signed-in caller, reads the body under
-// a reader place, then hands the request to the SDK.
+// ServeHTTP refuses a request with no signed-in caller, takes a reader place,
+// and runs the rest of the request under Buffered's cut inside that place.
+// The place has two holds, this call's and the goroutine Buffered starts, and
+// is freed when both are dropped.
 func (this *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	identity, ok := auth.FromContext(r.Context())
 	if !ok {
@@ -129,19 +142,40 @@ func (this *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, r, apierror.Internal("internal server error"))
 		return
 	}
-	if !this.limits.takeReader(identity.Subject) {
+	drop, ok := this.limits.takeReader(identity.Subject)
+	if !ok {
 		w.Header().Set("Retry-After", "1")
 		refuse(w, r, apierror.Unavailable("connector busy"))
 		return
 	}
-	body, err := this.readBody(w, r, identity.Subject)
-	if err != nil {
-		refuse(w, r, err)
-		return
+	defer drop()
+	pkghttp.Buffered(callDeadline, this.log)(this.serve(identity.Subject, drop)).ServeHTTP(w, r)
+}
+
+// serve reads the body and hands the request to the SDK, unless the cut has
+// passed. It drops its hold on the reader place when it returns, however it
+// returns.
+func (this *handler) serve(subject string, drop func()) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		defer drop()
+		body, err := readBody(w, r)
+		if err != nil {
+			refuse(w, r, err)
+			return
+		}
+		// Task 10 inserts the body scan and the batch refusal here.
+		if r.Context().Err() != nil {
+			return
+		}
+		ctx := r.Context()
+		sdkReq := r.WithContext(context.WithValue(ctx, requestContextKey{}, ctx))
+		sdkReq.Body = io.NopCloser(bytes.NewReader(body))
+		sdkReq.ContentLength = int64(len(body))
+		this.sdk.ServeHTTP(w, sdkReq)
+		if afterSDK != nil {
+			afterSDK(r)
+		}
 	}
-	r.Body = io.NopCloser(bytes.NewReader(body))
-	r.ContentLength = int64(len(body))
-	this.sdk.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestContextKey{}, r.Context())))
 }
 
 // refuse answers a request whose body is left unread, or read only in part,
@@ -153,10 +187,8 @@ func refuse(w http.ResponseWriter, r *http.Request, err error) {
 	apierror.Write(w, r, err)
 }
 
-// readBody reads at most maxBodyBytes of r's body. The subject's reader place
-// is released when the read ends, however it ends.
-func (this *handler) readBody(w http.ResponseWriter, r *http.Request, subject string) ([]byte, error) {
-	defer this.limits.releaseReader(subject)
+// readBody reads at most maxBodyBytes of r's body.
+func readBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 	if r.ContentLength > maxBodyBytes {
 		return nil, apierror.TooLarge("request body too large")
 	}

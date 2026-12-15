@@ -1,11 +1,14 @@
 package mcp
 
-import "sync"
+import (
+	"sync"
+	"sync/atomic"
+)
 
 const (
 	maxSlots             = 32
 	maxSlotsPerSubject   = 8
-	maxReaders           = 64
+	maxReaders           = 40
 	maxReadersPerSubject = 8
 )
 
@@ -46,28 +49,31 @@ func (this *limits) releaseSlot(subject string) {
 	}
 }
 
-// takeReader is false when the handler holds 64 reader places or subject
-// holds 8.
-func (this *limits) takeReader(subject string) bool {
+// takeReader takes a reader place for subject; ok is false when the handler
+// holds 40 or subject holds 8. The place has two holders, and drop is called
+// once by each: the second call frees it and deletes the subject's entry at
+// zero.
+func (this *limits) takeReader(subject string) (drop func(), ok bool) {
 	this.mu.Lock()
 	defer this.mu.Unlock()
 	if this.readers >= maxReaders || this.readersBy[subject] >= maxReadersPerSubject {
-		return false
+		return nil, false
 	}
 	this.readers++
 	this.readersBy[subject]++
-	return true
-}
-
-// releaseReader returns a place taken by takeReader and deletes the subject's
-// entry at zero.
-func (this *limits) releaseReader(subject string) {
-	this.mu.Lock()
-	defer this.mu.Unlock()
-	this.readers--
-	if this.readersBy[subject]--; this.readersBy[subject] <= 0 {
-		delete(this.readersBy, subject)
-	}
+	var holds atomic.Int32
+	holds.Store(2)
+	return func() {
+		if holds.Add(-1) != 0 {
+			return
+		}
+		this.mu.Lock()
+		defer this.mu.Unlock()
+		this.readers--
+		if this.readersBy[subject]--; this.readersBy[subject] <= 0 {
+			delete(this.readersBy, subject)
+		}
+	}, true
 }
 
 // snapshot returns copies of every count.

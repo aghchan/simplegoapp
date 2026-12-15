@@ -28,6 +28,12 @@ type logLine struct {
 type recordingLogger struct {
 	mu   sync.Mutex
 	logs []logLine
+	// sent, when not nil, also receives each line; a full channel drops it.
+	sent chan logLine
+}
+
+func newRecordingLogger() *recordingLogger {
+	return &recordingLogger{sent: make(chan logLine, 4096)}
 }
 
 func (this *recordingLogger) record(level, msg string, kvs []interface{}) {
@@ -35,9 +41,49 @@ func (this *recordingLogger) record(level, msg string, kvs []interface{}) {
 	for i := 0; i+1 < len(kvs); i += 2 {
 		kv[fmt.Sprint(kvs[i])] = kvs[i+1]
 	}
+	line := logLine{level: level, msg: msg, kv: kv}
 	this.mu.Lock()
-	defer this.mu.Unlock()
-	this.logs = append(this.logs, logLine{level: level, msg: msg, kv: kv})
+	this.logs = append(this.logs, line)
+	this.mu.Unlock()
+	if this.sent != nil {
+		select {
+		case this.sent <- line:
+		default:
+		}
+	}
+}
+
+// waitLine returns the next line sent with msg, failing after d.
+func (this *recordingLogger) waitLine(t *testing.T, msg string, d time.Duration) logLine {
+	t.Helper()
+	timeout := time.After(d)
+	for {
+		select {
+		case l := <-this.sent:
+			if l.msg == msg {
+				return l
+			}
+		case <-timeout:
+			t.Fatalf("no %q line within %v:\n%s", msg, d, this.text())
+			return logLine{}
+		}
+	}
+}
+
+// noLineWithin fails if a line with msg is sent within d.
+func (this *recordingLogger) noLineWithin(t *testing.T, msg string, d time.Duration) {
+	t.Helper()
+	timeout := time.After(d)
+	for {
+		select {
+		case l := <-this.sent:
+			if l.msg == msg {
+				t.Fatalf("a second %q line: %+v", msg, l)
+			}
+		case <-timeout:
+			return
+		}
+	}
 }
 
 func (this *recordingLogger) Info(msg string, kvs ...interface{})  { this.record("info", msg, kvs) }
@@ -83,14 +129,22 @@ type connector struct {
 
 func newConnector(t testing.TB, tools ...Tool) *connector {
 	t.Helper()
+	log := newRecordingLogger()
+	c := newConnectorLog(t, log, tools...)
+	c.log = log
+	return c
+}
+
+// newConnectorLog builds a connector whose handler logs to log; sign-in keeps
+// its own logger. Its log field is left nil.
+func newConnectorLog(t testing.TB, log logger.Logger, tools ...Tool) *connector {
+	t.Helper()
 	iss := authtest.NewIssuer(t)
-	log := &recordingLogger{}
 	inner := NewHandler(log, Info{Name: "test", Version: "1.0.0"}, tools).(*handler)
 	return &connector{
 		h:     auth.NewService(iss.Config(testResource), logger.NewService()).Middleware()(inner),
 		inner: inner,
 		iss:   iss,
-		log:   log,
 	}
 }
 

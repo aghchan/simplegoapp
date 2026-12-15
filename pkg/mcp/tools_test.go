@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	pkghttp "github.com/aghchan/simplegoapp/pkg/http"
 	"github.com/aghchan/simplegoapp/pkg/logger"
 )
 
@@ -158,8 +157,9 @@ func TestM9HandlerSeesDeadline(t *testing.T) {
 			return empty{}, nil
 		})
 	c := newConnector(t, wait)
+	withCallDeadline(t, 100*time.Millisecond)
 	w := httptest.NewRecorder()
-	pkghttp.TimeoutMW(100*time.Millisecond)(c.h).ServeHTTP(w, mcpRequest(c.token("user-1"), toolCall("wait", "{}")))
+	c.h.ServeHTTP(w, mcpRequest(c.token("user-1"), toolCall("wait", "{}")))
 	if w.Code != 504 {
 		t.Fatalf("status = %d: %s", w.Code, w.Body.String())
 	}
