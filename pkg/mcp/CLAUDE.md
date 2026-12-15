@@ -9,7 +9,8 @@ Serves an app's declared tools as an MCP endpoint over `modelcontextprotocol/go-
 - `google/jsonschema-go` is imported here, by `internal/shape` and by
   `mcptest`.
 - Non-test code imports `internal/measure` and `internal/shape`, never
-  `internal/wire`; tests build every request body with `wire`.
+  `internal/wire`; tests build every well-formed request body with `wire`
+  (malformed ones are written by hand).
 
 ## Expected flow
 
@@ -45,7 +46,8 @@ encoding/json would read `In` differently:
    (`... In embeds <field> in <struct> with json tag "<tag>"`);
 2. an embedded field that is not a struct or a pointer to one
    (`... In embeds <field> in <struct>, which is not a struct`);
-3. the `string` option (`... In field <field> in <struct> has the json option string`);
+3. the `string` option
+   (`... In field <field> in <struct> has the json option string`);
 4. two fields of one struct with one JSON name
    (`... In has two fields named <json> in <struct>: <field> and <field>`);
 5. a field the two field lists disagree on, two messages
@@ -60,10 +62,16 @@ Each message starts `app.MCP tool <name>`; `<struct>` and `<type>` print as
 `reflect.Type` prints them.
 
 A type that decodes itself (it declares `UnmarshalJSON` or `UnmarshalText`
-itself) is the app's: the walk checks nothing inside it, and
-`mcptest.Heaviest` refuses to build a value of it, with
-`mcptest: tool <name> In <path> holds <type>, which decodes itself; pass the bodies for it as given`.
-The app then passes that tool's bodies as `given`.
+itself) is the app's. Inside a struct that decodes itself the walk makes no
+shape check; it only drops pointer fields from `required`. A slice, array or
+map type that decodes itself is still walked into. `mcptest.Heaviest` refuses
+to write a value of such a type, where its rule would write one: a map key, a
+slice's or map's element, or a required field, read through pointers and
+arrays. It fails with
+`mcptest: tool <name> In <path> holds <type>, which decodes itself; pass the bodies for it as given`,
+and the app then passes that tool's bodies as `given`. An optional field of
+such a type is left out of `Heaviest`'s bodies without a failure, so it is not
+measured unless the app passes a body that fills it as `given`.
 
 **Element sizes.** Each JSON value in the arguments can fill a whole element
 of a slice or map: `{}` decodes into a whole struct element. Keep a slice's or
@@ -118,8 +126,8 @@ and a request for a foreign Host is answered like any other.
    `,,,` or by a second message): `400` problem `invalid`, detail
    `request body is not one JSON value`. A body under both caps that is not
    JSON passes; the SDK refuses it.
-3. **Batches.** A first byte that is not whitespace of `[`: `400` problem
-   `invalid`, detail `batches are not supported`.
+3. **Batches.** A body whose first byte other than whitespace is `[`: `400`
+   problem `invalid`, detail `batches are not supported`.
 4. If the cut has passed, nothing more is done. Otherwise the SDK gets the
    body, then the test hook `afterSDK` runs.
 
@@ -151,8 +159,11 @@ answers, not this package's contract.
 
 - `Buffered` answers `504` problem `timeout`, detail `request timed out`, at
   `callDeadline`, and copies the buffered answer out otherwise. A context
-  already done when the goroutine returns counts as the cut, so a request
-  whose body read failed is answered `504` and its place freed.
+  already done when the goroutine returns counts as the cut, so a body read
+  that failed because its context was cancelled (the server's read timed out
+  or the client went away) is answered `504` and its place freed. A read that
+  fails with the context live, such as a malformed chunked body, keeps its
+  `400 request body could not be read`.
 - On a real server the `504` carries `Connection: close` (`closeOnTimeout`):
   otherwise net/http holds the answer back until a slow body ends.
 - The cut answers the client; it does not stop the handler. The slot and the

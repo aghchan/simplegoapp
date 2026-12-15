@@ -275,12 +275,12 @@ methods also return problems (the router installs 404/405 handlers). Every
 route gets request IDs, panic recovery, request logging, timeouts, CORS,
 and the auth hook automatically. (The connector's timeout is `pkg/mcp`'s:
 its requests skip `TimeoutMW`, and `pkg/mcp` cuts them at 10 s with
-`pkghttp.Buffered` inside its reader place.) Validation belongs at the edge: generated
-code binds but does not validate, so controllers enforce the contract's
-constraints (see the limit clamp and sku/quantity checks in the reference);
-domain services own only invariants that must hold for every caller.
-`make check-api` (run by CI) fails if `api/` drifts from the spec. The
-verb-method convention below remains for websockets and out-of-contract
+`pkghttp.Buffered` inside its reader place.) Validation belongs at the edge:
+generated code binds but does not validate, so controllers enforce the
+contract's constraints (see the limit clamp and sku/quantity checks in the
+reference); domain services own only invariants that must hold for every
+caller. `make check-api` (run by CI) fails if `api/` drifts from the spec.
+The verb-method convention below remains for websockets and out-of-contract
 endpoints (`/health` is framework-registered). See `app/controller/orders/`
 for the reference implementation.
 
@@ -389,9 +389,13 @@ whole element of a slice or map, so keep elements small and put optional parts
 behind a pointer field. An app with a connector runs, as part of its
 acceptance and before it deploys, `mcptest.RequestHeap` over
 `mcptest.Heaviest`'s bodies for every tool, in a test binary of its own, and
-holds `Heap.Bound()` to at most 400 MiB (the `GOMEMLIMIT` of §4). `Heaviest`
-refuses a tool whose `In` holds a type that decodes itself; pass that tool's
-bodies as `given` ([pkg/mcp/mcptest/CLAUDE.md](../pkg/mcp/mcptest/CLAUDE.md)).
+holds `Heap.Bound()` to at most 400 MiB (the `GOMEMLIMIT` of §4). A type that
+decodes itself is the app's: `Heaviest` fails a tool whose map key, element or
+required field, read through pointers and arrays, decodes itself, and the app
+then passes that tool's bodies as `given`. An optional field of such a type is
+left out of `Heaviest`'s bodies without a failure, so it is not measured
+unless the app passes a body that fills it as `given`
+([pkg/mcp/mcptest/CLAUDE.md](../pkg/mcp/mcptest/CLAUDE.md)).
 
 ### Verb-convention controllers (websockets and out-of-contract routes)
 

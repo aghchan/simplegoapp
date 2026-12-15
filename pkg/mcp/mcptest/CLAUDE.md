@@ -27,7 +27,9 @@ its acceptance, before it deploys, and holds `Heap.Bound()` (2 × 40 ×
 - A map key, element or required field that decodes itself, read through
   pointers and arrays, fails the test with
   `mcptest: tool <name> In <path> holds <type>, which decodes itself; pass the bodies for it as given`.
-  The app then passes that tool's bodies as `given`.
+  The app then passes that tool's bodies as `given`. An optional field of
+  such a type is left out of the bodies without a failure, so it is not
+  measured unless the app passes a body that fills it as `given`.
 
 ## `RequestHeap`
 
