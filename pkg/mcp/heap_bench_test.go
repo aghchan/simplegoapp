@@ -25,9 +25,10 @@ var heapMeasured bool
 // Run it alone (-run '^$' -benchtime 1x) on a quiet machine.
 func BenchmarkRequestHeap(b *testing.B) {
 	if heapMeasured {
-		return
+		b.Skip("B2 runs one RequestHeap per process: Baseline, and so Bound, mean something only for the first")
 	}
 	heapMeasured = true
+	mcp.CheckShapes(b)
 
 	var args []mcptest.Args
 	for _, s := range mcp.ShapeBodies() {
@@ -52,6 +53,9 @@ func BenchmarkRequestHeap(b *testing.B) {
 			verdict = "FAIL"
 		}
 		b.Logf("%s  %s: %.3f MiB against %.3f MiB", verdict, what, got/mib, bound/mib)
+		if verdict == "FAIL" {
+			b.Fail()
+		}
 	}
 	compare("PeakLive ≤ 3.82 MiB", float64(heap.PeakLive), 3.82*mib)
 	compare("GoalPeak ≤ 305.6 MiB + Baseline", float64(heap.GoalPeak), 305.6*mib+float64(heap.Baseline))

@@ -272,6 +272,39 @@ func TestT2LatePanicLogged(t *testing.T) {
 	}
 }
 
+// TestT2LateAbortDropped pins the ruling for http.ErrAbortHandler raised after
+// the cut with a logger: the client got the 504, nothing is raised again, and
+// no line is written.
+func TestT2LateAbortDropped(t *testing.T) {
+	t.Parallel()
+	tag, fired := newRun(t)
+	log := &levelLogger{}
+	h := Recover(log)(Buffered(100*time.Millisecond, log)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+		panic(http.ErrAbortHandler)
+	})))
+
+	rec := httptest.NewRecorder()
+	var raised interface{}
+	func() {
+		defer func() { raised = recover() }()
+		h.ServeHTTP(rec, tag(httptest.NewRequest(http.MethodGet, "/x", nil)))
+	}()
+	if raised != nil {
+		t.Fatalf("raised = %#v, want nothing", raised)
+	}
+	want := httptest.NewRecorder()
+	apierror.Write(want, httptest.NewRequest(http.MethodGet, "/x", nil), apierror.Timeout())
+	if rec.Code != http.StatusGatewayTimeout || rec.Body.String() != want.Body.String() {
+		t.Fatalf("got %d %q, want 504 %q", rec.Code, rec.Body.String(), want.Body.String())
+	}
+
+	waitFired(t, fired)
+	if n := len(log.lines()); n != 0 {
+		t.Fatalf("log lines = %d, want 0:\n%s", n, log.text())
+	}
+}
+
 func TestT3BufferedBeforeCut(t *testing.T) {
 	t.Run("500 and one panic before timeout line", func(t *testing.T) {
 		tag, fired := newRun(t)

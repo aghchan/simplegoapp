@@ -44,7 +44,7 @@ type valuesIn struct {
 type noOut struct{}
 
 const (
-	resultQuotes = 131066 // their JSON, {"s":"\"…"}, fills the 256 KiB result cap
+	resultQuotes = 131066 // their JSON, {"s":"\"…"}, is 262,140 bytes, 4 under the 256 KiB result cap
 	valueObjects = 4091   // one-key objects in the values body: 8,191 values with the envelope
 )
 
@@ -140,6 +140,9 @@ func BenchmarkToolCall(b *testing.B) {
 		}
 	})
 }
+
+// CheckShapes is checkShapes for B2, which runs in package mcp_test.
+func CheckShapes(b *testing.B) { checkShapes(b) }
 
 // checkShapes holds the shapes to what Scaling "Memory" names: both, values
 // and args at 262,144 bytes, values at 8,191 values, every body passing the

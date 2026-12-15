@@ -906,7 +906,11 @@ func TestL2RequestIDAndDecodeMarkers(t *testing.T) {
 	idRe := regexp.MustCompile(`^[0-9a-f]{16}$`)
 	bigDigits := strconv.Itoa(intMark) + strings.Repeat("0", 2000-len(strconv.Itoa(intMark)))
 	intDec, intHex := strconv.Itoa(intMark), strconv.FormatInt(intMark, 16)
-	markers := append([]string{argMark, resultMark, intDec, intHex, "987654321.0", "1e400", bigDigits}, requestIDs...)
+	// idMark is five hex digits, which a random 16-hex request id can hold, so
+	// it is not searched for in request ids: the X-Request-Id response header
+	// and request_id log fields.
+	const idMark = "1e400"
+	markers := append([]string{argMark, resultMark, intDec, intHex, "987654321.0", idMark, bigDigits}, requestIDs...)
 
 	iss := authtest.NewIssuer(t)
 	h, log := buildConnectorApp(t, iss,
@@ -959,6 +963,24 @@ func TestL2RequestIDAndDecodeMarkers(t *testing.T) {
 			}
 		}
 	}
+	// idLeaks searches for idMark alone, in lines rendered without their
+	// request_id fields.
+	idLeaks := func(where string, ls []kvLine) {
+		t.Helper()
+		var b strings.Builder
+		for _, l := range ls {
+			fmt.Fprintf(&b, "%s %s", l.level, l.msg)
+			for k, v := range l.kv {
+				if k != "request_id" {
+					fmt.Fprintf(&b, " %s=%v", k, v)
+				}
+			}
+			b.WriteString("\n")
+		}
+		if strings.Contains(strings.ToLower(b.String()), strings.ToLower(idMark)) {
+			t.Errorf("%s holds %q outside request_id:\n%.2000s", where, idMark, b.String())
+		}
+	}
 
 	for _, c := range cases {
 		for _, rid := range requestIDs {
@@ -995,13 +1017,18 @@ func TestL2RequestIDAndDecodeMarkers(t *testing.T) {
 
 			leaks(label+" body", w.Body.String(), c.allowedInBody)
 			for k, vs := range w.Header() {
+				var allowed []string
+				if k == "X-Request-Id" {
+					allowed = []string{idMark}
+				}
 				for _, v := range vs {
-					leaks(label+" header "+k, v, nil)
+					leaks(label+" header "+k, v, allowed)
 				}
 			}
 			var lines []kvLine
 			var logText strings.Builder
-			for _, l := range log.lines()[before:] {
+			callLines := log.lines()[before:]
+			for _, l := range callLines {
 				fmt.Fprintf(&logText, "%s %s", l.level, l.msg)
 				for k, v := range l.kv {
 					fmt.Fprintf(&logText, " %s=%v", k, v)
@@ -1011,7 +1038,8 @@ func TestL2RequestIDAndDecodeMarkers(t *testing.T) {
 					lines = append(lines, l)
 				}
 			}
-			leaks(label+" log", logText.String(), nil)
+			leaks(label+" log", logText.String(), []string{idMark})
+			idLeaks(label+" log", callLines)
 
 			msg := "tool call"
 			if c.outcome == "panic" {
@@ -1041,7 +1069,8 @@ func TestL2RequestIDAndDecodeMarkers(t *testing.T) {
 			}
 		}
 	}
-	leaks("the whole log", log.text(), nil)
+	leaks("the whole log", log.text(), []string{idMark})
+	idLeaks("the whole log", log.lines())
 }
 
 // shapeOut carries what a shape-check control's handler saw.
