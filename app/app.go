@@ -20,6 +20,11 @@ type app interface {
 // newLogger is a seam so tests can record what NewApp logs.
 var newLogger = logger.NewService
 
+// timeoutBudget is how long a request may take. NewApp copies it once into
+// App.budget, so TimeoutMW and the sign-in callback cannot disagree; tests set
+// it before NewApp.
+var timeoutBudget = 10 * time.Second
+
 type App struct {
 	host     string
 	port     int
@@ -30,6 +35,11 @@ type App struct {
 	// isConnector reports the requests the router hands the connector; nil
 	// without an app.MCP entry.
 	isConnector func(*http.Request) bool
+	// logged and isPublic are mountPages' results, both nil in an app with no
+	// page and no app.WebSignIn entry.
+	logged   []loggedRoute
+	isPublic func(*http.Request) bool
+	budget   time.Duration
 }
 
 // creates instance of app with singletons of services and initializes router
@@ -43,6 +53,7 @@ func NewApp(
 	config ...interface{},
 ) app {
 	entry, routes := takeMCP(routes)
+	pages, webSignIn, routes := takePages(routes)
 	log := newLogger()
 
 	configs := make(map[string]interface{})
@@ -77,6 +88,8 @@ func NewApp(
 
 	router := newRouter(log, singletons, routes)
 	connector := mountConnector(router, entry, signIn, log, singletons)
+	budget := timeoutBudget
+	logged, isPublic := mountPages(router, pages, webSignIn, entry, signIn, budget, log, singletons)
 
 	app := &App{
 		logger:      log,
@@ -86,6 +99,9 @@ func NewApp(
 		inner:       mount(router, signIn),
 		signIn:      signIn,
 		isConnector: connectorMatch(router, connector),
+		logged:      logged,
+		isPublic:    isPublic,
+		budget:      budget,
 	}
 
 	app.runMigrations(models)
@@ -107,7 +123,7 @@ func (this *App) Handler() http.Handler {
 	if this.signIn != nil {
 		authMW = this.signIn.Middleware()
 	}
-	timeout := pkghttp.TimeoutMW(10 * time.Second)
+	timeout := pkghttp.TimeoutMW(this.budget)
 	if this.isConnector != nil {
 		timeout = skipConnector(this.isConnector, timeout)
 	}

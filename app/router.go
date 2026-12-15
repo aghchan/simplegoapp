@@ -2,21 +2,27 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"math"
+	"mime"
 	nethttp "net/http"
 	"net/url"
 	"os"
 	"path"
 	"reflect"
+	"regexp"
 	"runtime/debug"
 	"strings"
+	"time"
 
 	"github.com/aghchan/simplegoapp/pkg/auth"
 	"github.com/aghchan/simplegoapp/pkg/http"
 	"github.com/aghchan/simplegoapp/pkg/http/apierror"
 	"github.com/aghchan/simplegoapp/pkg/logger"
 	"github.com/aghchan/simplegoapp/pkg/mcp"
+	"github.com/aghchan/simplegoapp/pkg/pagectx"
 	"github.com/gorilla/mux"
 )
 
@@ -140,39 +146,40 @@ func takePages(routes []interface{}) ([]*pageRoute, *webSignInRoute, []interface
 	return pages, signIn, rest
 }
 
-// checkPage raises the slice-only mistakes of one app.Page entry, messages
-// 1-9 in order, and returns the entry with its prefix and methods filled in
-// and the path regexp mux builds for its template, in which variable names
-// vanish and patterns stay.
+// checkPage raises the mistakes one app.Page entry shows on its own, in a
+// fixed order: the controller's kind, the path's form, the controller's
+// methods, then its fields. It returns the entry with its prefix and methods
+// filled in and the path regexp mux builds for its template, in which
+// variable names vanish and patterns stay.
 func checkPage(entry pageRoute) (*pageRoute, string) {
-	path := entry.path
+	template := entry.path
 	v := reflect.ValueOf(entry.controller)
 	if entry.controller == nil || v.Kind() != reflect.Ptr || v.IsNil() || v.Elem().Kind() != reflect.Struct {
-		panic(fmt.Sprintf("app.Page path %s: controller must be a non-nil pointer to a struct, got %T", path, entry.controller))
+		panic(fmt.Sprintf("app.Page path %s: controller must be a non-nil pointer to a struct, got %T", template, entry.controller))
 	}
-	if !strings.HasPrefix(path, "/") {
-		panic("app.Page path " + path + " must start with /")
+	if !strings.HasPrefix(template, "/") {
+		panic("app.Page path " + template + " must start with /")
 	}
-	sample, prefix, err := splitTemplate(path)
+	sample, prefix, err := splitTemplate(template)
 	if err != nil {
-		panic("app.Page path " + path + " does not parse as a route: " + err.Error())
+		panic("app.Page path " + template + " does not parse as a route: " + err.Error())
 	}
 	// splitTemplate accepts what mux refuses, such as {} or a pattern that
 	// does not compile.
-	expr, err := mux.NewRouter().NewRoute().Path(path).GetPathRegexp()
+	expr, err := mux.NewRouter().NewRoute().Path(template).GetPathRegexp()
 	if err != nil {
-		panic("app.Page path " + path + " does not parse as a route: " + err.Error())
+		panic("app.Page path " + template + " does not parse as a route: " + err.Error())
 	}
 	for _, c := range sample {
 		if c >= 0x80 || !pagePathChar(byte(c)) {
-			panic(fmt.Sprintf("app.Page path %s holds %q, which a page path's fixed text cannot hold", path, c))
+			panic(fmt.Sprintf("app.Page path %s holds %q, which a page path's fixed text cannot hold", template, c))
 		}
 	}
 	if unclean(sample) {
-		panic("app.Page path " + path + " must be a clean path")
+		panic("app.Page path " + template + " must be a clean path")
 	}
 	if prefix == "/" {
-		panic("app.Page path " + path + " has a variable in its first segment")
+		panic("app.Page path " + template + " has a variable in its first segment")
 	}
 
 	// Methods are read on the struct value, as a path pair's are, so a
@@ -185,16 +192,16 @@ func checkPage(entry pageRoute) (*pageRoute, string) {
 		}
 	}
 	if len(methods) == 0 {
-		panic(fmt.Sprintf("app.Page path %s: %s has neither GET nor POST", path, controller.Type()))
+		panic(fmt.Sprintf("app.Page path %s: %s has neither GET nor POST", template, controller.Type()))
 	}
 	for _, name := range []string{nethttp.MethodPut, nethttp.MethodDelete, Socket} {
 		if controller.MethodByName(name).IsValid() {
-			panic(fmt.Sprintf("app.Page path %s: %s has %s; a page has only GET and POST", path, controller.Type(), name))
+			panic(fmt.Sprintf("app.Page path %s: %s has %s; a page has only GET and POST", template, controller.Type(), name))
 		}
 	}
 	checkPageFields(controller.Type())
 
-	return &pageRoute{path: path, controller: entry.controller, prefix: prefix, methods: methods}, expr
+	return &pageRoute{path: template, controller: entry.controller, prefix: prefix, methods: methods}, expr
 }
 
 // checkPageFields refuses a page or app.WebSignIn field whose type is one
@@ -221,6 +228,11 @@ func (this HealthController) GET(w http.ResponseWriter, req *http.Request) {
 }
 
 func health(w nethttp.ResponseWriter, r *nethttp.Request) {}
+
+// notFound is the answer for a path no route serves.
+func notFound(w nethttp.ResponseWriter, r *nethttp.Request) {
+	apierror.Write(w, r, apierror.NotFound("no such route"))
+}
 
 func methodNotAllowed(w nethttp.ResponseWriter, r *nethttp.Request) {
 	apierror.Write(w, r, apierror.MethodNotAllowed())
@@ -275,9 +287,7 @@ func newRouter(
 
 	addImbeddedStructs(log, singletons)
 	router := mux.NewRouter()
-	router.NotFoundHandler = nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
-		apierror.Write(w, r, apierror.NotFound("no such route"))
-	})
+	router.NotFoundHandler = nethttp.HandlerFunc(notFound)
 	router.MethodNotAllowedHandler = nethttp.HandlerFunc(methodNotAllowed)
 
 	for i := 0; i < len(pathWithControllers); {
@@ -507,6 +517,218 @@ func mount(router *mux.Router, signIn auth.Service) nethttp.Handler {
 	}
 
 	return publicPathDispatch{handlers: handlers, router: router}
+}
+
+// webCallbackPath is where WorkOS sends the browser back, on the origin of
+// auth_resource.
+const webCallbackPath = "/auth/web/callback"
+
+// maxPageBody is the most a page request's body may hold.
+const maxPageBody = 64 << 10
+
+// strictSlashSuffix ends the path regexp of a route made with StrictSlash.
+// No template writes it: fixed text is quoted and a variable's group closes
+// with a parenthesis.
+const strictSlashSuffix = "[/]?$"
+
+// mountPages mounts the pages in slice order and then the sign-in callback,
+// after every other route, so none of them takes a path an earlier route
+// serves. It returns what Handler() needs to treat their requests apart: the
+// routes as the logged path reads them, and isPublic, which reports the
+// requests the router hands one of them. With no page and no entry it only
+// checks that web sign-in and the entry go together, adds nothing and returns
+// nil, nil.
+//
+// A page stops startup when an earlier route would serve its template text
+// under one of its methods. That probe tests one path, so an earlier route
+// whose pattern rejects the template text is not seen and serves the paths
+// it matches in place of the page.
+func mountPages(
+	router *mux.Router,
+	pages []*pageRoute,
+	entry *webSignInRoute,
+	connector *mcpRoute,
+	signIn auth.Service,
+	budget time.Duration,
+	log logger.Logger,
+	singletons map[reflect.Type]reflect.Value,
+) ([]loggedRoute, func(*nethttp.Request) bool) {
+	switch {
+	case entry != nil && signIn == nil:
+		panic("app.WebSignIn requires auth.NewService in the service list")
+	case entry != nil && !signIn.WebSignInOn():
+		panic("app.WebSignIn requires auth_client_id: web sign-in is off")
+	case entry == nil && signIn != nil && signIn.WebSignInOn():
+		panic("auth_client_id is set but the routes have no app.WebSignIn entry")
+	}
+	if len(pages) == 0 && entry == nil {
+		return nil, nil
+	}
+
+	// Left on, the flag would answer /invite/<code>/ with a 301 whose
+	// Location copies the code. /health is made after every mount, so it
+	// shows a flag a mount set and left without a route.
+	strict := ""
+	_ = router.Walk(func(route *mux.Route, _ *mux.Router, _ []*mux.Route) error {
+		expr, err := route.GetPathRegexp()
+		if err == nil && strict == "" && strings.HasSuffix(expr, strictSlashSuffix) {
+			strict = expr
+		}
+		return nil
+	})
+	if strict != "" {
+		panic("StrictSlash is refused in an app with a page or the callback: route " + strict)
+	}
+
+	public := []string{"/health"}
+	if signIn != nil {
+		public = append(public, signIn.PublicPaths()...)
+	}
+
+	var logged []loggedRoute
+	mounted := map[*mux.Route]*regexp.Regexp{}
+	for _, page := range pages {
+		for _, taken := range public {
+			if page.path == taken {
+				panic("app.Page path " + page.path + " is a public path")
+			}
+		}
+		re := pathRegexp(page.path)
+		// The connector's path is reserved for every method, and its own
+		// clash check ran before the pages existed.
+		if connector != nil && re.MatchString(connector.path) {
+			panic("app.Page path " + page.path + " matches the connector path " + connector.path)
+		}
+		// The escaped form lets a route made under UseEncodedPath see the
+		// template's fixed text as written. A method mismatch is no clash: a
+		// page may share its path with an API route of another method.
+		for _, method := range page.methods {
+			probe := &nethttp.Request{
+				Method: method,
+				URL:    &url.URL{Path: page.path, RawPath: probeRaw(page.path)},
+			}
+			var m mux.RouteMatch
+			if router.Match(probe, &m) && m.MatchErr == nil {
+				panic("app.Page path " + page.path + " is already served by an earlier route for " + method)
+			}
+		}
+
+		controller := reflect.ValueOf(page.controller).Elem()
+		injectFields(log, singletons, controller)
+		for _, method := range page.methods {
+			handle := controller.MethodByName(method).Interface().(func(http.ResponseWriter, *http.Request))
+			mounted[router.Handle(page.path, pageHandler(method, handle)).Methods(method)] = re
+			log.Info("route: ", "path", page.path, "method", method)
+		}
+		route := loggedRoute{template: page.path, re: re, prefix: page.prefix}
+		if page.prefix != "" {
+			route.masked = page.prefix + "…"
+		}
+		logged = append(logged, route)
+	}
+
+	if entry != nil {
+		// As for the connector, a route that answers the path under another
+		// method counts, whatever Match returned.
+		probe := &nethttp.Request{Method: nethttp.MethodGet, URL: &url.URL{Path: webCallbackPath}}
+		var m mux.RouteMatch
+		if (router.Match(probe, &m) && m.MatchErr == nil) || m.MatchErr == mux.ErrMethodMismatch {
+			panic(webCallbackPath + " is already answered by a route on the router")
+		}
+		injectFields(log, singletons, reflect.ValueOf(entry.result).Elem())
+		callback := marked(signIn.WebCallback(entry.result.(auth.WebSignInResult), budget))
+
+		re := pathRegexp(webCallbackPath)
+		mounted[router.Handle(webCallbackPath, callback).Methods(nethttp.MethodGet)] = re
+		log.Info("route: ", "path", webCallbackPath, "method", nethttp.MethodGet)
+		logged = append(logged, loggedRoute{template: webCallbackPath, re: re})
+	}
+
+	// The matched route is compared by identity, so an earlier route that
+	// wins the match is never public; the decoded path must match too, so an
+	// encoded slash in a variable is not public either.
+	isPublic := func(r *nethttp.Request) bool {
+		if unclean(r.URL.Path) {
+			return false
+		}
+		var m mux.RouteMatch
+		if !router.Match(r, &m) || m.MatchErr != nil {
+			return false
+		}
+		re, ok := mounted[m.Route]
+		return ok && re.MatchString(r.URL.Path)
+	}
+	return logged, isPublic
+}
+
+// pathRegexp is the regexp mux builds for a page template, which takePages
+// has already parsed, or for the callback path.
+func pathRegexp(template string) *regexp.Regexp {
+	expr, err := mux.NewRouter().NewRoute().Path(template).GetPathRegexp()
+	if err != nil {
+		panic("app.Page path " + template + " does not parse as a route: " + err.Error())
+	}
+	re, err := regexp.Compile(expr)
+	if err != nil {
+		panic("app.Page path " + template + " does not parse as a route: " + err.Error())
+	}
+	return re
+}
+
+// marked runs next with the page mark on the request's context, so no paid
+// call runs on a request that needed no token.
+func marked(next nethttp.Handler) nethttp.Handler {
+	return nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+		next.ServeHTTP(w, r.WithContext(pagectx.Mark(r.Context())))
+	})
+}
+
+// pageHandler serves one method of a page. Every request's body is capped at
+// maxPageBody, GET included, so r.FormValue cannot buffer a large multipart
+// body. A POST's form is parsed before h runs, into r.PostForm, which is
+// never nil; each refusal's detail is fixed text, never built from the
+// request.
+func pageHandler(method string, h func(http.ResponseWriter, *http.Request)) nethttp.Handler {
+	return marked(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+		if method == nethttp.MethodPost && r.ContentLength > maxPageBody {
+			apierror.Write(w, r, apierror.TooLarge("request body too large"))
+			return
+		}
+		r.Body = nethttp.MaxBytesReader(w, r.Body, maxPageBody)
+		if method != nethttp.MethodPost {
+			h(w, r)
+			return
+		}
+
+		body, err := io.ReadAll(r.Body)
+		var tooLarge *nethttp.MaxBytesError
+		switch {
+		case errors.As(err, &tooLarge):
+			apierror.Write(w, r, apierror.TooLarge("request body too large"))
+			return
+		case err != nil:
+			apierror.Write(w, r, apierror.Invalid("malformed form body"))
+			return
+		}
+		r.PostForm = url.Values{}
+		// A button with no fields posts nothing, whatever its Content-Type.
+		if len(body) == 0 {
+			h(w, r)
+			return
+		}
+		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if err != nil || mediaType != "application/x-www-form-urlencoded" {
+			apierror.Write(w, r, apierror.UnsupportedMedia("form body must be application/x-www-form-urlencoded"))
+			return
+		}
+		form, err := url.ParseQuery(string(body))
+		if err != nil {
+			apierror.Write(w, r, apierror.Invalid("malformed form body"))
+			return
+		}
+		r.PostForm = form
+		h(w, r)
+	}))
 }
 
 func addImbeddedStructs(logger logger.Logger, singletonsByType map[reflect.Type]reflect.Value) {
