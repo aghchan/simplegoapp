@@ -155,7 +155,11 @@ func TestM10Slots(t *testing.T) {
 	if r := decodeCall(t, c.post("F", toolCall("boom", `{"mode":""}`))); !r.IsError || r.Text != "internal error" {
 		t.Fatalf("boom: %+v", r)
 	}
-	eventually(t, "all slots released", func() bool { return totalSlots(c) == 0 })
+	// A place is dropped a little after its slot, so wait for both.
+	eventually(t, "all slots and places released", func() bool {
+		slots, by, readers, readersBy := c.inner.limits.snapshot()
+		return slots == 0 && len(by) == 0 && readers == 0 && len(readersBy) == 0
+	})
 	slots, by, readers, readersBy := c.inner.limits.snapshot()
 	if slots != 0 || len(by) != 0 || readers != 0 || len(readersBy) != 0 {
 		t.Fatalf("snapshot = %d %v %d %v", slots, by, readers, readersBy)
@@ -165,15 +169,24 @@ func TestM10Slots(t *testing.T) {
 func TestM3SchemaFailureTakesNoSlot(t *testing.T) {
 	c := newConnector(t, blockTool(), echoTool())
 	newRelease(t, c)
-	// 7, not 8: each blocked call also holds one of A's 8 reader places.
+	// A holds 7, not 8: each blocked call also holds one of A's 8 reader
+	// places. The others fill the instance to 32, so a call from A that took a
+	// slot before the schema check would be answered busy.
 	startBlocked(t, c, c.h, "A", 7)
+	startBlocked(t, c, c.h, "B", 8)
+	startBlocked(t, c, c.h, "C", 8)
+	startBlocked(t, c, c.h, "D", 8)
+	startBlocked(t, c, c.h, "E", 1)
+	if n := totalSlots(c); n != 32 {
+		t.Fatalf("slots = %d", n)
+	}
 
 	r := decodeCall(t, c.post("A", toolCall("echo", `{"nested":{"flag":true}}`)))
 	if !r.IsError || r.Text == "" || r.Text == busyText {
 		t.Fatalf("missing text: %+v", r)
 	}
-	if n := slotsHeld(c, "A"); n != 7 {
-		t.Fatalf("A slots = %d", n)
+	if n, total := slotsHeld(c, "A"), totalSlots(c); n != 7 || total != 32 {
+		t.Fatalf("A slots = %d, total %d", n, total)
 	}
 }
 
