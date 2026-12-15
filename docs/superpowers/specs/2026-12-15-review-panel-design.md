@@ -513,3 +513,5 @@ Round 3:
 
 Round 4:
 - FUN-22 partial.json is not keyed by the case files, so a resume after a case edit mixes old and new scores: revised Fit with existing features, Failure and rollback
+
+Quorum: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear on revision 6
