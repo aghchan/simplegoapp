@@ -1423,9 +1423,9 @@ func TestM14DecodesItself(t *testing.T) {
 					t.Fatalf("D1 and D2 methods called %d times", n)
 				}
 			}},
-		// No call: the schema requires D1's a, so it refuses {"o":{"n":"x"}}.
+		// The design's body {"o":{"n":"x"}} is refused by the schema: D1's a is required.
 		{"control own method embedding D1", shapeTool(func(in shOwnDIn) string { return in.O.raw }),
-			"o", []string{"a", "n"}, "", "", nil},
+			"o", []string{"a", "n"}, `{"o":{"a":"y","n":"x"}}`, `{\"a\":\"y\",\"n\":\"x\"}`, nil},
 	}
 	for _, c := range controls {
 		t.Run(c.name, func(t *testing.T) {
@@ -1444,9 +1444,6 @@ func TestM14DecodesItself(t *testing.T) {
 				if got := toolRequired(t, h, token, c.prop); !slices.Equal(got, c.required) {
 					t.Fatalf("%s required = %v, want %v", c.prop, got, c.required)
 				}
-			}
-			if c.args == "" {
-				return
 			}
 			w := mcpPost(h, "/mcp", callBody("t", c.args), token)
 			expectStatus(t, w, 200, "tools/call t")
