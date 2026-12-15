@@ -23,8 +23,9 @@ Owner's one-time setup: claude.ai → Customize → Plugins → Add → Add mark
   `NewService` constructor whose params declare its dependencies → add the
   constructor to the service slice in main.go. See domain/CLAUDE.md.
 - **New connector tool:** a tool set in `app/tool/<name>/` → `mcp.NewTool`
-  per tool → register with `app.MCP` in main.go's routes, beside
-  `auth.NewService`. Never import the SDK. See app/tool/CLAUDE.md.
+  per tool → register with `app.MCP` in main.go's routes, with
+  `auth.NewService` in the service slice. Never import the SDK. See
+  app/tool/CLAUDE.md.
 
 ## Architecture rules
 

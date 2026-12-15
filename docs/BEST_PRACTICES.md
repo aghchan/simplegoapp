@@ -214,6 +214,18 @@ environment holds production's.
 **Every host sets `ENV=PRODUCTION`.** Without it the app reads `local.yml`,
 which is never deployed, and panics with `loading config file`.
 
+**A host that serves a connector** (`app.MCP`) has at least 512 MiB of memory
+and sets `GOMEMLIMIT=400MiB` in its environment, beside `ENV=PRODUCTION`. Go's
+runtime reads the variable at startup, so there is no config key; with it the
+collector works harder as the heap nears 400 MiB instead of letting it grow
+toward the host's limit, and the rest of the 512 MiB is for what Go does not
+count, such as the binary. With `ENV=PRODUCTION`, an app with an `app.MCP`
+entry and no memory limit panics at startup with `app.MCP in production
+requires a memory limit: set GOMEMLIMIT=400MiB`. A limit above what the host
+has cannot be seen from inside the process, so the host's size is checked
+where the host is chosen. Before such an app deploys, it measures its own
+tools with `mcptest.RequestHeap` (§5, "Connector tools").
+
 **Listen address**: `main.go` calls `app.ListenAddr("localhost", 8080)`, which
 reads `HOST` and `PORT` (a set, non-empty variable replaces its default; `PORT`
 must be decimal digits only, from 1 to 65535, so `+80` is refused). A bad
@@ -261,7 +273,9 @@ out via `this.Respond(w, r, status, v)` (JSON by default, negotiated by
 `application/problem+json` with a stable `code`. Unmatched routes and wrong
 methods also return problems (the router installs 404/405 handlers). Every
 route gets request IDs, panic recovery, request logging, timeouts, CORS,
-and the auth hook automatically. Validation belongs at the edge: generated
+and the auth hook automatically. (The connector's timeout is `pkg/mcp`'s:
+its requests skip `TimeoutMW`, and `pkg/mcp` cuts them at 10 s with
+`pkghttp.Buffered` inside its reader place.) Validation belongs at the edge: generated
 code binds but does not validate, so controllers enforce the contract's
 constraints (see the limit clamp and sku/quantity checks in the reference);
 domain services own only invariants that must hold for every caller.
@@ -361,9 +375,23 @@ with the 10 s deadline, and must return when it is done.
 **Bounds a caller can hit.** A call that finds no free slot (32 running calls
 per instance, 8 per subject) gets `connector busy, try again`, and a result
 whose JSON is over 256 KiB gets `result too large`; both are tool results with
-`isError: true`. A request body over 256 KiB gets `413`, and a request that
-finds no reader place free (64 per instance, 8 per subject) gets `503`
-`connector busy` with `Retry-After: 1`.
+`isError: true`. A request body over 256 KiB gets `413` `request body too
+large`, and one over 8,192 JSON values or 32 levels deep `413` `request body
+too complex`. A body with anything after its first JSON value gets `400`
+`request body is not one JSON value`, and a batch `400` `batches are not
+supported`. A request that finds no reader place free (40 per instance, 8 per
+subject) gets `503` `connector busy` with `Retry-After: 1`, and one still in
+progress 10 s after its place was taken gets `504` `request timed out`. See
+[pkg/mcp/CLAUDE.md](../pkg/mcp/CLAUDE.md).
+
+**Memory, before deploying.** Each JSON value in the arguments can fill a
+whole element of a slice or map, so keep elements small and put optional parts
+behind a pointer field. An app with a connector runs, as part of its
+acceptance and before it deploys, `mcptest.RequestHeap` over
+`mcptest.Heaviest`'s bodies for every tool, in a test binary of its own, and
+holds `Heap.Bound()` to at most 400 MiB (the `GOMEMLIMIT` of §4). `Heaviest`
+refuses a tool whose `In` holds a type that decodes itself; pass that tool's
+bodies as `given` ([pkg/mcp/mcptest/CLAUDE.md](../pkg/mcp/mcptest/CLAUDE.md)).
 
 ### Verb-convention controllers (websockets and out-of-contract routes)
 
@@ -625,6 +653,9 @@ change:
 4. Add the set to the `app.MCP(path, info, ...)` entry in `routes` in
    `main.go`, creating the entry if there is none, with `auth.NewService` in
    the service slice.
+5. Before deploying, measure the tools with `mcptest.RequestHeap` over
+   `mcptest.Heaviest`'s bodies and hold `Heap.Bound()` to at most 400 MiB;
+   the host sets `GOMEMLIMIT=400MiB` (§4).
 
 **A new third-party integration**
 

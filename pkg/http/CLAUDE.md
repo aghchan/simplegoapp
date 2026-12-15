@@ -74,7 +74,12 @@ keep their status; unknown errors are logged with request ID and masked as
   writes the `500` problem `Recover` writes) or `panic after timeout`, each
   with `request_id`, `panic_type` (`%T`) and `stack` (at most 32 frames, one
   `<function> <file>:<line>` a line), never the value. `http.ErrAbortHandler`
-  before the cut is raised again in both modes.
+  before the cut is raised again in both modes; after the cut it is dropped
+  in both, and with a log it writes no line.
+- `Buffered`'s cut is the context's end, not only the timer: when the
+  handler returns with its context already done (the deadline passed, or the
+  client went away), that is the cut, even if the handler returned first,
+  and the answer is the `504`, not what the handler buffered.
 - `afterBuffered` is a test hook, nil in production. Only the package's
   `TestMain` writes it, once, before `m.Run()`; a test never does. A test that
   waits on it registers a run (`newRun`) and tags its request with it.

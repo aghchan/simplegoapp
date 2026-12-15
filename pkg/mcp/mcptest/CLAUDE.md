@@ -16,11 +16,14 @@ its acceptance, before it deploys, and holds `Heap.Bound()` (2 × 40 ×
 - It first runs startup's `In` checks (`internal/shape`'s `Check`) and fails
   the test with startup's own message on a mistake.
 - The body rule: one `values` body per slice and map reached from `In`
-  through struct fields, pointers and arrays (at most 32), each filled with
-  its element's smallest valid value up to 8,192 values or 256 KiB, named by
-  a `Path` such as `a[0].s`; one `string` body for the first string field,
-  shallowest first, filled with `\"`. An `In` with neither gets its smallest
-  valid value as `values`.
+  through struct fields, pointers and arrays, each filled with its element's
+  smallest valid value up to 8,192 values or 256 KiB, named by a `Path` such
+  as `a[0].s`; one `string` body for the first string field, shallowest
+  first, filled with `\"`. An `In` with neither gets its smallest valid value
+  as `values`. Only a `values` body for a slice or map has a `Path`.
+- A slice or map is recorded only if its filled body stays within 32 levels;
+  a deeper one gets no body. More than 32 recorded fail the test with
+  `mcptest: tool <name> In has more than 32 slices and maps; pass the bodies for it as given`.
 - A map key, element or required field that decodes itself, read through
   pointers and arrays, fails the test with
   `mcptest: tool <name> In <path> holds <type>, which decodes itself; pass the bodies for it as given`.
@@ -51,10 +54,13 @@ its acceptance, before it deploys, and holds `Heap.Bound()` (2 × 40 ×
   count reads 40.
 - Every body must reach the handler (`mcptest: tool <name> <rule> body did not reach the handler: status <code>`),
   and the worst body's calls must succeed. A hold armed over calls that
-  never reach `Result` cannot fill. When any of the 32 answers is not a 200
-  (a 200 is written only after its call has left `Result`), `RequestHeap`
-  sends one more call of the worst body every 100 ms, up to 32, until the held
-  handlers are released, and fails: with the 40-places message when the 40
+  never reach `Result` cannot fill. A 200 is written only once its call has
+  left `Result` or never reached it (a tool error is a 200 too); a call that
+  never reaches it leaves the hold short, and the handlers parked there are
+  answered by the cut's 504. So when all 32 answers are 200s no handler is
+  left waiting. When any is not a 200, `RequestHeap` sends one more call of
+  the worst body every 100 ms, up to 32, until the held handlers are
+  released, and fails: with the 40-places message when the 40
   were never counted, or with
   `mcptest: tool <name> <rule> body: with every place held, the 32 held calls did not all return a result within 10s`
   when they were. If those calls fail too, the held handlers stay parked and
