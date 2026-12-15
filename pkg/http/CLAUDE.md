@@ -89,3 +89,13 @@ keep their status; unknown errors are logged with request ID and masked as
   and every log line, so an unchecked value would be a log-injection and
   reflection channel.
 - Recover never rewrites a committed response and re-panics ErrAbortHandler.
+- Seven sites read the logged path (`pagectx.LogPath`) first. Without one,
+  each is unchanged. With one: `RequestLogger`'s `path` is the logged path
+  (else `r.URL.Path`); `Controller`'s five lines (`Upgrade`, `ParseParams`,
+  `ParseBody`, `Respond`, `Problem`) keep only their message, `path` as the
+  logged path (else `req.RequestURI`) and `err_type` (`%T`), plus
+  `request_id` for `Problem`, dropping `err`/`error`, `params` and `body`;
+  `apierror.Write` omits `instance` (else `r.URL.Path`); `Recover` logs
+  `stack` and `request_id`, and `panic` only for a `runtime.Error`. So a
+  route under a page's path, an API route included, loses its address and
+  its error text in logs.
