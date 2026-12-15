@@ -85,7 +85,9 @@ func TestW19ExchangeLimit(t *testing.T) {
 
 		start := time.Now()
 		result, rec := another(t, ft, testCode)
-		if took := time.Since(start); took > time.Second {
+		// Half the exchange deadline: a return that waited for a slot would
+		// take the whole of it.
+		if took := time.Since(start); took > ft.svc.deadlines.exchange/2 {
 			t.Fatalf("the fifth return took %v, want an answer at once", took)
 		}
 		wantAnswer(t, rec, "/failed")
