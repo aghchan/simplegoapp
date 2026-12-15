@@ -52,15 +52,22 @@ type Service interface {
 	BeginWebSignIn(w http.ResponseWriter, r *http.Request, data string) error
 	// WebSignInOn reports whether auth_client_id is set.
 	WebSignInOn() bool
+	// WebCallback is the handler for GET /auth/web/callback: it ends each
+	// flow in one call to result and answers 303 to the path result
+	// returns. budget is the request's TimeoutMW budget; the callback's
+	// deadlines are 5 s, budget - 2 s and budget - 1 s from its start. It
+	// panics, when called, on a budget under 8 s or with web sign-in off.
+	WebCallback(result WebSignInResult, budget time.Duration) http.Handler
 }
 
 type service struct {
 	settings
 	logger logger.Logger
 
-	now     func() time.Time
-	timeout time.Duration
-	rand    io.Reader // state, verifier and nonces; crypto/rand.Reader in production
+	now       func() time.Time
+	timeout   time.Duration
+	rand      io.Reader          // state, verifier and nonces; crypto/rand.Reader in production
+	deadlines *callbackDeadlines // nil in production; tests in package auth replace the derived deadlines
 
 	keysMu      sync.RWMutex
 	keys        map[string]any // kid -> *rsa.PublicKey or *ecdsa.PublicKey

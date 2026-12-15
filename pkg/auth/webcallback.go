@@ -1,0 +1,327 @@
+package auth
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"runtime"
+	"strings"
+	"time"
+
+	pkghttp "github.com/aghchan/simplegoapp/pkg/http"
+)
+
+const (
+	minCallbackBudget = 8 * time.Second
+	stateLength       = 43 // base64url of 32 bytes, unpadded
+	maxCode           = 512
+	maxLoggedError    = 64
+	maxExchangeAnswer = 65536
+)
+
+// callbackDeadlines are the callback's three deadlines, each measured from
+// the callback's start.
+type callbackDeadlines struct {
+	exchange, signedIn, failed time.Duration
+}
+
+// webDeadlines derives the deadlines from the request's TimeoutMW budget, so
+// that SignedIn and then Failed each end before TimeoutMW answers 504.
+func webDeadlines(budget time.Duration) callbackDeadlines {
+	return callbackDeadlines{
+		exchange: 5 * time.Second,
+		signedIn: budget - 2*time.Second,
+		failed:   budget - time.Second,
+	}
+}
+
+func (this *service) WebCallback(result WebSignInResult, budget time.Duration) http.Handler {
+	if budget < minCallbackBudget {
+		panic("auth: WebCallback budget must be at least 8s")
+	}
+	// Checked here, at startup, because openFlow's cipher panics on the nil
+	// key web sign-in off leaves.
+	if !this.WebSignInOn() {
+		panic("auth: WebCallback needs auth_client_id")
+	}
+	deadlines := webDeadlines(budget)
+	if this.deadlines != nil {
+		deadlines = *this.deadlines
+	}
+	return &callback{service: this, result: result, deadlines: deadlines}
+}
+
+type callback struct {
+	*service
+	result    WebSignInResult
+	deadlines callbackDeadlines
+}
+
+func (this *callback) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// The contexts keep the request's values, the page mark among them, but
+	// not its cancellation: a browser that leaves after WorkOS consumed the
+	// code must not cut SignedIn off.
+	run := callbackRun{
+		callback: this,
+		start:    time.Now(),
+		base:     context.WithoutCancel(r.Context()),
+		id:       r.Context().Value(pkghttp.RequestIDKey),
+	}
+	path := run.end(w, r)
+	if !safeReturnPath(path) {
+		this.logger.Error("auth: web sign-in returned an unsafe path", "request_id", run.id)
+		path = "/"
+	}
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	// Set directly: http.Redirect would clean the path and add a body.
+	w.Header().Set("Location", path)
+	w.WriteHeader(http.StatusSeeOther)
+}
+
+// callbackRun is one request to the callback.
+type callbackRun struct {
+	*callback
+	start time.Time
+	base  context.Context
+	id    any // the request id, for log lines
+}
+
+// end runs the callback's steps in the design's order and returns the path
+// the app chose.
+func (this callbackRun) end(w http.ResponseWriter, r *http.Request) string {
+	f, reason := this.readFlow(r)
+	if reason != "" {
+		this.logger.Info("auth: web sign-in flow cookie refused", "reason", reason, "request_id", this.id)
+		clearFlowCookie(w)
+		return this.failed(FailExpired, "")
+	}
+
+	// A return that does not prove it belongs to this browser leaves the
+	// cookie alone, so a forged return cannot end a real flow.
+	query := r.URL.Query()
+	states := query["state"]
+	want := base64.RawURLEncoding.EncodeToString(f.state[:])
+	if len(states) != 1 || len(states[0]) != stateLength || subtle.ConstantTimeCompare([]byte(states[0]), []byte(want)) != 1 {
+		this.logger.Info("auth: web sign-in state does not match", "request_id", this.id)
+		return this.failed(FailExpired, "")
+	}
+
+	clearFlowCookie(w)
+	if errs, ok := query["error"]; ok {
+		this.logger.Info("auth: web sign-in denied", "error", loggedError(errs[0]), "request_id", this.id)
+		return this.failed(FailDenied, f.data)
+	}
+
+	codes := query["code"]
+	if len(codes) != 1 || len(codes[0]) < 1 || len(codes[0]) > maxCode {
+		this.logger.Info("auth: web sign-in return has no usable code", "request_id", this.id)
+		return this.failed(FailExpired, f.data)
+	}
+
+	ctx, cancel := context.WithDeadline(this.base, this.start.Add(this.deadlines.exchange))
+	subject, failure := this.exchange(ctx, codes[0], base64.RawURLEncoding.EncodeToString(f.verifier[:]))
+	cancel()
+	if failure != "" {
+		return this.failed(failure, f.data)
+	}
+
+	path, ok := this.signedIn(Identity{Subject: subject}, f.data)
+	if !ok {
+		return this.failed(FailUnavailable, f.data)
+	}
+	return path
+}
+
+// readFlow opens the request's flow cookie. The reason is "" on success,
+// else the word logged: missing, too large, tampered, old version or
+// expired.
+func (this callbackRun) readFlow(r *http.Request) (flow, string) {
+	cookie, err := r.Cookie(flowCookieName)
+	if err != nil {
+		return flow{}, "missing"
+	}
+	return this.openFlow(cookie.Value)
+}
+
+// loggedError is the error parameter as logged: itself when it is 1-64
+// bytes of [a-z_], else other, since anything else could carry text an
+// attacker chose.
+func loggedError(value string) string {
+	if len(value) < 1 || len(value) > maxLoggedError {
+		return "other"
+	}
+	for i := 0; i < len(value); i++ {
+		if c := value[i]; (c < 'a' || c > 'z') && c != '_' {
+			return "other"
+		}
+	}
+	return value
+}
+
+// exchangeRequest is the authenticate body WorkOS takes.
+type exchangeRequest struct {
+	ClientID     string `json:"client_id"`
+	ClientSecret string `json:"client_secret"`
+	GrantType    string `json:"grant_type"`
+	Code         string `json:"code"`
+	CodeVerifier string `json:"code_verifier"`
+}
+
+// exchangeAnswer holds the one field read from WorkOS's answer: the tokens
+// and the profile are never decoded.
+type exchangeAnswer struct {
+	User struct {
+		ID string `json:"id"`
+	} `json:"user"`
+}
+
+// exchange trades code for the WorkOS user id. It is the one call to WorkOS,
+// and reason is "" on success. It logs the status and a fixed word for the
+// error, never the error's text or the answer.
+func (this *service) exchange(ctx context.Context, code, verifier string) (subject string, reason FailReason) {
+	// Marshal cannot fail on a struct of strings.
+	body, _ := json.Marshal(exchangeRequest{
+		ClientID:     this.clientID,
+		ClientSecret: this.apiKey,
+		GrantType:    "authorization_code",
+		Code:         code,
+		CodeVerifier: verifier,
+	})
+	header := pkghttp.Header{
+		"Content-Type": {"application/json"},
+		"Accept":       {"application/json"},
+	}
+	status, _, answer, err := pkghttp.PostBytes(ctx, this.workosBaseURL+"/user_management/authenticate", header, body, maxExchangeAnswer)
+
+	// The status is read first: PostBytes returns it beside an error once
+	// the headers arrived, and a 4xx means the code is spent whatever its
+	// body did.
+	switch {
+	case status >= 200 && status < 300 && err == nil:
+		var decoded exchangeAnswer
+		if json.Unmarshal(answer, &decoded) == nil && decoded.User.ID != "" {
+			return decoded.User.ID, ""
+		}
+		reason = FailUnavailable
+	case status >= 400 && status < 500:
+		reason = FailExpired
+	default:
+		reason = FailUnavailable
+	}
+
+	kv := []interface{}{"request_id", ctx.Value(pkghttp.RequestIDKey)}
+	if status != 0 {
+		kv = append(kv, "status", status)
+	}
+	if err != nil {
+		kv = append(kv, "error_class", errorClass(err))
+	}
+	this.logger.Warn("auth: web sign-in exchange failed", kv...)
+	return "", reason
+}
+
+// errorClass is PostBytes's error as a fixed word.
+func errorClass(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return "ended"
+	case errors.Is(err, pkghttp.ErrNotSent):
+		return "not sent"
+	case errors.Is(err, pkghttp.ErrTooLarge):
+		return "too large"
+	default:
+		return "failed"
+	}
+}
+
+// signedIn calls SignedIn and reports whether it succeeded: no error, no
+// panic, and its context still live when it returned.
+func (this callbackRun) signedIn(who Identity, data string) (path string, ok bool) {
+	ctx, cancel := context.WithDeadline(this.base, this.start.Add(this.deadlines.signedIn))
+	defer cancel()
+	defer func() {
+		if p := recover(); p != nil {
+			this.logPanic("auth: web sign-in SignedIn panicked", p)
+			path, ok = "", false
+		}
+	}()
+
+	path, err := this.result.SignedIn(ctx, who, data)
+	if err != nil || ctx.Err() != nil {
+		// The app's error text can hold anything; only the fixed phrase is
+		// logged.
+		this.logger.Error("auth: web sign-in SignedIn failed", "request_id", this.id)
+		return "", false
+	}
+	return path, true
+}
+
+// failed calls Failed; a panic in it answers /.
+func (this callbackRun) failed(reason FailReason, data string) (path string) {
+	ctx, cancel := context.WithDeadline(this.base, this.start.Add(this.deadlines.failed))
+	defer cancel()
+	defer func() {
+		if p := recover(); p != nil {
+			this.logPanic("auth: web sign-in Failed panicked", p)
+			path = "/"
+		}
+	}()
+	return this.result.Failed(ctx, reason, data)
+}
+
+// logPanic logs msg, with the panic value only when it is a runtime.Error,
+// whose text is the runtime's own; any other value can carry the app's data.
+func (this callbackRun) logPanic(msg string, p any) {
+	kv := []interface{}{"request_id", this.id}
+	if _, isRuntime := p.(runtime.Error); isRuntime {
+		kv = append(kv, "panic", p)
+	}
+	this.logger.Error(msg, kv...)
+}
+
+// clearFlowCookie clears the flow cookie with the attributes it was set with.
+func clearFlowCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     flowCookieName,
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+// safeReturnPath reports whether p, the app's path with its query, is a path
+// on this site that no browser reads as another origin: url.Parse finds no
+// scheme or host; every raw byte is 0x21-0x7e; it percent-decodes, to no
+// byte below 0x20 and no 0x7f; and both forms start with exactly one / and
+// hold no \.
+func safeReturnPath(p string) bool {
+	u, err := url.Parse(p)
+	if err != nil || u.Scheme != "" || u.Host != "" {
+		return false
+	}
+	for i := 0; i < len(p); i++ {
+		if p[i] < 0x21 || p[i] > 0x7e {
+			return false
+		}
+	}
+	decoded, err := url.PathUnescape(p)
+	if err != nil {
+		return false
+	}
+	for i := 0; i < len(decoded); i++ {
+		if decoded[i] < 0x20 || decoded[i] == 0x7f {
+			return false
+		}
+	}
+	return oneLeadingSlash(p) && oneLeadingSlash(decoded)
+}
+
+func oneLeadingSlash(p string) bool {
+	return strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "//") && !strings.Contains(p, `\`)
+}
