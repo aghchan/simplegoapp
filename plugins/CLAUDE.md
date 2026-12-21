@@ -16,3 +16,4 @@
 - The template's `## ` headings and its `Panel: <prefixes>. Why: <reason>` line are an interface shared with `.basetobase/patrol/granite-chief.md`, and the lenses cite the headings by exact text. Change them together.
 - rules.md's plan-file lines (the header and the `**Spec:**` forms) are an interface with basetobase/forwarder/src/plan-rules.ts, held by basetobase/forwarder/test/plan-rules.test.ts. Change them together.
 - CI job `plugin` runs `claude plugin validate --strict` on the marketplace and on each plugin. Run both before committing.
+- A PR that changes `_challenge.md` or the system-design skill's Sweep section commits a new `testdata/panel-eval/result.json` from the project skill `panel-eval`; a change to one lens may.
