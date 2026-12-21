@@ -259,12 +259,12 @@ Output:
 - [ ] **Step 4: Write `testdata/precheck/clean.md`.** The subject is the builder's by the design; this plan pins one so the gaps below have a home **(planner's ruling)**: a made-up full design, "Request body limit", that adds a config key `maxBodyBytes` and a middleware `LimitBody` in `pkg/http`. Requirements:
   - Line 1 is `# Request body limit — Design (a pre-check fixture, not a design)`. The header is `- Size: full`, `- Status: in review`, `- From: testdata/precheck, plan 2026-12-21-design-shapes-s1`.
   - All 16 template headings, in the template's order. Under "Design review", only `Panel: GOAL, BLD, QLT, INF, FUN, SCL, SEC. Why: full design; no screen.`
-  - "Fit with existing features" holds two elements in the element shape, `**maxBodyBytes** (in config.yml)` and `**LimitBody** (in pkg/http)`, each with all eight fields. The default is 1 MiB (1,048,576 bytes), stated once, in `maxBodyBytes`'s Is field; every other section refers to "`maxBodyBytes`'s default". An over-limit body gets `413`.
+  - "Fit with existing features" holds two elements in the element shape, `**maxBodyBytes** (in config.yml)` and `**LimitBody** (in pkg/http)`, each with all eight fields. The default is 1 MiB (1,048,576 bytes), stated once in `clean.md`, in `maxBodyBytes`'s Is field; every other place refers to "`maxBodyBytes`'s default". An over-limit body gets `413`.
   - "How we'll know it works" defines tests `T1` and `T2`; every Does and Fails line names one of them.
   - Every number shows its working or names its row. Every claim about existing code cites a `file:line` that exists in this worktree (check each with `sed -n '<n>p' <file>`); every outside fact carries a URL and `read 2026-12-21`.
   - "Decisions" holds one **(owner)** line and one **(designer's call)** with Why, Over and Accepts.
   - A section with nothing to say reads `None, because <a real reason>`. No `>` line and no `<placeholder>` anywhere.
-  - Keep it short: about 80 lines.
+  - Keep it short: about 100 lines.
 
 - [ ] **Step 5: Write `testdata/precheck/seeded.md`.** Copy `clean.md`, then seed exactly these nine gaps, one per finding line, and no other:
 
@@ -445,7 +445,7 @@ package standard
 
 - [ ] **Step 2: Run 2.** The same prompt with `Design: /home/user/sga-shapes/testdata/precheck/clean.md`. Expected: `[]`.
 
-- [ ] **Step 3: Run 3.** The Run 1 prompt with `Changed: Fit with existing features`. Expected: the stale-text finding in "Failure and rollback" (row 8), and no field, decision-line, number, citation or test-id finding outside "Fit with existing features": none for rows 2, 4, 5 and 6. Rows 1 and 7 (inside the named section) and rows 3 and 9 (checked across the whole design) may appear.
+- [ ] **Step 3: Run 3.** The Run 1 prompt with `Changed: Fit with existing features`. Expected: the stale-text finding in "Failure and rollback" (row 8), and no field, decision-line, number, citation or test-id finding outside "Fit with existing features": none for rows 2, 4, 5 and 6. Rows 1, 3 and 7 (inside the named section) may appear; row 9's guide line is outside it and is not a stale-text or stated-twice finding.
 
 - [ ] **Step 4: On a miss, fix the fixture and run again.** A run that returns something other than one JSON array is dispatched once more, as the skill's own rule says. A run that misses its expectation: change the fixture text so the gap is plainer or the clean text cleaner, rerun `go test ./plugins/standard -count=1`, commit as `test: sharpen the pre-check fixtures`, and repeat all three runs. After three fixture changes with a run still missing, stop and take it to the owner: the checklist cannot change in this PR.
 
