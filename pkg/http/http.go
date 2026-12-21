@@ -16,6 +16,7 @@ import (
 
 	"github.com/aghchan/simplegoapp/pkg/http/apierror"
 	"github.com/aghchan/simplegoapp/pkg/logger"
+	"github.com/aghchan/simplegoapp/pkg/pagectx"
 	"github.com/gorilla/schema"
 	"github.com/gorilla/websocket"
 )
@@ -276,9 +277,25 @@ type Controller struct {
 	Logger logger.Logger
 }
 
+// logTypeOnly logs msg at Error with req's logged path and err's type, then
+// kv, and reports whether req has a logged path; without one it logs nothing.
+// A logged-path request's address, query, body and error text can hold a
+// page's capability, so its lines carry none of them.
+func (this Controller) logTypeOnly(req *http.Request, msg string, err error, kv ...interface{}) bool {
+	path, ok := pagectx.LogPath(req.Context())
+	if !ok {
+		return false
+	}
+	this.Logger.Error(msg, append([]interface{}{"path", path, "err_type", fmt.Sprintf("%T", err)}, kv...)...)
+	return true
+}
+
 func (this Controller) Upgrade(w http.ResponseWriter, req *http.Request) (*websocket.Conn, chan []byte, error) {
 	conn, err := upgrader.Upgrade(w, req, nil)
 	if err != nil {
+		if this.logTypeOnly(req, "upgrading to socket", err) {
+			return nil, nil, err
+		}
 		this.Logger.Error(
 			"upgrading to socket",
 			"error", err,
@@ -334,6 +351,9 @@ func (this Controller) ParseParams(req *Request, obj interface{}) error {
 	decoder := schema.NewDecoder()
 	err := decoder.Decode(obj, req.URL.Query())
 	if err != nil {
+		if this.logTypeOnly(req, "parsing query params", err) {
+			return err
+		}
 		this.Logger.Error(
 			"parsing query params",
 			"err", err,
@@ -350,6 +370,9 @@ func (this Controller) ParseParams(req *Request, obj interface{}) error {
 func (this Controller) ParseBody(req *Request, obj interface{}) error {
 	err := json.NewDecoder(req.Body).Decode(obj)
 	if err != nil {
+		if this.logTypeOnly(req, "parsing payload", err) {
+			return err
+		}
 		this.Logger.Error(
 			"parsing payload",
 			"err", err,
@@ -393,7 +416,9 @@ func (this Controller) Respond(w ResponseWriter, req *Request, status int, v int
 	w.Header().Set("Content-Type", codec.MediaType())
 	w.WriteHeader(status)
 	if err := codec.Encode(w, v); err != nil {
-		this.Logger.Error("encoding response", "err", err, "path", req.RequestURI)
+		if !this.logTypeOnly(req, "encoding response", err) {
+			this.Logger.Error("encoding response", "err", err, "path", req.RequestURI)
+		}
 	}
 }
 
@@ -401,12 +426,13 @@ func (this Controller) Respond(w ResponseWriter, req *Request, status int, v int
 // being masked as generic 500s.
 func (this Controller) Problem(w ResponseWriter, req *Request, err error) {
 	e := &apierror.Error{}
-	if !errors.As(err, &e) {
+	requestID := req.Context().Value(RequestIDKey)
+	if !errors.As(err, &e) && !this.logTypeOnly(req, "unhandled error", err, "request_id", requestID) {
 		this.Logger.Error(
 			"unhandled error",
 			"err", err,
 			"path", req.RequestURI,
-			"request_id", req.Context().Value(RequestIDKey),
+			"request_id", requestID,
 		)
 	}
 

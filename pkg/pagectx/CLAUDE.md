@@ -5,6 +5,17 @@ refuse it. `Guard(ctx)` returns `ErrFromPage` on a marked context or any
 context derived from one, `context.WithoutCancel` children included, and nil
 otherwise.
 
+## The logged path
+
+`WithLogPath(ctx, path)` stores the one path that log lines and problems may
+show for a request (a page's route template, never the real URL); `LogPath`
+returns it, and `ok` means a logged path is set. An empty path returns `ctx`
+unchanged. It is independent of the mark: a logged path alone never makes
+`Guard` refuse.
+
+- Only `Handler()`'s `logPathMW` sets it.
+- `pkg/http`'s log sites and `apierror.Write` read it.
+
 ## Rules
 
 - A package that makes a paid call calls `pagectx.Guard(ctx)` before anything
