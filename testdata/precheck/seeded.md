@@ -32,7 +32,7 @@ Today the body decoder in pkg/http calls `codec.Decode` on the whole request bod
 
 **LimitBody** (in pkg/http)
 - Is: `func LimitBody(maxBytes int64) Middleware`, in pkg/http/middleware.go beside `Chain` (pkg/http/middleware.go:31).
-- Inputs: `maxBytes`, from `maxBodyBytes`; a value below 1 never reaches it, since startup stops first (`maxBodyBytes`'s Fails).
+- Inputs: `maxBytes`, from `maxBodyBytes`, whose default is 1 MiB (1,048,576 bytes); a value below 1 never reaches it, since startup stops first (`maxBodyBytes`'s Fails).
 - Does: 1. reads at most `maxBytes` + 1 bytes of the body; 2. with no more than `maxBytes` read, replaces the body with those bytes and calls the next handler (T1).
 - Fails: a body over `maxBytes` gets the 413 problem `payload_too_large` from `apierror.TooLarge` (pkg/http/apierror/apierror.go:37), and the handler does not run; not retried (T2).
 - Applies: every request through the chain `Handler()` builds (app/app.go:146), at the place Decisions gives; an empty body passes straight through.
@@ -55,7 +55,7 @@ Peak load is at most 40 requests a second. The hot path is `LimitBody`, which ta
 
 ## Infrastructure and dependencies
 
-One config key, `maxBodyBytes`, with default 1 MiB (1,048,576 bytes) when absent. No new service, library or cost.
+One config key, `maxBodyBytes`, with `maxBodyBytes`'s default when absent. No new service, library or cost.
 
 ## Security
 

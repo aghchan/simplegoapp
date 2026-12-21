@@ -11,8 +11,8 @@
   },
   {
     "rule": "A fact stated in two places, quoting both when they differ and naming the place that should refer instead when they agree → a finding.",
-    "section": "Infrastructure and dependencies",
-    "quote": "1 MiB (1,048,576 bytes)"
+    "section": "Fit with existing features",
+    "quote": "whose default is 1 MiB (1,048,576 bytes)"
   },
   {
     "rule": "A number with no working and no named source or row → a finding.",
