@@ -8,6 +8,23 @@
 > - Short means one or two lines per section.
 > - "None" needs a reason.
 > - Delivery names its parts `§<n>` so PRs can point at them.
+> In a full design, specify each element the design adds or changes (a type,
+> function, endpoint, config key, rule or file) once, in the section that owns it:
+> **<name>** (in <file or package>)
+> - Is: what it is: its signature, fields or wording, with units and defaults.
+> - Inputs: each input's type, range and default, and what happens outside the range.
+> - Does: the steps, in order.
+> - Fails: each failure, what the caller gets, and whether it is retried.
+> - Bounds: each limit, with its working or source.
+> - Applies: when it applies, and when it does not.
+> - Tests: the test ids for each Does and Fails line.
+> - Sources: file:line for each claim about existing code; a URL and read date for each outside fact.
+> A field with nothing to say: "None, because <reason>".
+> Elements of one kind (config keys, constants) may share one table with these columns.
+> A short design may use the shape; it is not required there.
+> State each fact once, in its element or table, and refer to it by name elsewhere.
+> Show each number's working, or name the row or source it comes from.
+> Cite file:line for each claim about existing code, and a URL and read date for each outside fact.
 
 ## What we're building
 
@@ -63,7 +80,8 @@
 
 ## Decisions
 
-> The owner's, marked **(owner)**, and Claude's, marked **(designer's call)**.
+> The owner's, marked **(owner)**, as ruled. Each of Claude's as:
+> `<choice> **(designer's call)**. Why: <the reason, with evidence>. Over: <the strongest alternative>, which <its cost>. Accepts: <what this choice costs>.`
 
 ## Left to the builder
 
@@ -76,6 +94,7 @@
 Panel: <prefixes>. Why: <reason>
 
 Round <n>:
+Pre-check: <found> found, <fixed> fixed
 - <id> <title>: revised <heading>
 - <id> <title>: defended: <reason>
 - <id> <title>: owner: <ruling>

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode"
@@ -22,6 +23,11 @@ const (
 	challengeFile = "_challenge.md"
 	rosterPath    = "../../basetobase/config/basetobase.json"
 	maxLensLines  = 40
+	precheckPath  = "skills/system-design/precheck.md"
+	fixtureDir    = "../../testdata/precheck"
+	manifestPath  = ".claude-plugin/plugin.json"
+	findingSuffix = "→ a finding."
+	versionFloor  = "0.1.0"
 	// Granite Chief's patrol template reads the panel's prefixes up to ". Why:"
 	panelLine = "Panel: <prefixes>. Why: <reason>"
 )
@@ -215,6 +221,34 @@ func TestTemplateSections(t *testing.T) {
 	if !slices.Contains(strings.Split(string(data), "\n"), panelLine) {
 		t.Errorf("template lacks the line %q", panelLine)
 	}
+	if countLine := "Pre-check: <found> found, <fixed> fixed"; !slices.Contains(strings.Split(string(data), "\n"), countLine) {
+		t.Errorf("template lacks the line %q", countLine)
+	}
+
+	// The pre-check reads these guide lines from the template, so they stay, in this order
+	at := 0
+	for _, want := range []string{
+		"> - Is: what it is: its signature, fields or wording, with units and defaults.",
+		"> - Inputs: each input's type, range and default, and what happens outside the range.",
+		"> - Does: the steps, in order.",
+		"> - Fails: each failure, what the caller gets, and whether it is retried.",
+		"> - Bounds: each limit, with its working or source.",
+		"> - Applies: when it applies, and when it does not.",
+		"> - Tests: the test ids for each Does and Fails line.",
+		"> - Sources: file:line for each claim about existing code; a URL and read date for each outside fact.",
+		`"None, because <reason>"`,
+		"> State each fact once, in its element or table, and refer to it by name elsewhere.",
+		"> Show each number's working, or name the row or source it comes from.",
+		"> Cite file:line for each claim about existing code, and a URL and read date for each outside fact.",
+		"Why:", "Over:", "Accepts:",
+	} {
+		i := strings.Index(string(data)[at:], want)
+		if i < 0 {
+			t.Errorf("template lacks %q after byte %d", want, at)
+			continue
+		}
+		at += i + len(want)
+	}
 
 	for _, field := range []struct {
 		label  string
@@ -359,10 +393,22 @@ func TestChallengeContract(t *testing.T) {
 		"`Next id`",
 		// the key the re-check dispatch carries the author's reply in (SKILL.md)
 		"`authorReply`",
+		// a lens's test notes, always present (SKILL.md carries them to the design PR)
+		`"testNotes":`,
+		// rounds 1 and 2 attack everything; from round 3 the triage lines narrow a lens
+		"- In rounds 1 and 2, re-attack every section of your lens on each revision: a fix for one lens can break another.",
+		"- From round 3, raise a new challenge only on a section `Changed` names, or on something that would make the built thing wrong, unsafe or costly; with `Changed: all`, on any section.",
+		"- From round 3, keep or close each open challenge on the author's reply, as before.",
+		"- From round 3, a missing test case for a behaviour the design states is a `testNotes` line, not a challenge, unless the gap would make the built thing wrong, unsafe or costly; keep each line of `Test notes` that is still missing.",
+		"- From round 3, these lines take precedence over your lens's own.",
 	} {
 		if !strings.Contains(contract, want) {
 			t.Errorf("%s lacks %q", challengeFile, want)
 		}
+	}
+
+	if old := "- Re-attack every section of your lens on each revision"; strings.Contains(contract, old) {
+		t.Errorf("%s still holds %q", challengeFile, old)
 	}
 }
 
@@ -434,6 +480,7 @@ func TestSkillReferences(t *testing.T) {
 
 	for _, want := range []string{
 		"${CLAUDE_PLUGIN_ROOT}/" + templatePath,
+		"${CLAUDE_PLUGIN_ROOT}/" + precheckPath,
 		"${CLAUDE_PLUGIN_ROOT}/" + lensDir + "/" + challengeFile,
 		"${CLAUDE_PLUGIN_ROOT}/rules.md",
 		// names the bypassed PR whose owed design this clears
@@ -460,13 +507,58 @@ func TestSkillReferences(t *testing.T) {
 
 	lines := strings.Split(body, "\n")
 
+	// A rule or prompt wrapped across lines hands a lens half of it, so each new line must be whole
+	for _, text := range []string{
+		"Checklist: `${CLAUDE_PLUGIN_ROOT}/skills/system-design/precheck.md`.",
+		"In a full design, write each element the design adds or changes in the template's element shape; in every design, write each **(designer's call)** as its decision line and follow its writing rules.",
+		"Run the pre-check before the first sweep.",
+		"Dispatch `granite-chief` and `kt-22` on Opus, and every other lens on Sonnet.",
+		"Prompt each: `Sweep. Revision: <N>. Round: <n>. Lens: <lens path>. Contract: <contract path>. Design: <design path>. Changed: <headings>. Next id: <PREFIX>-<n>. Return only the JSON object.`",
+		"`Round`: the number this sweep or re-check takes in the record.",
+		"`Changed` for a lens: as for the pre-check, the pre-check's own fixes included.",
+		"A return that lacks only `testNotes` is read with it empty, not dispatched again.",
+		"Dispatch one Agent tool subagent on Sonnet.",
+		"Prompt it: `Pre-check. Checklist: <checklist path>. Template: <template path>. Design: <design path>. Changed: <headings>. Return only the JSON array.`",
+		"`Changed`: the headings your answers, the owner's rulings and earlier fixes touched since the last dispatch; `all` before a first design's first sweep; before a revision's first sweep, the headings the revision changes against the approved design.",
+		"Fix each finding, or leave it when the design already answers it.",
+		"Dispatch it again once when its return is not one JSON array; after a second such return, run the round without it.",
+		"It closes no challenge.",
+		"Before each re-check, in order: write the round into the record, answer it, write the owner's rulings, run the pre-check and fix its findings, apply the revision rule, then dispatch.",
+		"Add 1 to the revision when your answers, the owner's rulings or the pre-check's fixes changed any section but \"Design review\".",
+		"Prompt each: `Re-check. Revision: <N>. Round: <n>. Lens: <lens path>. Contract: <contract path>. Design: <design path>. Changed: <headings>. Challenges: <JSON>. Test notes: <JSON>. Next id: <PREFIX>-<n>. Return only the JSON object.`",
+		"`Test notes`: every `testNotes` line the round returned, each once, in return order.",
+		"Under `Round <n>:`, first write `Pre-check: <found> found, <fixed> fixed`, or `Pre-check: skipped`, for the pre-check that ran before that round.",
+		"Put the quorum round's `testNotes` lines in the design PR's description under \"Test notes for the plan\", or \"None\" when there are none.",
+		"Run the pre-check before the revision's first sweep.",
+	} {
+		if !slices.Contains(lines, "- "+text) {
+			t.Errorf("%s lacks the whole line %q", skillPath, "- "+text)
+		}
+	}
+	if strings.Contains(body, "Add 1 to the revision when your answers changed any section") {
+		t.Errorf("%s keeps the revision rule that ignores the owner's rulings and the pre-check's fixes", skillPath)
+	}
+	modelLine := "- Dispatch `granite-chief` and `kt-22` on Opus, and every other lens on Sonnet."
+	if n := strings.Count(body, "\n"+modelLine+"\n"); n != 2 {
+		t.Errorf("%s has the model line %d times, want 2 (Sweep and Re-check)", skillPath, n)
+	}
+	owner, pre, recheck := slices.Index(lines, "## Owner questions"), slices.Index(lines, "## Pre-check"), slices.Index(lines, "## Re-check")
+	if owner < 0 || pre < 0 || recheck < 0 || owner >= pre || pre >= recheck {
+		t.Errorf("%s sections Owner questions, Pre-check, Re-check sit at %d, %d, %d, want all found in that order", skillPath, owner, pre, recheck)
+	}
+
 	// Lens subagents are stateless, so the sweep and the re-check each name the next free challenge id
 	prompts := 0
 	for _, line := range lines {
 		if strings.HasPrefix(line, "- Prompt each:") {
 			prompts++
-			if !strings.Contains(line, "Next id: <PREFIX>-<n>.") {
-				t.Errorf("%s prompt %q lacks %q", skillPath, line, "Next id: <PREFIX>-<n>.")
+			for _, want := range []string{"Next id: <PREFIX>-<n>.", "Round: <n>.", "Changed: <headings>."} {
+				if !strings.Contains(line, want) {
+					t.Errorf("%s prompt %q lacks %q", skillPath, line, want)
+				}
+			}
+			if strings.Contains(line, "Re-check.") && !strings.Contains(line, "Test notes: <JSON>.") {
+				t.Errorf("%s prompt %q lacks %q", skillPath, line, "Test notes: <JSON>.")
 			}
 		}
 	}
@@ -506,5 +598,198 @@ func TestSkillReferences(t *testing.T) {
 				t.Errorf("%s line %q names %q, which is no template heading", skillPath, lines[i], quote[1])
 			}
 		}
+	}
+}
+
+// versionAbove reports whether version is above floor, both MAJOR.MINOR.PATCH, compared part by part as numbers
+func versionAbove(version, floor string) (bool, error) {
+	parse := func(v string) ([]int, error) {
+		parts := strings.Split(v, ".")
+		if len(parts) != 3 {
+			return nil, fmt.Errorf("version %q has %d parts, want 3", v, len(parts))
+		}
+		nums := make([]int, len(parts))
+		for i, part := range parts {
+			n, err := strconv.Atoi(part)
+			if err != nil {
+				return nil, fmt.Errorf("version %q: %w", v, err)
+			}
+			nums[i] = n
+		}
+		return nums, nil
+	}
+
+	v, err := parse(version)
+	if err != nil {
+		return false, err
+	}
+	f, err := parse(floor)
+	if err != nil {
+		return false, err
+	}
+	return slices.Compare(v, f) > 0, nil
+}
+
+var elementHead = regexp.MustCompile(`^\*\*.+\*\* \(in .+\)$`)
+
+func TestPrecheck(t *testing.T) {
+	data, err := os.ReadFile(precheckPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+
+	if n := len(nonEmptyLines(text)); n > maxLensLines {
+		t.Errorf("%s has %d non-empty lines, the cap is %d", precheckPath, n, maxLensLines)
+	}
+
+	// The output keys P1 and the loop read back
+	for _, want := range []string{`"section":`, `"quote":`, `"rule":`, `"fix":`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%s lacks %q", precheckPath, want)
+		}
+	}
+
+	lines := strings.Split(text, "\n")
+	for _, want := range []string{
+		"- With `Changed` not `all`, check element fields, decision lines, numbers, citations and test ids only in the sections it names.",
+		"- Check stale text and facts stated twice across the whole design, against the sections `Changed` names.",
+	} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("%s lacks the line %q", precheckPath, want)
+		}
+	}
+
+	var findings []string
+	for _, line := range lines {
+		if strings.HasSuffix(line, findingSuffix) {
+			findings = append(findings, strings.TrimPrefix(line, "- "))
+		}
+	}
+	if len(findings) != 9 {
+		t.Errorf("%s has %d finding lines, want 9", precheckPath, len(findings))
+	}
+
+	raw, err := os.ReadFile(filepath.Join(fixtureDir, "expected.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var expected []struct {
+		Rule    string `json:"rule"`
+		Section string `json:"section"`
+		Quote   string `json:"quote"`
+	}
+	if err := json.Unmarshal(raw, &expected); err != nil {
+		t.Fatalf("expected.json: %v", err)
+	}
+
+	seeded, err := os.ReadFile(filepath.Join(fixtureDir, "seeded.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var headings []string
+	for _, line := range strings.Split(string(seeded), "\n") {
+		if heading, ok := strings.CutPrefix(line, "## "); ok {
+			headings = append(headings, heading)
+		}
+	}
+
+	// Each seeded gap is one finding line, so P1 can match a run's output to the fixture by rule and section
+	for _, finding := range findings {
+		n := 0
+		for _, entry := range expected {
+			if entry.Rule == finding {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("finding line %q is the rule of %d expected.json entries, want 1", finding, n)
+		}
+	}
+	for _, entry := range expected {
+		if !slices.Contains(findings, entry.Rule) {
+			t.Errorf("expected.json rule %q is no finding line of %s", entry.Rule, precheckPath)
+		}
+		if !slices.Contains(headings, entry.Section) {
+			t.Errorf("expected.json section %q is no heading of seeded.md", entry.Section)
+		}
+		if entry.Quote == "" {
+			t.Errorf("expected.json entry for %q has an empty quote", entry.Rule)
+		}
+	}
+
+	clean, err := os.ReadFile(filepath.Join(fixtureDir, "clean.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var elements [][]string
+	var current []string
+	for _, line := range strings.Split(string(clean), "\n") {
+		switch {
+		case elementHead.MatchString(line):
+			current = []string{line}
+		case current != nil && strings.TrimSpace(line) == "":
+			elements = append(elements, current)
+			current = nil
+		case current != nil:
+			current = append(current, line)
+		}
+	}
+	if current != nil {
+		elements = append(elements, current)
+	}
+	if len(elements) == 0 {
+		t.Error("clean.md has no element")
+	}
+	fields := []string{"- Is:", "- Inputs:", "- Does:", "- Fails:", "- Bounds:", "- Applies:", "- Tests:", "- Sources:"}
+	for _, element := range elements {
+		at := 0
+		for _, field := range fields {
+			i := slices.IndexFunc(element[at:], func(line string) bool {
+				return strings.HasPrefix(line, field)
+			})
+			if i < 0 {
+				t.Errorf("clean.md element %q lacks %q after its line %d", element[0], field, at)
+				continue
+			}
+			at += i + 1
+		}
+	}
+
+	for _, tc := range []struct {
+		version, floor string
+		want, err      bool
+	}{
+		{"0.4.0", "0.1.0", true, false},
+		{"0.10.0", "0.9.0", true, false},
+		{"0.1.0", "0.1.0", false, false},
+		{"0.0.9", "0.1.0", false, false},
+		{"1.0.0", "0.9.9", true, false},
+		{"0.x.0", "0.1.0", false, true},
+		{"0.4", "0.1.0", false, true},
+		{"", "0.1.0", false, true},
+	} {
+		got, err := versionAbove(tc.version, tc.floor)
+		if (err != nil) != tc.err {
+			t.Errorf("versionAbove(%q, %q) error = %v, want error %t", tc.version, tc.floor, err, tc.err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("versionAbove(%q, %q) = %t, want %t", tc.version, tc.floor, got, tc.want)
+		}
+	}
+
+	manifestData, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(manifestData, &manifest); err != nil {
+		t.Fatalf("%s: %v", manifestPath, err)
+	}
+	if above, err := versionAbove(manifest.Version, versionFloor); err != nil || !above {
+		t.Errorf("%s version %q above %q = %t, %v; want true, no error", manifestPath, manifest.Version, versionFloor, above, err)
 	}
 }

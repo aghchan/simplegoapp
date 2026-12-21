@@ -6,6 +6,7 @@ description: Use after the what and why are agreed, before any code for a change
 ## Files
 - Rules: `${CLAUDE_PLUGIN_ROOT}/rules.md`, for when a design is required and what a simple bug fix is.
 - Template: `${CLAUDE_PLUGIN_ROOT}/skills/system-design/template.md`.
+- Checklist: `${CLAUDE_PLUGIN_ROOT}/skills/system-design/precheck.md`.
 - Contract: `${CLAUDE_PLUGIN_ROOT}/skills/system-design/lenses/_challenge.md`.
 - Lens of role id `<id>`: `${CLAUDE_PLUGIN_ROOT}/skills/system-design/lenses/<id>.md`.
 
@@ -20,16 +21,22 @@ description: Use after the what and why are agreed, before any code for a change
 
 ## Draft
 - Fill in the template from the agreed what and why, reading the code each section touches.
+- In a full design, write each element the design adds or changes in the template's element shape; in every design, write each **(designer's call)** as its decision line and follow its writing rules.
 - Save it as `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md`.
 - Leave no `>` line from the template, the size rules included.
 - Under "Design review", write only `Panel: <prefixes>. Why: <reason>`, `<prefixes>` being each panel lens's challenge-id prefix, comma-separated.
 - Set Status to `in review`; the draft is revision 1.
+- Run the pre-check before the first sweep.
 
 ## Sweep
 - Dispatch one Agent tool subagent per panel lens, all in one message, in parallel.
-- Prompt each: `Sweep. Revision: <N>. Lens: <lens path>. Contract: <contract path>. Design: <design path>. Next id: <PREFIX>-<n>. Return only the JSON object.`
+- Dispatch `granite-chief` and `kt-22` on Opus, and every other lens on Sonnet.
+- Prompt each: `Sweep. Revision: <N>. Round: <n>. Lens: <lens path>. Contract: <contract path>. Design: <design path>. Changed: <headings>. Next id: <PREFIX>-<n>. Return only the JSON object.`
+- `Round`: the number this sweep or re-check takes in the record.
+- `Changed` for a lens: as for the pre-check, the pre-check's own fixes included.
 - `Next id`: the lens's prefix and one more than that prefix's highest number in the review record, or 1 when it has none.
 - Dispatch a lens again when its return is not one JSON object in the contract, or its `role` or `revision` differs from the dispatch.
+- A return that lacks only `testNotes` is read with it empty, not dispatched again.
 
 ## Answer
 - Answer every challenge the round returned. Never close one yourself: only its lens or an owner ruling closes it.
@@ -44,11 +51,22 @@ description: Use after the what and why are agreed, before any code for a change
 - Wait for the rulings before the re-check.
 - Write each ruling into "Decisions" marked **(owner)**; it closes its challenge.
 
+## Pre-check
+- Dispatch one Agent tool subagent on Sonnet.
+- Prompt it: `Pre-check. Checklist: <checklist path>. Template: <template path>. Design: <design path>. Changed: <headings>. Return only the JSON array.`
+- `Changed`: the headings your answers, the owner's rulings and earlier fixes touched since the last dispatch; `all` before a first design's first sweep; before a revision's first sweep, the headings the revision changes against the approved design.
+- Fix each finding, or leave it when the design already answers it.
+- Dispatch it again once when its return is not one JSON array; after a second such return, run the round without it.
+- It closes no challenge.
+
 ## Re-check
-- Add 1 to the revision when your answers changed any section but "Design review".
+- Before each re-check, in order: write the round into the record, answer it, write the owner's rulings, run the pre-check and fix its findings, apply the revision rule, then dispatch.
+- Add 1 to the revision when your answers, the owner's rulings or the pre-check's fixes changed any section but "Design review".
 - Dispatch every panel lens again, open challenges or not, all in one message, in parallel.
-- Prompt each: `Re-check. Revision: <N>. Lens: <lens path>. Contract: <contract path>. Design: <design path>. Challenges: <JSON>. Next id: <PREFIX>-<n>. Return only the JSON object.`
+- Dispatch `granite-chief` and `kt-22` on Opus, and every other lens on Sonnet.
+- Prompt each: `Re-check. Revision: <N>. Round: <n>. Lens: <lens path>. Contract: <contract path>. Design: <design path>. Changed: <headings>. Challenges: <JSON>. Test notes: <JSON>. Next id: <PREFIX>-<n>. Return only the JSON object.`
 - `<JSON>`: an array of every challenge every lens returned in the round, each with an added `"authorReply"`, the author's reply: `revised <heading>`, your reply with its evidence, or `owner: <ruling>`.
+- `Test notes`: every `testNotes` line the round returned, each once, in return order.
 - Read each return: a round's challenge left out by its own lens is closed, one kept open carries the lens's `reply`, and a new id is a new challenge.
 
 ## Quorum
@@ -60,6 +78,7 @@ description: Use after the what and why are agreed, before any code for a change
 - Write "Design review" in the template's format as the loop goes.
 - Before each sweep or re-check, write the round just returned into the record.
 - Each sweep or re-check is the next round.
+- Under `Round <n>:`, first write `Pre-check: <found> found, <fixed> fixed`, or `Pre-check: skipped`, for the pre-check that ran before that round.
 - Under `Round <n>:`, add `- <id> <title>` for each new challenge the round returned.
 - When a challenge closes, end its line with how: `: revised <heading>`, `: defended: <reason>`, `: owner: <ruling>`, or `: withdrawn` when its lens dropped it with no revision, reply or ruling aimed at it.
 - At quorum, end the record with `Quorum: <prefixes> clear on revision <N>`.
@@ -69,10 +88,12 @@ description: Use after the what and why are agreed, before any code for a change
 - At quorum, hand the owner the design and every **(designer's call)** in "Decisions" to check.
 - A change the owner asks for at sign-off: write it into "Decisions" as **(owner)**, revise, and re-check to a new quorum.
 - On approval, set Status to `approved YYYY-MM-DD`, commit the design file alone, and open a PR whose only file is the design.
+- Put the quorum round's `testNotes` lines in the design PR's description under "Test notes for the plan", or "None" when there are none.
 - Start code only after the design PR merges.
 
 ## Revisions
 - Change an approved design only through this loop, on a branch, starting with a sweep.
+- Run the pre-check before the revision's first sweep.
 - Set Status to `in review` while the revision is in the loop; on the owner's approval, set it to `approved YYYY-MM-DD` again.
 - Number the changed design one more than the revision its last `Quorum:` names, and count up from there.
 - Re-derive the panel and update the one `Panel:` line; never add a second.
