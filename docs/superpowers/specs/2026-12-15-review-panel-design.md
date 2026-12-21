@@ -46,7 +46,7 @@ This design saves in three ways: fewer repeated challenges to answer, fewer lens
 | `skills/system-design/SKILL.md` | Files, Sweep, Answer, Owner questions, Re-check, Quorum and Record become **Skill sections** below. Design-shapes' Sign-off line that puts the quorum round's test notes in the PR under "Test notes for the plan" is cut: every note closes in its round, and plan authors read "How we'll know it works". Every other section, design-shapes' `## Pre-check` included, is unchanged. |
 | Nine lenses | Each gains an `Owns:` line as line 3, and seven change the lines under **Lens changes**. |
 | `skills/system-design/template.md`, "Design review" sample | Gains `- <id> <title>: noted: <reason>`, `Test note: <text>: added <test id>` and `Test note: <text>: declined: <reason>`. The headings do not change. |
-| `.basetobase/patrol/granite-chief.md:30` | The endings it accepts gain `: noted: <reason>`. basetobase/shared/test/design.test.ts gains a pin for that text. The template keeps its 33 non-empty lines, within that test's 40-line cap (:39-42). basetobase-ci runs `npm test` on any change under `.basetobase/**` (.github/workflows/basetobase-ci.yml). |
+| `.basetobase/patrol/granite-chief.md:30` | The endings it accepts gain `: noted: <reason>`. basetobase/shared/test/design.test.ts gains a pin for that text. The template keeps its 33 non-empty lines, within that test's 40-line cap (:39-42). basetobase-ci runs `npm test` on any change under `.basetobase/**` (.github/workflows/basetobase-ci.yml:5, :10 and :35). |
 | New `.claude/skills/panel-eval/SKILL.md`, `testdata/panel-eval/cases/*.json`, `testdata/panel-eval/result.json`, `testdata/panel-eval/CLAUDE.md`; `.gitignore` gains `testdata/panel-eval/partial.json` | **Panel eval** below. They live in this repository, not the plugin, because the cases are this repository's history. |
 | New `plugins/standard/review/block.md`; new root `REVIEW.md` | **Review block** below. |
 | `plugins/standard/rules.md` | Gains the line under **Review block**: 20 lines become 21, within the 40-line cap (standard_test.go:165-166). |
@@ -525,3 +525,6 @@ Pre-check: 15 found, 1 fixed
 Round 6:
 Pre-check: 3 found, 3 fixed
 - QLT-10 The root REVIEW.md line flags pages and connector tools as Important and cites a heading that no longer exists: revised Fit with existing features
+
+Round 7:
+Pre-check: 2 found, 1 fixed
