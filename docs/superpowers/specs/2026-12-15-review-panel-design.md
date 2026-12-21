@@ -533,3 +533,5 @@ Pre-check: 2 found, 1 fixed
 
 Round 8:
 Pre-check: 2 found, 1 fixed
+
+Quorum: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear on revision 10
