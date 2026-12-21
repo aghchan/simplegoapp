@@ -250,6 +250,7 @@ The holdout holds 8 known points.
 - A bug this change adds or makes worse that breaks stated behaviour, loses or corrupts data, or blocks a rollback.
 - A caller reaching a record that is not theirs, or a route, job or handler that skips the repository's sign-in or ownership check.
 - A secret, token or personal data in source, a committed file, a log line or an error message.
+- Input a caller controls that reaches SQL, HTML, a header, a log line, a file path or an outbound URL unescaped or unchecked, or a request body read with no size bound.
 - A change that breaks a rule under an "Architecture rules" heading in a CLAUDE.md the review read.
 - Everything else is Nit at most.
 
@@ -269,7 +270,7 @@ The holdout holds 8 known points.
 <!-- /standard:review-block -->
 ```
 - The root `REVIEW.md` of this repository: `# Review instructions`; a blank line; block.md, byte for byte; a blank line; `## This repository`, with one line: `- A public API route registered outside `api/v1/openapi.yml` and `app.Spec` is Important; pages use `app.Page` and connector tools `app.MCP` (CLAUDE.md, "The three golden flows").` Apps cloned from this template start with it. Another repository adopts the block by a one-time copy, in a PR of its own, when it adopts the standard's code review. A block change is a design's code PR that changes block.md and this REVIEW.md together.
-- `rules.md` gains one line after line 12: ``Before opening a code PR, run `/code-review high` on its branch, fix or answer each Important finding, and put `Review: /code-review high, <n> Important, <m> Nit` in the description, zeros included, or `Review: not run: <reason>` when it cannot run; answer each unfixed Important beneath by file:line and kind only, never quoting a secret, token or personal data value; a real Important of the access-control, secret or personal-data kind is fixed before the PR opens, and one the code disproves is answered only with the file:line that disproves it.``
+- `rules.md` gains one line after line 12: ``Before opening a code PR, run `/code-review high` on its branch, fix or answer each Important finding, and put `Review: /code-review high, <n> Important, <m> Nit` in the description, zeros included, or `Review: not run: <reason>` when it cannot run; answer each unfixed Important beneath by file:line and kind only, never quoting a secret, token or personal data value; a real Important of the access-control, secret, personal-data or caller-input kind is fixed before the PR opens, and one the code disproves is answered only with the file:line that disproves it.``
 
 ## API contract
 
@@ -322,7 +323,7 @@ That is 5.9 M a run. An invocation is 11.7 M when `before` is reused, and 23.5 M
 ## Security
 
 - `REVIEW.md` is read from the default branch, never from the PR. The block's Important line leans on CLAUDE.md, which the review reads from the branch under review, so a PR could weaken its own review by editing an "Architecture rules" section. The block's last "Always check" line makes any such edit Important.
-- A `Review:` answer names a finding by file:line and kind only, and a real access-control, secret or personal-data Important is fixed before the PR opens (one the code disproves is answered only with that file:line), so a public PR description never carries an open hole or a secret.
+- A `Review:` answer names a finding by file:line and kind only, and a real access-control, secret, personal-data or caller-input Important is fixed before the PR opens (one the code disproves is answered only with that file:line), so a public PR description never carries an open hole or a secret.
 - The eval reads designs already in the repository. Its result holds scores, not challenge text.
 
 ## Failure and rollback
@@ -335,7 +336,7 @@ That is 5.9 M a run. An invocation is 11.7 M when `before` is reused, and 23.5 M
 | An eval runs while a patrol review is queued | It can exhaust the shared five-hour limit; the patrol's usage-limit hold (2026-12-03 design) retries the review. Run the eval when no PR is waiting on review. |
 | The eval scores worse | `TestPanelEvalResult` fails, and §2 does not merge. |
 | `/code-review` is missing or too old | The PR carries `Review: not run: <reason>`. The patrol gate is unchanged. This is evidence a reader sees, not a gate. |
-| An access-control, secret or personal-data Important that the code disproves | Answered under `Review:` with the disproving file:line, and the PR opens; the patrol and the owner see the answer. Nothing else answers such a finding. |
+| An access-control, secret, personal-data or caller-input Important that the code disproves | Answered under `Review:` with the disproving file:line, and the PR opens; the patrol and the owner see the answer. Nothing else answers such a finding. |
 | §2 is reverted | A partial revert: the patrol template keeps accepting `noted:`, so records that use it stay valid. plugin.json is raised again. |
 | §3 is reverted | The revert PR raises plugin.json's version, so the rules.md line leaves accounts at the next plugin sync. REVIEW.md copies stay as harmless text. |
 
@@ -406,7 +407,7 @@ That is 5.9 M a run. An invocation is 11.7 M when `before` is reused, and 23.5 M
 - The eval lives in this repository, runs sweeps only, compares raw challenges, and gates through a Go test **(designer's call)**. Why: the cases are this repository's history, and a test is the only gate CI enforces. Over: a plugin skill, or eval-builder's 20 cases and three runs. Accepts: loop behaviour past the sweep is checked by hand, and only large changes show above the spread.
 - The eval is required only for changes to `_challenge.md` or the Sweep section, and optional for one lens **(designer's call)**. Why: it runs sweeps only, at 11.7-23.5 M an invocation. Over: gating Answer, Re-check and Quorum too, which it cannot measure. Accepts: those sections are checked by the next design's record.
 - Gate tolerances of one holdout point, half a challenge per dispatch, 10% tokens and 7 duplicates on the mean, and no re-run **(designer's call)**. Why: a tolerance below the spread E0 measured between two runs of one panel fails an unchanged panel, and the earlier duplicates tolerance of 1 was below it (the figures are in **Panel eval**). A re-run to pass invites trying until it passes. Over: keeping 1, which fails on run noise; more runs per side at 4.8 M each, to narrow the spread; dropping the duplicates gate. Accepts: a change that raises mean duplicates by up to the tolerance passes the gate, and the spread rests on one pair of runs. §2's cut in duplicates is judged on the next design's record, not by this gate.
-- A `Review:` answer names findings by file:line and kind only, and access-control, secret and personal-data Importants are fixed before the PR opens **(designer's call)**. Why: PR descriptions are public here. Over: free-text answers. Accepts: a real one blocks opening the PR, and a disproved one is answered in public by file:line.
+- A `Review:` answer names findings by file:line and kind only, and access-control, secret, personal-data and caller-input Importants are fixed before the PR opens **(designer's call)**. Why: PR descriptions are public here, and pages are served without a token, so an injection hole is as open as a missing check. Over: free-text answers. Accepts: a real one blocks opening the PR, and a disproved one is answered in public by file:line.
 - Design-shapes' test-notes Sign-off line is cut **(designer's call)**. Why: every note closes in its round. Over: listing declined notes at sign-off. Accepts: plan authors read "How we'll know it works".
 - An eval invocation resumes per case from a git-ignored `partial.json` **(designer's call)**. Why: a usage-limit stop would otherwise repeat up to 23.5 M. Over: losing a stopped invocation. Accepts: a local file the skill must key correctly.
 - No block-refresh rule: one copy here, and a one-time copy elsewhere **(designer's call)**. See "Approaches".
@@ -528,3 +529,4 @@ Pre-check: 3 found, 3 fixed
 
 Round 7:
 Pre-check: 2 found, 1 fixed
+- SEC-6 The review block caps hostile-input holes (XSS, SSRF, injection, unbounded bodies) at Nit: revised Fit with existing features, Security, Failure and rollback, Decisions
