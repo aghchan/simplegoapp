@@ -22,7 +22,7 @@
   {
     "rule": "A claim about existing code with no file:line, or a cited file:line that does not exist → a finding.",
     "section": "Why",
-    "quote": "pkg/http reads every request body whole"
+    "quote": "Today the body decoder in pkg/http calls `codec.Decode` on the whole request body with no size limit"
   },
   {
     "rule": "An outside fact with no URL and read date → a finding.",

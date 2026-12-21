@@ -10,7 +10,7 @@ A cap on the size of a request body, for the owner of an app built on simplegoap
 
 ## Why
 
-pkg/http reads every request body whole, so one large body holds as much memory as it carries. Success is T1 and T2 passing.
+Today the body decoder in pkg/http calls `codec.Decode` on the whole request body with no size limit, so one large body holds as much memory as it carries. Success is T1 and T2 passing.
 
 ## Goals, non-goals, anti-goals
 
