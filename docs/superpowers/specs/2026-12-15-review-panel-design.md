@@ -38,7 +38,7 @@ This design saves in three ways: fewer repeated challenges to answer, fewer lens
 
 ## Fit with existing features
 
-**Main is at cd5c581.** The design-shapes design (approved 2026-12-02) is not built there. Its pre-check, its `Round`/`Changed` inputs, its lens models and its triage ran only through dispatch prompts; the connector record's `Pre-check:` lines start at round 8. Its §1 lands first, unchanged. Where both designs give text for the same line, this design's text replaces it.
+**Main is at 34d7ef2.** The design-shapes design's §1 is built there (#43): its pre-check, its `Round`/`Changed` inputs, its lens models and its triage are in the skill and the contract. Where both designs give text for the same line, this design's text replaces it; a design-shapes line this design does not restate stays.
 
 | Thing | Change |
 |---|---|
@@ -123,6 +123,7 @@ How the blocking line sorts the record:
 ## Files
 - Rules: `${CLAUDE_PLUGIN_ROOT}/rules.md`, for when a design is required and what a simple bug fix is.
 - Template: `${CLAUDE_PLUGIN_ROOT}/skills/system-design/template.md`.
+- Checklist: `${CLAUDE_PLUGIN_ROOT}/skills/system-design/precheck.md`.
 - Contract: `${CLAUDE_PLUGIN_ROOT}/skills/system-design/lenses/_challenge.md`.
 - Lens of role id `<id>`: `${CLAUDE_PLUGIN_ROOT}/skills/system-design/lenses/<id>.md`.
 - Each heading of the template but "Design review" belongs to the one lens whose `Owns:` line names it.
@@ -172,7 +173,8 @@ How the blocking line sorts the record:
 - Write "Design review" in the template's format as the loop goes.
 - Before each answer, write the round just returned into the record.
 - Each sweep, re-check and closing sweep is the next round.
-- Under `Round <n>:`, write design-shapes' `Pre-check:` line, then `- <id> <title>` for each new challenge.
+- Under `Round <n>:`, first write `Pre-check: <found> found, <fixed> fixed`, or `Pre-check: skipped`, for the pre-check that ran before that round.
+- Under `Round <n>:`, add `- <id> <title>` for each new challenge the round returned.
 - When a challenge closes, end its line with how: `: revised <heading>`, `: defended: <reason>`, `: owner: <ruling>`, `: noted: <reason>`, or `: withdrawn` when its lens dropped it with no revision, reply or ruling aimed at it.
 - Under the round, write each answered test note as `Test note: <text>: added <test id>` or `Test note: <text>: declined: <reason>`.
 - At quorum, end the record with `Quorum: <prefixes> clear on revision <N>`.
@@ -515,3 +517,8 @@ Round 4:
 - FUN-22 partial.json is not keyed by the case files, so a resume after a case edit mixes old and new scores: revised Fit with existing features, Failure and rollback
 
 Quorum: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear on revision 6
+
+Round 5:
+Pre-check: 15 found, 1 fixed
+- BLD-19 The new `## Files` block drops the Checklist path that the pre-check needs and S4 keeps pinned: revised Fit with existing features
+- BLD-20 The new `## Record` block replaces the `Pre-check:` line's format with a reference to another design: revised Fit with existing features
