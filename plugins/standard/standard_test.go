@@ -480,6 +480,7 @@ func TestSkillReferences(t *testing.T) {
 
 	for _, want := range []string{
 		"${CLAUDE_PLUGIN_ROOT}/" + templatePath,
+		"${CLAUDE_PLUGIN_ROOT}/" + precheckPath,
 		"${CLAUDE_PLUGIN_ROOT}/" + lensDir + "/" + challengeFile,
 		"${CLAUDE_PLUGIN_ROOT}/rules.md",
 		// names the bypassed PR whose owed design this clears
@@ -506,13 +507,58 @@ func TestSkillReferences(t *testing.T) {
 
 	lines := strings.Split(body, "\n")
 
+	// A rule or prompt wrapped across lines hands a lens half of it, so each new line must be whole
+	for _, text := range []string{
+		"Checklist: `${CLAUDE_PLUGIN_ROOT}/skills/system-design/precheck.md`.",
+		"In a full design, write each element the design adds or changes in the template's element shape; in every design, write each **(designer's call)** as its decision line and follow its writing rules.",
+		"Run the pre-check before the first sweep.",
+		"Dispatch `granite-chief` and `kt-22` on Opus, and every other lens on Sonnet.",
+		"Prompt each: `Sweep. Revision: <N>. Round: <n>. Lens: <lens path>. Contract: <contract path>. Design: <design path>. Changed: <headings>. Next id: <PREFIX>-<n>. Return only the JSON object.`",
+		"`Round`: the number this sweep or re-check takes in the record.",
+		"`Changed` for a lens: as for the pre-check, the pre-check's own fixes included.",
+		"A return that lacks only `testNotes` is read with it empty, not dispatched again.",
+		"Dispatch one Agent tool subagent on Sonnet.",
+		"Prompt it: `Pre-check. Checklist: <checklist path>. Template: <template path>. Design: <design path>. Changed: <headings>. Return only the JSON array.`",
+		"`Changed`: the headings your answers, the owner's rulings and earlier fixes touched since the last dispatch; `all` before a first design's first sweep; before a revision's first sweep, the headings the revision changes against the approved design.",
+		"Fix each finding, or leave it when the design already answers it.",
+		"Dispatch it again once when its return is not one JSON array; after a second such return, run the round without it.",
+		"It closes no challenge.",
+		"Before each re-check, in order: write the round into the record, answer it, write the owner's rulings, run the pre-check and fix its findings, apply the revision rule, then dispatch.",
+		"Add 1 to the revision when your answers, the owner's rulings or the pre-check's fixes changed any section but \"Design review\".",
+		"Prompt each: `Re-check. Revision: <N>. Round: <n>. Lens: <lens path>. Contract: <contract path>. Design: <design path>. Changed: <headings>. Challenges: <JSON>. Test notes: <JSON>. Next id: <PREFIX>-<n>. Return only the JSON object.`",
+		"`Test notes`: every `testNotes` line the round returned, each once, in return order.",
+		"Under `Round <n>:`, first write `Pre-check: <found> found, <fixed> fixed`, or `Pre-check: skipped`, for the pre-check that ran before that round.",
+		"Put the quorum round's `testNotes` lines in the design PR's description under \"Test notes for the plan\", or \"None\" when there are none.",
+		"Run the pre-check before the revision's first sweep.",
+	} {
+		if !slices.Contains(lines, "- "+text) {
+			t.Errorf("%s lacks the whole line %q", skillPath, "- "+text)
+		}
+	}
+	if strings.Contains(body, "Add 1 to the revision when your answers changed any section") {
+		t.Errorf("%s keeps the revision rule that ignores the owner's rulings and the pre-check's fixes", skillPath)
+	}
+	modelLine := "- Dispatch `granite-chief` and `kt-22` on Opus, and every other lens on Sonnet."
+	if n := strings.Count(body, "\n"+modelLine+"\n"); n != 2 {
+		t.Errorf("%s has the model line %d times, want 2 (Sweep and Re-check)", skillPath, n)
+	}
+	owner, pre, recheck := slices.Index(lines, "## Owner questions"), slices.Index(lines, "## Pre-check"), slices.Index(lines, "## Re-check")
+	if owner < 0 || pre < 0 || recheck < 0 || owner >= pre || pre >= recheck {
+		t.Errorf("%s sections Owner questions, Pre-check, Re-check sit at %d, %d, %d, want all found in that order", skillPath, owner, pre, recheck)
+	}
+
 	// Lens subagents are stateless, so the sweep and the re-check each name the next free challenge id
 	prompts := 0
 	for _, line := range lines {
 		if strings.HasPrefix(line, "- Prompt each:") {
 			prompts++
-			if !strings.Contains(line, "Next id: <PREFIX>-<n>.") {
-				t.Errorf("%s prompt %q lacks %q", skillPath, line, "Next id: <PREFIX>-<n>.")
+			for _, want := range []string{"Next id: <PREFIX>-<n>.", "Round: <n>.", "Changed: <headings>."} {
+				if !strings.Contains(line, want) {
+					t.Errorf("%s prompt %q lacks %q", skillPath, line, want)
+				}
+			}
+			if strings.Contains(line, "Re-check.") && !strings.Contains(line, "Test notes: <JSON>.") {
+				t.Errorf("%s prompt %q lacks %q", skillPath, line, "Test notes: <JSON>.")
 			}
 		}
 	}
