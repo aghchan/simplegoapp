@@ -500,7 +500,7 @@ Round 2:
 - FUN-14 In this repository the refresh line contradicts S8 whenever a PR changes block.md: revised Fit with existing features
 - FUN-15 A fetched block with a wrong body or broken markers has no stated behaviour: revised Failure and rollback
 - FUN-16 No row for a case commit that cannot be fetched: revised Fit with existing features, Failure and rollback
-- FUN-17 Noise on healthy quorum cases counts real defects, so a sharper panel can fail the gate: noted: noise is a before-and-after comparison on the same cases, so a real defect counts on both sides alike
+- FUN-17 Noise on healthy quorum cases counts real defects, so a sharper panel can fail the gate: defended: noise is a before-and-after comparison on the same cases, so a real defect counts on both sides alike
 - FUN-18 Success "every code PR carries a Review: line" is shown only by a text pin: revised Why
 
 Round 3:
