@@ -32,7 +32,7 @@
   {
     "rule": "A Does or Fails line with no test id, or a test id \"How we'll know it works\" does not define → a finding.",
     "section": "Fit with existing features",
-    "quote": "Tests: T1 (Does), T3 (Fails)."
+    "quote": "Fails: a value out of range stops startup with `maxBodyBytes must be a positive integer`; not retried (T3)."
   },
   {
     "rule": "A section that still names a value, name or test another section changed → a finding.",

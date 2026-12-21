@@ -24,7 +24,7 @@ pkg/http reads every request body whole, so one large body holds as much memory 
 - Is: an integer config key, in bytes, with default 1 MiB (1,048,576 bytes), the same cap as `maxPageBytes` (pkg/http/page.go:15). Renamed from `bodyLimit`, the first draft's name, so the unit is in the name.
 - Inputs: a positive integer; absent means the default; 0, a negative number or a non-integer is out of range.
 - Does: read once at startup and passed to `LimitBody` (T1).
-- Fails: a value out of range stops startup with `maxBodyBytes must be a positive integer`; not retried (T2).
+- Fails: a value out of range stops startup with `maxBodyBytes must be a positive integer`; not retried (T3).
 - Bounds: None, because any positive value is accepted.
 - Applies: every request on every route, by the owner's ruling in Decisions.
 - Tests: T1 (Does), T3 (Fails).
