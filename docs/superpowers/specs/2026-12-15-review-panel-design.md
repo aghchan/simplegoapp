@@ -38,7 +38,7 @@ This design saves in three ways: fewer repeated challenges to answer, fewer lens
 
 ## Fit with existing features
 
-**Main is at 34d7ef2.** The design-shapes design's §1 is built there (#43): its pre-check, its `Round`/`Changed` inputs, its lens models and its triage are in the skill and the contract. Where both designs give text for the same line, this design's text replaces it; a design-shapes line this design does not restate stays.
+**Main is at 34d7ef2.** The design-shapes design's §1 is built there (#43): its pre-check (SKILL.md:54-60), its `Round`/`Changed` inputs (SKILL.md:34), its lens models (SKILL.md:33) and its triage (_challenge.md:15-18) are in the skill and the contract. Where both designs give text for the same line, this design's text replaces it; a design-shapes line this design does not restate stays.
 
 | Thing | Change |
 |---|---|
@@ -49,7 +49,7 @@ This design saves in three ways: fewer repeated challenges to answer, fewer lens
 | `.basetobase/patrol/granite-chief.md:30` | The endings it accepts gain `: noted: <reason>`. basetobase/shared/test/design.test.ts gains a pin for that text. The template keeps its 33 non-empty lines, within that test's 40-line cap (:39-42). basetobase-ci runs `npm test` on any change under `.basetobase/**` (.github/workflows/basetobase-ci.yml). |
 | New `.claude/skills/panel-eval/SKILL.md`, `testdata/panel-eval/cases/*.json`, `testdata/panel-eval/result.json`, `testdata/panel-eval/CLAUDE.md`; `.gitignore` gains `testdata/panel-eval/partial.json` | **Panel eval** below. They live in this repository, not the plugin, because the cases are this repository's history. |
 | New `plugins/standard/review/block.md`; new root `REVIEW.md` | **Review block** below. |
-| `plugins/standard/rules.md` | Gains the line under **Review block**: 20 lines become 21, within the 40-line cap (standard_test.go:159). |
+| `plugins/standard/rules.md` | Gains the line under **Review block**: 20 lines become 21, within the 40-line cap (standard_test.go:165-166). |
 | `standard_test.go`, `doc.go`, `plugins/CLAUDE.md` | The tests in "How we'll know it works". The coverage lines (doc.go:1-4, plugins/CLAUDE.md:13) name the new files. |
 | `.claude-plugin/plugin.json` | §2 and §3 each raise the minor version above main's (plugins/CLAUDE.md:12). §1 does not touch the plugin. |
 | Base to Base patrol | Stays the merge gate. `/code-review` reads the code before the PR opens. It runs no app and judges no design gate, which are Mainline's and Granite Chief's jobs. |
@@ -383,9 +383,8 @@ That is 5.9 M a run. An invocation is 11.7 M when `before` is reused, and 23.5 M
 
 ## Delivery
 
-- **First:** design-shapes §1, as approved, in its own PR.
 - **§1 The panel eval:** `.claude/skills/panel-eval/SKILL.md`; `testdata/panel-eval/CLAUDE.md`; the six cases; E0's `result.json`; `TestPanelEvalCases`, and `TestPanelEvalResult` against main's text; plugins/CLAUDE.md's eval line.
-- **§2 The panel:** `_challenge.md`, the SKILL.md sections, the nine lenses and the template's sample lines; the patrol template's `noted:` ending and its design.test.ts pin; S1-S5, the coverage lines, and a minor bump; E1. It starts after §1 and design-shapes §1 merge.
+- **§2 The panel:** `_challenge.md`, the SKILL.md sections, the nine lenses and the template's sample lines; the patrol template's `noted:` ending and its design.test.ts pin; S1-S5, the coverage lines, and a minor bump; E1. It starts after §1 merges; design-shapes §1 has merged (#43).
 - **§3 Code review:** `review/block.md`, the root `REVIEW.md` and the rules.md line; S7, S8, and a minor bump. It may land before or after §2.
 - **Follow-ups, not in this design:** a revision of the staged-review design, through its own loop, that ends or keeps its Corduroy code stage; a block-refresh rule once a second repository holds the markers; a revision of this design if the next design's record shows neither gain in Success.
 
@@ -522,3 +521,6 @@ Round 5:
 Pre-check: 15 found, 1 fixed
 - BLD-19 The new `## Files` block drops the Checklist path that the pre-check needs and S4 keeps pinned: revised Fit with existing features
 - BLD-20 The new `## Record` block replaces the `Pre-check:` line's format with a reference to another design: revised Fit with existing features
+
+Round 6:
+Pre-check: 3 found, 3 fixed
