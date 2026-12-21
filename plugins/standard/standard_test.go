@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path"
@@ -830,7 +831,7 @@ func decodeStrict(data []byte, into any) error {
 	if err := dec.Decode(into); err != nil {
 		return err
 	}
-	if dec.More() {
+	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
 		return fmt.Errorf("data follows the first JSON value")
 	}
 	return nil
@@ -1004,7 +1005,7 @@ func TestPanelEvalCases(t *testing.T) {
 	})
 
 	t.Run("committed", func(t *testing.T) {
-		for _, bad := range []string{`{"id":"a","splits":"train"}`, `{"id":"a"} {"id":"b"}`} {
+		for _, bad := range []string{`{"id":"a","splits":"train"}`, `{"id":"a"} {"id":"b"}`, `{"id":"a"}}`, `{"id":"a"}]`} {
 			var c evalCase
 			if err := decodeStrict([]byte(bad), &c); err == nil {
 				t.Errorf("decodeStrict accepted %q", bad)
