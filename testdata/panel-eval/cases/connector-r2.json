@@ -1,0 +1,13 @@
+{
+  "id": "connector-r2",
+  "design": "docs/superpowers/specs/2026-11-17-connector-and-sign-in-design.md",
+  "commit": "71d640257445ad12e405951f6fc9db65dae8f3fa",
+  "lenses": ["builder", "granite-chief", "corduroy", "summit-six", "gold-coast", "kt-22", "mainline"],
+  "split": "train",
+  "known": [
+    {"point": "key fetch retries unbounded", "ids": ["BLD-6", "SCL-7", "SCL-9", "FUN-13"]},
+    {"point": "one user fills every slot", "ids": ["BLD-7", "SCL-8", "FUN-14"]},
+    {"point": "Postgres may run unencrypted", "ids": ["SEC-8"]},
+    {"point": "an unset secret falls back to the committed one", "ids": ["SEC-9"]}
+  ]
+}

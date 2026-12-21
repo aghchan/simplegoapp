@@ -1,0 +1,8 @@
+{
+  "id": "design-shapes-q",
+  "design": "docs/superpowers/specs/2026-12-01-design-shapes-design.md",
+  "commit": "897c677fe711df8d91d78f1d81d5d42b05f99c57",
+  "lenses": ["granite-chief", "builder", "corduroy", "gold-coast", "mainline"],
+  "split": "train",
+  "known": []
+}

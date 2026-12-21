@@ -1,0 +1,8 @@
+{
+  "id": "connector-q7",
+  "design": "docs/superpowers/specs/2026-11-17-connector-and-sign-in-design.md",
+  "commit": "609ec7375dbfe9d0e4c6e80cd599b84cf7aa3ecc",
+  "lenses": ["builder", "granite-chief", "corduroy", "summit-six", "gold-coast", "kt-22", "mainline"],
+  "split": "holdout",
+  "known": []
+}

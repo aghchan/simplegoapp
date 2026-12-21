@@ -1,0 +1,13 @@
+{
+  "id": "plan-files-r1",
+  "design": "docs/superpowers/specs/2026-12-03-plan-files-in-code-prs-design.md",
+  "commit": "5601618c1516dd4a773688c336eb68b21c64d533",
+  "lenses": ["granite-chief", "builder", "corduroy", "gold-coast", "mainline"],
+  "split": "holdout",
+  "known": [
+    {"point": "a Defend hazard still fires on the plan", "ids": ["GOAL-1", "BLD-1", "QLT-1"]},
+    {"point": "any .md with a Spec line passes", "ids": ["GOAL-2"]},
+    {"point": "a design-and-plan PR has no outcome", "ids": ["QLT-3"]},
+    {"point": "nothing keeps a plan out of a design PR", "ids": ["FUN-5"]}
+  ]
+}

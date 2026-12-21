@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"testing"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -30,6 +32,12 @@ const (
 	versionFloor  = "0.1.0"
 	// Granite Chief's patrol template reads the panel's prefixes up to ". Why:"
 	panelLine = "Panel: <prefixes>. Why: <reason>"
+
+	evalDir          = "../../testdata/panel-eval"
+	repoRoot         = "../.."
+	specsDir         = "docs/superpowers/specs/"
+	minHoldoutPoints = 8
+	maxPointChars    = 200
 )
 
 type hookOutput struct {
@@ -792,4 +800,257 @@ func TestPrecheck(t *testing.T) {
 	if above, err := versionAbove(manifest.Version, versionFloor); err != nil || !above {
 		t.Errorf("%s version %q above %q = %t, %v; want true, no error", manifestPath, manifest.Version, versionFloor, above, err)
 	}
+}
+
+// evalCase is one recorded design the panel eval sweeps, with the defects known in it
+type evalCase struct {
+	ID     string      `json:"id"`
+	Design string      `json:"design"`
+	Commit string      `json:"commit"`
+	Lenses []string    `json:"lenses"`
+	Split  string      `json:"split"`
+	Known  []evalPoint `json:"known"`
+}
+
+// evalPoint is one known defect and the challenge ids that name it
+type evalPoint struct {
+	Point string   `json:"point"`
+	IDs   []string `json:"ids"`
+}
+
+var (
+	commitHash  = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	challengeID = regexp.MustCompile(`^([A-Z]+)-[0-9]+$`)
+)
+
+// decodeStrict refuses unknown keys and anything after the first JSON value
+func decodeStrict(data []byte, into any) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(into); err != nil {
+		return err
+	}
+	if dec.More() {
+		return fmt.Errorf("data follows the first JSON value")
+	}
+	return nil
+}
+
+// caseFaults returns one message per broken rule; name is the file name without .json
+func caseFaults(c evalCase, name string, roster []lens) []string {
+	var faults []string
+
+	if c.ID != name {
+		faults = append(faults, fmt.Sprintf("id %q is not the file name %q", c.ID, name))
+	}
+	if !commitHash.MatchString(c.Commit) {
+		faults = append(faults, fmt.Sprintf("commit %q is not 40 lower-case hex digits", c.Commit))
+	}
+	if !strings.HasPrefix(c.Design, specsDir) || !strings.HasSuffix(c.Design, ".md") || c.Design != path.Clean(c.Design) {
+		faults = append(faults, fmt.Sprintf("design %q is not a clean .md path under %s", c.Design, specsDir))
+	} else if info, err := os.Stat(filepath.Join(repoRoot, c.Design)); err != nil || !info.Mode().IsRegular() {
+		faults = append(faults, fmt.Sprintf("design %q is not a file on this branch", c.Design))
+	}
+
+	byID := map[string]string{}
+	for _, l := range roster {
+		byID[l.id] = l.prefix
+	}
+	prefixes := map[string]bool{}
+	var lensFault string
+	seen := map[string]bool{}
+	for _, id := range c.Lenses {
+		prefix, ok := byID[id]
+		switch {
+		case !ok:
+			lensFault = fmt.Sprintf("lenses names %q, which is no role id", id)
+		case seen[id]:
+			lensFault = fmt.Sprintf("lenses names %q twice", id)
+		}
+		seen[id] = true
+		prefixes[prefix] = true
+	}
+	if len(c.Lenses) == 0 {
+		lensFault = "lenses is empty"
+	}
+	if lensFault != "" {
+		faults = append(faults, lensFault)
+	}
+
+	if c.Split != "train" && c.Split != "holdout" {
+		faults = append(faults, fmt.Sprintf("split %q is not train or holdout", c.Split))
+	}
+	if c.Known == nil {
+		faults = append(faults, "known is null; a healthy case holds []")
+	}
+
+	var pointFault, idsFault string
+	for _, k := range c.Known {
+		if n := utf8.RuneCountInString(k.Point); n < 1 || n > maxPointChars {
+			pointFault = fmt.Sprintf("point %q has %d characters, want 1 to %d", k.Point, n, maxPointChars)
+		}
+		if len(k.IDs) == 0 {
+			idsFault = fmt.Sprintf("ids: point %q has none", k.Point)
+		}
+		for _, id := range k.IDs {
+			m := challengeID.FindStringSubmatch(id)
+			switch {
+			case m == nil:
+				idsFault = fmt.Sprintf("ids: %q is not PREFIX-number", id)
+			case !prefixes[m[1]]:
+				idsFault = fmt.Sprintf("ids: %q has a prefix of no lens in this case", id)
+			}
+		}
+	}
+	if pointFault != "" {
+		faults = append(faults, pointFault)
+	}
+	if idsFault != "" {
+		faults = append(faults, idsFault)
+	}
+	return faults
+}
+
+// readCases returns every cases/*.json in name order, decoded strictly
+func readCases(t *testing.T) []evalCase {
+	t.Helper()
+
+	files, err := filepath.Glob(filepath.Join(evalDir, "cases", "*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) == 0 {
+		t.Fatalf("%s/cases has no case file", evalDir)
+	}
+	slices.Sort(files)
+
+	var cases []evalCase
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var c evalCase
+		if err := decodeStrict(data, &c); err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		cases = append(cases, c)
+	}
+	return cases
+}
+
+func TestPanelEvalCases(t *testing.T) {
+	t.Run("faults", func(t *testing.T) {
+		const design = "docs/superpowers/specs/2026-12-01-design-shapes-design.md"
+		sound := func() (evalCase, string) {
+			return evalCase{
+				ID:     "x-r1",
+				Design: design,
+				Commit: strings.Repeat("a", 40),
+				Lenses: []string{"builder", "mainline"},
+				Split:  "train",
+				Known:  []evalPoint{{Point: "a defect", IDs: []string{"BLD-1", "FUN-2"}}},
+			}, "x-r1"
+		}
+
+		tests := []struct {
+			name   string
+			change func(c *evalCase, name *string)
+			want   string
+		}{
+			{"sound", func(c *evalCase, name *string) {}, ""},
+			{"healthy", func(c *evalCase, name *string) { c.Known = []evalPoint{} }, ""},
+			{"id", func(c *evalCase, name *string) { *name = "y-r1" }, "id"},
+			{"short commit", func(c *evalCase, name *string) { c.Commit = "34d7ef2" }, "commit"},
+			{"upper-case commit", func(c *evalCase, name *string) { c.Commit = strings.Repeat("a", 39) + "A" }, "commit"},
+			{"outside specs", func(c *evalCase, name *string) { c.Design = "docs/superpowers/plans/x.md" }, "design"},
+			{"climbing path", func(c *evalCase, name *string) { c.Design = "docs/superpowers/specs/../plans/x.md" }, "design"},
+			{"missing design", func(c *evalCase, name *string) { c.Design = "docs/superpowers/specs/no-such-design.md" }, "design"},
+			{"prefix for a lens", func(c *evalCase, name *string) { c.Lenses, c.Known = []string{"GOAL"}, []evalPoint{} }, "lenses"},
+			{"groomer", func(c *evalCase, name *string) { c.Lenses, c.Known = []string{"groomer"}, []evalPoint{} }, "lenses"},
+			{"repeated lens", func(c *evalCase, name *string) { c.Lenses = []string{"builder", "mainline", "builder"} }, "lenses"},
+			{"no lens", func(c *evalCase, name *string) { c.Lenses, c.Known = []string{}, []evalPoint{} }, "lenses"},
+			{"split", func(c *evalCase, name *string) { c.Split = "test" }, "split"},
+			{"null known", func(c *evalCase, name *string) { c.Known = nil }, "known"},
+			{"long point", func(c *evalCase, name *string) {
+				c.Known = []evalPoint{{Point: strings.Repeat("é", maxPointChars+1), IDs: []string{"BLD-1"}}}
+			}, "point"},
+			{"empty point", func(c *evalCase, name *string) {
+				c.Known = []evalPoint{{Point: "", IDs: []string{"BLD-1"}}}
+			}, "point"},
+			{"point with no id", func(c *evalCase, name *string) {
+				c.Known = []evalPoint{{Point: "a defect", IDs: []string{}}}
+			}, "ids"},
+			{"id of an absent lens", func(c *evalCase, name *string) {
+				c.Known = []evalPoint{{Point: "a defect", IDs: []string{"SEC-1"}}}
+			}, "ids"},
+			{"malformed id", func(c *evalCase, name *string) {
+				c.Known = []evalPoint{{Point: "a defect", IDs: []string{"BLD1"}}}
+			}, "ids"},
+		}
+
+		roster := lenses(t)
+		for _, tt := range tests {
+			c, name := sound()
+			tt.change(&c, &name)
+			got := caseFaults(c, name, roster)
+			switch {
+			case tt.want == "" && len(got) != 0:
+				t.Errorf("%s: faults %q, want none", tt.name, got)
+			case tt.want != "" && (len(got) != 1 || !strings.Contains(got[0], tt.want)):
+				t.Errorf("%s: faults %q, want exactly one containing %q", tt.name, got, tt.want)
+			}
+		}
+	})
+
+	t.Run("committed", func(t *testing.T) {
+		for _, bad := range []string{`{"id":"a","splits":"train"}`, `{"id":"a"} {"id":"b"}`} {
+			var c evalCase
+			if err := decodeStrict([]byte(bad), &c); err == nil {
+				t.Errorf("decodeStrict accepted %q", bad)
+			}
+		}
+
+		files, err := filepath.Glob(filepath.Join(evalDir, "cases", "*.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(files)
+		cases := readCases(t)
+		roster := lenses(t)
+
+		ids := map[string]bool{}
+		withKnown := map[string]int{}
+		healthy := map[string]int{}
+		holdoutPoints := 0
+		for i, c := range cases {
+			name := strings.TrimSuffix(filepath.Base(files[i]), ".json")
+			for _, fault := range caseFaults(c, name, roster) {
+				t.Errorf("%s: %s", filepath.Base(files[i]), fault)
+			}
+			if ids[c.ID] {
+				t.Errorf("id %q is used by two cases", c.ID)
+			}
+			ids[c.ID] = true
+			if len(c.Known) == 0 {
+				healthy[c.Split]++
+			} else {
+				withKnown[c.Split]++
+			}
+			if c.Split == "holdout" {
+				holdoutPoints += len(c.Known)
+			}
+		}
+		for _, split := range []string{"train", "holdout"} {
+			if healthy[split] == 0 {
+				t.Errorf("split %q has no healthy case", split)
+			}
+			if withKnown[split] == 0 {
+				t.Errorf("split %q has no case with known points", split)
+			}
+		}
+		if holdoutPoints < minHoldoutPoints {
+			t.Errorf("holdout cases hold %d known points, want at least %d", holdoutPoints, minHoldoutPoints)
+		}
+	})
 }

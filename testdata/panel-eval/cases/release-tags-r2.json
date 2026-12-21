@@ -1,0 +1,13 @@
+{
+  "id": "release-tags-r2",
+  "design": "docs/superpowers/specs/2026-12-03-release-tags-design.md",
+  "commit": "5a328e941539a357d210bb84d2f5a5c32132b23e",
+  "lenses": ["builder", "granite-chief", "corduroy", "summit-six", "gold-coast", "kt-22", "mainline"],
+  "split": "holdout",
+  "known": [
+    {"point": "empty actor variables pass the equality check", "ids": ["BLD-4", "FUN-11"]},
+    {"point": "another writer's tag breaks the guard", "ids": ["SCL-6"]},
+    {"point": "a hung call ends with no outcome", "ids": ["SCL-8", "FUN-14"]},
+    {"point": "the write job restores a cache PR code can write", "ids": ["SEC-7"]}
+  ]
+}
