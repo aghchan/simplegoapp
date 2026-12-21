@@ -215,6 +215,34 @@ func TestTemplateSections(t *testing.T) {
 	if !slices.Contains(strings.Split(string(data), "\n"), panelLine) {
 		t.Errorf("template lacks the line %q", panelLine)
 	}
+	if countLine := "Pre-check: <found> found, <fixed> fixed"; !slices.Contains(strings.Split(string(data), "\n"), countLine) {
+		t.Errorf("template lacks the line %q", countLine)
+	}
+
+	// The pre-check reads these guide lines from the template, so they stay, in this order
+	at := 0
+	for _, want := range []string{
+		"> - Is: what it is: its signature, fields or wording, with units and defaults.",
+		"> - Inputs: each input's type, range and default, and what happens outside the range.",
+		"> - Does: the steps, in order.",
+		"> - Fails: each failure, what the caller gets, and whether it is retried.",
+		"> - Bounds: each limit, with its working or source.",
+		"> - Applies: when it applies, and when it does not.",
+		"> - Tests: the test ids for each Does and Fails line.",
+		"> - Sources: file:line for each claim about existing code; a URL and read date for each outside fact.",
+		`"None, because <reason>"`,
+		"> State each fact once, in its element or table, and refer to it by name elsewhere.",
+		"> Show each number's working, or name the row or source it comes from.",
+		"> Cite file:line for each claim about existing code, and a URL and read date for each outside fact.",
+		"Why:", "Over:", "Accepts:",
+	} {
+		i := strings.Index(string(data)[at:], want)
+		if i < 0 {
+			t.Errorf("template lacks %q after byte %d", want, at)
+			continue
+		}
+		at += i + len(want)
+	}
 
 	for _, field := range []struct {
 		label  string
