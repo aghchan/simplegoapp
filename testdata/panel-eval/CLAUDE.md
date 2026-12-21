@@ -23,6 +23,7 @@
 - Hashes are SHA-256 over bytes as on disk: the whole of `plugins/standard/skills/system-design/lenses/_challenge.md`; for the Sweep section, the lines of `plugins/standard/skills/system-design/SKILL.md` from the `## Sweep` line up to but excluding the next line starting `## `, each with its newline.
 - `go test ./plugins/standard -run TestPanelEvalResult` prints the expected hashes when they differ or when there is no result.
 - The gate fails on a hash that differs, or when, beyond its tolerance: after's lower `recallHoldout` is below before's lower one (0.125); after's higher `noise` is above before's higher one (0.5); after's higher `tokens` is above before's higher one (10%); after's mean `duplicates` is above before's mean (1). A value at its tolerance passes.
+- The test also refuses a result with an unknown key, a commit that is not 40 lower-case hex digits, a side without exactly two runs, or a run with `tokens` or `dispatches` below 1.
 - A failing gate means revise the change; there is no re-run to pass.
 
 ## partial.json
@@ -31,7 +32,7 @@
 - A score is one case in one run: `{"caught":<int>,"known":<int>,"challenges":<int>,"duplicates":<int>,"tokens":<int>,"dispatches":<int>,"blocking":<int>,"notes":<int>}`.
 - `key.cases`: a sha256 over the files under `cases/` in name order, bytes as on disk: `LC_ALL=C; cat testdata/panel-eval/cases/*.json | sha256sum`.
 - A key that differs in any part, as after a case edit, discards the file.
-- A case with both sides present has finished. When `before` reuses the committed result's `after` runs, write no `before` scores.
+- A case has finished when every side being run is present. When `before` reuses the committed result's `after` runs, `before` is not run: write no `before` scores.
 
 ## When to rerun
 

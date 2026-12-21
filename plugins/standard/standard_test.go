@@ -1066,7 +1066,7 @@ const (
 	duplicateTolerance    = 1.0
 )
 
-// evalRun is the scores of one invocation of the panel over every case
+// evalRun is the scores of one run of the panel over every case
 type evalRun struct {
 	RecallTrain   float64 `json:"recallTrain"`
 	RecallHoldout float64 `json:"recallHoldout"`
@@ -1162,10 +1162,13 @@ func evalGate(result evalResult, contract, sweep string) []string {
 			for _, key := range []struct {
 				name string
 				v    float64
-			}{{"noise", r.Noise}, {"duplicates", float64(r.Duplicates)}, {"tokens", float64(r.Tokens)}, {"blocking", float64(r.Blocking)}, {"notes", float64(r.Notes)}} {
+			}{{"noise", r.Noise}, {"duplicates", float64(r.Duplicates)}, {"blocking", float64(r.Blocking)}, {"notes", float64(r.Notes)}} {
 				if key.v < 0 {
 					faults = append(faults, fmt.Sprintf("%s %s %v is negative", at, key.name, key.v))
 				}
+			}
+			if r.Tokens < 1 {
+				faults = append(faults, fmt.Sprintf("%s tokens %d is below 1", at, r.Tokens))
 			}
 			if r.Dispatches < 1 {
 				faults = append(faults, fmt.Sprintf("%s dispatches %d is below 1", at, r.Dispatches))
@@ -1276,6 +1279,20 @@ func TestPanelEvalResult(t *testing.T) {
 			}, ""},
 			{"tokens inside", func(r *evalResult) { r.After.Runs = tokens(1_100_000, 900_000) }, ""},
 			{"tokens outside", func(r *evalResult) { r.After.Runs = tokens(1_100_001, 900_000) }, "tokens"},
+			{"tokens, after's second run", func(r *evalResult) { r.After.Runs = tokens(900_000, 1_100_001) }, "tokens"},
+			{"tokens, before's higher run", func(r *evalResult) {
+				r.Before.Runs = tokens(1_000_000, 2_000_000)
+				r.After.Runs = tokens(2_200_000, 2_200_000)
+			}, ""},
+			{"duplicates, before's mean", func(r *evalResult) {
+				r.Before.Runs = duplicates(0, 4)
+				r.After.Runs = duplicates(3, 3)
+			}, ""},
+			{"duplicates, before's mean, outside", func(r *evalResult) {
+				r.Before.Runs = duplicates(0, 4)
+				r.After.Runs = duplicates(4, 3)
+			}, "duplicates"},
+			{"no tokens", func(r *evalResult) { r.After.Runs = tokens(0, 1_000_000) }, "tokens"},
 			{"duplicates inside", func(r *evalResult) { r.After.Runs = duplicates(3, 3) }, ""},
 			{"duplicates inside, uneven", func(r *evalResult) { r.After.Runs = duplicates(4, 2) }, ""},
 			{"duplicates outside", func(r *evalResult) { r.After.Runs = duplicates(4, 3) }, "duplicates"},
