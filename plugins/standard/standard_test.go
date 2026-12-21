@@ -387,10 +387,22 @@ func TestChallengeContract(t *testing.T) {
 		"`Next id`",
 		// the key the re-check dispatch carries the author's reply in (SKILL.md)
 		"`authorReply`",
+		// a lens's test notes, always present (SKILL.md carries them to the design PR)
+		`"testNotes":`,
+		// rounds 1 and 2 attack everything; from round 3 the triage lines narrow a lens
+		"- In rounds 1 and 2, re-attack every section of your lens on each revision: a fix for one lens can break another.",
+		"- From round 3, raise a new challenge only on a section `Changed` names, or on something that would make the built thing wrong, unsafe or costly; with `Changed: all`, on any section.",
+		"- From round 3, keep or close each open challenge on the author's reply, as before.",
+		"- From round 3, a missing test case for a behaviour the design states is a `testNotes` line, not a challenge, unless the gap would make the built thing wrong, unsafe or costly; keep each line of `Test notes` that is still missing.",
+		"- From round 3, these lines take precedence over your lens's own.",
 	} {
 		if !strings.Contains(contract, want) {
 			t.Errorf("%s lacks %q", challengeFile, want)
 		}
+	}
+
+	if old := "- Re-attack every section of your lens on each revision"; strings.Contains(contract, old) {
+		t.Errorf("%s still holds %q", challengeFile, old)
 	}
 }
 
