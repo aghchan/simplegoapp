@@ -2,6 +2,8 @@ package standard
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -1052,6 +1054,292 @@ func TestPanelEvalCases(t *testing.T) {
 		}
 		if holdoutPoints < minHoldoutPoints {
 			t.Errorf("holdout cases hold %d known points, want at least %d", holdoutPoints, minHoldoutPoints)
+		}
+	})
+}
+
+const (
+	evalRuns              = 2
+	recallTolerance       = 0.125
+	noiseTolerance        = 0.5
+	tokenTolerancePercent = 10
+	duplicateTolerance    = 1.0
+)
+
+// evalRun is the scores of one invocation of the panel over every case
+type evalRun struct {
+	RecallTrain   float64 `json:"recallTrain"`
+	RecallHoldout float64 `json:"recallHoldout"`
+	Noise         float64 `json:"noise"`
+	Duplicates    int     `json:"duplicates"`
+	Tokens        int     `json:"tokens"`
+	Dispatches    int     `json:"dispatches"`
+	Blocking      int     `json:"blocking"`
+	Notes         int     `json:"notes"`
+}
+
+// evalSide is the runs of one copy of the panel
+type evalSide struct {
+	Commit string    `json:"commit"`
+	Runs   []evalRun `json:"runs"`
+}
+
+// evalResult is result.json: the hashes of the text the panel ran on and both sides' runs
+type evalResult struct {
+	Hashes struct {
+		Contract string `json:"contract"`
+		Sweep    string `json:"sweep"`
+	} `json:"hashes"`
+	Before evalSide `json:"before"`
+	After  evalSide `json:"after"`
+}
+
+// sweepSection returns the lines from the first line that is exactly "## Sweep"
+// up to, excluding, the next line starting "## "
+func sweepSection(skill string) (string, error) {
+	var section strings.Builder
+	found := false
+	for _, line := range strings.SplitAfter(skill, "\n") {
+		bare := strings.TrimSuffix(line, "\n")
+		switch {
+		case !found && bare == "## Sweep":
+			found = true
+		case found && strings.HasPrefix(bare, "## "):
+			return section.String(), nil
+		case !found:
+			continue
+		}
+		section.WriteString(line)
+	}
+	if !found {
+		return "", fmt.Errorf("no line is exactly %q", "## Sweep")
+	}
+	return section.String(), nil
+}
+
+// evalHashes returns the SHA-256 of the contract file and of the skill's Sweep section, as on disk
+func evalHashes() (contract, sweep string, err error) {
+	contractText, err := os.ReadFile(filepath.Join(lensDir, challengeFile))
+	if err != nil {
+		return "", "", err
+	}
+	skill, err := os.ReadFile(skillPath)
+	if err != nil {
+		return "", "", err
+	}
+	section, err := sweepSection(string(skill))
+	if err != nil {
+		return "", "", fmt.Errorf("%s: %w", skillPath, err)
+	}
+	c := sha256.Sum256(contractText)
+	s := sha256.Sum256([]byte(section))
+	return hex.EncodeToString(c[:]), hex.EncodeToString(s[:]), nil
+}
+
+// evalGate returns one message per way the result fails; none means it passes
+func evalGate(result evalResult, contract, sweep string) []string {
+	var faults []string
+	for _, side := range []struct {
+		name string
+		side evalSide
+	}{{"before", result.Before}, {"after", result.After}} {
+		if !commitHash.MatchString(side.side.Commit) {
+			faults = append(faults, fmt.Sprintf("%s commit %q is not 40 lower-case hex digits", side.name, side.side.Commit))
+		}
+		if len(side.side.Runs) != evalRuns {
+			faults = append(faults, fmt.Sprintf("%s has %d runs, want %d", side.name, len(side.side.Runs), evalRuns))
+		}
+		for i, r := range side.side.Runs {
+			at := fmt.Sprintf("%s run %d", side.name, i+1)
+			for _, key := range []struct {
+				name string
+				v    float64
+			}{{"recallTrain", r.RecallTrain}, {"recallHoldout", r.RecallHoldout}} {
+				if key.v < 0 || key.v > 1 {
+					faults = append(faults, fmt.Sprintf("%s %s %v is outside 0 to 1", at, key.name, key.v))
+				}
+			}
+			for _, key := range []struct {
+				name string
+				v    float64
+			}{{"noise", r.Noise}, {"duplicates", float64(r.Duplicates)}, {"tokens", float64(r.Tokens)}, {"blocking", float64(r.Blocking)}, {"notes", float64(r.Notes)}} {
+				if key.v < 0 {
+					faults = append(faults, fmt.Sprintf("%s %s %v is negative", at, key.name, key.v))
+				}
+			}
+			if r.Dispatches < 1 {
+				faults = append(faults, fmt.Sprintf("%s dispatches %d is below 1", at, r.Dispatches))
+			}
+		}
+	}
+	if len(faults) != 0 {
+		return faults
+	}
+
+	if result.Hashes.Contract != contract || result.Hashes.Sweep != sweep {
+		return []string{fmt.Sprintf(`hashes differ: want {"contract":%q,"sweep":%q}`, contract, sweep)}
+	}
+
+	lowest := func(runs []evalRun, key func(evalRun) float64) float64 {
+		return min(key(runs[0]), key(runs[1]))
+	}
+	highest := func(runs []evalRun, key func(evalRun) float64) float64 {
+		return max(key(runs[0]), key(runs[1]))
+	}
+	mean := func(runs []evalRun) float64 {
+		return float64(runs[0].Duplicates+runs[1].Duplicates) / 2
+	}
+	before, after := result.Before.Runs, result.After.Runs
+
+	holdout := func(r evalRun) float64 { return r.RecallHoldout }
+	if b, a := lowest(before, holdout), lowest(after, holdout); a < b-recallTolerance {
+		faults = append(faults, fmt.Sprintf("recallHoldout fell: after's lower run %v is below before's lower run %v by more than %v", a, b, recallTolerance))
+	}
+	noise := func(r evalRun) float64 { return r.Noise }
+	if b, a := highest(before, noise), highest(after, noise); a > b+noiseTolerance {
+		faults = append(faults, fmt.Sprintf("noise rose: after's higher run %v is above before's higher run %v by more than %v", a, b, noiseTolerance))
+	}
+	beforeTokens := max(before[0].Tokens, before[1].Tokens)
+	afterTokens := max(after[0].Tokens, after[1].Tokens)
+	if afterTokens*100 > beforeTokens*(100+tokenTolerancePercent) {
+		faults = append(faults, fmt.Sprintf("tokens rose: after's higher run %d is above before's higher run %d by more than %d%%", afterTokens, beforeTokens, tokenTolerancePercent))
+	}
+	if b, a := mean(before), mean(after); a > b+duplicateTolerance {
+		faults = append(faults, fmt.Sprintf("duplicates rose: after's mean %v is above before's mean %v by more than %v", a, b, duplicateTolerance))
+	}
+	return faults
+}
+
+func TestPanelEvalResult(t *testing.T) {
+	t.Run("sweep section", func(t *testing.T) {
+		tests := []struct {
+			name, skill, want string
+			wantErr           bool
+		}{
+			{"middle section", "# T\n\n## Sweep\n- a\n\n## Answer\n- b\n", "## Sweep\n- a\n\n", false},
+			{"last section", "## Sweep\n- a\n", "## Sweep\n- a\n", false},
+			{"no final newline", "## Sweep\n- a", "## Sweep\n- a", false},
+			{"subheading stays", "## Sweep\n### Sub\n- a\n## B\n", "## Sweep\n### Sub\n- a\n", false},
+			{"longer heading", "## Sweeping\n- a\n", "", true},
+			{"no sweep", "## Answer\n- b\n", "", true},
+		}
+		for _, tt := range tests {
+			got, err := sweepSection(tt.skill)
+			if (err != nil) != tt.wantErr || got != tt.want {
+				t.Errorf("%s: sweepSection(%q) = %q, %v; want %q, error %t", tt.name, tt.skill, got, err, tt.want, tt.wantErr)
+			}
+		}
+	})
+
+	t.Run("gate", func(t *testing.T) {
+		run := evalRun{RecallTrain: 1, RecallHoldout: 0.875, Noise: 2, Duplicates: 2, Tokens: 1_000_000, Dispatches: 38, Blocking: 40}
+		pair := func(a, b float64, set func(*evalRun, float64)) []evalRun {
+			x, y := run, run
+			set(&x, a)
+			set(&y, b)
+			return []evalRun{x, y}
+		}
+		holdout := func(a, b float64) []evalRun {
+			return pair(a, b, func(r *evalRun, v float64) { r.RecallHoldout = v })
+		}
+		noise := func(a, b float64) []evalRun {
+			return pair(a, b, func(r *evalRun, v float64) { r.Noise = v })
+		}
+		tokens := func(a, b int) []evalRun {
+			return pair(float64(a), float64(b), func(r *evalRun, v float64) { r.Tokens = int(v) })
+		}
+		duplicates := func(a, b int) []evalRun {
+			return pair(float64(a), float64(b), func(r *evalRun, v float64) { r.Duplicates = int(v) })
+		}
+		dispatches := func(a, b int) []evalRun {
+			return pair(float64(a), float64(b), func(r *evalRun, v float64) { r.Dispatches = int(v) })
+		}
+		tests := []struct {
+			name   string
+			change func(*evalResult)
+			want   string
+		}{
+			{"identical", func(r *evalResult) {}, ""},
+			{"recall inside", func(r *evalResult) { r.After.Runs = holdout(0.75, 1) }, ""},
+			{"recall outside", func(r *evalResult) { r.After.Runs = holdout(0.625, 1) }, "recallHoldout"},
+			{"recall, before's lower run", func(r *evalResult) {
+				r.Before.Runs = holdout(0.875, 0.5)
+				r.After.Runs = holdout(0.375, 0.375)
+			}, ""},
+			{"recall, after's second run", func(r *evalResult) { r.After.Runs = holdout(1, 0.625) }, "recallHoldout"},
+			{"noise inside", func(r *evalResult) { r.After.Runs = noise(2.5, 1) }, ""},
+			{"noise outside", func(r *evalResult) { r.After.Runs = noise(2.75, 1) }, "noise"},
+			{"noise, after's second run", func(r *evalResult) { r.After.Runs = noise(1, 2.75) }, "noise"},
+			{"noise, before's higher run", func(r *evalResult) {
+				r.Before.Runs = noise(2, 3)
+				r.After.Runs = noise(3.5, 3.5)
+			}, ""},
+			{"tokens inside", func(r *evalResult) { r.After.Runs = tokens(1_100_000, 900_000) }, ""},
+			{"tokens outside", func(r *evalResult) { r.After.Runs = tokens(1_100_001, 900_000) }, "tokens"},
+			{"duplicates inside", func(r *evalResult) { r.After.Runs = duplicates(3, 3) }, ""},
+			{"duplicates inside, uneven", func(r *evalResult) { r.After.Runs = duplicates(4, 2) }, ""},
+			{"duplicates outside", func(r *evalResult) { r.After.Runs = duplicates(4, 3) }, "duplicates"},
+			{"better everywhere", func(r *evalResult) {
+				for i := range r.After.Runs {
+					r.After.Runs[i].RecallHoldout = 1
+					r.After.Runs[i].Noise = 0
+					r.After.Runs[i].Tokens = 1
+					r.After.Runs[i].Duplicates = 0
+				}
+			}, ""},
+			{"contract hash", func(r *evalResult) { r.Hashes.Contract = "x" }, `hashes differ: want {"contract":"c","sweep":"s"}`},
+			{"sweep hash", func(r *evalResult) { r.Hashes.Sweep = "x" }, "hashes differ"},
+			{"one run", func(r *evalResult) { r.After.Runs = r.After.Runs[:1] }, "runs"},
+			{"no runs", func(r *evalResult) { r.Before.Runs = nil }, "runs"},
+			{"three runs", func(r *evalResult) { r.After.Runs = append(r.After.Runs, run) }, "runs"},
+			{"short commit", func(r *evalResult) { r.After.Commit = "34d7ef2" }, "commit"},
+			{"recall above 1", func(r *evalResult) { r.After.Runs = holdout(1.5, 1) }, "recallHoldout"},
+			{"negative tokens", func(r *evalResult) { r.After.Runs = tokens(-1, 1) }, "tokens"},
+			{"no dispatch", func(r *evalResult) { r.After.Runs = dispatches(0, 38) }, "dispatches"},
+		}
+		for _, tt := range tests {
+			result := evalResult{
+				Before: evalSide{Commit: strings.Repeat("a", 40), Runs: []evalRun{run, run}},
+				After:  evalSide{Commit: strings.Repeat("b", 40), Runs: []evalRun{run, run}},
+			}
+			result.Hashes.Contract, result.Hashes.Sweep = "c", "s"
+			tt.change(&result)
+			got := evalGate(result, "c", "s")
+			switch {
+			case tt.want == "" && len(got) != 0:
+				t.Errorf("%s: faults %q, want none", tt.name, got)
+			case tt.want != "" && (len(got) != 1 || !strings.Contains(got[0], tt.want)):
+				t.Errorf("%s: faults %q, want exactly one containing %q", tt.name, got, tt.want)
+			}
+		}
+	})
+
+	t.Run("committed result", func(t *testing.T) {
+		contract, sweep, err := evalHashes()
+		if err != nil {
+			t.Fatalf("evalHashes: %v", err)
+		}
+		data, err := os.ReadFile(filepath.Join(evalDir, "result.json"))
+		if err != nil {
+			t.Fatalf("%v\nhashes: want {\"contract\":%q,\"sweep\":%q}", err, contract, sweep)
+		}
+		var result evalResult
+		if err := decodeStrict(data, &result); err != nil {
+			t.Fatalf("result.json: %v", err)
+		}
+		for _, fault := range evalGate(result, contract, sweep) {
+			t.Error(fault)
+		}
+		want := 0
+		for _, c := range readCases(t) {
+			want += len(c.Lenses)
+		}
+		for side, s := range map[string]evalSide{"before": result.Before, "after": result.After} {
+			for i, r := range s.Runs {
+				if r.Dispatches < want {
+					t.Errorf("%s run %d: dispatches %d, want at least %d", side, i+1, r.Dispatches, want)
+				}
+			}
 		}
 	})
 }
