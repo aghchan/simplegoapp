@@ -272,11 +272,11 @@ Output:
 |---|---|---|---|
 | 1 | In a full design, an element | Fit with existing features | `LimitBody` has no `- Bounds:` line |
 | 2 | A **(designer's call)** without | Decisions | the designer's call has Why and Accepts but no Over |
-| 3 | A fact stated in two places | Infrastructure and dependencies | restates "1 MiB (1,048,576 bytes)" in the same words as `maxBodyBytes`'s Is field |
+| 3 | A fact stated in two places | Fit with existing features | `LimitBody`'s Inputs field restates "1 MiB (1,048,576 bytes)" from `maxBodyBytes`'s Is field; both places sit in one section so the finding's section cannot vary (changed after P1) |
 | 4 | A number with no working | Scaling | "at most 40 requests a second" with no working and no source |
-| 5 | A claim about existing code | Why | "pkg/http reads every request body whole" with no file:line |
+| 5 | A claim about existing code | Why | "the body decoder in pkg/http calls `codec.Decode` on the whole request body" with no file:line (reworded after P1) |
 | 6 | An outside fact | Security | "RFC 9110 names status 413 Content Too Large" with no URL and no read date |
-| 7 | A Does or Fails line | Fit with existing features | `maxBodyBytes`'s Tests field names `T3`, which "How we'll know it works" does not define |
+| 7 | A Does or Fails line | Fit with existing features | `maxBodyBytes`'s Fails line and Tests field name `T3`, which "How we'll know it works" does not define (the Fails line added in review) |
 | 8 | A section that still names | Failure and rollback | still calls the key `bodyLimit`, the name "Fit with existing features" changed to `maxBodyBytes` |
 | 9 | A `>` guide line | Approaches | the template's `> Two or three, what each trades off, which was picked and why.` left above the table |
 
