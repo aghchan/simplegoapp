@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode"
@@ -22,6 +23,11 @@ const (
 	challengeFile = "_challenge.md"
 	rosterPath    = "../../basetobase/config/basetobase.json"
 	maxLensLines  = 40
+	precheckPath  = "skills/system-design/precheck.md"
+	fixtureDir    = "../../testdata/precheck"
+	manifestPath  = ".claude-plugin/plugin.json"
+	findingSuffix = "→ a finding."
+	versionFloor  = "0.1.0"
 	// Granite Chief's patrol template reads the panel's prefixes up to ". Why:"
 	panelLine = "Panel: <prefixes>. Why: <reason>"
 )
@@ -546,5 +552,198 @@ func TestSkillReferences(t *testing.T) {
 				t.Errorf("%s line %q names %q, which is no template heading", skillPath, lines[i], quote[1])
 			}
 		}
+	}
+}
+
+// versionAbove reports whether version is above floor, both MAJOR.MINOR.PATCH, compared part by part as numbers
+func versionAbove(version, floor string) (bool, error) {
+	parse := func(v string) ([]int, error) {
+		parts := strings.Split(v, ".")
+		if len(parts) != 3 {
+			return nil, fmt.Errorf("version %q has %d parts, want 3", v, len(parts))
+		}
+		nums := make([]int, len(parts))
+		for i, part := range parts {
+			n, err := strconv.Atoi(part)
+			if err != nil {
+				return nil, fmt.Errorf("version %q: %w", v, err)
+			}
+			nums[i] = n
+		}
+		return nums, nil
+	}
+
+	v, err := parse(version)
+	if err != nil {
+		return false, err
+	}
+	f, err := parse(floor)
+	if err != nil {
+		return false, err
+	}
+	return slices.Compare(v, f) > 0, nil
+}
+
+var elementHead = regexp.MustCompile(`^\*\*.+\*\* \(in .+\)$`)
+
+func TestPrecheck(t *testing.T) {
+	data, err := os.ReadFile(precheckPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+
+	if n := len(nonEmptyLines(text)); n > maxLensLines {
+		t.Errorf("%s has %d non-empty lines, the cap is %d", precheckPath, n, maxLensLines)
+	}
+
+	// The output keys P1 and the loop read back
+	for _, want := range []string{`"section":`, `"quote":`, `"rule":`, `"fix":`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%s lacks %q", precheckPath, want)
+		}
+	}
+
+	lines := strings.Split(text, "\n")
+	for _, want := range []string{
+		"- With `Changed` not `all`, check element fields, decision lines, numbers, citations and test ids only in the sections it names.",
+		"- Check stale text and facts stated twice across the whole design, against the sections `Changed` names.",
+	} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("%s lacks the line %q", precheckPath, want)
+		}
+	}
+
+	var findings []string
+	for _, line := range lines {
+		if strings.HasSuffix(line, findingSuffix) {
+			findings = append(findings, strings.TrimPrefix(line, "- "))
+		}
+	}
+	if len(findings) != 9 {
+		t.Errorf("%s has %d finding lines, want 9", precheckPath, len(findings))
+	}
+
+	raw, err := os.ReadFile(filepath.Join(fixtureDir, "expected.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var expected []struct {
+		Rule    string `json:"rule"`
+		Section string `json:"section"`
+		Quote   string `json:"quote"`
+	}
+	if err := json.Unmarshal(raw, &expected); err != nil {
+		t.Fatalf("expected.json: %v", err)
+	}
+
+	seeded, err := os.ReadFile(filepath.Join(fixtureDir, "seeded.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var headings []string
+	for _, line := range strings.Split(string(seeded), "\n") {
+		if heading, ok := strings.CutPrefix(line, "## "); ok {
+			headings = append(headings, heading)
+		}
+	}
+
+	// Each seeded gap is one finding line, so P1 can match a run's output to the fixture by rule and section
+	for _, finding := range findings {
+		n := 0
+		for _, entry := range expected {
+			if entry.Rule == finding {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("finding line %q is the rule of %d expected.json entries, want 1", finding, n)
+		}
+	}
+	for _, entry := range expected {
+		if !slices.Contains(findings, entry.Rule) {
+			t.Errorf("expected.json rule %q is no finding line of %s", entry.Rule, precheckPath)
+		}
+		if !slices.Contains(headings, entry.Section) {
+			t.Errorf("expected.json section %q is no heading of seeded.md", entry.Section)
+		}
+		if entry.Quote == "" {
+			t.Errorf("expected.json entry for %q has an empty quote", entry.Rule)
+		}
+	}
+
+	clean, err := os.ReadFile(filepath.Join(fixtureDir, "clean.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var elements [][]string
+	var current []string
+	for _, line := range strings.Split(string(clean), "\n") {
+		switch {
+		case elementHead.MatchString(line):
+			current = []string{line}
+		case current != nil && strings.TrimSpace(line) == "":
+			elements = append(elements, current)
+			current = nil
+		case current != nil:
+			current = append(current, line)
+		}
+	}
+	if current != nil {
+		elements = append(elements, current)
+	}
+	if len(elements) == 0 {
+		t.Error("clean.md has no element")
+	}
+	fields := []string{"- Is:", "- Inputs:", "- Does:", "- Fails:", "- Bounds:", "- Applies:", "- Tests:", "- Sources:"}
+	for _, element := range elements {
+		at := 0
+		for _, field := range fields {
+			i := slices.IndexFunc(element[at:], func(line string) bool {
+				return strings.HasPrefix(line, field)
+			})
+			if i < 0 {
+				t.Errorf("clean.md element %q lacks %q after its line %d", element[0], field, at)
+				continue
+			}
+			at += i + 1
+		}
+	}
+
+	for _, tc := range []struct {
+		version, floor string
+		want, err      bool
+	}{
+		{"0.4.0", "0.1.0", true, false},
+		{"0.10.0", "0.9.0", true, false},
+		{"0.1.0", "0.1.0", false, false},
+		{"0.0.9", "0.1.0", false, false},
+		{"1.0.0", "0.9.9", true, false},
+		{"0.x.0", "0.1.0", false, true},
+		{"0.4", "0.1.0", false, true},
+		{"", "0.1.0", false, true},
+	} {
+		got, err := versionAbove(tc.version, tc.floor)
+		if (err != nil) != tc.err {
+			t.Errorf("versionAbove(%q, %q) error = %v, want error %t", tc.version, tc.floor, err, tc.err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("versionAbove(%q, %q) = %t, want %t", tc.version, tc.floor, got, tc.want)
+		}
+	}
+
+	manifestData, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(manifestData, &manifest); err != nil {
+		t.Fatalf("%s: %v", manifestPath, err)
+	}
+	if above, err := versionAbove(manifest.Version, versionFloor); err != nil || !above {
+		t.Errorf("%s version %q above %q = %t, %v; want true, no error", manifestPath, manifest.Version, versionFloor, above, err)
 	}
 }
