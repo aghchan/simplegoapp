@@ -76,7 +76,7 @@ This design saves in three ways: fewer repeated challenges to answer, fewer lens
 - granite-chief.md:9 and :11, scope;
 - corduroy.md's `## Go` block.
 
-**Contract** (`_challenge.md`, whole new text; 35 non-empty lines):
+**Contract** (`_challenge.md`, whole new text; 34 non-empty lines):
 ```
 Stance: adversarial. Break the design; do not approve it.
 - Your role is your only lens. Attack the headings your lens's `Owns:` line names, and its other lines wherever they point; leave every other criterion to the lens that owns it.
@@ -268,7 +268,7 @@ The holdout holds 8 known points.
 - A diff that changes an "Architecture rules" section of any CLAUDE.md is Important.
 <!-- /standard:review-block -->
 ```
-- The root `REVIEW.md` of this repository: `# Review instructions`; a blank line; block.md, byte for byte; a blank line; `## This repository`, with one line: `- A public route registered outside `api/v1/openapi.yml` and `app.Spec` is Important (CLAUDE.md, "The two golden flows").` Apps cloned from this template start with it. Another repository adopts the block by a one-time copy, in a PR of its own, when it adopts the standard's code review. A block change is a design's code PR that changes block.md and this REVIEW.md together.
+- The root `REVIEW.md` of this repository: `# Review instructions`; a blank line; block.md, byte for byte; a blank line; `## This repository`, with one line: `- A public API route registered outside `api/v1/openapi.yml` and `app.Spec` is Important; pages use `app.Page` and connector tools `app.MCP` (CLAUDE.md, "The three golden flows").` Apps cloned from this template start with it. Another repository adopts the block by a one-time copy, in a PR of its own, when it adopts the standard's code review. A block change is a design's code PR that changes block.md and this REVIEW.md together.
 - `rules.md` gains one line after line 12: ``Before opening a code PR, run `/code-review high` on its branch, fix or answer each Important finding, and put `Review: /code-review high, <n> Important, <m> Nit` in the description, zeros included, or `Review: not run: <reason>` when it cannot run; answer each unfixed Important beneath by file:line and kind only, never quoting a secret, token or personal data value; a real Important of the access-control, secret or personal-data kind is fixed before the PR opens, and one the code disproves is answered only with the file:line that disproves it.``
 
 ## API contract
@@ -524,3 +524,4 @@ Pre-check: 15 found, 1 fixed
 
 Round 6:
 Pre-check: 3 found, 3 fixed
+- QLT-10 The root REVIEW.md line flags pages and connector tools as Important and cites a heading that no longer exists: revised Fit with existing features
