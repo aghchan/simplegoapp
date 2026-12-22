@@ -38,7 +38,7 @@ This design saves in three ways: fewer repeated challenges to answer, fewer lens
 
 ## Fit with existing features
 
-**Main is at 34d7ef2.** The design-shapes design's §1 is built there (#43): its pre-check (SKILL.md:54-60), its `Round`/`Changed` inputs (SKILL.md:34), its lens models (SKILL.md:33) and its triage (_challenge.md:15-18) are in the skill and the contract. Where both designs give text for the same line, this design's text replaces it; a design-shapes line this design does not restate stays.
+**Main is at ccd7623.** This design's §1 is built there (#44): the panel-eval skill, its cases and E0's `result.json`, and the two eval tests. The design-shapes design's §1 is built there too (#43): its pre-check (SKILL.md:54-60), its `Round`/`Changed` inputs (SKILL.md:34), its lens models (SKILL.md:33) and its triage (_challenge.md:15-18) are in the skill and the contract. Where both designs give text for the same line, this design's text replaces it; a design-shapes line this design does not restate stays.
 
 | Thing | Change |
 |---|---|
@@ -47,9 +47,9 @@ This design saves in three ways: fewer repeated challenges to answer, fewer lens
 | Nine lenses | Each gains an `Owns:` line as line 3, and six change the lines under **Lens changes**. |
 | `skills/system-design/template.md`, "Design review" sample | Gains `- <id> <title>: noted: <reason>`, `Test note: <text>: added <test id>` and `Test note: <text>: declined: <reason>`. The headings do not change. |
 | `.basetobase/patrol/granite-chief.md:30` | The endings it accepts gain `: noted: <reason>`. basetobase/shared/test/design.test.ts gains a pin for that text. The template keeps its 33 non-empty lines, within that test's 40-line cap (:39-42). basetobase-ci runs `npm test` on any change under `.basetobase/**` (.github/workflows/basetobase-ci.yml:5, :10 and :35). |
-| New `.claude/skills/panel-eval/SKILL.md`, `testdata/panel-eval/cases/*.json`, `testdata/panel-eval/result.json`, `testdata/panel-eval/CLAUDE.md`; `.gitignore` gains `testdata/panel-eval/partial.json` | **Panel eval** below. They live in this repository, not the plugin, because the cases are this repository's history. |
+| `.claude/skills/panel-eval/SKILL.md`, `testdata/panel-eval/cases/*.json`, `testdata/panel-eval/result.json`, `testdata/panel-eval/CLAUDE.md`; the `.gitignore` line `testdata/panel-eval/partial.json` | Built by §1 (#44) as **Panel eval** below states. §2 changes only `result.json` (E1). They live in this repository, not the plugin, because the cases are this repository's history. |
 | New `plugins/standard/review/block.md`; new root `REVIEW.md` | **Review block** below. |
-| `plugins/standard/rules.md` | Gains the line under **Review block**: 20 lines become 21, within the 40-line cap (standard_test.go:165-166). |
+| `plugins/standard/rules.md` | Gains the line under **Review block**: 20 lines become 21, within the 40-line cap (standard_test.go:176-177). |
 | `standard_test.go`, `doc.go`, `plugins/CLAUDE.md` | The tests in "How we'll know it works". The coverage lines (doc.go:1-4, plugins/CLAUDE.md:13) name the new files. |
 | `.claude-plugin/plugin.json` | §2 and §3 each raise the minor version above main's (plugins/CLAUDE.md:12). §1 does not touch the plugin. |
 | Base to Base patrol | Stays the merge gate. `/code-review` reads the code before the PR opens. It runs no app and judges no design gate, which are Mainline's and Granite Chief's jobs. |
@@ -158,7 +158,7 @@ How the blocking line sorts the record:
 ## Re-check
 - Before each re-check, in order: write the round into the record, answer it, write the owner's rulings, run the pre-check and fix its findings, apply the revision rule, then dispatch.
 - Add 1 to the revision when your answers, the owner's rulings or the pre-check's fixes changed any section but "Design review".
-- Dispatch, all in one message, in parallel and on Sweep's models, each panel lens with a `blocking` challenge still open or answered this round.
+- Dispatch, all in one message, in parallel and on Sweep's models, each panel lens with a `blocking` challenge, still open or answered this round, that no owner ruling closed.
 - Prompt each: `Re-check. Revision: <N>. Round: <n>. Lens: <lens path>. Contract: <contract path>. Design: <design path>. Changed: <headings>. Challenges: <JSON>. Next id: <PREFIX>-<n>. Return only the JSON object.`
 - `<JSON>`: that lens's own `blocking` challenges from the round, each with an added `"authorReply"`, the author's reply: `revised <heading>`, your reply with its evidence, or `owner: <ruling>`.
 - Read each return: a challenge left out by its own lens is closed, one kept open carries the lens's `reply`, and a new id is a new challenge.
@@ -239,7 +239,7 @@ The holdout holds 8 known points.
 - Hashes are SHA-256 over bytes as on disk: the whole of `_challenge.md`; for the Sweep section, the lines from the `## Sweep` line up to but excluding the next line starting `## `, each with its newline.
 - The gate, `TestPanelEvalResult` in standard_test.go, fails when the hashes differ from the files on the branch (printing the expected ones), or when, beyond its tolerance: after's lower `recallHoldout` is below before's lower one (tolerance 0.125, one of the 8 holdout points); after's higher `noise` is above before's higher one (0.5 per dispatch); after's higher `tokens` is above before's higher one (10%); or after's mean `duplicates` is above before's mean (7). E0 measured the spread between two runs of main's panel (PR #44): `recallHoldout` 0.625 and 0.75, a spread of 0.125; `noise` 5.33 and 5.67, a spread of 0.33; `tokens` 4,757,962 and 4,808,307, a spread of 1.05%; `duplicates` 34 and 27, a spread of 7. Each tolerance is at or above its measured spread. The first three were set by judgement before E0 and stand; the duplicates tolerance was 1 and is now the measured 7. A failing gate means revise the change; there is no re-run to pass.
 - E0 writes its two runs on main as both `before` and `after`, so §1's gate passes by construction. The numbers are Claude's record of the run. The test checks that they agree with each other and with the current text; it cannot check that the run took place.
-- plugins/CLAUDE.md gains: "A PR that changes `_challenge.md` or the system-design skill's Sweep section commits a new `testdata/panel-eval/result.json` from the project skill `panel-eval`; a change to one lens may." Changes to Answer, Re-check and Quorum are checked by the next design's record.
+- plugins/CLAUDE.md:19 holds, since §1: "A PR that changes `_challenge.md` or the system-design skill's Sweep section commits a new `testdata/panel-eval/result.json` from the project skill `panel-eval`; a change to one lens may." Changes to Answer, Re-check and Quorum are checked by the next design's record.
 - `testdata/panel-eval/CLAUDE.md` states the case shape, how a case commit is picked, the result schema, the hash rule, `partial.json`'s key (with the case files' sha256), and when to rerun (the plugins/CLAUDE.md line above).
 
 **Review block** (§3)
@@ -347,13 +347,13 @@ That is 5.9 M a run. An invocation is 11.7 M when `before` is reused, and 23.5 M
 - **S3.** `TestTemplateSections` pins the three new sample lines.
 - **S4.** `TestSkillReferences`: Two `- Prompt each:` lines remain, each holding `Round: <n>.`, `Changed: <headings>.` and `Next id: <PREFIX>-<n>.`; It pins the closing-sweep line, the quorum line, the round-cap line, the repeat line, the two note lines, the test-note line, the re-check dispatch line and the `<JSON>` line (`own `blocking` challenges`); It checks `open challenges or not` is absent. S4 replaces design-shapes' S2 pins on the seven rewritten sections: its Sign-off test-notes line, `Test notes` line and `Test notes: <JSON>.` are dropped, and the model line, the `Round`, `Changed` and `testNotes`-absent lines, Re-check's order line, the revision rule and Record's count line are pinned in their new wording. Design-shapes' pins on the checklist path, Draft, the pre-check lines and SKILL.md:48's absence stay. These pin text only. Whether the loop routes, sweeps, caps and counts quorum as written is checked by hand against the next full design's record, not by a recorded replay case (owner, FUN-2; see "Evidence after merge").
 - **S5.** basetobase/shared/test/design.test.ts pins `: noted: <reason>`.
-- **S6.** New `TestPanelEvalCases` and `TestPanelEvalResult`: Each case file parses into the case shape: a 40-hex `commit`, a `design` path under `docs/superpowers/specs/`, roster `lenses`, and a `split` of `train` or `holdout`; Across the files, each split holds a healthy case and a known case, and the holdout holds at least 8 known points; The result gate is a function the test calls, as **Panel eval** states; table-driven cases on in-test values run it once just inside and once just outside each of the four tolerances, and once on a hash mismatch; the committed `result.json` is one more case; Commits are not resolved, because CI checks out one commit.
+- **S6.** `TestPanelEvalCases` and `TestPanelEvalResult`, built by §1: Each case file parses into the case shape: a 40-hex `commit`, a `design` path under `docs/superpowers/specs/`, roster `lenses`, and a `split` of `train` or `holdout`; Across the files, each split holds a healthy case and a known case, and the holdout holds at least 8 known points; The result gate is a function the test calls, as **Panel eval** states; table-driven cases on in-test values run it once just inside and once just outside each of the four tolerances, and once on a hash mismatch; the committed `result.json` is one more case; Commits are not resolved, because CI checks out one commit.
 - **S7.** `TestRulesStateTheStandard` pins `/code-review high`, `Review: /code-review high, <n> Important, <m> Nit`, `Review: not run: <reason>`, `by file:line and kind only, never quoting a secret, token or personal data value`, `is fixed before the PR opens` and `answered only with the file:line that disproves it`.
 - **S8.** New `TestReviewBlock`: `review/block.md` starts `<!-- standard:review-block v1` and ends `<!-- /standard:review-block -->` followed by a newline; the root `REVIEW.md` contains it byte for byte.
 - **E0, §1's PR.** The first `result.json`: two runs on main, written as both `before` and `after`.
 - **E1, §2's PR.** A new `result.json`; S6 holds its pass line.
 - `claude plugin validate --strict` on the marketplace and the plugin, in §2 and §3.
-- **Evidence after merge:** Claude, writing the next full design's PR, checks that design's "Design review" record by hand and states in the PR description: whether each re-check dispatched only lenses with a `blocking` challenge open or answered that round, a closing sweep with `Changed: all` preceded quorum, quorum counted only `blocking` challenges, and, if reached, the 12th round since the last quorum sent its open `blocking` challenges to the owner in one batch; and the record's lens dispatches per re-check round and its share of same-round duplicates; the first five code PRs' `Review:` lines, each with the session's token figure for the review.
+- **Evidence after merge:** Claude, writing the next full design's PR, checks that design's "Design review" record by hand and states in the PR description: whether each re-check dispatched only lenses with a `blocking` challenge open or answered that round and not closed by an owner ruling, and sent each only its own `blocking` challenges, a closing sweep with `Changed: all` preceded quorum, quorum counted only `blocking` challenges, and, if reached, the 12th round since the last quorum sent its open `blocking` challenges to the owner in one batch; and the record's lens dispatches per re-check round and its share of same-round duplicates; the first five code PRs' `Review:` lines, each with the session's token figure for the review.
 
 ## Approaches
 
@@ -384,8 +384,8 @@ That is 5.9 M a run. An invocation is 11.7 M when `before` is reused, and 23.5 M
 
 ## Delivery
 
-- **§1 The panel eval:** `.claude/skills/panel-eval/SKILL.md`; `testdata/panel-eval/CLAUDE.md`; the six cases; E0's `result.json`; `TestPanelEvalCases`, and `TestPanelEvalResult` against main's text; plugins/CLAUDE.md's eval line.
-- **§2 The panel:** `_challenge.md`, the SKILL.md sections, the nine lenses and the template's sample lines; the patrol template's `noted:` ending and its design.test.ts pin; S1-S5, the coverage lines, and a minor bump; E1. It starts after §1 merges; design-shapes §1 has merged (#43).
+- **§1 The panel eval (merged, #44):** `.claude/skills/panel-eval/SKILL.md`; `testdata/panel-eval/CLAUDE.md`; the six cases; E0's `result.json`; `TestPanelEvalCases`, and `TestPanelEvalResult` against main's text; plugins/CLAUDE.md's eval line.
+- **§2 The panel:** `_challenge.md`, the SKILL.md sections, the nine lenses and the template's sample lines; the patrol template's `noted:` ending and its design.test.ts pin; S1-S5, the coverage lines, and a minor bump; E1. §1 (#44) and design-shapes §1 (#43) have merged.
 - **§3 Code review:** `review/block.md`, the root `REVIEW.md` and the rules.md line; S7, S8, and a minor bump. It may land before or after §2.
 - **Follow-ups, not in this design:** a revision of the staged-review design, through its own loop, that ends or keeps its Corduroy code stage; a block-refresh rule once a second repository holds the markers; a revision of this design if the next design's record shows neither gain in Success.
 
@@ -540,3 +540,8 @@ Quorum: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear on revision 10
 
 Round 9:
 Pre-check: 10 found, 5 fixed
+- BLD-21 Scaling and the Re-check text disagree on re-dispatching a lens whose challenges the owner ruled on: revised Fit with existing features
+- QLT-11 The section describes main before §1 merged and lists shipped panel-eval files as new: revised Fit with existing features
+
+Round 10:
+Pre-check: 2 found, 2 fixed
