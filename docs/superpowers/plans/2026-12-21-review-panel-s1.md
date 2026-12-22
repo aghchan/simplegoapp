@@ -46,7 +46,7 @@
 
 **Text**
 - Exact text the design fixes is copied verbatim into the steps below. Copy it from this plan character for character: `≤` is U+2264, quotes are straight.
-- Tolerances, verbatim from the design: `recallHoldout` 0.125 (one of the 8 holdout points); `noise` 0.5 per dispatch; `tokens` 10%; mean `duplicates` 1. Token ceiling per invocation: 30,000,000.
+- Tolerances, verbatim from the design: `recallHoldout` 0.125 (one of the 8 holdout points); `noise` 0.5 per dispatch; `tokens` 10%; mean `duplicates` 7 (revision 10; it was 1 when Tasks 1-4 ran). Token ceiling per invocation: 30,000,000.
 - `result.json` and `partial.json` hold scores, never challenge text (design, "Security").
 
 **Go style:** `~/.claude/go-style-CLAUDE.md` owns it. New test code follows the surrounding file: table loops, `t.Errorf` with `%q`, no new dependency beyond the standard library (`crypto/sha256`, `encoding/hex`, `path` and `unicode/utf8` are new imports).
@@ -201,7 +201,7 @@ Claude-Session: https://claude.ai/code/session_012U8BKMDCPmZpReTXvAzVWm"
 **Interfaces:**
 - Consumes: `readCases`, `decodeStrict`, `evalDir` (Task 1); `skillPath`, `lensDir`, `challengeFile` (standard_test.go:18).
 - Produces, in `standard_test.go`:
-  - Constants `evalRuns = 2`, `recallTolerance = 0.125`, `noiseTolerance = 0.5`, `tokenTolerancePercent = 10`, `duplicateTolerance = 1.0`.
+  - Constants `evalRuns = 2`, `recallTolerance = 0.125`, `noiseTolerance = 0.5`, `tokenTolerancePercent = 10`, `duplicateTolerance = 7.0`.
   - `type evalRun struct` with JSON keys `recallTrain`, `recallHoldout`, `noise` (`float64`), `duplicates`, `tokens`, `dispatches`, `blocking`, `notes` (`int`).
   - `type evalSide struct` with keys `commit` (string) and `runs` (`[]evalRun`).
   - `type evalResult struct` with keys `hashes` (a struct with string keys `contract` and `sweep`), `before` and `after` (`evalSide`).
@@ -238,9 +238,9 @@ Claude-Session: https://claude.ai/code/session_012U8BKMDCPmZpReTXvAzVWm"
   | noise, before's higher run | before (2, 3), after (3.5, 3.5) | none |
   | tokens inside | after `tokens` (1_100_000, 900_000) | none |
   | tokens outside | after `tokens` (1_100_001, 900_000) | `tokens` |
-  | duplicates inside | after `duplicates` (3, 3) | none |
-  | duplicates inside, uneven | after `duplicates` (4, 2) | none |
-  | duplicates outside | after `duplicates` (4, 3) | `duplicates` |
+  | duplicates inside | after `duplicates` (9, 9) | none |
+  | duplicates inside, uneven | after `duplicates` (10, 8) | none |
+  | duplicates outside | after `duplicates` (10, 9) | `duplicates` |
   | better everywhere | after `recallHoldout` (1, 1), `noise` (0, 0), `tokens` (1, 1), `duplicates` (0, 0) | none |
   | contract hash | `hashes.contract` is `x` | `hashes differ: want {"contract":"c","sweep":"s"}` |
   | sweep hash | `hashes.sweep` is `x` | `hashes differ` |
@@ -359,7 +359,7 @@ description: Use before opening a PR that changes `_challenge.md` or the system-
 - The result holds scores, never challenge text.
 - Hashes are SHA-256 over bytes as on disk: the whole of `plugins/standard/skills/system-design/lenses/_challenge.md`; for the Sweep section, the lines of `plugins/standard/skills/system-design/SKILL.md` from the `## Sweep` line up to but excluding the next line starting `## `, each with its newline.
 - `go test ./plugins/standard -run TestPanelEvalResult` prints the expected hashes when they differ or when there is no result.
-- The gate fails on a hash that differs, or when, beyond its tolerance: after's lower `recallHoldout` is below before's lower one (0.125); after's higher `noise` is above before's higher one (0.5); after's higher `tokens` is above before's higher one (10%); after's mean `duplicates` is above before's mean (1). A value at its tolerance passes.
+- The gate fails on a hash that differs, or when, beyond its tolerance: after's lower `recallHoldout` is below before's lower one (0.125); after's higher `noise` is above before's higher one (0.5); after's higher `tokens` is above before's higher one (10%); after's mean `duplicates` is above before's mean (7). A value at its tolerance passes.
 - The test also refuses a result with an unknown key, a commit that is not 40 lower-case hex digits, a side without exactly two runs, or a run with `tokens` or `dispatches` below 1.
 - A failing gate means revise the change; there is no re-run to pass.
 
@@ -444,7 +444,7 @@ Follow `.claude/skills/panel-eval/SKILL.md` with the rulings above. E0 in figure
 
 - [ ] **Step 6: Run the gate.** `go test ./plugins/standard -count=1`. Expected: PASS, with no `--- FAIL` line: the red window of ruling 20 closes here.
 
-- [ ] **Step 7: Note the spread.** For each gated key, the difference between the two runs beside its tolerance: `recallHoldout` against 0.125, `noise` against 0.5, `tokens` against 10% of the higher run, `duplicates` against 1. Keep the table for Task 5. A spread wider than its tolerance is one more line there (ruling 6); it changes nothing in this step.
+- [ ] **Step 7: Note the spread.** For each gated key, the difference between the two runs beside its tolerance: `recallHoldout` against 0.125, `noise` against 0.5, `tokens` against 10% of the higher run, `duplicates` against 1 (the tolerance when E0 ran; revision 10 makes it 7). Keep the table for Task 5. A spread wider than its tolerance is one more line there (ruling 6); it changes nothing in this step.
 
 - [ ] **Step 8: Commit.**
 

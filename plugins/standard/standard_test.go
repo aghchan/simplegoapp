@@ -1063,7 +1063,7 @@ const (
 	recallTolerance       = 0.125
 	noiseTolerance        = 0.5
 	tokenTolerancePercent = 10
-	duplicateTolerance    = 1.0
+	duplicateTolerance    = 7.0
 )
 
 // evalRun is the scores of one run of the panel over every case
@@ -1286,16 +1286,16 @@ func TestPanelEvalResult(t *testing.T) {
 			}, ""},
 			{"duplicates, before's mean", func(r *evalResult) {
 				r.Before.Runs = duplicates(0, 4)
-				r.After.Runs = duplicates(3, 3)
+				r.After.Runs = duplicates(9, 9)
 			}, ""},
 			{"duplicates, before's mean, outside", func(r *evalResult) {
 				r.Before.Runs = duplicates(0, 4)
-				r.After.Runs = duplicates(4, 3)
+				r.After.Runs = duplicates(10, 9)
 			}, "duplicates"},
 			{"no tokens", func(r *evalResult) { r.After.Runs = tokens(0, 1_000_000) }, "tokens"},
-			{"duplicates inside", func(r *evalResult) { r.After.Runs = duplicates(3, 3) }, ""},
-			{"duplicates inside, uneven", func(r *evalResult) { r.After.Runs = duplicates(4, 2) }, ""},
-			{"duplicates outside", func(r *evalResult) { r.After.Runs = duplicates(4, 3) }, "duplicates"},
+			{"duplicates inside", func(r *evalResult) { r.After.Runs = duplicates(9, 9) }, ""},
+			{"duplicates inside, uneven", func(r *evalResult) { r.After.Runs = duplicates(10, 8) }, ""},
+			{"duplicates outside", func(r *evalResult) { r.After.Runs = duplicates(10, 9) }, "duplicates"},
 			{"better everywhere", func(r *evalResult) {
 				for i := range r.After.Runs {
 					r.After.Runs[i].RecallHoldout = 1
