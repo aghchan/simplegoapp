@@ -235,6 +235,15 @@ func TestTemplateSections(t *testing.T) {
 	if countLine := "Pre-check: <found> found, <fixed> fixed"; !slices.Contains(strings.Split(string(data), "\n"), countLine) {
 		t.Errorf("template lacks the line %q", countLine)
 	}
+	for _, ending := range []string{
+		"- <id> <title>: noted: <reason>",
+		"Test note: <text>: added <test id>",
+		"Test note: <text>: declined: <reason>",
+	} {
+		if !slices.Contains(strings.Split(string(data), "\n"), ending) {
+			t.Errorf("template lacks the line %q", ending)
+		}
+	}
 
 	// The pre-check reads these guide lines from the template, so they stay, in this order
 	at := 0

@@ -27,7 +27,7 @@ Design PR:
 - A file present on the base (`git show <base SHA>:<path>`): the head must add a `Round <n>:` the base lacks, and its last `Quorum:` must name a higher revision than the base's last. Otherwise → hazard.
 - The panel: the prefixes of the `Panel: <prefixes>. Why: <reason>` line, read up to `. Why:`.
 - The last `Quorum:` line's prefixes must equal the panel's. Otherwise → hazard.
-- A `- <id> <title>` under a `Round <n>:` must end `: revised <heading>`, `: defended: <reason>`, `: owner: <ruling>` or `: withdrawn`. Any other ending is an open challenge → hazard.
+- A `- <id> <title>` under a `Round <n>:` must end `: revised <heading>`, `: defended: <reason>`, `: owner: <ruling>`, `: noted: <reason>` or `: withdrawn`. Any other ending is an open challenge → hazard.
 - The panel must hold BLD and GOAL, and for `Size: full` also FUN, INF, QLT, SCL, SEC. A missing prefix → hazard. Extra lenses are fine.
 - `Size: short`: instead of FUN, INF, QLT, SCL, SEC, each lens whose section is not "None". Sections: QLT "Fit with existing features", SCL "Scaling", INF "Infrastructure and dependencies", SEC "Security", FUN "How we'll know it works".
 - A design that adds or changes a screen also needs UX and DSN.
