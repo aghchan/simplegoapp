@@ -1,0 +1,14 @@
+{
+  "id": "release-tags-r1",
+  "design": "docs/superpowers/specs/2026-12-03-release-tags-design.md",
+  "commit": "69a1f001e2cc58a54bd939db0c3f01a698718c93",
+  "lenses": ["builder", "granite-chief", "corduroy", "summit-six", "gold-coast", "kt-22", "mainline"],
+  "split": "train",
+  "known": [
+    {"point": "the App gains tag power", "ids": ["GOAL-2", "SEC-1"]},
+    {"point": "integer wraparound", "ids": ["BLD-1", "SEC-4"]},
+    {"point": "any workflow cancels a release", "ids": ["SEC-6"]},
+    {"point": "a floating checkout in a write job", "ids": ["INF-4"]},
+    {"point": "push fails after the ref landed", "ids": ["GOAL-3"]}
+  ]
+}

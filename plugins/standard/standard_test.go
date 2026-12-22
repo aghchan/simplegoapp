@@ -2,10 +2,14 @@ package standard
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -13,6 +17,7 @@ import (
 	"strings"
 	"testing"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -30,6 +35,12 @@ const (
 	versionFloor  = "0.1.0"
 	// Granite Chief's patrol template reads the panel's prefixes up to ". Why:"
 	panelLine = "Panel: <prefixes>. Why: <reason>"
+
+	evalDir          = "../../testdata/panel-eval"
+	repoRoot         = "../.."
+	specsDir         = "docs/superpowers/specs/"
+	minHoldoutPoints = 8
+	maxPointChars    = 200
 )
 
 type hookOutput struct {
@@ -792,4 +803,560 @@ func TestPrecheck(t *testing.T) {
 	if above, err := versionAbove(manifest.Version, versionFloor); err != nil || !above {
 		t.Errorf("%s version %q above %q = %t, %v; want true, no error", manifestPath, manifest.Version, versionFloor, above, err)
 	}
+}
+
+// evalCase is one recorded design the panel eval sweeps, with the defects known in it
+type evalCase struct {
+	ID     string      `json:"id"`
+	Design string      `json:"design"`
+	Commit string      `json:"commit"`
+	Lenses []string    `json:"lenses"`
+	Split  string      `json:"split"`
+	Known  []evalPoint `json:"known"`
+}
+
+// evalPoint is one known defect and the challenge ids that name it
+type evalPoint struct {
+	Point string   `json:"point"`
+	IDs   []string `json:"ids"`
+}
+
+var (
+	commitHash  = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	challengeID = regexp.MustCompile(`^([A-Z]+)-[0-9]+$`)
+)
+
+// decodeStrict refuses unknown keys and anything after the first JSON value
+func decodeStrict(data []byte, into any) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(into); err != nil {
+		return err
+	}
+	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
+		return fmt.Errorf("data follows the first JSON value")
+	}
+	return nil
+}
+
+// caseFaults returns one message per broken rule; name is the file name without .json
+func caseFaults(c evalCase, name string, roster []lens) []string {
+	var faults []string
+
+	if c.ID != name {
+		faults = append(faults, fmt.Sprintf("id %q is not the file name %q", c.ID, name))
+	}
+	if !commitHash.MatchString(c.Commit) {
+		faults = append(faults, fmt.Sprintf("commit %q is not 40 lower-case hex digits", c.Commit))
+	}
+	if !strings.HasPrefix(c.Design, specsDir) || !strings.HasSuffix(c.Design, ".md") || c.Design != path.Clean(c.Design) {
+		faults = append(faults, fmt.Sprintf("design %q is not a clean .md path under %s", c.Design, specsDir))
+	} else if info, err := os.Stat(filepath.Join(repoRoot, c.Design)); err != nil || !info.Mode().IsRegular() {
+		faults = append(faults, fmt.Sprintf("design %q is not a file on this branch", c.Design))
+	}
+
+	byID := map[string]string{}
+	for _, l := range roster {
+		byID[l.id] = l.prefix
+	}
+	prefixes := map[string]bool{}
+	var lensFault string
+	seen := map[string]bool{}
+	for _, id := range c.Lenses {
+		prefix, ok := byID[id]
+		switch {
+		case !ok:
+			lensFault = fmt.Sprintf("lenses names %q, which is no role id", id)
+		case seen[id]:
+			lensFault = fmt.Sprintf("lenses names %q twice", id)
+		}
+		seen[id] = true
+		prefixes[prefix] = true
+	}
+	if len(c.Lenses) == 0 {
+		lensFault = "lenses is empty"
+	}
+	if lensFault != "" {
+		faults = append(faults, lensFault)
+	}
+
+	if c.Split != "train" && c.Split != "holdout" {
+		faults = append(faults, fmt.Sprintf("split %q is not train or holdout", c.Split))
+	}
+	if c.Known == nil {
+		faults = append(faults, "known is null; a healthy case holds []")
+	}
+
+	var pointFault, idsFault string
+	for _, k := range c.Known {
+		if n := utf8.RuneCountInString(k.Point); n < 1 || n > maxPointChars {
+			pointFault = fmt.Sprintf("point %q has %d characters, want 1 to %d", k.Point, n, maxPointChars)
+		}
+		if len(k.IDs) == 0 {
+			idsFault = fmt.Sprintf("ids: point %q has none", k.Point)
+		}
+		for _, id := range k.IDs {
+			m := challengeID.FindStringSubmatch(id)
+			switch {
+			case m == nil:
+				idsFault = fmt.Sprintf("ids: %q is not PREFIX-number", id)
+			case !prefixes[m[1]]:
+				idsFault = fmt.Sprintf("ids: %q has a prefix of no lens in this case", id)
+			}
+		}
+	}
+	if pointFault != "" {
+		faults = append(faults, pointFault)
+	}
+	if idsFault != "" {
+		faults = append(faults, idsFault)
+	}
+	return faults
+}
+
+// readCases returns every cases/*.json in name order, decoded strictly
+func readCases(t *testing.T) []evalCase {
+	t.Helper()
+
+	files, err := filepath.Glob(filepath.Join(evalDir, "cases", "*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) == 0 {
+		t.Fatalf("%s/cases has no case file", evalDir)
+	}
+	slices.Sort(files)
+
+	var cases []evalCase
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var c evalCase
+		if err := decodeStrict(data, &c); err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		cases = append(cases, c)
+	}
+	return cases
+}
+
+func TestPanelEvalCases(t *testing.T) {
+	t.Run("faults", func(t *testing.T) {
+		const design = "docs/superpowers/specs/2026-12-01-design-shapes-design.md"
+		sound := func() (evalCase, string) {
+			return evalCase{
+				ID:     "x-r1",
+				Design: design,
+				Commit: strings.Repeat("a", 40),
+				Lenses: []string{"builder", "mainline"},
+				Split:  "train",
+				Known:  []evalPoint{{Point: "a defect", IDs: []string{"BLD-1", "FUN-2"}}},
+			}, "x-r1"
+		}
+
+		tests := []struct {
+			name   string
+			change func(c *evalCase, name *string)
+			want   string
+		}{
+			{"sound", func(c *evalCase, name *string) {}, ""},
+			{"healthy", func(c *evalCase, name *string) { c.Known = []evalPoint{} }, ""},
+			{"id", func(c *evalCase, name *string) { *name = "y-r1" }, "id"},
+			{"short commit", func(c *evalCase, name *string) { c.Commit = "34d7ef2" }, "commit"},
+			{"upper-case commit", func(c *evalCase, name *string) { c.Commit = strings.Repeat("a", 39) + "A" }, "commit"},
+			{"outside specs", func(c *evalCase, name *string) { c.Design = "docs/superpowers/plans/x.md" }, "design"},
+			{"climbing path", func(c *evalCase, name *string) { c.Design = "docs/superpowers/specs/../plans/x.md" }, "design"},
+			{"missing design", func(c *evalCase, name *string) { c.Design = "docs/superpowers/specs/no-such-design.md" }, "design"},
+			{"prefix for a lens", func(c *evalCase, name *string) { c.Lenses, c.Known = []string{"GOAL"}, []evalPoint{} }, "lenses"},
+			{"groomer", func(c *evalCase, name *string) { c.Lenses, c.Known = []string{"groomer"}, []evalPoint{} }, "lenses"},
+			{"repeated lens", func(c *evalCase, name *string) { c.Lenses = []string{"builder", "mainline", "builder"} }, "lenses"},
+			{"no lens", func(c *evalCase, name *string) { c.Lenses, c.Known = []string{}, []evalPoint{} }, "lenses"},
+			{"split", func(c *evalCase, name *string) { c.Split = "test" }, "split"},
+			{"null known", func(c *evalCase, name *string) { c.Known = nil }, "known"},
+			{"long point", func(c *evalCase, name *string) {
+				c.Known = []evalPoint{{Point: strings.Repeat("é", maxPointChars+1), IDs: []string{"BLD-1"}}}
+			}, "point"},
+			{"empty point", func(c *evalCase, name *string) {
+				c.Known = []evalPoint{{Point: "", IDs: []string{"BLD-1"}}}
+			}, "point"},
+			{"point with no id", func(c *evalCase, name *string) {
+				c.Known = []evalPoint{{Point: "a defect", IDs: []string{}}}
+			}, "ids"},
+			{"id of an absent lens", func(c *evalCase, name *string) {
+				c.Known = []evalPoint{{Point: "a defect", IDs: []string{"SEC-1"}}}
+			}, "ids"},
+			{"malformed id", func(c *evalCase, name *string) {
+				c.Known = []evalPoint{{Point: "a defect", IDs: []string{"BLD1"}}}
+			}, "ids"},
+		}
+
+		roster := lenses(t)
+		for _, tt := range tests {
+			c, name := sound()
+			tt.change(&c, &name)
+			got := caseFaults(c, name, roster)
+			switch {
+			case tt.want == "" && len(got) != 0:
+				t.Errorf("%s: faults %q, want none", tt.name, got)
+			case tt.want != "" && (len(got) != 1 || !strings.Contains(got[0], tt.want)):
+				t.Errorf("%s: faults %q, want exactly one containing %q", tt.name, got, tt.want)
+			}
+		}
+	})
+
+	t.Run("committed", func(t *testing.T) {
+		for _, bad := range []string{`{"id":"a","splits":"train"}`, `{"id":"a"} {"id":"b"}`, `{"id":"a"}}`, `{"id":"a"}]`} {
+			var c evalCase
+			if err := decodeStrict([]byte(bad), &c); err == nil {
+				t.Errorf("decodeStrict accepted %q", bad)
+			}
+		}
+
+		files, err := filepath.Glob(filepath.Join(evalDir, "cases", "*.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(files)
+		cases := readCases(t)
+		roster := lenses(t)
+
+		ids := map[string]bool{}
+		withKnown := map[string]int{}
+		healthy := map[string]int{}
+		holdoutPoints := 0
+		for i, c := range cases {
+			name := strings.TrimSuffix(filepath.Base(files[i]), ".json")
+			for _, fault := range caseFaults(c, name, roster) {
+				t.Errorf("%s: %s", filepath.Base(files[i]), fault)
+			}
+			if ids[c.ID] {
+				t.Errorf("id %q is used by two cases", c.ID)
+			}
+			ids[c.ID] = true
+			if len(c.Known) == 0 {
+				healthy[c.Split]++
+			} else {
+				withKnown[c.Split]++
+			}
+			if c.Split == "holdout" {
+				holdoutPoints += len(c.Known)
+			}
+		}
+		for _, split := range []string{"train", "holdout"} {
+			if healthy[split] == 0 {
+				t.Errorf("split %q has no healthy case", split)
+			}
+			if withKnown[split] == 0 {
+				t.Errorf("split %q has no case with known points", split)
+			}
+		}
+		if holdoutPoints < minHoldoutPoints {
+			t.Errorf("holdout cases hold %d known points, want at least %d", holdoutPoints, minHoldoutPoints)
+		}
+	})
+}
+
+const (
+	evalRuns              = 2
+	recallTolerance       = 0.125
+	noiseTolerance        = 0.5
+	tokenTolerancePercent = 10
+	duplicateTolerance    = 7.0
+)
+
+// evalRun is the scores of one run of the panel over every case
+type evalRun struct {
+	RecallTrain   float64 `json:"recallTrain"`
+	RecallHoldout float64 `json:"recallHoldout"`
+	Noise         float64 `json:"noise"`
+	Duplicates    int     `json:"duplicates"`
+	Tokens        int     `json:"tokens"`
+	Dispatches    int     `json:"dispatches"`
+	Blocking      int     `json:"blocking"`
+	Notes         int     `json:"notes"`
+}
+
+// evalSide is the runs of one copy of the panel
+type evalSide struct {
+	Commit string    `json:"commit"`
+	Runs   []evalRun `json:"runs"`
+}
+
+// evalResult is result.json: the hashes of the text the panel ran on and both sides' runs
+type evalResult struct {
+	Hashes struct {
+		Contract string `json:"contract"`
+		Sweep    string `json:"sweep"`
+	} `json:"hashes"`
+	Before evalSide `json:"before"`
+	After  evalSide `json:"after"`
+}
+
+// sweepSection returns the lines from the first line that is exactly "## Sweep"
+// up to, excluding, the next line starting "## "
+func sweepSection(skill string) (string, error) {
+	var section strings.Builder
+	found := false
+	for _, line := range strings.SplitAfter(skill, "\n") {
+		bare := strings.TrimSuffix(line, "\n")
+		switch {
+		case !found && bare == "## Sweep":
+			found = true
+		case found && strings.HasPrefix(bare, "## "):
+			return section.String(), nil
+		case !found:
+			continue
+		}
+		section.WriteString(line)
+	}
+	if !found {
+		return "", fmt.Errorf("no line is exactly %q", "## Sweep")
+	}
+	return section.String(), nil
+}
+
+// evalHashes returns the SHA-256 of the contract file and of the skill's Sweep section, as on disk
+func evalHashes() (contract, sweep string, err error) {
+	contractText, err := os.ReadFile(filepath.Join(lensDir, challengeFile))
+	if err != nil {
+		return "", "", err
+	}
+	skill, err := os.ReadFile(skillPath)
+	if err != nil {
+		return "", "", err
+	}
+	section, err := sweepSection(string(skill))
+	if err != nil {
+		return "", "", fmt.Errorf("%s: %w", skillPath, err)
+	}
+	c := sha256.Sum256(contractText)
+	s := sha256.Sum256([]byte(section))
+	return hex.EncodeToString(c[:]), hex.EncodeToString(s[:]), nil
+}
+
+// evalGate returns one message per way the result fails; none means it passes
+func evalGate(result evalResult, contract, sweep string) []string {
+	var faults []string
+	for _, side := range []struct {
+		name string
+		side evalSide
+	}{{"before", result.Before}, {"after", result.After}} {
+		if !commitHash.MatchString(side.side.Commit) {
+			faults = append(faults, fmt.Sprintf("%s commit %q is not 40 lower-case hex digits", side.name, side.side.Commit))
+		}
+		if len(side.side.Runs) != evalRuns {
+			faults = append(faults, fmt.Sprintf("%s has %d runs, want %d", side.name, len(side.side.Runs), evalRuns))
+		}
+		for i, r := range side.side.Runs {
+			at := fmt.Sprintf("%s run %d", side.name, i+1)
+			for _, key := range []struct {
+				name string
+				v    float64
+			}{{"recallTrain", r.RecallTrain}, {"recallHoldout", r.RecallHoldout}} {
+				if key.v < 0 || key.v > 1 {
+					faults = append(faults, fmt.Sprintf("%s %s %v is outside 0 to 1", at, key.name, key.v))
+				}
+			}
+			for _, key := range []struct {
+				name string
+				v    float64
+			}{{"noise", r.Noise}, {"duplicates", float64(r.Duplicates)}, {"blocking", float64(r.Blocking)}, {"notes", float64(r.Notes)}} {
+				if key.v < 0 {
+					faults = append(faults, fmt.Sprintf("%s %s %v is negative", at, key.name, key.v))
+				}
+			}
+			if r.Tokens < 1 {
+				faults = append(faults, fmt.Sprintf("%s tokens %d is below 1", at, r.Tokens))
+			}
+			if r.Dispatches < 1 {
+				faults = append(faults, fmt.Sprintf("%s dispatches %d is below 1", at, r.Dispatches))
+			}
+		}
+	}
+	if len(faults) != 0 {
+		return faults
+	}
+
+	if result.Hashes.Contract != contract || result.Hashes.Sweep != sweep {
+		return []string{fmt.Sprintf(`hashes differ: want {"contract":%q,"sweep":%q}`, contract, sweep)}
+	}
+
+	lowest := func(runs []evalRun, key func(evalRun) float64) float64 {
+		return min(key(runs[0]), key(runs[1]))
+	}
+	highest := func(runs []evalRun, key func(evalRun) float64) float64 {
+		return max(key(runs[0]), key(runs[1]))
+	}
+	mean := func(runs []evalRun) float64 {
+		return float64(runs[0].Duplicates+runs[1].Duplicates) / 2
+	}
+	before, after := result.Before.Runs, result.After.Runs
+
+	holdout := func(r evalRun) float64 { return r.RecallHoldout }
+	if b, a := lowest(before, holdout), lowest(after, holdout); a < b-recallTolerance {
+		faults = append(faults, fmt.Sprintf("recallHoldout fell: after's lower run %v is below before's lower run %v by more than %v", a, b, recallTolerance))
+	}
+	noise := func(r evalRun) float64 { return r.Noise }
+	if b, a := highest(before, noise), highest(after, noise); a > b+noiseTolerance {
+		faults = append(faults, fmt.Sprintf("noise rose: after's higher run %v is above before's higher run %v by more than %v", a, b, noiseTolerance))
+	}
+	beforeTokens := max(before[0].Tokens, before[1].Tokens)
+	afterTokens := max(after[0].Tokens, after[1].Tokens)
+	if afterTokens*100 > beforeTokens*(100+tokenTolerancePercent) {
+		faults = append(faults, fmt.Sprintf("tokens rose: after's higher run %d is above before's higher run %d by more than %d%%", afterTokens, beforeTokens, tokenTolerancePercent))
+	}
+	if b, a := mean(before), mean(after); a > b+duplicateTolerance {
+		faults = append(faults, fmt.Sprintf("duplicates rose: after's mean %v is above before's mean %v by more than %v", a, b, duplicateTolerance))
+	}
+	return faults
+}
+
+func TestPanelEvalResult(t *testing.T) {
+	t.Run("sweep section", func(t *testing.T) {
+		tests := []struct {
+			name, skill, want string
+			wantErr           bool
+		}{
+			{"middle section", "# T\n\n## Sweep\n- a\n\n## Answer\n- b\n", "## Sweep\n- a\n\n", false},
+			{"last section", "## Sweep\n- a\n", "## Sweep\n- a\n", false},
+			{"no final newline", "## Sweep\n- a", "## Sweep\n- a", false},
+			{"subheading stays", "## Sweep\n### Sub\n- a\n## B\n", "## Sweep\n### Sub\n- a\n", false},
+			{"longer heading", "## Sweeping\n- a\n", "", true},
+			{"no sweep", "## Answer\n- b\n", "", true},
+		}
+		for _, tt := range tests {
+			got, err := sweepSection(tt.skill)
+			if (err != nil) != tt.wantErr || got != tt.want {
+				t.Errorf("%s: sweepSection(%q) = %q, %v; want %q, error %t", tt.name, tt.skill, got, err, tt.want, tt.wantErr)
+			}
+		}
+	})
+
+	t.Run("gate", func(t *testing.T) {
+		run := evalRun{RecallTrain: 1, RecallHoldout: 0.875, Noise: 2, Duplicates: 2, Tokens: 1_000_000, Dispatches: 38, Blocking: 40}
+		pair := func(a, b float64, set func(*evalRun, float64)) []evalRun {
+			x, y := run, run
+			set(&x, a)
+			set(&y, b)
+			return []evalRun{x, y}
+		}
+		holdout := func(a, b float64) []evalRun {
+			return pair(a, b, func(r *evalRun, v float64) { r.RecallHoldout = v })
+		}
+		noise := func(a, b float64) []evalRun {
+			return pair(a, b, func(r *evalRun, v float64) { r.Noise = v })
+		}
+		tokens := func(a, b int) []evalRun {
+			return pair(float64(a), float64(b), func(r *evalRun, v float64) { r.Tokens = int(v) })
+		}
+		duplicates := func(a, b int) []evalRun {
+			return pair(float64(a), float64(b), func(r *evalRun, v float64) { r.Duplicates = int(v) })
+		}
+		dispatches := func(a, b int) []evalRun {
+			return pair(float64(a), float64(b), func(r *evalRun, v float64) { r.Dispatches = int(v) })
+		}
+		tests := []struct {
+			name   string
+			change func(*evalResult)
+			want   string
+		}{
+			{"identical", func(r *evalResult) {}, ""},
+			{"recall inside", func(r *evalResult) { r.After.Runs = holdout(0.75, 1) }, ""},
+			{"recall outside", func(r *evalResult) { r.After.Runs = holdout(0.625, 1) }, "recallHoldout"},
+			{"recall, before's lower run", func(r *evalResult) {
+				r.Before.Runs = holdout(0.875, 0.5)
+				r.After.Runs = holdout(0.375, 0.375)
+			}, ""},
+			{"recall, after's second run", func(r *evalResult) { r.After.Runs = holdout(1, 0.625) }, "recallHoldout"},
+			{"noise inside", func(r *evalResult) { r.After.Runs = noise(2.5, 1) }, ""},
+			{"noise outside", func(r *evalResult) { r.After.Runs = noise(2.75, 1) }, "noise"},
+			{"noise, after's second run", func(r *evalResult) { r.After.Runs = noise(1, 2.75) }, "noise"},
+			{"noise, before's higher run", func(r *evalResult) {
+				r.Before.Runs = noise(2, 3)
+				r.After.Runs = noise(3.5, 3.5)
+			}, ""},
+			{"tokens inside", func(r *evalResult) { r.After.Runs = tokens(1_100_000, 900_000) }, ""},
+			{"tokens outside", func(r *evalResult) { r.After.Runs = tokens(1_100_001, 900_000) }, "tokens"},
+			{"tokens, after's second run", func(r *evalResult) { r.After.Runs = tokens(900_000, 1_100_001) }, "tokens"},
+			{"tokens, before's higher run", func(r *evalResult) {
+				r.Before.Runs = tokens(1_000_000, 2_000_000)
+				r.After.Runs = tokens(2_200_000, 2_200_000)
+			}, ""},
+			{"duplicates, before's mean", func(r *evalResult) {
+				r.Before.Runs = duplicates(0, 4)
+				r.After.Runs = duplicates(9, 9)
+			}, ""},
+			{"duplicates, before's mean, outside", func(r *evalResult) {
+				r.Before.Runs = duplicates(0, 4)
+				r.After.Runs = duplicates(10, 9)
+			}, "duplicates"},
+			{"no tokens", func(r *evalResult) { r.After.Runs = tokens(0, 1_000_000) }, "tokens"},
+			{"duplicates inside", func(r *evalResult) { r.After.Runs = duplicates(9, 9) }, ""},
+			{"duplicates inside, uneven", func(r *evalResult) { r.After.Runs = duplicates(10, 8) }, ""},
+			{"duplicates outside", func(r *evalResult) { r.After.Runs = duplicates(10, 9) }, "duplicates"},
+			{"better everywhere", func(r *evalResult) {
+				for i := range r.After.Runs {
+					r.After.Runs[i].RecallHoldout = 1
+					r.After.Runs[i].Noise = 0
+					r.After.Runs[i].Tokens = 1
+					r.After.Runs[i].Duplicates = 0
+				}
+			}, ""},
+			{"contract hash", func(r *evalResult) { r.Hashes.Contract = "x" }, `hashes differ: want {"contract":"c","sweep":"s"}`},
+			{"sweep hash", func(r *evalResult) { r.Hashes.Sweep = "x" }, "hashes differ"},
+			{"one run", func(r *evalResult) { r.After.Runs = r.After.Runs[:1] }, "runs"},
+			{"no runs", func(r *evalResult) { r.Before.Runs = nil }, "runs"},
+			{"three runs", func(r *evalResult) { r.After.Runs = append(r.After.Runs, run) }, "runs"},
+			{"short commit", func(r *evalResult) { r.After.Commit = "34d7ef2" }, "commit"},
+			{"recall above 1", func(r *evalResult) { r.After.Runs = holdout(1.5, 1) }, "recallHoldout"},
+			{"negative tokens", func(r *evalResult) { r.After.Runs = tokens(-1, 1) }, "tokens"},
+			{"no dispatch", func(r *evalResult) { r.After.Runs = dispatches(0, 38) }, "dispatches"},
+		}
+		for _, tt := range tests {
+			result := evalResult{
+				Before: evalSide{Commit: strings.Repeat("a", 40), Runs: []evalRun{run, run}},
+				After:  evalSide{Commit: strings.Repeat("b", 40), Runs: []evalRun{run, run}},
+			}
+			result.Hashes.Contract, result.Hashes.Sweep = "c", "s"
+			tt.change(&result)
+			got := evalGate(result, "c", "s")
+			switch {
+			case tt.want == "" && len(got) != 0:
+				t.Errorf("%s: faults %q, want none", tt.name, got)
+			case tt.want != "" && (len(got) != 1 || !strings.Contains(got[0], tt.want)):
+				t.Errorf("%s: faults %q, want exactly one containing %q", tt.name, got, tt.want)
+			}
+		}
+	})
+
+	t.Run("committed result", func(t *testing.T) {
+		contract, sweep, err := evalHashes()
+		if err != nil {
+			t.Fatalf("evalHashes: %v", err)
+		}
+		data, err := os.ReadFile(filepath.Join(evalDir, "result.json"))
+		if err != nil {
+			t.Fatalf("%v\nhashes: want {\"contract\":%q,\"sweep\":%q}", err, contract, sweep)
+		}
+		var result evalResult
+		if err := decodeStrict(data, &result); err != nil {
+			t.Fatalf("result.json: %v", err)
+		}
+		for _, fault := range evalGate(result, contract, sweep) {
+			t.Error(fault)
+		}
+		want := 0
+		for _, c := range readCases(t) {
+			want += len(c.Lenses)
+		}
+		for side, s := range map[string]evalSide{"before": result.Before, "after": result.After} {
+			for i, r := range s.Runs {
+				if r.Dispatches < want {
+					t.Errorf("%s run %d: dispatches %d, want at least %d", side, i+1, r.Dispatches, want)
+				}
+			}
+		}
+	})
 }

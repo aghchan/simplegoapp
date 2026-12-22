@@ -4,3 +4,4 @@ basetobase/dashboard/dist/
 .dev.vars*
 .env*
 /local.yml
+testdata/panel-eval/partial.json

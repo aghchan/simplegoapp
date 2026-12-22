@@ -1,0 +1,56 @@
+{
+  "hashes": {
+    "contract": "306b16bf85b9e6cc24b93b36eb2a143e6ea015fe11e5e9c447b2b31e441390b3",
+    "sweep": "e3eaae5f1cfd4f44293295634702b2b9b23fc08570f22174b02a7c54bef5c18e"
+  },
+  "before": {
+    "commit": "34d7ef2fed5e4e24b07038e953f819059e2c1fc1",
+    "runs": [
+      {
+        "recallTrain": 0.5555555555555556,
+        "recallHoldout": 0.625,
+        "noise": 5.333333333333333,
+        "duplicates": 34,
+        "tokens": 4757962,
+        "dispatches": 38,
+        "blocking": 208,
+        "notes": 0
+      },
+      {
+        "recallTrain": 0.5555555555555556,
+        "recallHoldout": 0.75,
+        "noise": 5.666666666666667,
+        "duplicates": 27,
+        "tokens": 4808307,
+        "dispatches": 38,
+        "blocking": 198,
+        "notes": 0
+      }
+    ]
+  },
+  "after": {
+    "commit": "34d7ef2fed5e4e24b07038e953f819059e2c1fc1",
+    "runs": [
+      {
+        "recallTrain": 0.5555555555555556,
+        "recallHoldout": 0.625,
+        "noise": 5.333333333333333,
+        "duplicates": 34,
+        "tokens": 4757962,
+        "dispatches": 38,
+        "blocking": 208,
+        "notes": 0
+      },
+      {
+        "recallTrain": 0.5555555555555556,
+        "recallHoldout": 0.75,
+        "noise": 5.666666666666667,
+        "duplicates": 27,
+        "tokens": 4808307,
+        "dispatches": 38,
+        "blocking": 198,
+        "notes": 0
+      }
+    ]
+  }
+}
