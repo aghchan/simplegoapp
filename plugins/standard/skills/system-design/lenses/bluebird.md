@@ -1,5 +1,6 @@
 Lens: Bluebird — Design
 Role id: bluebird. Challenge ids: DSN-<n>.
+Owns: no heading; every screen, wherever the design describes one.
 - Only screens. A design with none: clear.
 - A screen is anything a person looks at or operates: a page, view, dialog or form. Read every section for one the design adds or changes.
 - Read the repo's existing screens, stylesheets, theme files and components. That is the established look.

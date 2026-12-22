@@ -387,6 +387,89 @@ func TestLensStyle(t *testing.T) {
 	}
 }
 
+func TestSectionOwners(t *testing.T) {
+	t.Run("owners", func(t *testing.T) {
+		owned := map[string]int{}
+		for _, l := range lenses(t) {
+			file := l.id + ".md"
+			var at []int
+			lines := strings.Split(readLens(t, file), "\n")
+			for i, line := range lines {
+				if strings.HasPrefix(line, "Owns:") {
+					at = append(at, i)
+				}
+			}
+			if len(at) != 1 || at[0] != 2 {
+				t.Errorf("%s has Owns: lines at indexes %v, want exactly one, as line 3", file, at)
+				continue
+			}
+
+			quotes := quoted.FindAllStringSubmatch(lines[2], -1)
+			// the screen lenses own screens, which no one heading holds
+			if l.id == "magic-carpet" || l.id == "bluebird" {
+				if len(quotes) != 0 {
+					t.Errorf("%s owns a heading in %q, want none", file, lines[2])
+				}
+				continue
+			}
+			for _, quote := range quotes {
+				owned[quote[1]]++
+			}
+		}
+
+		template, err := os.ReadFile(templatePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(template), "\n") {
+			heading, ok := strings.CutPrefix(line, "## ")
+			if !ok || heading == "Design review" {
+				continue
+			}
+			if owned[heading] != 1 {
+				t.Errorf("heading %q has %d owners, want 1", heading, owned[heading])
+			}
+			delete(owned, heading)
+		}
+		for name := range owned {
+			t.Errorf("a lens owns %q, which is not a heading it can own", name)
+		}
+	})
+
+	t.Run("removed", func(t *testing.T) {
+		for _, c := range []struct{ file, text string }{
+			{"summit-six.md", "stated only in `openapi.yml`"},
+			{"summit-six.md", "a payload with no size bound"},
+			{"gold-coast.md", "A secret with no named source, holder or rotation path"},
+			{"corduroy.md", "table and config key"},
+			{"corduroy.md", `"Approaches" and "API contract"`},
+			{"kt-22.md", "no stated type"},
+			{"mainline.md", "Behaviour left open"},
+			{"builder.md", `Every section but "Design review" is yours`},
+		} {
+			if strings.Contains(readLens(t, c.file), c.text) {
+				t.Errorf("%s still says %q", c.file, c.text)
+			}
+		}
+	})
+
+	t.Run("kept", func(t *testing.T) {
+		for _, c := range []struct{ file, text string }{
+			{"kt-22.md", "A constraint only `openapi.yml` states, with no controller check named"},
+			{"kt-22.md", "A secret with no named source, holder or rotation path"},
+			{"kt-22.md", "no stated bound, format and size limit at the edge"},
+			{"gold-coast.md", "they add, change or read that"},
+			{"builder.md", "an endpoint, field or table that rebuilds one the repo has"},
+			{"builder.md", "a field with no type or required flag"},
+			{"builder.md", "status code, ordering, column, nullability"},
+		} {
+			if !strings.Contains(readLens(t, c.file), c.text) {
+				t.Errorf("%s lacks %q", c.file, c.text)
+			}
+		}
+	})
+}
+
 func TestChallengeContract(t *testing.T) {
 	contract := readLens(t, challengeFile)
 
