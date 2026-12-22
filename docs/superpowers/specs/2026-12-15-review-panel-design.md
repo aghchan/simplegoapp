@@ -545,3 +545,5 @@ Pre-check: 10 found, 5 fixed
 
 Round 10:
 Pre-check: 2 found, 2 fixed
+
+Quorum: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear on revision 12
