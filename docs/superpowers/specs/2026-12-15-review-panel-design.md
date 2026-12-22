@@ -1,7 +1,7 @@
 # Review panel: owned criteria, severity, scoped re-checks, and Claude's code review — Design
 
 - Size: full
-- Status: in review
+- Status: approved 2026-12-22
 - From: https://claude.ai/code/session_012U8BKMDCPmZpReTXvAzVWm
 
 ## What we're building
