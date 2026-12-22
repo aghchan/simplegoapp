@@ -613,13 +613,19 @@ func TestSkillReferences(t *testing.T) {
 	// A rule or prompt wrapped across lines hands a lens half of it, so each new line must be whole
 	for _, text := range []string{
 		"Checklist: `${CLAUDE_PLUGIN_ROOT}/skills/system-design/precheck.md`.",
+		"Each heading of the template but \"Design review\" belongs to the one lens whose `Owns:` line names it.",
 		"In a full design, write each element the design adds or changes in the template's element shape; in every design, write each **(designer's call)** as its decision line and follow its writing rules.",
 		"Run the pre-check before the first sweep.",
-		"Dispatch `granite-chief` and `kt-22` on Opus, and every other lens on Sonnet.",
+		"Dispatch one Agent tool subagent per panel lens, all in one message, in parallel: `granite-chief` and `kt-22` on Opus, every other lens on Sonnet.",
 		"Prompt each: `Sweep. Revision: <N>. Round: <n>. Lens: <lens path>. Contract: <contract path>. Design: <design path>. Changed: <headings>. Next id: <PREFIX>-<n>. Return only the JSON object.`",
 		"`Round`: the number this sweep or re-check takes in the record.",
-		"`Changed` for a lens: as for the pre-check, the pre-check's own fixes included.",
-		"A return that lacks only `testNotes` is read with it empty, not dispatched again.",
+		"`Changed`: the headings changed since that lens last read the design; `all` on a design's first sweep and on every closing sweep; on a revision's first sweep, the headings the revision changes against the approved design.",
+		"A return that lacks only `testNotes` is read with it empty.",
+		"A point two lenses raised: answer it once, and end the second id's line the same way as the first.",
+		"Answer each `note` in one line: revise, or close it `noted: <reason>`. Notes never hold quorum.",
+		"At a closing sweep, close each note `noted: <reason>`; a revision made then owes another closing sweep.",
+		"Answer each `testNotes` line: add the test to \"How we'll know it works\", or decline it with a reason.",
+		"Count rounds since the record's last `Quorum:` line, or since the first sweep when there is none; closing sweeps count. From the 12th such round on, before answering each round, put its open `blocking` challenges to the owner in one batch.",
 		"Dispatch one Agent tool subagent on Sonnet.",
 		"Prompt it: `Pre-check. Checklist: <checklist path>. Template: <template path>. Design: <design path>. Changed: <headings>. Return only the JSON array.`",
 		"`Changed`: the headings your answers, the owner's rulings and earlier fixes touched since the last dispatch; `all` before a first design's first sweep; before a revision's first sweep, the headings the revision changes against the approved design.",
@@ -628,10 +634,14 @@ func TestSkillReferences(t *testing.T) {
 		"It closes no challenge.",
 		"Before each re-check, in order: write the round into the record, answer it, write the owner's rulings, run the pre-check and fix its findings, apply the revision rule, then dispatch.",
 		"Add 1 to the revision when your answers, the owner's rulings or the pre-check's fixes changed any section but \"Design review\".",
-		"Prompt each: `Re-check. Revision: <N>. Round: <n>. Lens: <lens path>. Contract: <contract path>. Design: <design path>. Changed: <headings>. Challenges: <JSON>. Test notes: <JSON>. Next id: <PREFIX>-<n>. Return only the JSON object.`",
-		"`Test notes`: every `testNotes` line the round returned, each once, in return order.",
+		"Dispatch, all in one message, in parallel and on Sweep's models, each panel lens with a `blocking` challenge still open or answered this round.",
+		"Prompt each: `Re-check. Revision: <N>. Round: <n>. Lens: <lens path>. Contract: <contract path>. Design: <design path>. Changed: <headings>. Challenges: <JSON>. Next id: <PREFIX>-<n>. Return only the JSON object.`",
+		"`<JSON>`: that lens's own challenges from the round, each with an added `\"authorReply\"`, the author's reply: `revised <heading>`, your reply with its evidence, or `owner: <ruling>`.",
+		"With no `blocking` challenge open, run a closing sweep: re-check every panel lens with `Changed: all` and `Challenges: []`.",
+		"Quorum: every panel lens returns `clear` on the same revision in that closing sweep.",
 		"Under `Round <n>:`, first write `Pre-check: <found> found, <fixed> fixed`, or `Pre-check: skipped`, for the pre-check that ran before that round.",
-		"Put the quorum round's `testNotes` lines in the design PR's description under \"Test notes for the plan\", or \"None\" when there are none.",
+		"When a challenge closes, end its line with how: `: revised <heading>`, `: defended: <reason>`, `: owner: <ruling>`, `: noted: <reason>`, or `: withdrawn` when its lens dropped it with no revision, reply or ruling aimed at it.",
+		"Under the round, write each answered test note as `Test note: <text>: added <test id>` or `Test note: <text>: declined: <reason>`.",
 		"Run the pre-check before the revision's first sweep.",
 	} {
 		if !slices.Contains(lines, "- "+text) {
@@ -641,9 +651,14 @@ func TestSkillReferences(t *testing.T) {
 	if strings.Contains(body, "Add 1 to the revision when your answers changed any section") {
 		t.Errorf("%s keeps the revision rule that ignores the owner's rulings and the pre-check's fixes", skillPath)
 	}
-	modelLine := "- Dispatch `granite-chief` and `kt-22` on Opus, and every other lens on Sonnet."
-	if n := strings.Count(body, "\n"+modelLine+"\n"); n != 2 {
-		t.Errorf("%s has the model line %d times, want 2 (Sweep and Re-check)", skillPath, n)
+	// Sweep's dispatch line is the one place the models are named; Re-check points back to it
+	if n := strings.Count(body, "on Opus"); n != 1 {
+		t.Errorf("%s says %q %d times, want 1 (Sweep)", skillPath, "on Opus", n)
+	}
+	for _, gone := range []string{"open challenges or not", "Test notes: <JSON>", "Test notes for the plan"} {
+		if strings.Contains(body, gone) {
+			t.Errorf("%s still says %q", skillPath, gone)
+		}
 	}
 	owner, pre, recheck := slices.Index(lines, "## Owner questions"), slices.Index(lines, "## Pre-check"), slices.Index(lines, "## Re-check")
 	if owner < 0 || pre < 0 || recheck < 0 || owner >= pre || pre >= recheck {
@@ -659,9 +674,6 @@ func TestSkillReferences(t *testing.T) {
 				if !strings.Contains(line, want) {
 					t.Errorf("%s prompt %q lacks %q", skillPath, line, want)
 				}
-			}
-			if strings.Contains(line, "Re-check.") && !strings.Contains(line, "Test notes: <JSON>.") {
-				t.Errorf("%s prompt %q lacks %q", skillPath, line, "Test notes: <JSON>.")
 			}
 		}
 	}

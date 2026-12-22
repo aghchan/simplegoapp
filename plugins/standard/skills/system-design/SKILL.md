@@ -9,6 +9,7 @@ description: Use after the what and why are agreed, before any code for a change
 - Checklist: `${CLAUDE_PLUGIN_ROOT}/skills/system-design/precheck.md`.
 - Contract: `${CLAUDE_PLUGIN_ROOT}/skills/system-design/lenses/_challenge.md`.
 - Lens of role id `<id>`: `${CLAUDE_PLUGIN_ROOT}/skills/system-design/lenses/<id>.md`.
+- Each heading of the template but "Design review" belongs to the one lens whose `Owns:` line names it.
 
 ## Size and panel
 - Size: short for a chore, a dependency bump, a docs-only change or another small change; full for anything else.
@@ -29,27 +30,31 @@ description: Use after the what and why are agreed, before any code for a change
 - Run the pre-check before the first sweep.
 
 ## Sweep
-- Dispatch one Agent tool subagent per panel lens, all in one message, in parallel.
-- Dispatch `granite-chief` and `kt-22` on Opus, and every other lens on Sonnet.
+- Dispatch one Agent tool subagent per panel lens, all in one message, in parallel: `granite-chief` and `kt-22` on Opus, every other lens on Sonnet.
 - Prompt each: `Sweep. Revision: <N>. Round: <n>. Lens: <lens path>. Contract: <contract path>. Design: <design path>. Changed: <headings>. Next id: <PREFIX>-<n>. Return only the JSON object.`
 - `Round`: the number this sweep or re-check takes in the record.
-- `Changed` for a lens: as for the pre-check, the pre-check's own fixes included.
+- `Changed`: the headings changed since that lens last read the design; `all` on a design's first sweep and on every closing sweep; on a revision's first sweep, the headings the revision changes against the approved design.
 - `Next id`: the lens's prefix and one more than that prefix's highest number in the review record, or 1 when it has none.
 - Dispatch a lens again when its return is not one JSON object in the contract, or its `role` or `revision` differs from the dispatch.
-- A return that lacks only `testNotes` is read with it empty, not dispatched again.
+- A return that lacks only `testNotes` is read with it empty.
 
 ## Answer
-- Answer every challenge the round returned. Never close one yourself: only its lens or an owner ruling closes it.
+- Answer every `blocking` challenge. Never close one yourself: only its lens or an owner ruling closes it.
+- A point two lenses raised: answer it once, and end the second id's line the same way as the first.
+- Answer each `note` in one line: revise, or close it `noted: <reason>`. Notes never hold quorum.
+- At a closing sweep, close each note `noted: <reason>`; a revision made then owes another closing sweep.
+- Answer each `testNotes` line: add the test to "How we'll know it works", or decline it with a reason.
 - `unspecified`: never guess. Make it an owner question with your proposed answer and its reason.
 - `flaw` or `defend`: revise the design, or reply with evidence from the design or the repo, citing file:line.
-- A challenge its lens keeps open after two answers: make it an owner question.
+- A `blocking` challenge its lens keeps open after two answers: make it an owner question.
+- Count rounds since the record's last `Quorum:` line, or since the first sweep when there is none; closing sweeps count. From the 12th such round on, before answering each round, put its open `blocking` challenges to the owner in one batch.
 
 ## Owner questions
 - Ask all owner questions in one message, most important first.
 - Each gives the challenge id, its `detail` (the lens's question and options), the specialist, why the design does not settle it, and your proposed answer.
-- Two lenses asking the same question: one owner question naming both challenge ids.
+- Two lenses asking the same question, or opposite changes to the same text: one owner question naming both ids.
 - Wait for the rulings before the re-check.
-- Write each ruling into "Decisions" marked **(owner)**; it closes its challenge.
+- Write each ruling into "Decisions" marked **(owner)**; it closes every id it answers.
 
 ## Pre-check
 - Dispatch one Agent tool subagent on Sonnet.
@@ -62,25 +67,25 @@ description: Use after the what and why are agreed, before any code for a change
 ## Re-check
 - Before each re-check, in order: write the round into the record, answer it, write the owner's rulings, run the pre-check and fix its findings, apply the revision rule, then dispatch.
 - Add 1 to the revision when your answers, the owner's rulings or the pre-check's fixes changed any section but "Design review".
-- Dispatch every panel lens again, open challenges or not, all in one message, in parallel.
-- Dispatch `granite-chief` and `kt-22` on Opus, and every other lens on Sonnet.
-- Prompt each: `Re-check. Revision: <N>. Round: <n>. Lens: <lens path>. Contract: <contract path>. Design: <design path>. Changed: <headings>. Challenges: <JSON>. Test notes: <JSON>. Next id: <PREFIX>-<n>. Return only the JSON object.`
-- `<JSON>`: an array of every challenge every lens returned in the round, each with an added `"authorReply"`, the author's reply: `revised <heading>`, your reply with its evidence, or `owner: <ruling>`.
-- `Test notes`: every `testNotes` line the round returned, each once, in return order.
-- Read each return: a round's challenge left out by its own lens is closed, one kept open carries the lens's `reply`, and a new id is a new challenge.
+- Dispatch, all in one message, in parallel and on Sweep's models, each panel lens with a `blocking` challenge still open or answered this round.
+- Prompt each: `Re-check. Revision: <N>. Round: <n>. Lens: <lens path>. Contract: <contract path>. Design: <design path>. Changed: <headings>. Challenges: <JSON>. Next id: <PREFIX>-<n>. Return only the JSON object.`
+- `<JSON>`: that lens's own challenges from the round, each with an added `"authorReply"`, the author's reply: `revised <heading>`, your reply with its evidence, or `owner: <ruling>`.
+- Read each return: a challenge left out by its own lens is closed, one kept open carries the lens's `reply`, and a new id is a new challenge.
 
 ## Quorum
-- Quorum: every panel lens returns `clear` on the same revision.
+- With no `blocking` challenge open, run a closing sweep: re-check every panel lens with `Changed: all` and `Challenges: []`.
+- Quorum: every panel lens returns `clear` on the same revision in that closing sweep.
 - Short of quorum, answer the round and re-check again.
 - Never end the loop on your own; take what you cannot settle to the owner.
 
 ## Record
 - Write "Design review" in the template's format as the loop goes.
-- Before each sweep or re-check, write the round just returned into the record.
-- Each sweep or re-check is the next round.
+- Before each answer, write the round just returned into the record.
+- Each sweep, re-check and closing sweep is the next round.
 - Under `Round <n>:`, first write `Pre-check: <found> found, <fixed> fixed`, or `Pre-check: skipped`, for the pre-check that ran before that round.
 - Under `Round <n>:`, add `- <id> <title>` for each new challenge the round returned.
-- When a challenge closes, end its line with how: `: revised <heading>`, `: defended: <reason>`, `: owner: <ruling>`, or `: withdrawn` when its lens dropped it with no revision, reply or ruling aimed at it.
+- When a challenge closes, end its line with how: `: revised <heading>`, `: defended: <reason>`, `: owner: <ruling>`, `: noted: <reason>`, or `: withdrawn` when its lens dropped it with no revision, reply or ruling aimed at it.
+- Under the round, write each answered test note as `Test note: <text>: added <test id>` or `Test note: <text>: declined: <reason>`.
 - At quorum, end the record with `Quorum: <prefixes> clear on revision <N>`.
 - Name a revised section by its heading; keep `§<n>` for "Delivery" parts.
 
@@ -88,7 +93,6 @@ description: Use after the what and why are agreed, before any code for a change
 - At quorum, hand the owner the design and every **(designer's call)** in "Decisions" to check.
 - A change the owner asks for at sign-off: write it into "Decisions" as **(owner)**, revise, and re-check to a new quorum.
 - On approval, set Status to `approved YYYY-MM-DD`, commit the design file alone, and open a PR whose only file is the design.
-- Put the quorum round's `testNotes` lines in the design PR's description under "Test notes for the plan", or "None" when there are none.
 - Start code only after the design PR merges.
 
 ## Revisions
