@@ -172,7 +172,7 @@ func TestRulesStateTheStandard(t *testing.T) {
 		"`Review: /code-review high, <n> Important, <m> Nit`",
 		"`Review: not run: <reason>`",
 		"by file:line and kind only, never quoting a secret, token or personal data value",
-		"secret, personal-data or caller-input kind is fixed before the PR opens",
+		"access-control, secret, personal-data or caller-input kind is fixed before the PR opens",
 		"answered only with the file:line that disproves it",
 	} {
 		if !strings.Contains(rules, want) {
