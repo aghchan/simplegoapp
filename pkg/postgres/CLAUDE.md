@@ -35,7 +35,11 @@ stdout.
   deadline, else its Go type. A driver's message quotes the caller's values,
   so this package never logs the text. The error a method returns still
   carries it: log `err` from this package elsewhere and the values go with it.
-- `GetOrCreate` and `RunMigrations` log their own line with the kind too. The
+- `GetOrCreate` and `RunMigrations` log their own line with the kind too. A
+  failed migration can quote a stored row (a text column cast to a number
+  names the value that would not cast), so its text is not logged either: a
+  migration that fails on a model gorm cannot parse shows only a Go type, and
+  is diagnosed by running it locally. The
   one exception is a failed open: `connect` logs the driver's text with the
   password and DSN replaced, and it can name the user, database and host.
 - `ErrNotFound` is an ordinary answer and is not logged as a failure; a slow
@@ -70,7 +74,10 @@ stdout.
 - `gormConfig` sets two process-wide gorm variables: `RecorderParamsFilter`,
   because `Scan` (AutoMigrate uses it) asks that filter for the values, and
   `logger.Default`, because gorm's schema parser writes to it and not to the
-  connection's logger.
+  connection's logger. Each connect sets them again, to the same filter and to
+  a logger over that connect's `logger.Logger`. An app has one
+  `postgres.Service`, so there is one value; any other gorm use in the same
+  process logs through it too, without values.
 
 ## Contracts
 
