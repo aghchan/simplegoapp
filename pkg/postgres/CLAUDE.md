@@ -47,7 +47,7 @@ stdout.
 - Only a statement that reached the database is logged. A begin that fails
   (the default transaction of `Insert`, `Upsert` and `Delete`, or
   `Transaction`) and `Transaction`'s own commit log nothing here: the caller
-  gets the error and must handle or log it. A failed commit of a default
+  gets the error and must log its own line, without the error's text. A failed commit of a default
   transaction is logged with its statement.
 - The line has no caller key. A failed line carries the framework logger's
   stack trace, which reaches the app's call site; a slow line does not.

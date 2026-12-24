@@ -51,6 +51,7 @@ func TestQueryLogKeepsValuesOut(t *testing.T) {
 		{"slow failure", time.Now().Add(-250 * time.Millisecond), fmt.Errorf("%s: %w", marker, context.DeadlineExceeded), "postgres query failed", "context deadline exceeded"},
 		{"lost connection", time.Now(), fmt.Errorf("%v; %w", stateError{`terminating "` + marker + `" (SQLSTATE 57P01)`}, errors.New("conn closed")), "postgres query failed", "SQLSTATE 57P01, joined"},
 		{"value posing as a code", time.Now(), fmt.Errorf("%v; %w", stateError{`bad "(SQLSTATE AAAAA)" (SQLSTATE 22P02)`}, errors.New("conn closed")), "postgres query failed", "SQLSTATE 22P02, joined"},
+		{"rollback with its own code", time.Now(), fmt.Errorf("%v; %w", stateError{marker + " (SQLSTATE 57P01)"}, stateError{"rollback"}), "postgres query failed", "SQLSTATE 22P02"},
 		{"cut connection", time.Now(), fmt.Errorf("%v; %w", errors.New("unexpected EOF "+marker), errors.New("conn closed")), "postgres query failed", "*fmt.wrapError"},
 		{"slow query", time.Now().Add(-time.Second), nil, "postgres query slow", ""},
 	}
@@ -268,6 +269,9 @@ func TestRunMigrationsLogsTheKind(t *testing.T) {
 	failingService(t, rec).RunMigrations([]interface{}{&trip{}})
 
 	assertKindOnly(t, rec, "running migration")
+	if first := rec.calls[0]; first.msg != "postgres query failed" || !strings.Contains(fmt.Sprint(first.kv...), "information_schema.tables") {
+		t.Errorf("first line = %+v, want the failed statement", first)
+	}
 }
 
 // TestOpenLogsThroughQueryLog calls the real open against a closed port: gorm
