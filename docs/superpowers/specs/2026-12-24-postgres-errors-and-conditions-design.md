@@ -94,10 +94,10 @@ The query-log design kept callers' values out of the lines `pkg/postgres` writes
 
 **The package notes** (in pkg/postgres/CLAUDE.md, changed)
 - Is: five edits, to four bullets and one sentence.
-  1. Logging, the sentence at :36-37 that a returned error still carries the driver's text, becomes: "A returned error reads `postgres: <kind>`; the driver's error is behind `errors.As`, for local debugging, and `postgres.Code(err)` gives its SQLSTATE; `\"\"` means unknown, not none (a write whose rollback also failed loses its code). An error a `Transaction` callback returned comes back as given."
+  1. Logging, the sentence at :36-37 that a returned error still carries the driver's text, becomes: "A returned error reads `postgres: <kind>`, or is `ErrNotFound`, `ErrStringCondition` or `ErrEmptyCondition`; the driver's error is behind `errors.As`, for local debugging, and `postgres.Code(err)` gives its SQLSTATE; `\"\"` means unknown, not none (a write whose rollback also failed loses its code). An error a `Transaction` callback returned comes back as given."
   2. Logging, the bullet at :51-55 on a failed begin and `Transaction`'s commit, becomes: "A begin that fails (the default transaction of `Insert`, `Upsert` and `Delete`, or `Transaction`) and `Transaction`'s own commit ran no statement; they log `postgres call failed` with the kind. A `Delete` with no condition, and an `Insert` of an empty slice, are logged as failed statements."
   3. Logging, the bullet at :60-62 on Postgres being unreachable, becomes: "When Postgres cannot be reached, a read logs a failed line and a write logs `postgres call failed`, both with kind `*pgconn.ConnectError`."
-  4. Contracts, :84-85: "PK values" becomes "a number, or a non-empty `[]string` of keys", and the bullet gains: "A condition with nothing in it (nil, an empty slice or map, a zero struct) is refused with `ErrEmptyCondition`: gorm would run it as no filter. A struct drops its zero fields, so when a value may be empty use a map or `\"owner_id = ?\", id`."
+  4. Contracts, :84-85: "PK values" becomes "a number, or a non-empty `[]string` of keys", and the bullet gains: "A condition gorm would build no filter from (nil, a nil pointer, an empty slice or map, a zero struct, an empty `postgres.SQL`) is refused with `ErrEmptyCondition`. A struct drops its zero fields, so when a value may be empty use a map or `\"owner_id = ?\", id`."
   5. Contracts, the bullet at :86-89 on a lone string, becomes: "The first string in `conds` is always SQL text and must be a literal of yours. It is refused with `ErrStringCondition` unless it holds a `?` and its values follow: pass a string key as `\"id = ?\", id` and several as `\"id IN ?\", ids`, never positionally or as `\"id\", id`. SQL with no value is `postgres.SQL(\"deleted_at IS NOT NULL\")`; never cast a request value to it. `GetOrCreate` takes a struct, a map or a `postgres.SQL`. The refusal catches the slip, not an attack: a first string built from a request value still runs."
 - Inputs: None, because it is prose.
 - Does: describes the behaviour above.
@@ -123,7 +123,7 @@ None: no table, column or index changes.
 
 ## Scaling
 
-No request rate is set for the framework; the cost below is per call at any rate. Per call with conditions: `checkConds` builds the condition once more on a throwaway statement, with no statement run. Per call: `WithContext` makes one gorm session (a copy of gorm's config and a cloned statement, gorm gorm.go:363-365), plus one context value and one `bool`. Per failed call: one wrapper, and at most one log line where there was none. These are allocations only: no new query, lock, loop or outbound call. In a flood of failures the lines are capped by the logger's sampling, by level and message (query-log design, Scaling), which is what gives first: every not-run cause shares one message, so a rare kind can be sampled out while a common one floods.
+No request rate is set for the framework; the cost below is per call at any rate. Per call with conditions: the extra build in `checkConds`, Bounds. Per call: `WithContext` makes one gorm session (a copy of gorm's config and a cloned statement, gorm gorm.go:363-365), plus one context value and one `bool`. Per failed call: one wrapper, and at most one log line where there was none. These are allocations only: no new query, lock, loop or outbound call. In a flood of failures the lines are capped by the logger's sampling, by level and message (query-log design, Scaling), which is what gives first: every not-run cause shares one message, so a rare kind can be sampled out while a common one floods.
 
 ## Infrastructure and dependencies
 
@@ -135,7 +135,7 @@ None: no new library, config key or secret. `Code` finds the SQLSTATE through a 
 - `Unwrap` still reaches the driver's error ("Decisions", first entry). What prints an error on main prints the outer text only: `%v` and `%s` call `Error()` (https://pkg.go.dev/fmt, "Printing", read 2026-12-24), `Controller.Problem` logs the outer error (pkg/http/http.go:430-436), and `pkg/mcp`'s `errorTypes` walks the chain printing types (pkg/mcp/errors.go:45-62). `grep -rn "Unwrap()" --include=*.go .` on 2026-12-24 finds no other chain walker outside generated code and `pkg/mcp`.
 - The refusal narrows the injection path the query-log design documented (pkg/postgres/CLAUDE.md:86-89); it does not remove it. Closed: a lone string key, whatever it holds, and string keys passed positionally unless the first holds a `?` (`checkConds`, Does). What stays open is in the non-goals on `Page`'s `order` and on a first string that is not the app's own literal, and is documented (`The package notes`, edit 5).
 - A condition gorm would build no filter from no longer reads the whole table: the check asks gorm itself, so it holds for shapes nobody listed (`checkConds`, Does). What stays open is the non-goal on a struct with some fields zero, documented in edit 4.
-- `Code` cannot be steered by a value: it reads a method, never text. After a failed rollback it can give the rollback's own code (`Code`, Does).
+- `Code` cannot be steered by a value (`Code`, Does).
 - No route, caller, secret or stored personal data is added.
 
 ## Failure and rollback
@@ -256,3 +256,6 @@ Pre-check: 7 found, 7 fixed
 - GOAL-14 (note): Why did not name the empty-condition hole. Revised: Why.
 - Test note (GOAL, SEC): the typed nil, `SQL("")`, `&[]string{}`, `[]Trip{{}}` cases without a panic. Added to C3.
 - Test note (GOAL): `Trip{}, "owner_id"`. Added to C2.
+
+Round 4:
+Pre-check: 4 found, 4 fixed
