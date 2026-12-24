@@ -199,7 +199,8 @@ func TestTemplateSections(t *testing.T) {
 	}
 
 	var header, headings []string
-	for _, line := range strings.Split(string(data), "\n") {
+	lines := strings.Split(string(data), "\n")
+	for _, line := range lines {
 		if heading, ok := strings.CutPrefix(line, "## "); ok {
 			headings = append(headings, heading)
 		} else if len(headings) == 0 {
@@ -229,11 +230,20 @@ func TestTemplateSections(t *testing.T) {
 	if !slices.Equal(headings, want) {
 		t.Errorf("template headings = %q, want %q", headings, want)
 	}
-	if !slices.Contains(strings.Split(string(data), "\n"), panelLine) {
+	if !slices.Contains(lines, panelLine) {
 		t.Errorf("template lacks the line %q", panelLine)
 	}
-	if countLine := "Pre-check: <found> found, <fixed> fixed"; !slices.Contains(strings.Split(string(data), "\n"), countLine) {
+	if countLine := "Pre-check: <found> found, <fixed> fixed"; !slices.Contains(lines, countLine) {
 		t.Errorf("template lacks the line %q", countLine)
+	}
+	for _, ending := range []string{
+		"- <id> <title>: noted: <reason>",
+		"Test note: <text>: added <test id>",
+		"Test note: <text>: declined: <reason>",
+	} {
+		if !slices.Contains(lines, ending) {
+			t.Errorf("template lacks the line %q", ending)
+		}
 	}
 
 	// The pre-check reads these guide lines from the template, so they stay, in this order
@@ -387,6 +397,109 @@ func TestLensStyle(t *testing.T) {
 	}
 }
 
+func TestSectionOwners(t *testing.T) {
+	t.Run("owners", func(t *testing.T) {
+		owned := map[string]int{}
+		for _, l := range lenses(t) {
+			file := l.id + ".md"
+			var at []int
+			lines := strings.Split(readLens(t, file), "\n")
+			for i, line := range lines {
+				if strings.HasPrefix(line, "Owns:") {
+					at = append(at, i)
+				}
+			}
+			if len(at) != 1 || at[0] != 2 {
+				t.Errorf("%s has Owns: lines at indexes %v, want exactly one, as line 3", file, at)
+				continue
+			}
+
+			quotes := quoted.FindAllStringSubmatch(lines[2], -1)
+			// the screen lenses own screens, which no one heading holds
+			if l.id == "magic-carpet" || l.id == "bluebird" {
+				if len(quotes) != 0 {
+					t.Errorf("%s owns a heading in %q, want none", file, lines[2])
+				}
+				continue
+			}
+			for _, quote := range quotes {
+				owned[quote[1]]++
+			}
+		}
+
+		template, err := os.ReadFile(templatePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(template), "\n") {
+			heading, ok := strings.CutPrefix(line, "## ")
+			if !ok || heading == "Design review" {
+				continue
+			}
+			if owned[heading] != 1 {
+				t.Errorf("heading %q has %d owners, want 1", heading, owned[heading])
+			}
+			delete(owned, heading)
+		}
+		for name := range owned {
+			t.Errorf("a lens owns %q, which is not a heading it can own", name)
+		}
+	})
+
+	t.Run("removed", func(t *testing.T) {
+		for _, c := range []struct{ file, text string }{
+			{"summit-six.md", "stated only in `openapi.yml`"},
+			{"summit-six.md", "a payload with no size bound"},
+			{"gold-coast.md", "A secret with no named source, holder or rotation path"},
+			{"corduroy.md", "table and config key"},
+			{"corduroy.md", `"Approaches" and "API contract"`},
+			{"kt-22.md", "no stated type"},
+			{"mainline.md", "Behaviour left open"},
+			{"builder.md", `Every section but "Design review" is yours`},
+		} {
+			if strings.Contains(readLens(t, c.file), c.text) {
+				t.Errorf("%s still says %q", c.file, c.text)
+			}
+		}
+	})
+
+	t.Run("kept", func(t *testing.T) {
+		for _, c := range []struct{ file, text string }{
+			{"kt-22.md", "A constraint only `openapi.yml` states, with no controller check named"},
+			{"kt-22.md", "A secret with no named source, holder or rotation path"},
+			{"kt-22.md", "no stated bound, format and size limit at the edge"},
+			{"gold-coast.md", "they add, change or read that"},
+			{"builder.md", "an endpoint, field or table that rebuilds one the repo has"},
+			{"builder.md", "a field with no type or required flag"},
+			{"builder.md", "status code, ordering, column, nullability"},
+			{"granite-chief.md", `Owns: "What we're building", "Why", "Goals, non-goals, anti-goals".`},
+			{"corduroy.md", `Owns: "Fit with existing features", "Approaches".`},
+			{"corduroy.md", "Read the code of every service, controller, endpoint, integration and table the design touches."},
+			{"corduroy.md", "a picked option that rebuilds what the repo has, or breaks a rule below"},
+			{"builder.md", `Owns: "API contract", "Data model and migrations", "Delivery", "Decisions", "Left to the builder".`},
+			{"builder.md", "Read as a builder with the repo open and nothing else"},
+			{"builder.md", "Config keys are gold-coast's; secrets are kt-22's."},
+			{"builder.md", "what a repeated call does"},
+			{"summit-six.md", `Owns: "Scaling".`},
+			{"summit-six.md", "Every load and size figure is yours wherever it is stated"},
+			{"summit-six.md", "a list endpoint with no limit and cursor, or a response with no size bound"},
+			{"gold-coast.md", `Owns: "Infrastructure and dependencies".`},
+			{"gold-coast.md", "Take load and size figures from summit-six's section"},
+			{"gold-coast.md", "A new library or hosted service where an existing dependency would do"},
+			{"kt-22.md", `Owns: "Security".`},
+			{"mainline.md", `Owns: "Failure and rollback", "How we'll know it works".`},
+			{"mainline.md", "a dependency down, partial failure or bad release the design implies"},
+			{"mainline.md", "Behaviour chosen with no reason: status codes, defaults, idempotency"},
+			{"magic-carpet.md", "Owns: no heading; every screen, wherever the design describes one."},
+			{"bluebird.md", "Owns: no heading; every screen, wherever the design describes one."},
+		} {
+			if !strings.Contains(readLens(t, c.file), c.text) {
+				t.Errorf("%s lacks %q", c.file, c.text)
+			}
+		}
+	})
+}
+
 func TestChallengeContract(t *testing.T) {
 	contract := readLens(t, challengeFile)
 
@@ -404,21 +517,32 @@ func TestChallengeContract(t *testing.T) {
 		"`Next id`",
 		// the key the re-check dispatch carries the author's reply in (SKILL.md)
 		"`authorReply`",
-		// a lens's test notes, always present (SKILL.md carries them to the design PR)
+		// a lens's test notes, always present; the author answers each line in the round it comes back (SKILL.md)
 		`"testNotes":`,
-		// rounds 1 and 2 attack everything; from round 3 the triage lines narrow a lens
-		"- In rounds 1 and 2, re-attack every section of your lens on each revision: a fix for one lens can break another.",
-		"- From round 3, raise a new challenge only on a section `Changed` names, or on something that would make the built thing wrong, unsafe or costly; with `Changed: all`, on any section.",
-		"- From round 3, keep or close each open challenge on the author's reply, as before.",
-		"- From round 3, a missing test case for a behaviour the design states is a `testNotes` line, not a challenge, unless the gap would make the built thing wrong, unsafe or costly; keep each line of `Test notes` that is still missing.",
-		"- From round 3, these lines take precedence over your lens's own.",
+		// what keeps a challenge open, and what narrows a lens from round 3
+		`"severity":"<blocking|note>"`,
+		"- Severity `blocking`: as written, the design would ship something wrong, unsafe, untestable or unbuildable, or would cost money, a limit or scope that no goal asks for. Anything else is a `note`.",
+		"- From round 3, raise a new challenge only on a heading `Changed` names, or a `blocking` one anywhere.",
+		"- From round 3, a missing test case for a behaviour the design states is a `testNotes` line, not a challenge, unless the gap makes the built thing wrong, unsafe or costly.",
 	} {
 		if !strings.Contains(contract, want) {
 			t.Errorf("%s lacks %q", challengeFile, want)
 		}
 	}
 
-	if old := "- Re-attack every section of your lens on each revision"; strings.Contains(contract, old) {
+	lines := strings.Split(contract, "\n")
+	for _, want := range []string{
+		// which claims a lens checks against the repo, and what a re-check shows it
+		"- Check against the repo every claim about existing code, tables, endpoints or config under the headings you own, and every claim your challenge rests on. Cite file:line.",
+		"- A re-check shows your `blocking` challenges, each with the author's reply in `authorReply`; the author closes notes. A reply closes a challenge only with evidence from the design or the repo; restating the choice does not.",
+	} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("%s lacks the whole line %q", challengeFile, want)
+		}
+	}
+
+	// case-blind: the old contract spelled it in lower case, mid-line
+	if old := "re-attack every section of your lens on each revision"; strings.Contains(strings.ToLower(contract), old) {
 		t.Errorf("%s still holds %q", challengeFile, old)
 	}
 }
@@ -521,13 +645,19 @@ func TestSkillReferences(t *testing.T) {
 	// A rule or prompt wrapped across lines hands a lens half of it, so each new line must be whole
 	for _, text := range []string{
 		"Checklist: `${CLAUDE_PLUGIN_ROOT}/skills/system-design/precheck.md`.",
+		"Each heading of the template but \"Design review\" belongs to the one lens whose `Owns:` line names it.",
 		"In a full design, write each element the design adds or changes in the template's element shape; in every design, write each **(designer's call)** as its decision line and follow its writing rules.",
 		"Run the pre-check before the first sweep.",
-		"Dispatch `granite-chief` and `kt-22` on Opus, and every other lens on Sonnet.",
+		"Dispatch one Agent tool subagent per panel lens, all in one message, in parallel: `granite-chief` and `kt-22` on Opus, every other lens on Sonnet.",
 		"Prompt each: `Sweep. Revision: <N>. Round: <n>. Lens: <lens path>. Contract: <contract path>. Design: <design path>. Changed: <headings>. Next id: <PREFIX>-<n>. Return only the JSON object.`",
 		"`Round`: the number this sweep or re-check takes in the record.",
-		"`Changed` for a lens: as for the pre-check, the pre-check's own fixes included.",
-		"A return that lacks only `testNotes` is read with it empty, not dispatched again.",
+		"`Changed`: the headings changed since that lens last read the design; `all` on a design's first sweep and on every closing sweep; on a revision's first sweep, the headings the revision changes against the approved design.",
+		"A return that lacks only `testNotes` is read with it empty.",
+		"A point two lenses raised: answer it once, and end the second id's line the same way as the first.",
+		"Answer each `note` in one line: revise, or close it `noted: <reason>`. Notes never hold quorum.",
+		"At a closing sweep, close each note `noted: <reason>`; a revision made then owes another closing sweep.",
+		"Answer each `testNotes` line: add the test to \"How we'll know it works\", or decline it with a reason.",
+		"Count rounds since the record's last `Quorum:` line, or since the first sweep when there is none; closing sweeps count. From the 12th such round on, before answering each round, put its open `blocking` challenges to the owner in one batch.",
 		"Dispatch one Agent tool subagent on Sonnet.",
 		"Prompt it: `Pre-check. Checklist: <checklist path>. Template: <template path>. Design: <design path>. Changed: <headings>. Return only the JSON array.`",
 		"`Changed`: the headings your answers, the owner's rulings and earlier fixes touched since the last dispatch; `all` before a first design's first sweep; before a revision's first sweep, the headings the revision changes against the approved design.",
@@ -536,11 +666,22 @@ func TestSkillReferences(t *testing.T) {
 		"It closes no challenge.",
 		"Before each re-check, in order: write the round into the record, answer it, write the owner's rulings, run the pre-check and fix its findings, apply the revision rule, then dispatch.",
 		"Add 1 to the revision when your answers, the owner's rulings or the pre-check's fixes changed any section but \"Design review\".",
-		"Prompt each: `Re-check. Revision: <N>. Round: <n>. Lens: <lens path>. Contract: <contract path>. Design: <design path>. Changed: <headings>. Challenges: <JSON>. Test notes: <JSON>. Next id: <PREFIX>-<n>. Return only the JSON object.`",
-		"`Test notes`: every `testNotes` line the round returned, each once, in return order.",
+		"Dispatch, all in one message, in parallel and on Sweep's models, each panel lens with a `blocking` challenge, still open or answered this round, that no owner ruling closed.",
+		"Prompt each: `Re-check. Revision: <N>. Round: <n>. Lens: <lens path>. Contract: <contract path>. Design: <design path>. Changed: <headings>. Challenges: <JSON>. Next id: <PREFIX>-<n>. Return only the JSON object.`",
+		"`<JSON>`: that lens's own `blocking` challenges from the round, each with an added `\"authorReply\"`, the author's reply: `revised <heading>`, your reply with its evidence, or `owner: <ruling>`.",
+		"With no `blocking` challenge open, run a closing sweep: re-check every panel lens with `Changed: all` and `Challenges: []`.",
+		"Quorum: every panel lens returns `clear` on the same revision in that closing sweep.",
 		"Under `Round <n>:`, first write `Pre-check: <found> found, <fixed> fixed`, or `Pre-check: skipped`, for the pre-check that ran before that round.",
-		"Put the quorum round's `testNotes` lines in the design PR's description under \"Test notes for the plan\", or \"None\" when there are none.",
+		"When a challenge closes, end its line with how: `: revised <heading>`, `: defended: <reason>`, `: owner: <ruling>`, `: noted: <reason>`, or `: withdrawn` when its lens dropped it with no revision, reply or ruling aimed at it.",
+		"Under the round, write each answered test note as `Test note: <text>: added <test id>` or `Test note: <text>: declined: <reason>`.",
 		"Run the pre-check before the revision's first sweep.",
+		"Answer every `blocking` challenge. Never close one yourself: only its lens or an owner ruling closes it.",
+		"A `blocking` challenge its lens keeps open after two answers: make it an owner question.",
+		"Two lenses asking the same question, or opposite changes to the same text: one owner question naming both ids.",
+		"Write each ruling into \"Decisions\" marked **(owner)**; it closes every id it answers.",
+		"Read each return: a challenge left out by its own lens is closed, one kept open carries the lens's `reply`, and a new id is a new challenge.",
+		"Before each answer, write the round just returned into the record.",
+		"Each sweep, re-check and closing sweep is the next round.",
 	} {
 		if !slices.Contains(lines, "- "+text) {
 			t.Errorf("%s lacks the whole line %q", skillPath, "- "+text)
@@ -549,9 +690,14 @@ func TestSkillReferences(t *testing.T) {
 	if strings.Contains(body, "Add 1 to the revision when your answers changed any section") {
 		t.Errorf("%s keeps the revision rule that ignores the owner's rulings and the pre-check's fixes", skillPath)
 	}
-	modelLine := "- Dispatch `granite-chief` and `kt-22` on Opus, and every other lens on Sonnet."
-	if n := strings.Count(body, "\n"+modelLine+"\n"); n != 2 {
-		t.Errorf("%s has the model line %d times, want 2 (Sweep and Re-check)", skillPath, n)
+	// Sweep's dispatch line is the one place the models are named; Re-check points back to it
+	if n := strings.Count(body, "on Opus"); n != 1 {
+		t.Errorf("%s says %q %d times, want 1 (Sweep)", skillPath, "on Opus", n)
+	}
+	for _, gone := range []string{"open challenges or not", "Test notes: <JSON>", "Test notes for the plan"} {
+		if strings.Contains(body, gone) {
+			t.Errorf("%s still says %q", skillPath, gone)
+		}
 	}
 	owner, pre, recheck := slices.Index(lines, "## Owner questions"), slices.Index(lines, "## Pre-check"), slices.Index(lines, "## Re-check")
 	if owner < 0 || pre < 0 || recheck < 0 || owner >= pre || pre >= recheck {
@@ -567,9 +713,6 @@ func TestSkillReferences(t *testing.T) {
 				if !strings.Contains(line, want) {
 					t.Errorf("%s prompt %q lacks %q", skillPath, line, want)
 				}
-			}
-			if strings.Contains(line, "Re-check.") && !strings.Contains(line, "Test notes: <JSON>.") {
-				t.Errorf("%s prompt %q lacks %q", skillPath, line, "Test notes: <JSON>.")
 			}
 		}
 	}

@@ -98,6 +98,9 @@ Pre-check: <found> found, <fixed> fixed
 - <id> <title>: revised <heading>
 - <id> <title>: defended: <reason>
 - <id> <title>: owner: <ruling>
+- <id> <title>: noted: <reason>
 - <id> <title>: withdrawn
+Test note: <text>: added <test id>
+Test note: <text>: declined: <reason>
 
 Quorum: <prefixes> clear on revision N

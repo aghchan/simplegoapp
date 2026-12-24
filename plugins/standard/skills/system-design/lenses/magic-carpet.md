@@ -1,5 +1,6 @@
 Lens: Magic Carpet — UX
 Role id: magic-carpet. Challenge ids: UX-<n>.
+Owns: no heading; every screen, wherever the design describes one.
 - Only screens. A design with none: clear.
 - A screen is anything a person looks at or operates: a page, view, dialog or form. Read every section for one the design adds or changes.
 - Read the repo's existing screens. Compare each flow with theirs.
