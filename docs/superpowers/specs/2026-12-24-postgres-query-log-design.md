@@ -201,3 +201,6 @@ Test note: a joined error whose rollback error has its own SQLState: added Q1
 
 Round 6:
 Pre-check: 1 found, 1 fixed
+Test note: Q1 should assert each line's level, error for failed and warn for slow: added Q1
+
+Quorum: BLD, GOAL, QLT, SEC, FUN clear on revision 6
