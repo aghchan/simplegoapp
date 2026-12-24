@@ -167,6 +167,13 @@ func TestRulesStateTheStandard(t *testing.T) {
 		"Never edit, rename or delete a plan file already on main",
 		"no secrets, tokens or personal data",
 		"Before merging a PR that adds or changes a file under",
+		// the code review before a PR opens, and the form of its `Review:` line
+		"run `/code-review high` on its branch",
+		"`Review: /code-review high, <n> Important, <m> Nit`",
+		"`Review: not run: <reason>`",
+		"by file:line and kind only, never quoting a secret, token or personal data value",
+		"secret, personal-data or caller-input kind is fixed before the PR opens",
+		"answered only with the file:line that disproves it",
 	} {
 		if !strings.Contains(rules, want) {
 			t.Errorf("rules.md lacks %q", want)
