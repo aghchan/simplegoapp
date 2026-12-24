@@ -11,6 +11,7 @@ import (
 
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 	"gorm.io/gorm/utils/tests"
 )
 
@@ -63,6 +64,16 @@ func TestQueryLogKeepsValuesOut(t *testing.T) {
 			}
 			if !strings.Contains(line, "WHERE id = $1") || !strings.Contains(line, c.kind) {
 				t.Errorf("log = %q, want the statement and %q", line, c.kind)
+			}
+			kv := rec.calls[0].kv
+			if len(kv) < 6 || kv[0] != "sql" || kv[2] != "rows" || kv[3] != int64(0) || kv[4] != "ms" {
+				t.Fatalf("kv = %v, want sql, rows and ms first", kv)
+			}
+			if ms := kv[5].(int64); ms < time.Since(c.begin).Milliseconds()-50 || ms > time.Since(c.begin).Milliseconds() {
+				t.Errorf("ms = %d, want the time since begin", ms)
+			}
+			if (c.err != nil) != (len(kv) == 8 && kv[6] == "error") {
+				t.Errorf("kv = %v, want an error key only on a failure", kv)
 			}
 		})
 	}
@@ -147,11 +158,11 @@ func (failingPool) PrepareContext(context.Context, string) (*sql.Stmt, error) {
 }
 
 func (failingPool) ExecContext(_ context.Context, _ string, args ...interface{}) (sql.Result, error) {
-	return nil, fmt.Errorf("refused %v", args)
+	return nil, fmt.Errorf("refused %s %v", marker, args)
 }
 
 func (failingPool) QueryContext(_ context.Context, _ string, args ...interface{}) (*sql.Rows, error) {
-	return nil, fmt.Errorf("refused %v", args)
+	return nil, fmt.Errorf("refused %s %v", marker, args)
 }
 
 func (failingPool) QueryRowContext(context.Context, string, ...interface{}) *sql.Row {
@@ -178,5 +189,88 @@ func TestScanLogsNoValues(t *testing.T) {
 	}
 	if line := fmt.Sprint(rec.calls[0].kv...); strings.Contains(line, marker) || !strings.Contains(line, "trips") {
 		t.Errorf("log = %q, want the statement without its value", line)
+	}
+}
+
+func TestQueryLogSlowThreshold(t *testing.T) {
+	rec := &recordingLogger{}
+	log := newQueryLog(rec)
+	trace(log, time.Now().Add(-150*time.Millisecond), nil)
+	if len(rec.calls) != 0 {
+		t.Fatalf("calls = %+v, want none at 150 ms", rec.calls)
+	}
+
+	trace(log, time.Now().Add(-250*time.Millisecond), nil)
+	trace(log, time.Now().Add(-250*time.Millisecond), gorm.ErrRecordNotFound)
+	if len(rec.calls) != 2 || rec.calls[0].msg != "postgres query slow" || rec.calls[1].msg != "postgres query slow" {
+		t.Errorf("calls = %+v, want two slow lines at 250 ms", rec.calls)
+	}
+}
+
+type trip struct {
+	ID   uint
+	Name string
+}
+
+func failingService(t *testing.T, rec *recordingLogger) service {
+	t.Helper()
+	config := gormConfig(rec)
+	config.ConnPool = failingPool{}
+	db, err := gorm.Open(postgres.New(postgres.Config{Conn: failingPool{}}), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return service{logger: rec, db: db}
+}
+
+func assertNoMarker(t *testing.T, rec *recordingLogger, last string) {
+	t.Helper()
+	if len(rec.calls) == 0 || rec.calls[len(rec.calls)-1].msg != last {
+		t.Fatalf("calls = %+v, want the last to be %q", rec.calls, last)
+	}
+	for _, call := range rec.calls {
+		if line := fmt.Sprint(call.kv...); strings.Contains(line, marker) {
+			t.Errorf("%s holds the value: %q", call.msg, line)
+		}
+	}
+}
+
+func TestGetOrCreateLogsTheKind(t *testing.T) {
+	rec := &recordingLogger{}
+	if err := failingService(t, rec).GetOrCreate(&trip{}, trip{Name: marker}); err == nil {
+		t.Fatal("GetOrCreate on a failing pool succeeded")
+	}
+
+	assertNoMarker(t, rec, "GetOrCreate")
+}
+
+func TestRunMigrationsLogsTheKind(t *testing.T) {
+	rec := &recordingLogger{}
+	failingService(t, rec).RunMigrations([]interface{}{&trip{}})
+
+	assertNoMarker(t, rec, "running migration")
+}
+
+// TestOpenLogsThroughQueryLog calls the real open against a closed port: gorm
+// reports the failure to the logger open gave it.
+func TestOpenLogsThroughQueryLog(t *testing.T) {
+	rec := &recordingLogger{}
+	_, err := open("host=127.0.0.1 port=1 user=u password="+marker+" dbname=d sslmode=disable connect_timeout=2", rec)
+	if err == nil {
+		t.Fatal("open on a closed port succeeded")
+	}
+	if len(rec.calls) != 1 || rec.calls[0].msg != "postgres" {
+		t.Fatalf("calls = %+v, want gorm's one message", rec.calls)
+	}
+	if line := fmt.Sprint(rec.calls[0].kv...); !strings.Contains(line, "failed to initialize database") || strings.Contains(line, marker) {
+		t.Errorf("log = %q, want gorm's message without the error", line)
+	}
+}
+
+func TestGormDefaultLoggerIsQueryLog(t *testing.T) {
+	gormConfig(&recordingLogger{})
+	if _, ok := gormlogger.Default.(queryLog); !ok {
+		t.Errorf("gorm's default logger is %T, want queryLog", gormlogger.Default)
 	}
 }

@@ -104,17 +104,20 @@ func (this service) RunMigrations(models []interface{}) {
 	if err := this.db.AutoMigrate(models...); err != nil {
 		this.logger.Fatal(
 			"running migration",
-			"error", err,
+			"error", errorKind(err),
 		)
 	}
 }
 
-// gormConfig also sets gorm's process-wide recorder filter: Scan logs through
-// gorm's recorder, which asks that filter for the values and not queryLog.
+// gormConfig also sets two process-wide gorm variables, which gorm reads in
+// place of the connection's logger: the recorder filter, which Scan asks for
+// the values, and the default logger, which the schema parser writes to.
 func gormConfig(logger logger.Logger) *gorm.Config {
+	log := newQueryLog(logger)
 	gormlogger.RecorderParamsFilter = dropParams
+	gormlogger.Default = log
 
-	return &gorm.Config{Logger: newQueryLog(logger)}
+	return &gorm.Config{Logger: log}
 }
 
 var open = func(dsn string, logger logger.Logger) (*gorm.DB, error) {

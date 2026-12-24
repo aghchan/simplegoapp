@@ -35,13 +35,24 @@ stdout.
   deadline, else its Go type. A driver's message quotes the caller's values,
   so this package never logs the text. The error a method returns still
   carries it: log `err` from this package elsewhere and the values go with it.
+- `GetOrCreate` and `RunMigrations` log their own line with the kind too. The
+  one exception is a failed open: `connect` logs the driver's text with the
+  password and DSN replaced, and it can name the user, database and host.
 - `ErrNotFound` is an ordinary answer and is not logged.
+- Only a statement that reached the database is logged. A failed begin or
+  commit (the default transaction of `Insert`, `Upsert` and `Delete`, or
+  `Transaction`) logs nothing here: the caller gets the error and must handle
+  or log it.
+- The line has no caller file and line: inside this wrapper gorm would report
+  service.go, not the app's call site.
 - gorm's own messages are logged without their arguments.
 - Only bound values are kept out. A value written into the SQL string itself
   (a `conds` string built by concatenation) is logged with the statement, so
   always pass values as arguments.
-- `gormConfig` sets gorm's process-wide `RecorderParamsFilter`, because `Scan`
-  (AutoMigrate uses it) asks that filter for the values, not `queryLog`.
+- `gormConfig` sets two process-wide gorm variables: `RecorderParamsFilter`,
+  because `Scan` (AutoMigrate uses it) asks that filter for the values, and
+  `logger.Default`, because gorm's schema parser writes to it and not to the
+  connection's logger.
 
 ## Contracts
 
