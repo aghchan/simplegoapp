@@ -19,12 +19,12 @@ The query-log design kept callers' values out of the lines `pkg/postgres` writes
 - Goal 1: `Error()` of an error that `pkg/postgres` produced holds no bound value and no driver text, so logging it is safe. Two exceptions: an error a `Transaction` callback returned comes back as the callback gave it, and a joined error's kind can hold five characters of the driver's text (query-log design, Decisions).
 - Goal 2: callers can still branch on the cause: `errors.Is(err, postgres.ErrNotFound)` holds as before, and `postgres.Code(err)` gives the SQLSTATE. One exception: when a write and its rollback both fail, gorm flattens the cause to text, and `Code` gives `""` or the rollback's own code; `""` means unknown, not none.
 - Goal 3: in `Find`, `First`, `Page`, `Delete` and `GetOrCreate`, a condition is refused before gorm sees it when its first part is a plain string that does not hold a `?` followed by its values, or when it has nothing in it (nil, an empty slice or map, a zero struct), which gorm would run as no filter. SQL with no value is passed deliberately, as `postgres.SQL`.
-- Goal 4: a `Service` call that fails with a driver or gorm error and no statement logs at least one line with the error's kind. Not covered: `ErrNotFound`, `ErrStringCondition`, and an error a `Transaction` callback returned. Sampling applies as in the query-log design (Scaling there), so in a flood a line can be dropped.
+- Goal 4: a `Service` call that fails with a driver or gorm error and no statement logs at least one line with the error's kind. Not covered: `ErrNotFound`, `ErrStringCondition`, `ErrEmptyCondition`, and an error a `Transaction` callback returned. Sampling applies as in the query-log design (Scaling there), so in a flood a line can be dropped.
 - Non-goal: what `Controller.Problem` logs for errors from anything but `pkg/postgres`. It keeps logging an unrecognised error whole; that is right for errors whose text is the app's own.
 - Non-goal: `pkg/mongo`, whose methods take a filter document and not a condition string (pkg/mongo/service.go:86), and whose errors are a separate question.
 - Non-goal: `Page`'s `order` argument, which stays SQL text the caller must own (pkg/postgres/service.go:89-90).
 - Non-goal: a first string that is not the app's own literal. The first string of `conds` is always SQL text; one built from a request value, or a request value that itself holds a `?`, still runs, as does anything the app casts to `postgres.SQL`. The refusal catches the mistake in ordinary use; it is not a parser.
-- Non-goal: a struct condition with some fields zero. gorm drops zero fields, so `Trip{OwnerID: "", Status: "open"}` filters on status alone; only the all-zero struct is refused. The package notes say to use a map or `"owner_id = ?", id` when a value may be empty.
+- Non-goal: a struct condition with some fields zero. gorm drops zero fields (gorm statement.go:431), so `Trip{OwnerID: "", Status: "open"}` filters on status alone; only the all-zero struct is refused. The package notes say to use a map or `"owner_id = ?", id` when a value may be empty.
 - Non-goal: the name of the constraint that failed. `Code` tells a unique violation from other failures; a caller that must tell two unique indexes apart reaches the driver's error with `errors.As` and its own pgconn import. This closes the query-log design's BLD-9.
 - Non-goal: gorm's named-argument form (`"name = @name"` with `sql.Named`) as a plain string. It is refused, since a value such as an email address holds an `@`; it passes as `postgres.SQL`.
 - Anti-goal: a caller that used to detect a cause can no longer do so. `ErrNotFound` must still match, and a unique violation must be tellable from any other failure, outside goal 2's exception.
@@ -38,7 +38,7 @@ The query-log design kept callers' values out of the lines `pkg/postgres` writes
 - Does: `Error()` returns `"postgres: " + kind`. `Unwrap()` returns the driver's error.
 - Fails: None, because it only holds two values.
 - Bounds: the kind is one of `errorKind`'s outputs (Sources): `SQLSTATE <code>`, `context canceled`, `context deadline exceeded`, `SQLSTATE <code>, joined`, or a Go type name.
-- Applies: every error a `Service` method returns, except `ErrNotFound`, `ErrStringCondition` and an error a `Transaction` callback returned (`wrap`, Applies).
+- Applies: every error a `Service` method returns, except `ErrNotFound`, `ErrStringCondition`, `ErrEmptyCondition` and an error a `Transaction` callback returned (`wrap`, Applies).
 - Tests: E1, E2.
 - Sources: `errorKind` is pkg/postgres/querylog.go:82-103.
 
@@ -133,8 +133,8 @@ None: no new library, config key or secret. `Code` finds the SQLSTATE through a 
 
 - The text of an error the package produced is `postgres: <kind>` (`callError`, Bounds), with goal 1's two exceptions.
 - `Unwrap` still reaches the driver's error ("Decisions", first entry). What prints an error on main prints the outer text only: `%v` and `%s` call `Error()` (https://pkg.go.dev/fmt, "Printing", read 2026-12-24), `Controller.Problem` logs the outer error (pkg/http/http.go:430-436), and `pkg/mcp`'s `errorTypes` walks the chain printing types (pkg/mcp/errors.go:45-62). `grep -rn "Unwrap()" --include=*.go .` on 2026-12-24 finds no other chain walker outside generated code and `pkg/mcp`.
-- The refusal narrows the injection path the query-log design documented (pkg/postgres/CLAUDE.md:86-89); it does not remove it. Closed: a lone string key, whatever it holds, and string keys passed positionally unless the first holds a `?` (`checkConds`, Does). Open, and documented (`The package notes`, edit 5): a first string the app builds from a request value, a request value holding a `?` passed first with others after it, a request value cast to `postgres.SQL`, and `Page`'s `order`.
-- A condition with nothing in it no longer reads the whole table (`checkConds`, Does). Open, and documented (edit 4): a struct with some fields zero.
+- The refusal narrows the injection path the query-log design documented (pkg/postgres/CLAUDE.md:86-89); it does not remove it. Closed: a lone string key, whatever it holds, and string keys passed positionally unless the first holds a `?` (`checkConds`, Does). What stays open is in the non-goals on `Page`'s `order` and on a first string that is not the app's own literal, and is documented (`The package notes`, edit 5).
+- A condition with nothing in it no longer reads the whole table (`checkConds`, Does). What stays open is the non-goal on a struct with some fields zero, documented in edit 4.
 - `Code` cannot be steered by a value: it reads a method, never text. After a failed rollback it can give the rollback's own code (`Code`, Does).
 - No route, caller, secret or stored personal data is added.
 
@@ -142,12 +142,12 @@ None: no new library, config key or secret. `Code` finds the SQLSTATE through a 
 
 - Postgres unreachable: a read logs `queryLog`'s failed line as today; a write now logs `postgres call failed` with kind `*pgconn.ConnectError`, where it logged nothing before. Both return `postgres: *pgconn.ConnectError`.
 - A consumer that compared an error's text, or the error itself with `==` against a driver value, changes behaviour and must move to `Code` or `errors.As`. `ErrNotFound` is not affected (`wrap`, Does).
-- A consumer that passed a refused condition form (`checkConds`, Applies) gets `ErrStringCondition` on first use.
+- A consumer that passed a refused condition form gets `ErrStringCondition` on first use, or `ErrEmptyCondition` on the call whose input is empty (`checkConds`, Does).
 - Rollback is reverting the PR; no data or schema is involved. An app on a tag that holds the change goes back by pinning the tag before it.
 
 ## How we'll know it works
 
-Tests run in CI unless marked live; live tests sit in pkg/postgres/service_test.go and skip without Postgres on :5434 (pkg/postgres/service_test.go:21-24), which CI does not start.
+Tests run in CI unless marked live; live tests sit in pkg/postgres/service_test.go and skip without Postgres on :5434 (pkg/postgres/service_test.go:21-24), which CI does not start (.github/workflows/ci.yml:21 runs `go test` with no service).
 
 - E1 `TestErrorsCarryNoDriverText`: through the failing pool of pkg/postgres/querylog_test.go:171-189, each of `Insert`, `Upsert`, `Delete`, `Find`, `First`, `Page` and `GetOrCreate` returns an error whose `Error()` is `postgres: <kind>` and does not hold the marker; the pool returns a sentinel, and `errors.Is` on the result still finds it.
 - E2 `TestCode`: an error from a local type with `SQLState()` returning `"23505"`, wrapped, gives `Code` `"23505"` and `Error()` `postgres: SQLSTATE 23505`; a wrapped plain error gives `""`; a joined error whose text holds a code gives `""`; `fmt.Errorf("%v; %w", cause, rollback)` whose `rollback` has `SQLState()` gives the rollback's code; nil gives `""`.
@@ -248,3 +248,6 @@ Pre-check: 5 found, 5 fixed
 - Test note (BLD): `GetOrCreate` one-string cases. Added to C1.
 - Test note (SEC): empty and nil `[]string`; a joined `ErrNotFound`. Added as C3 and to E3.
 - Test note (GOAL): `Upsert` and `Delete` at a closed port; a read with no statement; a three-string case. Added to N1 and C1.
+
+Round 3:
+Pre-check: 7 found, 7 fixed
