@@ -111,7 +111,7 @@ The query-log design kept callers' values out of the lines `pkg/postgres` writes
 Other parts:
 
 - `RunMigrations` returns nothing (pkg/postgres/service.go:103-110) and is unchanged.
-- Existing callers: main has none outside `pkg/postgres`, `pkg/mongo` and tests that passes a condition (query-log design, Security); `app.runMigrations` (app/app.go:114-116) is untouched. A consuming app that called `errors.As` for a pgconn type still can. One that matched on an error's text must change ("Failure and rollback").
+- Existing callers: main has none outside `pkg/postgres`, `pkg/mongo` and tests that passes a condition (`grep -rnE "\.(Find|First|Page|Delete|GetOrCreate)\(" --include=*.go .` on 2026-12-24, leaving out `_test.go`, `pkg/postgres/` and `pkg/mongo/`, finds nothing); `app.runMigrations` (app/app.go:114-116) is untouched. A consuming app that called `errors.As` for a pgconn type still can. One that matched on an error's text must change ("Failure and rollback").
 - `Controller.logTypeOnly` (pkg/http/http.go:280-291) logs an error's Go type on page requests; for a database failure that value becomes `*postgres.callError` where it was the driver's type. The cause stays on `pkg/postgres`'s own line, and `pkg/mcp`'s `error_types` still shows the driver's type ("Security").
 - Duplication: `pkg/mongo` already refuses an empty filter (`ErrNoFilter` and `validateFilter`, pkg/mongo/service.go:26, :74-84). It is unexported and checks a nil or empty map or slice by shape, which misses what gorm treats as empty (a zero struct, a typed nil pointer), so `checkConds` asks gorm and the two stay apart.
 - Duplication: `Code` and `errorKind` both look for `SQLState()`. `errorKind` also names non-driver errors and reads joined text for the log; `Code` gives callers only a code found by type. They stay apart.
@@ -312,3 +312,6 @@ Pre-check: 2 found, 2 fixed
 - Test note (GOAL, SEC): `uuid.UUID` in `GetOrCreate`. Added to C5.
 - Test note (SEC): more empty shapes; a map key holding SQL. Added to C3 and C2.
 - Test note (FUN): a miss that inserts the condition's values; N1 counts by message. Added to C5 (live) and N1.
+
+Round 9:
+Pre-check: 1 found, 1 fixed
