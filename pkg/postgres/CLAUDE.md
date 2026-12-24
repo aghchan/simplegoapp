@@ -38,14 +38,17 @@ stdout.
 - `GetOrCreate` and `RunMigrations` log their own line with the kind too. The
   one exception is a failed open: `connect` logs the driver's text with the
   password and DSN replaced, and it can name the user, database and host.
-- `ErrNotFound` is an ordinary answer and is not logged.
+- `ErrNotFound` is an ordinary answer and is not logged as a failure; a slow
+  one still logs the slow line.
 - Only a statement that reached the database is logged. A failed begin or
   commit (the default transaction of `Insert`, `Upsert` and `Delete`, or
   `Transaction`) logs nothing here: the caller gets the error and must handle
   or log it.
 - The line has no caller file and line: inside this wrapper gorm would report
   service.go, not the app's call site.
-- gorm's own messages are logged without their arguments.
+- gorm's own messages are logged without their arguments. A bad model's parse
+  error is the exception: gorm passes its text as the message itself, so it is
+  logged in full. It is built from the model's definition, not from data.
 - Only bound values are kept out. A value written into the SQL string itself
   (a `conds` string built by concatenation) is logged with the statement, so
   always pass values as arguments.
@@ -60,8 +63,8 @@ stdout.
   map, PK values). Unordered and unbounded.
 - A lone string in `conds` is SQL text to gorm, not a key, unless it parses as
   a number: `First(&trip, id)` with a uuid or any request value runs that
-  string as the WHERE clause. Pass a string key as `"id = ?", id`, in `Find`,
-  `First` and `Delete` alike.
+  string as the WHERE clause. Pass a string key as `"id = ?", id`. `Find`,
+  `First`, `Page`, `Delete` and `GetOrCreate` all take conditions this way.
 - `First(model, conds...)` — single row; returns `postgres.ErrNotFound` (a
   re-export of gorm's, so callers never import gorm) when nothing matches.
 - `Page(models, order, limit, conds...)` — ordered, bounded read. `order` is

@@ -224,10 +224,15 @@ func failingService(t *testing.T, rec *recordingLogger) service {
 	return service{logger: rec, db: db}
 }
 
-func assertNoMarker(t *testing.T, rec *recordingLogger, last string) {
+// assertKindOnly checks the last line is the method's own, carrying the error's
+// kind, and that no line holds the marker.
+func assertKindOnly(t *testing.T, rec *recordingLogger, last string) {
 	t.Helper()
 	if len(rec.calls) == 0 || rec.calls[len(rec.calls)-1].msg != last {
 		t.Fatalf("calls = %+v, want the last to be %q", rec.calls, last)
+	}
+	if kv := rec.calls[len(rec.calls)-1].kv; len(kv) != 2 || kv[0] != "error" || kv[1] != "*errors.errorString" {
+		t.Errorf("%s kv = %v, want the error's kind", last, kv)
 	}
 	for _, call := range rec.calls {
 		if line := fmt.Sprint(call.kv...); strings.Contains(line, marker) {
@@ -242,14 +247,14 @@ func TestGetOrCreateLogsTheKind(t *testing.T) {
 		t.Fatal("GetOrCreate on a failing pool succeeded")
 	}
 
-	assertNoMarker(t, rec, "GetOrCreate")
+	assertKindOnly(t, rec, "GetOrCreate")
 }
 
 func TestRunMigrationsLogsTheKind(t *testing.T) {
 	rec := &recordingLogger{}
 	failingService(t, rec).RunMigrations([]interface{}{&trip{}})
 
-	assertNoMarker(t, rec, "running migration")
+	assertKindOnly(t, rec, "running migration")
 }
 
 // TestOpenLogsThroughQueryLog calls the real open against a closed port: gorm
