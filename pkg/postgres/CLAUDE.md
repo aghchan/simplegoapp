@@ -42,7 +42,8 @@ stdout.
   one still logs the slow line.
 - When a write and its rollback both fail (a dropped connection), gorm joins
   the two errors with the cause flattened to text. The kind is then the last
-  `(SQLSTATE <code>)` in that text, logged as `SQLSTATE <code>, joined`.
+  `(SQLSTATE <code>)` in that text, logged as `SQLSTATE <code>, joined`. A connection cut with no server
+  message has no code, and logs `*fmt.wrapError`.
 - Only a statement that reached the database is logged. A begin that fails
   (the default transaction of `Insert`, `Upsert` and `Delete`, or
   `Transaction`) and `Transaction`'s own commit log nothing here: the caller
