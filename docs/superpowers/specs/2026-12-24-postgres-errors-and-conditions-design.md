@@ -50,7 +50,7 @@ The query-log design kept callers' values out of the lines `pkg/postgres` writes
 - Bounds: None, because it holds no collection.
 - Applies: called on the result of `Insert`, `Upsert`, `Delete`, `GetOrCreate`, `Find`, `First`, `Page` and on `Transaction`'s begin and commit errors. Not applied to an error a `Transaction` callback returned: that error is the caller's, and it passes through as given (it is already wrapped if it came from the callback's `tx`).
 - Tests: E1, E3, E4, N3.
-- Sources: the eight methods are pkg/postgres/service.go:46-101. `ErrNotFound` is gorm's `ErrRecordNotFound` (pkg/postgres/service.go:13), whose text is fixed. gorm joins a second error to a first as `fmt.Errorf("%v; %w", first, second)` (gorm gorm.go:413-415); its own query path adds `ErrRecordNotFound` only when no error is set (gorm scan.go:366-367), so the joined case needs a model hook.
+- Sources: the eight methods are pkg/postgres/service.go:46-101. `ErrNotFound` is gorm's `ErrRecordNotFound` (pkg/postgres/service.go:13), whose text is fixed. gorm joins a second error to a first as `fmt.Errorf("%v; %w", first, second)` (gorm gorm.go:413-417); its own query path adds `ErrRecordNotFound` only when no error is set (gorm scan.go:366-367), so the joined case needs a model hook.
 
 **Code** (in pkg/postgres/errors.go, new)
 - Is: `func Code(err error) string`.
@@ -131,7 +131,7 @@ None: no new library, config key or secret. `Code` finds the SQLSTATE through a 
 
 ## Security
 
-- The text of an error the package produced is `postgres: <kind>` (`callError`, Bounds), with goal 1's two exceptions.
+- What an error the package produced can say is bounded (`callError`, Applies and Bounds), with goal 1's two exceptions.
 - `Unwrap` still reaches the driver's error ("Decisions", first entry). What prints an error on main prints the outer text only: `%v` and `%s` call `Error()` (https://pkg.go.dev/fmt, "Printing", read 2026-12-24), `Controller.Problem` logs the outer error (pkg/http/http.go:430-436), and `pkg/mcp`'s `errorTypes` walks the chain printing types (pkg/mcp/errors.go:45-62). `grep -rn "Unwrap()" --include=*.go .` on 2026-12-24 finds no other chain walker outside generated code and `pkg/mcp`.
 - The refusal narrows the injection path the query-log design documented (pkg/postgres/CLAUDE.md:86-89); it does not remove it. Closed: a lone string key, whatever it holds, and string keys passed positionally unless the first holds a `?` (`checkConds`, Does). What stays open is in the non-goals on `Page`'s `order` and on a first string that is not the app's own literal, and is documented (`The package notes`, edit 5).
 - A condition gorm would build no filter from no longer reads the whole table: the check asks gorm itself, so it holds for shapes nobody listed (`checkConds`, Does). What stays open is the non-goal on a struct with some fields zero, and a spread of a nil list (`checkConds`, Applies), both documented in edit 4.
@@ -263,3 +263,6 @@ Pre-check: 4 found, 4 fixed
 - SEC-6 (note): an empty spread of conditions reads every row. Revised: a non-nil empty `conds` is refused; the nil spread is listed as open and documented; C2, C3.
 - SEC-7 (note): a nil pointer to a `driver.Valuer` type panicked in the outcome check. Revised: a nil-pointer step before it; `[]*Trip{nil}` stated as panicking as today.
 - Test note (SEC): `*sql.NullString`, `sql.NullString{}`, a nil `*string`, the empty spread. Added to C3 and C2. `[]*Trip{nil}`: declined, since the design leaves gorm's panic as it is.
+
+Round 5:
+Pre-check: 2 found, 2 fixed
