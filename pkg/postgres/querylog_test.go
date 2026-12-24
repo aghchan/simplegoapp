@@ -276,7 +276,7 @@ func TestRunMigrationsLogsTheKind(t *testing.T) {
 	failingService(t, rec).RunMigrations([]interface{}{&trip{}})
 
 	assertKindOnly(t, rec, "running migration")
-	if first := rec.calls[0]; first.msg != "postgres query failed" || !strings.Contains(fmt.Sprint(first.kv...), "information_schema.tables") {
+	if first := rec.calls[0]; first.msg != "postgres query failed" || !strings.Contains(fmt.Sprint(first.kv...), "information_schema.tables") || first.kv[3] != int64(-1) {
 		t.Errorf("first line = %+v, want the failed statement", first)
 	}
 }

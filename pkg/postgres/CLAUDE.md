@@ -49,6 +49,8 @@ stdout.
   `Transaction`) and `Transaction`'s own commit log nothing here: the caller
   gets the error and must log its own line, without the error's text. A failed commit of a default
   transaction is logged with its statement.
+- `rows` is gorm's count as given: -1 means gorm did not count, as for a
+  query read through `Scan` or `Rows`.
 - The line has no caller key. A failed line carries the framework logger's
   stack trace, which reaches the app's call site; a slow line does not.
 - The framework logger samples lines of one message past 100 a second, so a
