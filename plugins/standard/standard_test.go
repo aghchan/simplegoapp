@@ -33,6 +33,8 @@ const (
 	manifestPath  = ".claude-plugin/plugin.json"
 	findingSuffix = "→ a finding."
 	versionFloor  = "0.1.0"
+	blockPath     = "review/block.md"
+	reviewPath    = "../../REVIEW.md"
 	// Granite Chief's patrol template reads the panel's prefixes up to ". Why:"
 	panelLine = "Panel: <prefixes>. Why: <reason>"
 
@@ -196,6 +198,33 @@ func TestRulesHaveNoControlCharacters(t *testing.T) {
 		if unicode.IsControl(r) && r != '\n' {
 			t.Errorf("rules.md holds control character %U at byte %d; only LF is allowed", r, i)
 		}
+	}
+}
+
+func TestReviewBlock(t *testing.T) {
+	data, err := os.ReadFile(blockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := string(data)
+
+	if want := "<!-- standard:review-block v1"; !strings.HasPrefix(block, want) {
+		t.Errorf("%s does not start %q", blockPath, want)
+	}
+	if want := "<!-- /standard:review-block -->\n"; !strings.HasSuffix(block, want) {
+		t.Errorf("%s does not end %q", blockPath, want)
+	}
+	// deleted from the block and its copy alike, this line would leave them equal
+	if want := "\n- Input a caller controls that reaches SQL, HTML, a header, a log line, a file path or an outbound URL unescaped or unchecked, or a request body read with no size bound.\n"; !strings.Contains(block, want) {
+		t.Errorf("%s lacks the line %q", blockPath, want)
+	}
+
+	review, err := os.ReadFile(reviewPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(review), block) {
+		t.Errorf("%s does not hold %s byte for byte", reviewPath, blockPath)
 	}
 }
 
