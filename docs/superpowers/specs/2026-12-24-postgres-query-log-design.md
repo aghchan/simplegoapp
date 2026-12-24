@@ -36,7 +36,7 @@ Citations of `gorm` are to `gorm.io/gorm@v1.31.2` and of `driver` to `gorm.io/dr
 - **`GetOrCreate`** (service.go:68-71) and `RunMigrations` (:104-107) log `errorKind(err)` in place of `err`. A migration's error can quote a stored row: AutoMigrate changes a column's type with `ALTER TABLE ? ALTER COLUMN ? TYPE ? USING ?::?` (driver migrator.go:425), and Postgres quotes the row that does not cast (the panel's round-1 probes on Postgres 16: a text column holding a marker, migrated to an integer field, returned `invalid input syntax for type bigint` with the marker quoted). The failed statement is on `queryLog`'s line just before, so the migration is still findable.
 - What callers see: no `Service` signature, return value or config key changes. Log lines that were plain text on stdout are structured lines from the framework logger. A missed `First` logs nothing unless it took over 200 ms, when it logs the slow line.
 - docs/BEST_PRACTICES.md §8 tells services to log `err` at the point of failure (:622-623). It gains one exception: an error from `postgres.Service` quotes the caller's values and is not to be logged, since `pkg/postgres` has logged the statement and the kind.
-- `pkg/postgres/CLAUDE.md` gains a Logging section stating the above, and a Contracts line: a lone non-numeric string condition is SQL text to gorm in `Find`, `First`, `Page`, `Delete` and `GetOrCreate` alike (each passes its conditions to gorm, pkg/postgres/service.go:61-93), so a string key is passed as `"id = ?", id`.
+- `pkg/postgres/CLAUDE.md` gains a Logging section stating the above, and a Contracts line: the second non-goal's behaviour holds in `Find`, `First`, `Page`, `Delete` and `GetOrCreate` alike (each passes its conditions to gorm, pkg/postgres/service.go:61-93), so a string key is passed as `"id = ?", id`.
 - Duplication: `errorKind` is close to `pkg/http`'s `logTypeOnly` (pkg/http/http.go:284), which logs a Go type, and to `pkg/mcp`'s `errorTypes` (pkg/mcp/errors.go:45-62), which names the types along the unwrap chain. It is not shared: the SQLSTATE branch is postgres-only, and neither package may import `pkg/postgres`, nor it them. Its fallback names the outermost type only: the cases that matter are caught by the branches before it.
 
 ## API contract
@@ -190,4 +190,4 @@ Pre-check: 3 found, 3 fixed
 Test note: Q1 has no case for a joined error with no SQLSTATE: added Q1
 
 Round 5:
-Pre-check: skipped
+Pre-check: 1 found, 1 fixed
