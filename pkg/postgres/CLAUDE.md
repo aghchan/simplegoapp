@@ -49,12 +49,15 @@ stdout.
   `Transaction`) and `Transaction`'s own commit log nothing here: the caller
   gets the error and must log its own line, without the error's text. A failed commit of a default
   transaction is logged with its statement.
-- `rows` is gorm's count as given: -1 means gorm did not count, as for a
-  query read through `Scan` or `Rows`.
+- `rows` is gorm's count as given. -1 means gorm did not count: a `Rows`
+  query, or a `Scan` whose query failed. On a failed line 0 can also mean
+  uncounted.
+- The `sql` value is the whole statement, with no length cap.
 - The line has no caller key. A failed line carries the framework logger's
   stack trace, which reaches the app's call site; a slow line does not.
-- The framework logger samples lines of one message past 100 a second, so a
-  flood of failures is thinned.
+- The framework logger samples lines of one level and message: the first 100
+  a second, then one in 100. Failed lines and slow lines are each thinned
+  this way in a flood.
 - gorm's own messages are logged without their arguments. A bad model's parse
   error is the exception: gorm passes its text as the message itself, so it is
   logged in full. It is built from the model's definition, not from data.
