@@ -5,6 +5,7 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	gormlogger "gorm.io/gorm/logger"
 )
 
 // ErrNotFound is returned by First when no row matches. Re-exported so callers
@@ -67,7 +68,7 @@ func (this service) GetOrCreate(result, conditions interface{}) error {
 	if err != nil {
 		this.logger.Error(
 			"GetOrCreate",
-			"error", err,
+			"error", errorKind(err),
 		)
 
 		return err
@@ -108,7 +109,11 @@ func (this service) RunMigrations(models []interface{}) {
 	}
 }
 
+// gormConfig also sets gorm's process-wide recorder filter: Scan logs through
+// gorm's recorder, which asks that filter for the values and not queryLog.
 func gormConfig(logger logger.Logger) *gorm.Config {
+	gormlogger.RecorderParamsFilter = dropParams
+
 	return &gorm.Config{Logger: newQueryLog(logger)}
 }
 

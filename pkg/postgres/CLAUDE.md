@@ -33,17 +33,24 @@ stdout.
   in, never the bound values.
 - An error is logged by kind only: `SQLSTATE <code>`, a context cancel or
   deadline, else its Go type. A driver's message quotes the caller's values,
-  so the text is never logged.
+  so this package never logs the text. The error a method returns still
+  carries it: log `err` from this package elsewhere and the values go with it.
 - `ErrNotFound` is an ordinary answer and is not logged.
 - gorm's own messages are logged without their arguments.
 - Only bound values are kept out. A value written into the SQL string itself
   (a `conds` string built by concatenation) is logged with the statement, so
   always pass values as arguments.
+- `gormConfig` sets gorm's process-wide `RecorderParamsFilter`, because `Scan`
+  (AutoMigrate uses it) asks that filter for the values, not `queryLog`.
 
 ## Contracts
 
 - `Find(model, conds...)` — variadic gorm condition forms (SQL+args, struct,
   map, PK values). Unordered and unbounded.
+- A lone string in `conds` is SQL text to gorm, not a key, unless it parses as
+  a number: `First(&trip, id)` with a uuid or any request value runs that
+  string as the WHERE clause. Pass a string key as `"id = ?", id`, in `Find`,
+  `First` and `Delete` alike.
 - `First(model, conds...)` — single row; returns `postgres.ErrNotFound` (a
   re-export of gorm's, so callers never import gorm) when nothing matches.
 - `Page(models, order, limit, conds...)` — ordered, bounded read. `order` is

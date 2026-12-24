@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"time"
 
 	"github.com/aghchan/simplegoapp/pkg/logger"
@@ -12,6 +13,10 @@ import (
 )
 
 const slowQuery = 200 * time.Millisecond
+
+// explained matches a placeholder as the postgres dialector's Explain leaves
+// it when it is given no value to write in: `$1` comes back as `$1$`.
+var explained = regexp.MustCompile(`\$(\d+)\$`)
 
 // queryLog is gorm's logger over the framework's. A statement is logged in its
 // parameterized form and an error by kind only: bound values and a driver's
@@ -50,6 +55,7 @@ func (this queryLog) Trace(_ context.Context, begin time.Time, fc func() (string
 	}
 
 	sql, rows := fc()
+	sql = explained.ReplaceAllString(sql, "$$$1")
 	kv := []interface{}{"sql", sql, "rows", rows, "ms", elapsed.Milliseconds()}
 	if failed {
 		this.logger.Error("postgres query failed", append(kv, "error", errorKind(err))...)
@@ -62,7 +68,11 @@ func (this queryLog) Trace(_ context.Context, begin time.Time, fc func() (string
 
 // ParamsFilter drops the bound values, so gorm explains the statement with its
 // placeholders left in.
-func (this queryLog) ParamsFilter(_ context.Context, sql string, _ ...interface{}) (string, []interface{}) {
+func (this queryLog) ParamsFilter(ctx context.Context, sql string, params ...interface{}) (string, []interface{}) {
+	return dropParams(ctx, sql, params...)
+}
+
+func dropParams(_ context.Context, sql string, _ ...interface{}) (string, []interface{}) {
 	return sql, nil
 }
 

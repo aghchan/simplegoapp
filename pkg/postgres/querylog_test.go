@@ -2,12 +2,14 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/utils/tests"
 )
@@ -114,6 +116,67 @@ func TestStatementsLogThroughQueryLog(t *testing.T) {
 	}
 	line := fmt.Sprint(rec.calls[0].kv...)
 	if strings.Contains(line, marker) || !strings.Contains(line, "trips") {
+		t.Errorf("log = %q, want the statement without its value", line)
+	}
+}
+
+// TestQueryLogRestoresPostgresPlaceholders uses the real dialector's Explain,
+// which turns `$1` into `$1$` when the filter has taken the values away.
+func TestQueryLogRestoresPostgresPlaceholders(t *testing.T) {
+	rec := &recordingLogger{}
+	log := newQueryLog(rec)
+	log.Trace(context.Background(), time.Now(), func() (string, int64) {
+		sql, vars := log.ParamsFilter(context.Background(), "SELECT * FROM trips WHERE id = $1 AND name = $12", marker, marker)
+
+		return postgres.Dialector{}.Explain(sql, vars...), 0
+	}, errors.New("boom"))
+
+	if len(rec.calls) != 1 {
+		t.Fatalf("calls = %+v, want one", rec.calls)
+	}
+	if got := rec.calls[0].kv[1]; got != "SELECT * FROM trips WHERE id = $1 AND name = $12" {
+		t.Errorf("sql = %q, want the placeholders as written", got)
+	}
+}
+
+// failingPool refuses every statement, quoting its arguments as a driver does.
+type failingPool struct{}
+
+func (failingPool) PrepareContext(context.Context, string) (*sql.Stmt, error) {
+	return nil, errors.New("no pool")
+}
+
+func (failingPool) ExecContext(_ context.Context, _ string, args ...interface{}) (sql.Result, error) {
+	return nil, fmt.Errorf("refused %v", args)
+}
+
+func (failingPool) QueryContext(_ context.Context, _ string, args ...interface{}) (*sql.Rows, error) {
+	return nil, fmt.Errorf("refused %v", args)
+}
+
+func (failingPool) QueryRowContext(context.Context, string, ...interface{}) *sql.Row {
+	return nil
+}
+
+// TestScanLogsNoValues covers gorm's Scan, which logs through its recorder and
+// that recorder's own filter.
+func TestScanLogsNoValues(t *testing.T) {
+	rec := &recordingLogger{}
+	config := gormConfig(rec)
+	config.ConnPool = failingPool{}
+	db, err := gorm.Open(tests.DummyDialector{}, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	scanErr := db.Table("trips").Where("id = ?", marker).Scan(&[]map[string]interface{}{}).Error
+	if scanErr == nil {
+		t.Fatal("scan on a failing pool succeeded")
+	}
+	if len(rec.calls) != 1 || rec.calls[0].msg != "postgres query failed" {
+		t.Fatalf("calls = %+v, want one failed query", rec.calls)
+	}
+	if line := fmt.Sprint(rec.calls[0].kv...); strings.Contains(line, marker) || !strings.Contains(line, "trips") {
 		t.Errorf("log = %q, want the statement without its value", line)
 	}
 }
