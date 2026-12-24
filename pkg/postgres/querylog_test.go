@@ -31,7 +31,7 @@ func trace(log queryLog, begin time.Time, err error) {
 			sql = strings.Replace(sql, "$1", fmt.Sprintf("'%v'", v), 1)
 		}
 
-		return sql, 0
+		return sql, 3
 	}, err)
 }
 
@@ -48,6 +48,9 @@ func TestQueryLogKeepsValuesOut(t *testing.T) {
 		{"wrapped driver error", time.Now(), fmt.Errorf("%s: %w", marker, stateError{marker}), "postgres query failed", "SQLSTATE 22P02"},
 		{"canceled", time.Now(), fmt.Errorf("%s: %w", marker, context.Canceled), "postgres query failed", "context canceled"},
 		{"timed out", time.Now(), fmt.Errorf("%s: %w", marker, context.DeadlineExceeded), "postgres query failed", "context deadline exceeded"},
+		{"slow failure", time.Now().Add(-250 * time.Millisecond), fmt.Errorf("%s: %w", marker, context.DeadlineExceeded), "postgres query failed", "context deadline exceeded"},
+		{"lost connection", time.Now(), fmt.Errorf("%v; %w", stateError{`terminating "` + marker + `" (SQLSTATE 57P01)`}, errors.New("conn closed")), "postgres query failed", "SQLSTATE 57P01, joined"},
+		{"value posing as a code", time.Now(), fmt.Errorf("%v; %w", stateError{`bad "(SQLSTATE AAAAA)" (SQLSTATE 22P02)`}, errors.New("conn closed")), "postgres query failed", "SQLSTATE 22P02, joined"},
 		{"slow query", time.Now().Add(-time.Second), nil, "postgres query slow", ""},
 	}
 	for _, c := range cases {
@@ -66,7 +69,7 @@ func TestQueryLogKeepsValuesOut(t *testing.T) {
 				t.Errorf("log = %q, want the statement and %q", line, c.kind)
 			}
 			kv := rec.calls[0].kv
-			if len(kv) < 6 || kv[0] != "sql" || kv[2] != "rows" || kv[3] != int64(0) || kv[4] != "ms" {
+			if len(kv) < 6 || kv[0] != "sql" || kv[2] != "rows" || kv[3] != int64(3) || kv[4] != "ms" {
 				t.Fatalf("kv = %v, want sql, rows and ms first", kv)
 			}
 			if ms := kv[5].(int64); ms < time.Since(c.begin).Milliseconds()-50 || ms > time.Since(c.begin).Milliseconds() {
@@ -96,8 +99,13 @@ func TestQueryLogDropsMessageArguments(t *testing.T) {
 	log.Warn(context.Background(), "warn %v", marker)
 	log.Error(context.Background(), "failed to initialize database, got error %v", errors.New(marker))
 
-	if len(rec.calls) != 3 {
-		t.Fatalf("calls = %+v, want three", rec.calls)
+	want := []logCall{
+		{level: "info", msg: "postgres", kv: []interface{}{"message", "info %v"}},
+		{level: "warn", msg: "postgres", kv: []interface{}{"message", "warn %v"}},
+		{level: "error", msg: "postgres", kv: []interface{}{"message", "failed to initialize database, got error %v"}},
+	}
+	if fmt.Sprint(rec.calls) != fmt.Sprint(want) {
+		t.Fatalf("calls = %+v, want %+v", rec.calls, want)
 	}
 	for _, call := range rec.calls {
 		if line := fmt.Sprint(call.kv...); strings.Contains(line, marker) {
@@ -248,6 +256,10 @@ func TestGetOrCreateLogsTheKind(t *testing.T) {
 	}
 
 	assertKindOnly(t, rec, "GetOrCreate")
+	first := rec.calls[0]
+	if first.msg != "postgres query failed" || !strings.Contains(fmt.Sprint(first.kv...), `FROM "trips"`) {
+		t.Errorf("first line = %+v, want the failed statement", first)
+	}
 }
 
 func TestRunMigrationsLogsTheKind(t *testing.T) {

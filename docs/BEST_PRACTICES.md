@@ -621,6 +621,9 @@ document or a slice.
   pairs — never `fmt.Sprintf` into the message.
 - Services log their own failures at the point of error *and* return the error
   to the caller.
+- An error from `postgres.Service` is the exception: its text quotes the
+  caller's values, so do not log it. `pkg/postgres` has already logged the
+  failed statement and the error's kind (pkg/postgres/CLAUDE.md, Logging).
 
 ---
 

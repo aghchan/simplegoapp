@@ -18,6 +18,9 @@ const slowQuery = 200 * time.Millisecond
 // it when it is given no value to write in: `$1` comes back as `$1$`.
 var explained = regexp.MustCompile(`\$(\d+)\$`)
 
+// stateInText matches the code as pgconn ends an error's text with it.
+var stateInText = regexp.MustCompile(`\(SQLSTATE ([0-9A-Z]{5})\)`)
+
 // queryLog is gorm's logger over the framework's. A statement is logged in its
 // parameterized form and an error by kind only: bound values and a driver's
 // message, which quotes them, are caller data and stay out of the log.
@@ -76,6 +79,11 @@ func dropParams(_ context.Context, sql string, _ ...interface{}) (string, []inte
 	return sql, nil
 }
 
+// errorKind names an error without its text. When a write fails and its
+// rollback fails too, gorm joins the two with the first, the cause, flattened
+// to text, so errors.As cannot reach its code: the last code in the text is
+// taken instead. A caller's value sits inside a driver message, before that
+// message's own code, so the last code is the driver's.
 func errorKind(err error) string {
 	var state interface{ SQLState() string }
 
@@ -86,7 +94,11 @@ func errorKind(err error) string {
 		return "context canceled"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "context deadline exceeded"
-	default:
-		return fmt.Sprintf("%T", err)
 	}
+
+	if codes := stateInText.FindAllStringSubmatch(err.Error(), -1); len(codes) > 0 {
+		return "SQLSTATE " + codes[len(codes)-1][1] + ", joined"
+	}
+
+	return fmt.Sprintf("%T", err)
 }

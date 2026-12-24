@@ -11,22 +11,23 @@ import (
 )
 
 type logCall struct {
-	msg string
-	kv  []interface{}
+	level string
+	msg   string
+	kv    []interface{}
 }
 
 type recordingLogger struct {
 	calls []logCall
 }
 
-func (this *recordingLogger) record(msg string, kv []interface{}) {
-	this.calls = append(this.calls, logCall{msg: msg, kv: kv})
+func (this *recordingLogger) record(level, msg string, kv []interface{}) {
+	this.calls = append(this.calls, logCall{level: level, msg: msg, kv: kv})
 }
 
-func (this *recordingLogger) Info(msg string, kv ...interface{})  { this.record(msg, kv) }
-func (this *recordingLogger) Warn(msg string, kv ...interface{})  { this.record(msg, kv) }
-func (this *recordingLogger) Error(msg string, kv ...interface{}) { this.record(msg, kv) }
-func (this *recordingLogger) Fatal(msg string, kv ...interface{}) { this.record(msg, kv) }
+func (this *recordingLogger) Info(msg string, kv ...interface{})  { this.record("info", msg, kv) }
+func (this *recordingLogger) Warn(msg string, kv ...interface{})  { this.record("warn", msg, kv) }
+func (this *recordingLogger) Error(msg string, kv ...interface{}) { this.record("error", msg, kv) }
+func (this *recordingLogger) Fatal(msg string, kv ...interface{}) { this.record("fatal", msg, kv) }
 
 func (this *recordingLogger) loggedError(t *testing.T) string {
 	t.Helper()

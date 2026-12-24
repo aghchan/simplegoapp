@@ -40,12 +40,18 @@ stdout.
   password and DSN replaced, and it can name the user, database and host.
 - `ErrNotFound` is an ordinary answer and is not logged as a failure; a slow
   one still logs the slow line.
-- Only a statement that reached the database is logged. A failed begin or
-  commit (the default transaction of `Insert`, `Upsert` and `Delete`, or
-  `Transaction`) logs nothing here: the caller gets the error and must handle
-  or log it.
-- The line has no caller file and line: inside this wrapper gorm would report
-  service.go, not the app's call site.
+- When a write and its rollback both fail (a dropped connection), gorm joins
+  the two errors with the cause flattened to text. The kind is then the last
+  `(SQLSTATE <code>)` in that text, logged as `SQLSTATE <code>, joined`.
+- Only a statement that reached the database is logged. A begin that fails
+  (the default transaction of `Insert`, `Upsert` and `Delete`, or
+  `Transaction`) and `Transaction`'s own commit log nothing here: the caller
+  gets the error and must handle or log it. A failed commit of a default
+  transaction is logged with its statement.
+- The line has no caller key. A failed line carries the framework logger's
+  stack trace, which reaches the app's call site; a slow line does not.
+- The framework logger samples lines of one message past 100 a second, so a
+  flood of failures is thinned.
 - gorm's own messages are logged without their arguments. A bad model's parse
   error is the exception: gorm passes its text as the message itself, so it is
   logged in full. It is built from the model's definition, not from data.
