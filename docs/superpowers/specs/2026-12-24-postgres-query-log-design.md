@@ -1,0 +1,150 @@
+# The postgres query log
+
+- Size: short
+- Status: in review
+- From: the review-panel eval's connector findings (a lens found that `pkg/postgres` logs bound values) and PR #49, which built this as a bug fix and was held by the patrol for a design; https://claude.ai/code/session_012U8BKMDCPmZpReTXvAzVWm
+
+Citations of `gorm` are to `gorm.io/gorm@v1.31.2` and of `driver` to `gorm.io/driver/postgres@v1.6.0`, the versions in go.mod:24-25; of `pgconn` to `github.com/jackc/pgx/v5@v5.10.0`. All read 2026-12-24.
+
+## What we're building
+
+`pkg/postgres` gives gorm its own logger, `queryLog`, in place of gorm's default. It writes to the framework logger, logs a statement with its placeholders and never its bound values, and logs an error by kind and never by its text. It is for every app built on the framework: the lines `pkg/postgres` and gorm write stop carrying caller data.
+
+## Why
+
+`open` passes gorm an empty config (pkg/postgres/service.go:111-113), so gorm uses its default logger (gorm gorm.go:182-183). That logger writes to stdout, at level Warn, and does not ignore not-found (gorm logger/logger.go:76-81). For each failed, not-found or slow statement it prints the SQL after the dialector has written the bound values into it (gorm callbacks.go:139-146, logger/logger.go:168-181), with the driver's error text, which quotes the offending value (the same probes; Fit, `GetOrCreate`). The connector design promises that no tool argument reaches a framework log line (docs/superpowers/specs/2026-11-17-connector-and-sign-in-design.md:129), and a tool argument that reaches a query breaks it. Why now: thetraveler is the first app that will store callers' data. Success: the tests in "How we'll know it works" pass, and a probe against a live Postgres finds no bound value in any line `pkg/postgres` or gorm writes. An app's own log can still hold the value until the later design in "Delivery" ships: a handler that passes a `Service` error to `Controller.Problem` logs its text (first non-goal).
+
+## Goals, non-goals, anti-goals
+
+- Goal: no bound value and no driver error text in any line `pkg/postgres` or gorm logs, with one exception: a failed open, whose line carries the driver's text with the password and DSN replaced (Fit, `open`). That text can name the user, database and host, which are configuration and are what a failed start is diagnosed from.
+- Goal: a failed or slow statement is still logged, with enough to find it: the statement, the rows, the time taken and the error's kind. The caller's file and line, which gorm's default prints (gorm logger/logger.go:171-181), are dropped: inside this wrapper gorm would report pkg/postgres/service.go, not the app's call site.
+- Non-goal: the error a `Service` method returns. It still carries the driver's text, and `Controller.Problem` logs an unrecognised error in full (pkg/http/http.go:430-436). Changing either changes a contract and belongs to its own design ("Delivery").
+- Non-goal: refusing a lone string condition, which gorm runs as SQL text unless it parses as a number (gorm statement.go:292-300). Documented here, because such a string is statement text and so `queryLog` logs it; refusing it changes the `Service` contract.
+- Non-goal: `pkg/mongo`.
+- Non-goal: a line for a failed begin or commit. gorm calls its logger only for a statement it built (gorm callbacks.go:139-140), so when the default transaction of `Insert`, `Upsert` or `Delete` cannot begin (gorm callbacks/transaction.go:7-17), or `Transaction`'s begin or commit fails (gorm finisher_api.go:657-671), the caller gets the error and nothing is logged here. gorm's default logger is silent there too ("Decisions").
+- Anti-goal: a statement that reached the database and failed, with no log line.
+
+## Fit with existing features
+
+- **`queryLog`** (new, `pkg/postgres/querylog.go`): an unexported struct holding a `logger.Logger`, implementing gorm's `logger.Interface` (gorm logger/logger.go:63-69) and `gorm.ParamsFilter`.
+  - `Trace`: a statement whose error is nil or `gorm.ErrRecordNotFound`, and that took 200 ms or less, logs nothing. Otherwise the key-values are `sql`, `rows`, `ms` (whole milliseconds). A failure logs `Error("postgres query failed", ...)` with `error` set to the kind; a slow success logs `Warn("postgres query slow", ...)`.
+  - The kind: `SQLSTATE <code>` when `errors.As` finds a `SQLState() string` method (pgconn's error has one, pgconn errors.go:58); else `context canceled` or `context deadline exceeded` by `errors.Is`; else the error's Go type as `%T`.
+  - `ParamsFilter` returns the SQL and no values. The dialector's `Explain` then leaves each `$n` as `$n$` (driver postgres.go:204-208), so `Trace` rewrites `\$(\d+)\$` back to `$n` before logging.
+  - `Info`, `Warn` and `Error` log `"postgres"` with `message` set to gorm's format string and drop its arguments, which can hold an error's text (gorm gorm.go:254). `LogMode` returns the same logger: the level is not adjustable ("Decisions").
+- **`gormConfig(logger)`** (new, service.go): returns `&gorm.Config{Logger: newQueryLog(logger)}` and sets two gorm package variables. `logger.Default` becomes the same `queryLog`: gorm's schema parser writes to that variable, not to the connection's logger (gorm schema/schema.go:361, :374, :378), and :361 prints an error's text. `logger.RecorderParamsFilter` becomes the same value-dropping function: `Scan` logs through gorm's recorder (gorm finisher_api.go:539), which reads that variable and not the connection's logger (gorm logger/logger.go:85-88, :221-226); AutoMigrate uses `Scan` (driver migrator.go:86, :120, :191).
+- **`open`** (service.go:111) becomes `func(dsn string, logger logger.Logger) (*gorm.DB, error)` and opens with `gormConfig(logger)`. It is an unexported test seam; `connect` (:121) is its only caller, and the stubs in connect_test.go take the new parameter. A failed open is no longer printed raw to stdout by gorm; `connect` still logs it once, redacted (:123-126).
+- **`GetOrCreate`** (service.go:68-71) and `RunMigrations` (:104-107) log `errorKind(err)` in place of `err`. A migration's error can quote a stored row: AutoMigrate changes a column's type with `ALTER TABLE ? ALTER COLUMN ? TYPE ? USING ?::?` (driver migrator.go:425), and Postgres quotes the row that does not cast (the panel's round-1 probes on Postgres 16: a text column holding a marker, migrated to an integer field, returned `invalid input syntax for type bigint` with the marker quoted). The failed statement is on `queryLog`'s line just before, so the migration is still findable.
+- What callers see: no `Service` signature, return value or config key changes. Log lines that were plain text on stdout are structured lines from the framework logger. A missed `First` logs nothing.
+- `pkg/postgres/CLAUDE.md` gains a Logging section stating the above, and a Contracts line: a lone non-numeric string in `conds` is SQL text to gorm, so a string key is passed as `"id = ?", id`.
+- Duplication: `errorKind` is close to `pkg/http`'s `logTypeOnly` (pkg/http/http.go:284), which logs a Go type. It is not shared: the SQLSTATE branch is postgres-only, and `pkg/http` must not import `pkg/postgres`.
+
+## API contract
+
+None: no endpoint and no exported Go symbol changes.
+
+## Data model and migrations
+
+None: no table, column or index changes; AutoMigrate runs as before.
+
+## Scaling
+
+None beyond today: one log line per failed or slow statement, as gorm's default wrote, minus the not-found lines. The regexp runs only on a statement that is logged.
+
+## Infrastructure and dependencies
+
+None: `gorm.io/gorm/logger` is a package of a module already required (go.mod:25). No config key, secret or cost.
+
+## Security
+
+- Bound values never reach the log, on the callback path and the `Scan` path alike.
+- Driver text reaches the log from this package only on a failed open (first goal). It still leaves in the returned error (non-goal).
+- A value the caller writes into the SQL string itself is part of the statement and is logged. The package doc says to pass values as arguments. A lone string condition (third non-goal) taken from a request is worse than a logged value: it is SQL injection. No code in this repository calls `Find`, `First` or `Delete` that way (`grep -rnE '\.(First|Find|Delete)\(' --include=*.go .` on main finds callers only in pkg/postgres, pkg/mongo and tests, read 2026-12-24); the refusal is the later design in "Delivery".
+- The statement text is logged: table and column names are not secret.
+- No secret is added. A failed open is reported once, redacted as before (Fit, `open`; pkg/postgres/dsn.go:59).
+
+## Failure and rollback
+
+A logger that panics or blocks would break every query; `queryLog` only formats and calls the framework logger. Rollback is reverting the PR: no data or schema is involved.
+
+## How we'll know it works
+
+Committed in `pkg/postgres/querylog_test.go`, against a recording logger and a value `MARKER-3f9a`:
+
+- Q1 `TestQueryLogKeepsValuesOut`: a driver error quoting the value, a plain error quoting it, a wrapped driver error, a cancel, a deadline and a slow success each log one line with `WHERE id = $1`, the expected kind and no marker.
+- Q2 `TestQueryLogSkipsNotFoundAndFastQueries`: not-found and a fast success log nothing.
+- Q3 `TestQueryLogDropsMessageArguments`: `Info`, `Warn` and `Error` log three lines with no marker.
+- Q4 `TestStatementsLogThroughQueryLog`: a real gorm statement built on `gormConfig` reaches the log with no marker.
+- Q5 `TestQueryLogRestoresPostgresPlaceholders`: through the real dialector's `Explain`, `$1` and `$12` are logged as written.
+- Q6 `TestScanLogsNoValues`: `Scan` on a failing pool logs one failed query with no marker.
+- Q1 also asserts the keys in order (`sql`, `rows`, `ms`, then `error` only on a failure), the rows value, and `ms` within 50 ms of the time since begin (50 ms is the test's allowance for scheduling).
+- Q7 `TestQueryLogSlowThreshold`: 150 ms logs nothing; 250 ms logs `postgres query slow`, and so does a not-found at 250 ms.
+- Q8 `TestGetOrCreateLogsTheKind`: `GetOrCreate` on a pool whose error quotes the marker ends with a `GetOrCreate` line, and no line holds the marker.
+- Q9 `TestRunMigrationsLogsTheKind`: the same for `RunMigrations` and its `running migration` line.
+- Q10 `TestOpenLogsThroughQueryLog`: the real `open`, on a closed port with the marker as password, logs gorm's one `postgres` message through the recording logger, without the error.
+- Q11 `TestGormDefaultLoggerIsQueryLog`: after `gormConfig`, gorm's `logger.Default` is a `queryLog`.
+- Each was seen to fail with its behaviour removed: values kept, error text kept, the SQLSTATE branch off, not-found logged, message arguments kept, the placeholder rewrite off, the recorder filter unset, `rows` and `ms` dropped, the threshold at 900 ms, `GetOrCreate` and `RunMigrations` logging `err`, `open` on an empty config, `logger.Default` left alone.
+- Not tested: a begin or commit failure, which by the non-goal logs nothing here.
+- Evidence beyond CI: the patrol's live probe on PR #49 (too-long insert, duplicate key, failing `GetOrCreate`, `Find` and `Raw().Scan` on a missing column, a missed `First`, a slow query) found placeholders, `SQLSTATE` kinds and no value in any line.
+
+## Approaches
+
+1. gorm's own logger with `ParameterizedQueries: true`. It keeps values out of the SQL (gorm logger/logger.go:194-199) but still prints the driver's text, to stdout, outside the framework logger, and still logs not-found.
+2. gorm's logger set to `Silent`. No value leaks, and no database failure is logged at all (the anti-goal).
+3. A logger of our own over the framework logger. Picked: it is the only one that drops both values and driver text and keeps a line per failed statement.
+
+## Delivery
+
+- §1: PR #49 (`querylog.go`, its tests, `service.go`, `connect_test.go`, `pkg/postgres/CLAUDE.md`), with a `Design:` line for this file.
+- Later, in a design of their own, and before thetraveler stores callers' data: what `Controller.Problem` logs and what `Service` errors say; refusing a lone string condition; a line for a failed begin or commit.
+
+## Decisions
+
+- Not-found is not logged **(designer's call)**. Why: `First` documents `ErrNotFound` as its ordinary answer (pkg/postgres/CLAUDE.md:29-30), and through the framework logger each miss would be an error-level line. Over: logging it at Info, which keeps a trace of misses. Accepts: a miss caused by a wrong query is seen only by its caller.
+- Slow means over 200 ms, fixed **(designer's call)**. Why: it is gorm's default (gorm logger/logger.go:77), so the slow line fires as it did. Over: a config key, which adds a key no app has asked for. Accepts: an app cannot tune it without a later design.
+- An unknown error is logged as its Go type **(designer's call)**. Why: any text may quote a value; the type never does. Over: logging text for errors that are not driver errors, which is more useful and leaks whenever a wrapper adds the value. Accepts: `*errors.errorString` says little; the caller still has the full error.
+- `gormConfig` sets the process-wide `RecorderParamsFilter` **(designer's call)**. Why: `Scan` reads only that variable (Fit, `gormConfig`); gorm has no per-connection setting. Over: leaving `Scan` unfiltered because only AutoMigrate uses it today, which leaks as soon as a `Service` method uses `Scan`. Accepts: any other gorm connection in the same process, opened outside `pkg/postgres`, also loses values on its `Scan` log lines.
+- gorm's messages lose their arguments **(designer's call)**. Why: the one that matters holds an error's text (Fit, `queryLog`). Over: formatting the arguments that are not errors, which needs a per-message rule. Accepts: a message such as "failed to initialize database, got error %v" is logged with its `%v` unfilled.
+
+- A failed begin or commit logs nothing here **(designer's call)**. Why: gorm gives its logger no call for them (non-goal), so a line needs code in each `Service` write method or a wrapped connection pool, and on an HTTP route `Controller.Problem` already logs the returned error (pkg/http/http.go:430-436). Over: logging the kind from `Insert`, `Upsert`, `Delete` and `Transaction`, which cannot tell a begin failure from a statement failure already logged without wrapping the pool. Accepts: a caller outside HTTP that drops the error leaves an outage unlogged, as today, until the later design.
+- The level is fixed **(designer's call)**. Why: no `Service` method (pkg/postgres/service.go:14-25) exposes gorm's `Debug()`, so nothing can ask for another level. Over: honouring `Info` and `Silent`, which adds a path that logs every statement. Accepts: a fast, successful statement cannot be traced without a code change.
+- `gormConfig` also sets the process-wide `logger.Default` **(designer's call)**. Why: the schema parser reads only that variable (Fit, `gormConfig`). Over: leaving it, which keeps plain stdout lines with an error's text for a bad model. Accepts: any other gorm use in the process logs through `queryLog` by default.
+
+## Left to the builder
+
+Nothing: §1 is built, on PR #49's branch.
+
+## Design review
+
+Panel: BLD, GOAL, QLT, SEC, FUN. Why: a short design; "Scaling" and "Infrastructure and dependencies" are None, and it has no screen.
+
+Round 1:
+Pre-check: 10 found, 9 fixed
+- BLD-1 RunMigrations logs driver text that quotes stored row values: revised Fit with existing features
+- BLD-2 The fixed, non-adjustable log level is a choice not listed in Decisions: revised Decisions
+- GOAL-1 RunMigrations still logs driver text, and that text can quote stored caller data: revised Fit with existing features
+- GOAL-2 Failed writes and transactions during an outage log nothing: the listed anti-goal: revised Goals, non-goals, anti-goals
+- GOAL-3 The success line promises 'any log line', but a non-goal leaves values in Controller.Problem's line: revised Why
+- GOAL-4 The caller's file and line are dropped from failure lines without being stated: revised Goals, non-goals, anti-goals
+- GOAL-5 gorm's schema messages still go to its default stdout logger: revised Fit with existing features
+- GOAL-6 The lone-string contract line in CLAUDE.md serves no stated goal: revised Goals, non-goals, anti-goals
+- QLT-1 RunMigrations still logs driver error text, which can quote stored caller values: revised Fit with existing features
+- QLT-2 Failures before a statement is built get no log line, against the anti-goal: revised Goals, non-goals, anti-goals
+- QLT-3 gorm's schema package bypasses queryLog and still writes to stdout: revised Fit with existing features
+- SEC-1 RunMigrations logs driver text that can quote stored caller data: revised Fit with existing features
+- SEC-2 The success line promises no bound value in any log line, which the non-goal contradicts: revised Why
+- SEC-3 A lone string condition is left as SQL text, guarded by documentation only: revised Security
+- SEC-4 "Driver text never reaches the log from this package" is untrue for a failed open: revised Security
+- FUN-1 No committed test fails if open() stops using queryLog: revised How we'll know it works
+- FUN-2 GetOrCreate logging only the error kind has no test: revised How we'll know it works
+- FUN-3 A failed migration still logs driver text, which can quote stored caller data: revised Fit with existing features
+- FUN-4 The rows, ms and 200 ms parts of the failed/slow line are unasserted: revised How we'll know it works
+Test note: Q1 asserts the kv keys sql, rows, ms and error: added Q1
+Test note: slow threshold at 150 ms and 250 ms, and a slow not-found: added Q7
+Test note: no test shows that open uses gormConfig: added Q10
+Test note: GetOrCreate's errorKind change has no case: added Q8
+Test note: a RunMigrations case whose error quotes the marker: added Q9
+Test note: Insert, Upsert, Delete and Transaction on a pool whose Begin fails: declined: the design now states these log nothing here (non-goal), so there is no line to assert
+Test note: a commit that fails inside Transaction: declined: same non-goal
+
+Round 2:
+Pre-check: 6 found, 6 fixed
