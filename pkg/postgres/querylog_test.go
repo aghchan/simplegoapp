@@ -1,0 +1,338 @@
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
+	"gorm.io/gorm/utils/tests"
+)
+
+const marker = "MARKER-3f9a"
+
+type stateError struct{ text string }
+
+func (this stateError) Error() string    { return this.text }
+func (this stateError) SQLState() string { return "22P02" }
+
+// trace runs one statement through the log as gorm's callbacks do: the filter
+// first, then an Explain that writes whatever values are left into the SQL.
+func trace(log queryLog, begin time.Time, err error) {
+	log.Trace(context.Background(), begin, func() (string, int64) {
+		sql, vars := log.ParamsFilter(context.Background(), "SELECT * FROM trips WHERE id = $1", marker)
+		for _, v := range vars {
+			sql = strings.Replace(sql, "$1", fmt.Sprintf("'%v'", v), 1)
+		}
+
+		return sql, 3
+	}, err)
+}
+
+func TestQueryLogKeepsValuesOut(t *testing.T) {
+	cases := []struct {
+		name  string
+		begin time.Time
+		err   error
+		msg   string
+		kind  string
+	}{
+		{"driver error quoting the value", time.Now(), stateError{`invalid input syntax: "` + marker + `"`}, "postgres query failed", "SQLSTATE 22P02"},
+		{"plain error quoting the value", time.Now(), errors.New(`parsing "` + marker + `"`), "postgres query failed", "*errors.errorString"},
+		{"wrapped driver error", time.Now(), fmt.Errorf("%s: %w", marker, stateError{marker}), "postgres query failed", "SQLSTATE 22P02"},
+		{"canceled", time.Now(), fmt.Errorf("%s: %w", marker, context.Canceled), "postgres query failed", "context canceled"},
+		{"timed out", time.Now(), fmt.Errorf("%s: %w", marker, context.DeadlineExceeded), "postgres query failed", "context deadline exceeded"},
+		{"slow failure", time.Now().Add(-250 * time.Millisecond), fmt.Errorf("%s: %w", marker, context.DeadlineExceeded), "postgres query failed", "context deadline exceeded"},
+		{"lost connection", time.Now(), fmt.Errorf("%v; %w", stateError{`terminating "` + marker + `" (SQLSTATE 57P01)`}, errors.New("conn closed")), "postgres query failed", "SQLSTATE 57P01, joined"},
+		{"value posing as a code", time.Now(), fmt.Errorf("%v; %w", stateError{`bad "(SQLSTATE AAAAA)" (SQLSTATE 22P02)`}, errors.New("conn closed")), "postgres query failed", "SQLSTATE 22P02, joined"},
+		{"rollback with its own code", time.Now(), fmt.Errorf("%v; %w", stateError{marker + " (SQLSTATE 57P01)"}, stateError{"rollback"}), "postgres query failed", "SQLSTATE 22P02"},
+		{"cut connection", time.Now(), fmt.Errorf("%v; %w", errors.New("unexpected EOF "+marker), errors.New("conn closed")), "postgres query failed", "*fmt.wrapError"},
+		{"slow query", time.Now().Add(-time.Second), nil, "postgres query slow", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			rec := &recordingLogger{}
+			trace(newQueryLog(rec), c.begin, c.err)
+
+			if len(rec.calls) != 1 || rec.calls[0].msg != c.msg {
+				t.Fatalf("calls = %+v, want one %q", rec.calls, c.msg)
+			}
+			level := "error"
+			if c.msg == "postgres query slow" {
+				level = "warn"
+			}
+			if rec.calls[0].level != level {
+				t.Errorf("level = %q, want %q", rec.calls[0].level, level)
+			}
+			line := fmt.Sprint(rec.calls[0].kv...)
+			if strings.Contains(line, marker) {
+				t.Errorf("log holds the value: %q", line)
+			}
+			if !strings.Contains(line, "WHERE id = $1") || !strings.Contains(line, c.kind) {
+				t.Errorf("log = %q, want the statement and %q", line, c.kind)
+			}
+			kv := rec.calls[0].kv
+			if len(kv) < 6 || kv[0] != "sql" || kv[2] != "rows" || kv[3] != int64(3) || kv[4] != "ms" {
+				t.Fatalf("kv = %v, want sql, rows and ms first", kv)
+			}
+			if ms := kv[5].(int64); ms < time.Since(c.begin).Milliseconds()-50 || ms > time.Since(c.begin).Milliseconds() {
+				t.Errorf("ms = %d, want the time since begin", ms)
+			}
+			if (c.err != nil) != (len(kv) == 8 && kv[6] == "error") {
+				t.Errorf("kv = %v, want an error key only on a failure", kv)
+			}
+		})
+	}
+}
+
+func TestQueryLogSkipsNotFoundAndFastQueries(t *testing.T) {
+	rec := &recordingLogger{}
+	trace(newQueryLog(rec), time.Now(), gorm.ErrRecordNotFound)
+	trace(newQueryLog(rec), time.Now(), nil)
+
+	if len(rec.calls) != 0 {
+		t.Errorf("calls = %+v, want none", rec.calls)
+	}
+}
+
+func TestQueryLogDropsMessageArguments(t *testing.T) {
+	rec := &recordingLogger{}
+	log := newQueryLog(rec)
+	log.Info(context.Background(), "info %v", marker)
+	log.Warn(context.Background(), "warn %v", marker)
+	log.Error(context.Background(), "failed to initialize database, got error %v", errors.New(marker))
+
+	want := []logCall{
+		{level: "info", msg: "postgres", kv: []interface{}{"message", "info %v"}},
+		{level: "warn", msg: "postgres", kv: []interface{}{"message", "warn %v"}},
+		{level: "error", msg: "postgres", kv: []interface{}{"message", "failed to initialize database, got error %v"}},
+	}
+	if fmt.Sprint(rec.calls) != fmt.Sprint(want) {
+		t.Fatalf("calls = %+v, want %+v", rec.calls, want)
+	}
+	for _, call := range rec.calls {
+		if line := fmt.Sprint(call.kv...); strings.Contains(line, marker) {
+			t.Errorf("log holds the argument: %q", line)
+		}
+	}
+}
+
+// TestStatementsLogThroughQueryLog runs a real gorm statement on a dry-run
+// connection: what gorm hands the log for a failed query has no bound value.
+func TestStatementsLogThroughQueryLog(t *testing.T) {
+	rec := &recordingLogger{}
+	db, err := gorm.Open(tests.DummyDialector{}, gormConfig(rec))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stmt := db.Session(&gorm.Session{DryRun: true}).Table("trips").Where("id = ?", marker).Find(&[]map[string]interface{}{}).Statement
+	db.Logger.Trace(context.Background(), time.Now(), func() (string, int64) {
+		sql, vars := db.Logger.(gorm.ParamsFilter).ParamsFilter(context.Background(), stmt.SQL.String(), stmt.Vars...)
+
+		return db.Dialector.Explain(sql, vars...), 0
+	}, errors.New("boom"))
+
+	if len(rec.calls) != 1 {
+		t.Fatalf("calls = %+v, want one", rec.calls)
+	}
+	line := fmt.Sprint(rec.calls[0].kv...)
+	if strings.Contains(line, marker) || !strings.Contains(line, "trips") {
+		t.Errorf("log = %q, want the statement without its value", line)
+	}
+}
+
+// TestQueryLogRestoresPostgresPlaceholders uses the real dialector's Explain,
+// which turns `$1` into `$1$` when the filter has taken the values away.
+func TestQueryLogRestoresPostgresPlaceholders(t *testing.T) {
+	rec := &recordingLogger{}
+	log := newQueryLog(rec)
+	log.Trace(context.Background(), time.Now(), func() (string, int64) {
+		sql, vars := log.ParamsFilter(context.Background(), "SELECT * FROM trips WHERE id = $1 AND name = $12", marker, marker)
+
+		return postgres.Dialector{}.Explain(sql, vars...), 0
+	}, errors.New("boom"))
+
+	if len(rec.calls) != 1 {
+		t.Fatalf("calls = %+v, want one", rec.calls)
+	}
+	if got := rec.calls[0].kv[1]; got != "SELECT * FROM trips WHERE id = $1 AND name = $12" {
+		t.Errorf("sql = %q, want the placeholders as written", got)
+	}
+}
+
+// failingPool refuses every statement, quoting its arguments as a driver does.
+type failingPool struct{}
+
+func (failingPool) PrepareContext(context.Context, string) (*sql.Stmt, error) {
+	return nil, errors.New("no pool")
+}
+
+func (failingPool) ExecContext(_ context.Context, _ string, args ...interface{}) (sql.Result, error) {
+	return nil, fmt.Errorf("refused %s %v", marker, args)
+}
+
+func (failingPool) QueryContext(_ context.Context, _ string, args ...interface{}) (*sql.Rows, error) {
+	return nil, fmt.Errorf("refused %s %v", marker, args)
+}
+
+func (failingPool) QueryRowContext(context.Context, string, ...interface{}) *sql.Row {
+	return nil
+}
+
+// TestScanLogsNoValues covers gorm's Scan, which logs through its recorder and
+// that recorder's own filter.
+func TestScanLogsNoValues(t *testing.T) {
+	rec := &recordingLogger{}
+	config := gormConfig(rec)
+	config.ConnPool = failingPool{}
+	db, err := gorm.Open(tests.DummyDialector{}, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	scanErr := db.Table("trips").Where("id = ?", marker).Scan(&[]map[string]interface{}{}).Error
+	if scanErr == nil {
+		t.Fatal("scan on a failing pool succeeded")
+	}
+	if len(rec.calls) != 1 || rec.calls[0].msg != "postgres query failed" {
+		t.Fatalf("calls = %+v, want one failed query", rec.calls)
+	}
+	if line := fmt.Sprint(rec.calls[0].kv...); strings.Contains(line, marker) || !strings.Contains(line, "trips") {
+		t.Errorf("log = %q, want the statement without its value", line)
+	}
+}
+
+func TestQueryLogSlowThreshold(t *testing.T) {
+	rec := &recordingLogger{}
+	log := newQueryLog(rec)
+	trace(log, time.Now().Add(-150*time.Millisecond), nil)
+	if len(rec.calls) != 0 {
+		t.Fatalf("calls = %+v, want none at 150 ms", rec.calls)
+	}
+
+	trace(log, time.Now().Add(-250*time.Millisecond), nil)
+	trace(log, time.Now().Add(-250*time.Millisecond), gorm.ErrRecordNotFound)
+	if len(rec.calls) != 2 || rec.calls[0].msg != "postgres query slow" || rec.calls[1].msg != "postgres query slow" {
+		t.Errorf("calls = %+v, want two slow lines at 250 ms", rec.calls)
+	}
+}
+
+type trip struct {
+	ID   uint
+	Name string
+}
+
+func failingService(t *testing.T, rec *recordingLogger) service {
+	t.Helper()
+	config := gormConfig(rec)
+	config.ConnPool = failingPool{}
+	db, err := gorm.Open(postgres.New(postgres.Config{Conn: failingPool{}}), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return service{logger: rec, db: db}
+}
+
+// assertKindOnly checks the last line is the method's own, carrying the error's
+// kind, and that no line holds the marker.
+func assertKindOnly(t *testing.T, rec *recordingLogger, last string) {
+	t.Helper()
+	if len(rec.calls) == 0 || rec.calls[len(rec.calls)-1].msg != last {
+		t.Fatalf("calls = %+v, want the last to be %q", rec.calls, last)
+	}
+	if kv := rec.calls[len(rec.calls)-1].kv; len(kv) != 2 || kv[0] != "error" || kv[1] != "*errors.errorString" {
+		t.Errorf("%s kv = %v, want the error's kind", last, kv)
+	}
+	for _, call := range rec.calls {
+		if line := fmt.Sprint(call.kv...); strings.Contains(line, marker) {
+			t.Errorf("%s holds the value: %q", call.msg, line)
+		}
+	}
+}
+
+func TestGetOrCreateLogsTheKind(t *testing.T) {
+	rec := &recordingLogger{}
+	if err := failingService(t, rec).GetOrCreate(&trip{}, trip{Name: marker}); err == nil {
+		t.Fatal("GetOrCreate on a failing pool succeeded")
+	}
+
+	assertKindOnly(t, rec, "GetOrCreate")
+	first := rec.calls[0]
+	if first.msg != "postgres query failed" || !strings.Contains(fmt.Sprint(first.kv...), `FROM "trips"`) {
+		t.Errorf("first line = %+v, want the failed statement", first)
+	}
+}
+
+func TestRunMigrationsLogsTheKind(t *testing.T) {
+	rec := &recordingLogger{}
+	failingService(t, rec).RunMigrations([]interface{}{&trip{}})
+
+	assertKindOnly(t, rec, "running migration")
+	if first := rec.calls[0]; first.msg != "postgres query failed" || !strings.Contains(fmt.Sprint(first.kv...), "information_schema.tables") || first.kv[3] != int64(-1) {
+		t.Errorf("first line = %+v, want the failed statement", first)
+	}
+}
+
+// TestOpenLogsThroughQueryLog calls the real open against a closed port: gorm
+// reports the failure to the logger open gave it.
+func TestOpenLogsThroughQueryLog(t *testing.T) {
+	rec := &recordingLogger{}
+	_, err := open("host=127.0.0.1 port=1 user=u password="+marker+" dbname=d sslmode=disable connect_timeout=2", rec)
+	if err == nil {
+		t.Fatal("open on a closed port succeeded")
+	}
+	if len(rec.calls) != 1 || rec.calls[0].msg != "postgres" {
+		t.Fatalf("calls = %+v, want gorm's one message", rec.calls)
+	}
+	if line := fmt.Sprint(rec.calls[0].kv...); !strings.Contains(line, "failed to initialize database") || strings.Contains(line, marker) {
+		t.Errorf("log = %q, want gorm's message without the error", line)
+	}
+}
+
+func TestGormDefaultLoggerIsQueryLog(t *testing.T) {
+	gormConfig(&recordingLogger{})
+	if _, ok := gormlogger.Default.(queryLog); !ok {
+		t.Errorf("gorm's default logger is %T, want queryLog", gormlogger.Default)
+	}
+}
+
+func TestDatabaseDownLogsTheKind(t *testing.T) {
+	rec := &recordingLogger{}
+	config := gormConfig(rec)
+	config.DisableAutomaticPing = true
+	db, err := gorm.Open(postgres.Open("host=127.0.0.1 port=1 user=u password="+marker+" dbname=d sslmode=disable connect_timeout=2"), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := service{logger: rec, db: db}
+
+	if err := svc.Find(&[]trip{}); err == nil {
+		t.Fatal("Find on a closed port succeeded")
+	}
+	if len(rec.calls) != 1 || rec.calls[0].msg != "postgres query failed" {
+		t.Fatalf("calls = %+v, want one failed line", rec.calls)
+	}
+	kv := rec.calls[0].kv
+	if kind := kv[len(kv)-1]; kind != "*pgconn.ConnectError" {
+		t.Errorf("kind = %v, want the dial error's type", kind)
+	}
+	if strings.Contains(fmt.Sprint(kv...), marker) {
+		t.Errorf("log holds the password: %v", kv)
+	}
+
+	rec.calls = nil
+	if err := svc.Insert(&trip{}); err == nil {
+		t.Fatal("Insert on a closed port succeeded")
+	}
+	if len(rec.calls) != 0 {
+		t.Errorf("calls = %+v, want none: the begin failed before any statement", rec.calls)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	gormlogger "gorm.io/gorm/logger"
 )
 
 // ErrNotFound is returned by First when no row matches. Re-exported so callers
@@ -67,7 +68,7 @@ func (this service) GetOrCreate(result, conditions interface{}) error {
 	if err != nil {
 		this.logger.Error(
 			"GetOrCreate",
-			"error", err,
+			"error", errorKind(err),
 		)
 
 		return err
@@ -103,13 +104,24 @@ func (this service) RunMigrations(models []interface{}) {
 	if err := this.db.AutoMigrate(models...); err != nil {
 		this.logger.Fatal(
 			"running migration",
-			"error", err,
+			"error", errorKind(err),
 		)
 	}
 }
 
-var open = func(dsn string) (*gorm.DB, error) {
-	return gorm.Open(postgres.Open(dsn), &gorm.Config{})
+// gormConfig also sets two process-wide gorm variables, which gorm reads in
+// place of the connection's logger: the recorder filter, which Scan asks for
+// the values, and the default logger, which the schema parser writes to.
+func gormConfig(logger logger.Logger) *gorm.Config {
+	log := newQueryLog(logger)
+	gormlogger.RecorderParamsFilter = dropParams
+	gormlogger.Default = log
+
+	return &gorm.Config{Logger: log}
+}
+
+var open = func(dsn string, logger logger.Logger) (*gorm.DB, error) {
+	return gorm.Open(postgres.Open(dsn), gormConfig(logger))
 }
 
 func connect(logger logger.Logger, config map[string]interface{}) *gorm.DB {
@@ -118,7 +130,7 @@ func connect(logger logger.Logger, config map[string]interface{}) *gorm.DB {
 		panic(err)
 	}
 
-	db, err := open(dsn)
+	db, err := open(dsn, logger)
 	if err != nil {
 		logger.Fatal(
 			"connecting to postgres",
