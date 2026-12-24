@@ -1,7 +1,7 @@
 # The postgres query log
 
 - Size: short
-- Status: in review
+- Status: approved 2026-12-24
 - From: the review-panel eval's connector findings (a lens found that `pkg/postgres` logs bound values) and PR #49, which built this as a bug fix and was held by the patrol for a design; https://claude.ai/code/session_012U8BKMDCPmZpReTXvAzVWm
 
 Citations of `gorm` are to `gorm.io/gorm@v1.31.2` and of `driver` to `gorm.io/driver/postgres@v1.6.0`, the versions in go.mod:24-25; of `pgconn` to `github.com/jackc/pgx/v5@v5.10.0`. All read 2026-12-24.
