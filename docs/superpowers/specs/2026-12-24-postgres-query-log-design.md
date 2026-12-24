@@ -59,7 +59,7 @@ None: `gorm.io/gorm/logger` is a package of a module already required (go.mod:25
 
 - Bound values never reach the log, on the callback path and the `Scan` path alike.
 - Driver text reaches the log from this package only on a failed open (first goal). It still leaves in the returned error (non-goal).
-- A value the caller writes into the SQL string itself is part of the statement and is logged. The package doc says to pass values as arguments. A lone string condition (third non-goal) taken from a request is worse than a logged value: it is SQL injection. No code in this repository calls `Find`, `First`, `Page`, `Delete` or `GetOrCreate` that way (`grep -rnE '\.(First|Find|Page|Delete|GetOrCreate)\(' --include=*.go .` on main finds callers only in pkg/postgres, pkg/mongo and tests, read 2026-12-24); the refusal is the later design in "Delivery".
+- A value the caller writes into the SQL string itself is part of the statement and is logged. The package doc says to pass values as arguments. A lone string condition (second non-goal) taken from a request is worse than a logged value: it is SQL injection. No code in this repository calls `Find`, `First`, `Page`, `Delete` or `GetOrCreate` that way (`grep -rnE '\.(First|Find|Page|Delete|GetOrCreate)\(' --include=*.go .` on main finds callers only in pkg/postgres, pkg/mongo and tests, read 2026-12-24); the refusal is the later design in "Delivery".
 - The statement text is logged: table and column names are not secret.
 - No secret is added. A failed open is reported once, redacted as before (Fit, `open`; pkg/postgres/dsn.go:59).
 
@@ -96,7 +96,7 @@ Committed in `pkg/postgres/querylog_test.go`, against a recording logger and a v
 ## Delivery
 
 - §1: PR #49 (`querylog.go`, its tests, `service.go`, `connect_test.go`, `pkg/postgres/CLAUDE.md`), with a `Design:` line for this file.
-- Later, in a design of their own, and before thetraveler stores callers' data: what `Controller.Problem` logs and what `Service` errors say; refusing a lone string condition; a line for a failed begin or commit.
+- Later, in a design of their own, and before thetraveler stores callers' data: what `Controller.Problem` logs and what `Service` errors say; refusing a lone string condition; a line for a failed begin, or for `Transaction`'s own commit.
 
 ## Decisions
 
@@ -110,7 +110,7 @@ Committed in `pkg/postgres/querylog_test.go`, against a recording logger and a v
 - The level is fixed **(designer's call)**. Why: no `Service` method (pkg/postgres/service.go:14-25) exposes gorm's `Debug()`, so nothing can ask for another level. Over: honouring `Info` and `Silent`, which adds a path that logs every statement. Accepts: a fast, successful statement cannot be traced without a code change.
 - `gormConfig` also sets the process-wide `logger.Default` **(designer's call)**. Why: the schema parser reads only that variable (Fit, `gormConfig`). Over: leaving it, which keeps a bad model's lines as plain text on stdout, outside the framework log. Accepts: any other gorm use in the process logs through `queryLog` by default.
 
-- No caller key is logged **(designer's call)**. Why: inside this wrapper gorm would report pkg/postgres/service.go, not the app's call site, and a failed line already carries the framework logger's stack trace, which zap adds at Error and above (go.uber.org/zap@v1.28.0 config.go:145) and which reaches the app's call site without argument values. Over: walking the stack to the first frame outside gorm and `pkg/postgres` and logging it as a key, which is code no goal asks for. Accepts: two call sites issuing the same slow statement cannot be told apart in the log.
+- No caller key is logged **(designer's call)**. Why: gorm reports the first frame outside its own source (gorm utils/utils.go, `callerFrame`), which inside this wrapper is pkg/postgres/service.go, not the app's call site, and a failed line already carries the framework logger's stack trace, which zap adds at Error and above (go.uber.org/zap@v1.28.0 config.go:145) and which reaches the app's call site without argument values. Over: walking the stack to the first frame outside gorm and `pkg/postgres` and logging it as a key, which is code no goal asks for. Accepts: two call sites issuing the same slow statement cannot be told apart in the log.
 - A joined error's kind is read from its text **(designer's call)**. Why: it is the only place the cause's code survives (Fit, `queryLog`). Over: a fixed kind such as `query and rollback failed`, which hides the cause in exactly the outage where it is wanted. Accepts: an error that is not the driver's, but quotes a caller's value shaped like `(SQLSTATE XXXXX)`, logs five characters the caller chose as if they were a code.
 - Failure lines are sampled with the rest of the framework log **(designer's call)**. Why and what it costs: "Scaling". Over: an unsampled logger for these lines, or a message per kind, which changes the framework logger for one package. Accepts: in a flood, one failed statement can hide among the dropped lines.
 - A failed migration logs the kind, while a failed open keeps its redacted text **(designer's call)**. Why: a migration's error can quote a stored row (Fit, `GetOrCreate` and `RunMigrations`); an open's names configuration only (first goal). Over: keeping the migration's text for diagnosis, which leaks the row on every restart. Accepts: a failed start is diagnosed from `queryLog`'s statement line and the SQLSTATE, not from Postgres's message.
@@ -182,3 +182,6 @@ Test note: Q8 should assert a preceding postgres query failed line with the stat
 Test note: Q3 should assert the message equals the format string, and each line's level: added Q3
 Test note: a write whose statement fails with a SQLSTATE and whose rollback also fails: added Q1
 Test note: a default-transaction Insert whose commit fails logs one failed line: declined: it needs a database/sql driver fake; the round-3 probe saw it on a live Postgres, recorded under How we'll know it works
+
+Round 4:
+Pre-check: 3 found, 3 fixed
