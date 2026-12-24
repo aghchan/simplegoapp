@@ -1,0 +1,82 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/aghchan/simplegoapp/pkg/logger"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
+)
+
+const slowQuery = 200 * time.Millisecond
+
+// queryLog is gorm's logger over the framework's. A statement is logged in its
+// parameterized form and an error by kind only: bound values and a driver's
+// message, which quotes them, are caller data and stay out of the log.
+type queryLog struct {
+	logger logger.Logger
+}
+
+func newQueryLog(logger logger.Logger) queryLog {
+	return queryLog{logger: logger}
+}
+
+func (this queryLog) LogMode(gormlogger.LogLevel) gormlogger.Interface {
+	return this
+}
+
+// Info, Warn and Error log gorm's format string without its arguments, which
+// can carry an error's text.
+func (this queryLog) Info(_ context.Context, format string, _ ...interface{}) {
+	this.logger.Info("postgres", "message", format)
+}
+
+func (this queryLog) Warn(_ context.Context, format string, _ ...interface{}) {
+	this.logger.Warn("postgres", "message", format)
+}
+
+func (this queryLog) Error(_ context.Context, format string, _ ...interface{}) {
+	this.logger.Error("postgres", "message", format)
+}
+
+func (this queryLog) Trace(_ context.Context, begin time.Time, fc func() (string, int64), err error) {
+	elapsed := time.Since(begin)
+	failed := err != nil && !errors.Is(err, gorm.ErrRecordNotFound)
+	if !failed && elapsed <= slowQuery {
+		return
+	}
+
+	sql, rows := fc()
+	kv := []interface{}{"sql", sql, "rows", rows, "ms", elapsed.Milliseconds()}
+	if failed {
+		this.logger.Error("postgres query failed", append(kv, "error", errorKind(err))...)
+
+		return
+	}
+
+	this.logger.Warn("postgres query slow", kv...)
+}
+
+// ParamsFilter drops the bound values, so gorm explains the statement with its
+// placeholders left in.
+func (this queryLog) ParamsFilter(_ context.Context, sql string, _ ...interface{}) (string, []interface{}) {
+	return sql, nil
+}
+
+func errorKind(err error) string {
+	var state interface{ SQLState() string }
+
+	switch {
+	case errors.As(err, &state):
+		return "SQLSTATE " + state.SQLState()
+	case errors.Is(err, context.Canceled):
+		return "context canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "context deadline exceeded"
+	default:
+		return fmt.Sprintf("%T", err)
+	}
+}

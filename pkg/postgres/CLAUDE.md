@@ -22,6 +22,24 @@ and `postgres_sslmode` (optional). `dsn` builds the connection string from them.
   them. On a failed connection the password (raw and escaped) and the whole DSN
   are replaced with `xxxxx` before the error is logged.
 
+## Logging
+
+gorm logs through `queryLog` (querylog.go) into the framework logger, never
+through gorm's default logger, which prints statements with their values to
+stdout.
+
+- A failed statement logs `postgres query failed`; one over 200 ms logs
+  `postgres query slow`. Both carry the statement with its placeholders left
+  in, never the bound values.
+- An error is logged by kind only: `SQLSTATE <code>`, a context cancel or
+  deadline, else its Go type. A driver's message quotes the caller's values,
+  so the text is never logged.
+- `ErrNotFound` is an ordinary answer and is not logged.
+- gorm's own messages are logged without their arguments.
+- Only bound values are kept out. A value written into the SQL string itself
+  (a `conds` string built by concatenation) is logged with the statement, so
+  always pass values as arguments.
+
 ## Contracts
 
 - `Find(model, conds...)` — variadic gorm condition forms (SQL+args, struct,

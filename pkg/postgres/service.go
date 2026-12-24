@@ -108,8 +108,12 @@ func (this service) RunMigrations(models []interface{}) {
 	}
 }
 
-var open = func(dsn string) (*gorm.DB, error) {
-	return gorm.Open(postgres.Open(dsn), &gorm.Config{})
+func gormConfig(logger logger.Logger) *gorm.Config {
+	return &gorm.Config{Logger: newQueryLog(logger)}
+}
+
+var open = func(dsn string, logger logger.Logger) (*gorm.DB, error) {
+	return gorm.Open(postgres.Open(dsn), gormConfig(logger))
 }
 
 func connect(logger logger.Logger, config map[string]interface{}) *gorm.DB {
@@ -118,7 +122,7 @@ func connect(logger logger.Logger, config map[string]interface{}) *gorm.DB {
 		panic(err)
 	}
 
-	db, err := open(dsn)
+	db, err := open(dsn, logger)
 	if err != nil {
 		logger.Fatal(
 			"connecting to postgres",

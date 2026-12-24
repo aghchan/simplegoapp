@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aghchan/simplegoapp/pkg/logger"
 	"gorm.io/gorm"
 )
 
@@ -44,7 +45,7 @@ func (this *recordingLogger) loggedError(t *testing.T) string {
 	return s
 }
 
-func stubOpen(t *testing.T, fn func(dsn string) (*gorm.DB, error)) {
+func stubOpen(t *testing.T, fn func(dsn string, logger logger.Logger) (*gorm.DB, error)) {
 	t.Helper()
 	orig := open
 	open = fn
@@ -54,7 +55,7 @@ func stubOpen(t *testing.T, fn func(dsn string) (*gorm.DB, error)) {
 func TestConnectPanicsOnDSNError(t *testing.T) {
 	t.Setenv("ENV", "")
 	calls := 0
-	stubOpen(t, func(string) (*gorm.DB, error) { calls++; return nil, nil })
+	stubOpen(t, func(string, logger.Logger) (*gorm.DB, error) { calls++; return nil, nil })
 
 	c := dsnConfig(sp("bogus"))
 	_, wantErrDSN := dsn(c)
@@ -83,7 +84,7 @@ func TestConnectRedactsPassword(t *testing.T) {
 	raw, escaped := "p@ss/w:rd?#1", "p%40ss%2Fw%3Ard%3F%231"
 
 	var stubErr error
-	stubOpen(t, func(d string) (*gorm.DB, error) {
+	stubOpen(t, func(d string, _ logger.Logger) (*gorm.DB, error) {
 		stubErr = fmt.Errorf("failed: raw %s escaped %s dsn %s", raw, escaped, d)
 		return nil, stubErr
 	})
@@ -112,7 +113,7 @@ func TestConnectEmptyPasswordRedactsDSNOnly(t *testing.T) {
 	c := dsnConfig(nil)
 	c["postgres_password"] = ""
 	full, _ := dsn(c)
-	stubOpen(t, func(d string) (*gorm.DB, error) {
+	stubOpen(t, func(d string, _ logger.Logger) (*gorm.DB, error) {
 		return nil, errors.New("dial " + d + " refused")
 	})
 
@@ -126,7 +127,7 @@ func TestConnectEmptyPasswordRedactsDSNOnly(t *testing.T) {
 
 func TestConnectRedactsShortPassword(t *testing.T) {
 	t.Setenv("ENV", "")
-	stubOpen(t, func(string) (*gorm.DB, error) {
+	stubOpen(t, func(string, logger.Logger) (*gorm.DB, error) {
 		return nil, errors.New("password authentication failed")
 	})
 
@@ -142,7 +143,7 @@ func TestConnectRedactsOnePass(t *testing.T) {
 	t.Setenv("ENV", "")
 	c := dsnConfig(nil)
 	c["postgres_password"] = "x"
-	stubOpen(t, func(string) (*gorm.DB, error) {
+	stubOpen(t, func(string, logger.Logger) (*gorm.DB, error) {
 		return nil, errors.New("x failed")
 	})
 
