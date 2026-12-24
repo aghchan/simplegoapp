@@ -67,9 +67,9 @@ description: Use after the what and why are agreed, before any code for a change
 ## Re-check
 - Before each re-check, in order: write the round into the record, answer it, write the owner's rulings, run the pre-check and fix its findings, apply the revision rule, then dispatch.
 - Add 1 to the revision when your answers, the owner's rulings or the pre-check's fixes changed any section but "Design review".
-- Dispatch, all in one message, in parallel and on Sweep's models, each panel lens with a `blocking` challenge still open or answered this round.
+- Dispatch, all in one message, in parallel and on Sweep's models, each panel lens with a `blocking` challenge, still open or answered this round, that no owner ruling closed.
 - Prompt each: `Re-check. Revision: <N>. Round: <n>. Lens: <lens path>. Contract: <contract path>. Design: <design path>. Changed: <headings>. Challenges: <JSON>. Next id: <PREFIX>-<n>. Return only the JSON object.`
-- `<JSON>`: that lens's own challenges from the round, each with an added `"authorReply"`, the author's reply: `revised <heading>`, your reply with its evidence, or `owner: <ruling>`.
+- `<JSON>`: that lens's own `blocking` challenges from the round, each with an added `"authorReply"`, the author's reply: `revised <heading>`, your reply with its evidence, or `owner: <ruling>`.
 - Read each return: a challenge left out by its own lens is closed, one kept open carries the lens's `reply`, and a new id is a new challenge.
 
 ## Quorum

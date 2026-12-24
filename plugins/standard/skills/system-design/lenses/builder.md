@@ -7,7 +7,7 @@ Owns: "API contract", "Data model and migrations", "Delivery", "Decisions", "Lef
 - Guesses that matter: a name, type, default, limit, status code, ordering, column, nullability, or which of two existing things to extend. Config keys are gold-coast's; secrets are kt-22's.
 - A guess where either choice is fine: no challenge. It belongs under "Left to the builder".
 - "Left to the builder": an item where one choice would be wrong → `unspecified`.
-- "API contract": a field with no type or required flag, a response or error shape, or a status code left open → `unspecified`.
+- "API contract": a field with no type or required flag, a response or error shape, a status code, or what a repeated call does, left open → `unspecified`.
 - "API contract" or "Data model and migrations": an endpoint, field or table that rebuilds one the repo has → `flaw`.
 - "Data model and migrations": a column with no type, nullability, default or backfill, or a migration order left open → `unspecified`.
 - "Approaches": no option picked, or no reason → `unspecified`.
