@@ -53,6 +53,9 @@ stdout.
   query, or a `Scan` whose query failed. On a failed line 0 can also mean
   uncounted.
 - The `sql` value is the whole statement, with no length cap.
+- When Postgres cannot be reached, a read logs a failed line whose kind is
+  `*pgconn.ConnectError`; a write logs nothing here, since its begin fails
+  before any statement.
 - The line has no caller key. A failed line carries the framework logger's
   stack trace, which reaches the app's call site; a slow line does not.
 - The framework logger samples lines of one level and message: the first 100

@@ -303,3 +303,36 @@ func TestGormDefaultLoggerIsQueryLog(t *testing.T) {
 		t.Errorf("gorm's default logger is %T, want queryLog", gormlogger.Default)
 	}
 }
+
+func TestDatabaseDownLogsTheKind(t *testing.T) {
+	rec := &recordingLogger{}
+	config := gormConfig(rec)
+	config.DisableAutomaticPing = true
+	db, err := gorm.Open(postgres.Open("host=127.0.0.1 port=1 user=u password="+marker+" dbname=d sslmode=disable connect_timeout=2"), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := service{logger: rec, db: db}
+
+	if err := svc.Find(&[]trip{}); err == nil {
+		t.Fatal("Find on a closed port succeeded")
+	}
+	if len(rec.calls) != 1 || rec.calls[0].msg != "postgres query failed" {
+		t.Fatalf("calls = %+v, want one failed line", rec.calls)
+	}
+	kv := rec.calls[0].kv
+	if kind := kv[len(kv)-1]; kind != "*pgconn.ConnectError" {
+		t.Errorf("kind = %v, want the dial error's type", kind)
+	}
+	if strings.Contains(fmt.Sprint(kv...), marker) {
+		t.Errorf("log holds the password: %v", kv)
+	}
+
+	rec.calls = nil
+	if err := svc.Insert(&trip{}); err == nil {
+		t.Fatal("Insert on a closed port succeeded")
+	}
+	if len(rec.calls) != 0 {
+		t.Errorf("calls = %+v, want none: the begin failed before any statement", rec.calls)
+	}
+}
