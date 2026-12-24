@@ -321,3 +321,11 @@ Pre-check: 1 found, 1 fixed
 
 Round 10:
 Pre-check: 3 found, 3 fixed
+- Closing sweep on revision 10: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear.
+- SCL-7 (note): `GetOrCreate` is a find and then a create with no guard, so two calls at once can both insert. noted: it is today's behaviour and no goal here covers it; a unique index is the guard, and saying so in the package notes is queued for a later revision.
+- QLT-13 (note): `checkConds`' signature cannot tell a `GetOrCreate` call from a `Find` call. noted: the behaviour of both is fully stated; a mode argument or a second function is the builder's choice, and the builder lens found either behaves the same.
+- GOAL-21 (note): a nil for a field that cannot hold nil, a zero value for a column with a default, and a read-only column pass `GetOrCreate`'s rules and still insert a row that does not match. noted: goal 3 holds as worded, it is today's behaviour and needs such a model; documenting or refusing them is queued for a later revision.
+- Test note (SEC): more filterless shapes for C3; a `postgres.SQL` in a value position and a named string type for C2. Declined in the design: C3 and C2 already hold the rule each would pin; the plan may add them as cases.
+- Test note (FUN): a mark that outlives its call; N1 asserting the returned text; N3's nested pool answering `SAVEPOINT`. Declined in the design: each is a case or a fixture detail of N1, N3 and N4 as written; the plan carries them.
+
+Quorum: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear on revision 10
