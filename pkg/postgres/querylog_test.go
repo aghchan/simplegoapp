@@ -63,6 +63,13 @@ func TestQueryLogKeepsValuesOut(t *testing.T) {
 			if len(rec.calls) != 1 || rec.calls[0].msg != c.msg {
 				t.Fatalf("calls = %+v, want one %q", rec.calls, c.msg)
 			}
+			level := "error"
+			if c.msg == "postgres query slow" {
+				level = "warn"
+			}
+			if rec.calls[0].level != level {
+				t.Errorf("level = %q, want %q", rec.calls[0].level, level)
+			}
 			line := fmt.Sprint(rec.calls[0].kv...)
 			if strings.Contains(line, marker) {
 				t.Errorf("log holds the value: %q", line)
