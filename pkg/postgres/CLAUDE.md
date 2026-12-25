@@ -33,8 +33,13 @@ stdout.
   in, never the bound values.
 - An error is logged by kind only: `SQLSTATE <code>`, a context cancel or
   deadline, else its Go type. A driver's message quotes the caller's values,
-  so this package never logs the text. The error a method returns still
-  carries it: log `err` from this package elsewhere and the values go with it.
+  so this package never logs the text. A returned error reads `postgres:
+  <kind>`, or is `ErrNotFound`, `ErrStringCondition`, `ErrEmptyCondition`
+  or `ErrCreateCondition`; the driver's error is behind `errors.As`,
+  for local debugging, and `postgres.Code(err)` gives its SQLSTATE; `""`
+  means unknown, not none (a write whose rollback also failed loses its
+  code). An error a `Transaction` callback returned comes back as given;
+  one from a model hook is wrapped like any other.
 - `GetOrCreate` and `RunMigrations` log their own line with the kind too. A
   failed migration can quote a stored row (a text column cast to a number
   names the value that would not cast), so its text is not logged either: a
@@ -48,18 +53,18 @@ stdout.
   the two errors with the cause flattened to text. The kind is then the last
   `(SQLSTATE <code>)` in that text, logged as `SQLSTATE <code>, joined`. A connection cut with no server
   message has no code, and logs `*fmt.wrapError`.
-- Only a statement that reached the database is logged. A begin that fails
-  (the default transaction of `Insert`, `Upsert` and `Delete`, or
-  `Transaction`) and `Transaction`'s own commit log nothing here: the caller
-  gets the error and must log its own line, without the error's text. A failed commit of a default
-  transaction is logged with its statement.
+- A begin that fails (the default transaction of `Insert`, `Upsert`
+  and `Delete`, or `Transaction`) and `Transaction`'s own commit ran no
+  statement; they log `postgres call failed` with the kind. A `Delete`
+  with no condition, and an `Insert` of an empty slice, are logged as
+  failed statements. A failed commit of a default transaction is logged
+  with its statement.
 - `rows` is gorm's count as given. -1 means gorm did not count: a `Rows`
   query, or a `Scan` whose query failed. On a failed line 0 can also mean
   uncounted.
 - The `sql` value is the whole statement, with no length cap.
-- When Postgres cannot be reached, a read logs a failed line whose kind is
-  `*pgconn.ConnectError`; a write logs nothing here, since its begin fails
-  before any statement.
+- When Postgres cannot be reached, a read logs a failed line and a write logs
+  `postgres call failed`, both with kind `*pgconn.ConnectError`.
 - The line has no caller key. A failed line carries the framework logger's
   stack trace, which reaches the app's call site; a slow line does not.
 - The framework logger samples lines of one level and message: the first 100
@@ -81,12 +86,28 @@ stdout.
 
 ## Contracts
 
-- `Find(model, conds...)` — variadic gorm condition forms (SQL+args, struct,
-  map, PK values). Unordered and unbounded.
-- A lone string in `conds` is SQL text to gorm, not a key, unless it parses as
-  a number: `First(&trip, id)` with a uuid or any request value runs that
-  string as the WHERE clause. Pass a string key as `"id = ?", id`. `Find`,
-  `First`, `Page`, `Delete` and `GetOrCreate` all take conditions this way.
+- `Find(model, conds...)` — variadic gorm condition forms (SQL+args,
+  struct, map, a number, or a non-empty `[]string` of keys). Unordered
+  and unbounded. A condition gorm would build no filter from (nil, a nil
+  pointer, an empty slice or map, a zero struct, an empty or white-space-only
+  `postgres.SQL`) is refused with `ErrEmptyCondition`, and so is a spread
+  of an empty list; build the list with `var conds []interface{}` only when
+  no condition is meant, since a nil spread reads every row. A struct drops
+  its zero fields, so when a value may be empty use a map or `"owner_id =
+  ?", id`.
+- A string that is the first element of `conds` is always SQL text and
+  must be a literal of yours. It is refused with `ErrStringCondition`
+  unless it holds a `?` and its values follow: pass a string key as `"id =
+  ?", id` and several as `"id IN ?", ids`, never positionally or as `"id",
+  id`. SQL with no value is `postgres.SQL("deleted_at IS NOT NULL")`; never
+  cast a request value to it. `GetOrCreate` takes one struct or one map
+  of the model's columns to one value each, and refuses anything else with
+  `ErrCreateCondition` (a list of structs, a list of values as a map value,
+  a `[]byte` as a map value where a struct is needed, a column the model
+  does not have or names twice), or with `ErrEmptyCondition` when it holds
+  nothing, a white-space-only string or `postgres.SQL` included: it copies
+  only such equalities into the row it creates. The refusal catches the slip,
+  not an attack: a first string built from a request value still runs.
 - `First(model, conds...)` — single row; returns `postgres.ErrNotFound` (a
   re-export of gorm's, so callers never import gorm) when nothing matches.
 - `Page(models, order, limit, conds...)` — ordered, bounded read. `order` is
