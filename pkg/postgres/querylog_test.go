@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
@@ -225,8 +226,13 @@ func TestQueryLogSlowThreshold(t *testing.T) {
 }
 
 type trip struct {
-	ID   uint
-	Name string
+	ID      uint
+	Name    string
+	OwnerID string
+	Status  string
+	Hash    []byte
+	Ref     uuid.UUID
+	Skipped string `gorm:"-"`
 }
 
 func failingService(t *testing.T, rec *recordingLogger) service {
