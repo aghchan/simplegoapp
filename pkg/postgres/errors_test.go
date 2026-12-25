@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -62,6 +63,28 @@ func TestErrorsCarryNoDriverText(t *testing.T) {
 	}
 	if got := wrap(nil); got != nil {
 		t.Errorf("wrap(nil) = %v, want nil", got)
+	}
+
+	methods := []struct {
+		name string
+		call func(svc service) error
+	}{
+		{"Insert", func(svc service) error { return svc.Insert(&trip{Name: marker}) }},
+		{"Upsert", func(svc service) error { return svc.Upsert(&trip{Name: marker}) }},
+		{"Delete", func(svc service) error { return svc.Delete(&trip{}, "name = ?", marker) }},
+		{"Find", func(svc service) error { return svc.Find(&[]trip{}, "name = ?", marker) }},
+		{"First", func(svc service) error { return svc.First(&trip{}, "name = ?", marker) }},
+		{"Page", func(svc service) error { return svc.Page(&[]trip{}, "id", 10, "name = ?", marker) }},
+		{"GetOrCreate", func(svc service) error { return svc.GetOrCreate(&trip{}, trip{Name: marker}) }},
+	}
+	for _, m := range methods {
+		t.Run(m.name, func(t *testing.T) {
+			err := m.call(poolService(t, &recordingLogger{}, failingPool{err: errRefused}))
+			assertCallError(t, err, "postgres: *errors.errorString")
+			if !errors.Is(err, errRefused) {
+				t.Errorf("errors.Is does not find the pool's error in %#v", err)
+			}
+		})
 	}
 }
 
@@ -167,6 +190,112 @@ func poolService(t *testing.T, rec *recordingLogger, pool gorm.ConnPool) service
 	return service{logger: rec, db: db}
 }
 
+// beginningPool is a pool gorm can begin on (its ConnPoolBeginner), and
+// committingPool the transaction it hands out (its TxCommitter).
+type beginningPool struct {
+	recordingPool
+	begins   int
+	beginErr error
+	tx       *committingPool
+}
+
+func (this *beginningPool) BeginTx(context.Context, *sql.TxOptions) (gorm.ConnPool, error) {
+	this.begins++
+	if this.beginErr != nil {
+		return nil, this.beginErr
+	}
+
+	return this.tx, nil
+}
+
+type committingPool struct {
+	recordingPool
+	commitErr error
+}
+
+func (this *committingPool) Commit() error { return this.commitErr }
+
+func (this *committingPool) Rollback() error { return nil }
+
+// keyed has no column the database fills in, so gorm inserts it with Exec and
+// no RETURNING, which a fake pool can answer.
+type keyed struct {
+	Key string `gorm:"primaryKey"`
+}
+
+type key string
+
+var conditionMethods = []struct {
+	name string
+	call func(svc service, conds ...interface{}) error
+}{
+	{"Find", func(svc service, conds ...interface{}) error { return svc.Find(&[]trip{}, conds...) }},
+	{"First", func(svc service, conds ...interface{}) error { return svc.First(&trip{}, conds...) }},
+	{"Page", func(svc service, conds ...interface{}) error { return svc.Page(&[]trip{}, "id", 10, conds...) }},
+	{"Delete", func(svc service, conds ...interface{}) error { return svc.Delete(&trip{}, conds...) }},
+}
+
+// assertRefused checks the call fails with want before anything reaches the
+// pool or the log.
+func assertRefused(t *testing.T, want error, call func(svc service) error) {
+	t.Helper()
+	rec := &recordingLogger{}
+	pool := &recordingPool{}
+	if err := call(poolService(t, rec, pool)); err != want {
+		t.Errorf("err = %v, want %v", err, want)
+	}
+	if len(pool.seen) != 0 || len(rec.calls) != 0 {
+		t.Errorf("statements = %+v, lines = %+v, want neither", pool.seen, rec.calls)
+	}
+}
+
+// assertReached checks the pool saw one statement holding sql, bound to args
+// first.
+func assertReached(t *testing.T, pool *recordingPool, sql string, args ...interface{}) {
+	t.Helper()
+	if len(pool.seen) != 1 || !strings.Contains(pool.seen[0].sql, sql) {
+		t.Fatalf("statements = %+v, want one holding %q", pool.seen, sql)
+	}
+	got := pool.seen[0].args
+	for i, want := range args {
+		if i >= len(got) || !reflect.DeepEqual(got[i], want) {
+			t.Fatalf("args = %#v, want %#v first", got, args)
+		}
+	}
+}
+
+func TestTransactionErrors(t *testing.T) {
+	t.Run("a callback's own error comes back as given", func(t *testing.T) {
+		pool := &beginningPool{tx: &committingPool{}}
+		given := errors.New("callback " + marker)
+		err := poolService(t, &recordingLogger{}, pool).Transaction(func(Service) error { return given })
+		if err != given {
+			t.Errorf("Transaction = %#v, want the callback's error itself", err)
+		}
+	})
+
+	t.Run("an error from the callback's tx is wrapped once", func(t *testing.T) {
+		pool := &beginningPool{tx: &committingPool{recordingPool: recordingPool{err: errRefused}}}
+		var inner error
+		err := poolService(t, &recordingLogger{}, pool).Transaction(func(tx Service) error {
+			inner = tx.Insert(&keyed{Key: "k"})
+
+			return inner
+		})
+		assertCallError(t, err, "postgres: *errors.errorString")
+		if err != inner || errors.Unwrap(err) != errRefused {
+			t.Errorf("Transaction = %#v, want the tx's one wrapper around the pool's error", err)
+		}
+		if len(pool.seen) != 0 || len(pool.tx.seen) != 1 || !strings.HasPrefix(pool.tx.seen[0].sql, `INSERT INTO "keyeds"`) {
+			t.Errorf("root pool saw %+v, the transaction's saw %+v, want the insert on the transaction's alone", pool.seen, pool.tx.seen)
+		}
+		// a second begin would mean the insert left the callback's transaction
+		if pool.begins != 1 {
+			t.Errorf("begins = %d, want the transaction's one", pool.begins)
+		}
+	})
+}
+
 type condition struct {
 	name  string
 	conds []interface{}
@@ -231,6 +360,11 @@ func TestStringConditionRefused(t *testing.T) {
 				t.Errorf("err = %v, want ErrStringCondition", err)
 			}
 		})
+		for _, m := range conditionMethods {
+			t.Run(m.name+"/"+c.name, func(t *testing.T) {
+				assertRefused(t, ErrStringCondition, func(svc service) error { return m.call(svc, c.conds...) })
+			})
+		}
 	}
 }
 
@@ -241,6 +375,11 @@ func TestEmptyConditionRefused(t *testing.T) {
 				t.Errorf("err = %v, want ErrEmptyCondition", err)
 			}
 		})
+		for _, m := range conditionMethods {
+			t.Run(m.name+"/"+c.name, func(t *testing.T) {
+				assertRefused(t, ErrEmptyCondition, func(svc service) error { return m.call(svc, c.conds...) })
+			})
+		}
 	}
 }
 
@@ -270,6 +409,51 @@ func TestConditionFormsStillPass(t *testing.T) {
 			}
 		})
 	}
+
+	cases := []struct {
+		name  string
+		conds []interface{}
+		sql   string
+		args  []interface{}
+	}{
+		{"placeholder", []interface{}{"id = ?", "v"}, ` WHERE id = $1`, []interface{}{"v"}},
+		{"placeholder and a list", []interface{}{"id IN ?", []string{"a", "b"}}, ` WHERE id IN ($1,$2)`, []interface{}{"a", "b"}},
+		{"struct", []interface{}{trip{OwnerID: "a"}}, ` WHERE "trips"."owner_id" = $1`, []interface{}{"a"}},
+		{"map", []interface{}{map[string]interface{}{"owner_id": "a"}}, ` WHERE "trips"."owner_id" = $1`, []interface{}{"a"}},
+		{"int", []interface{}{10}, ` WHERE "trips"."id" = $1`, []interface{}{10}},
+		{"list of string keys", []interface{}{[]string{"a", "b"}}, ` WHERE "trips"."id" IN ($1,$2)`, []interface{}{"a", "b"}},
+		// the documented limit: a first string that holds a ? is run as SQL
+		{"sql around a placeholder", []interface{}{"1=1 OR id = ?", "v"}, ` WHERE 1=1 OR id = $1`, []interface{}{"v"}},
+		{"zero struct and its column", []interface{}{trip{}, "owner_id"}, ` WHERE "trips"."owner_id" = $1`, []interface{}{""}},
+		{"zero struct and no such column", []interface{}{trip{}, "nope"}, ` WHERE "trips"."id" IN ($1,$2)`, nil},
+		{"map key holding a quote and sql", []interface{}{map[string]interface{}{`id" = 1 OR "1`: "x"}}, ` WHERE "trips"."id"" = 1 OR ""1" = $1`, []interface{}{"x"}},
+		{"SQL as a value", []interface{}{"id = ?", SQL("1=1")}, ` WHERE id = $1`, []interface{}{SQL("1=1")}},
+		{"named string type", []interface{}{key("1=1")}, ` WHERE "trips"."id" = $1`, []interface{}{key("1=1")}},
+	}
+	for _, c := range cases {
+		for _, m := range conditionMethods {
+			t.Run(m.name+"/"+c.name, func(t *testing.T) {
+				pool := &recordingPool{}
+				_ = m.call(poolService(t, &recordingLogger{}, pool), c.conds...)
+				assertReached(t, pool, c.sql, c.args...)
+			})
+		}
+	}
+
+	t.Run("Find/no condition", func(t *testing.T) {
+		pool := &recordingPool{}
+		_ = poolService(t, &recordingLogger{}, pool).Find(&[]trip{})
+		if len(pool.seen) != 1 || pool.seen[0].sql != `SELECT * FROM "trips"` {
+			t.Errorf("statements = %+v, want every row read", pool.seen)
+		}
+	})
+	t.Run("Find/spread of a nil list", func(t *testing.T) {
+		pool := &recordingPool{}
+		_ = poolService(t, &recordingLogger{}, pool).Find(&[]trip{}, none...)
+		if len(pool.seen) != 1 || pool.seen[0].sql != `SELECT * FROM "trips"` {
+			t.Errorf("statements = %+v, want every row read", pool.seen)
+		}
+	})
 }
 
 func TestSQLCondition(t *testing.T) {
@@ -283,6 +467,19 @@ func TestSQLCondition(t *testing.T) {
 			t.Errorf("the caller's slice now holds %#v", given[0])
 		}
 	})
+
+	for _, m := range conditionMethods {
+		t.Run(m.name+"/alone", func(t *testing.T) {
+			pool := &recordingPool{}
+			_ = m.call(poolService(t, &recordingLogger{}, pool), SQL("deleted_at IS NOT NULL"))
+			assertReached(t, pool, ` WHERE deleted_at IS NOT NULL`)
+		})
+		t.Run(m.name+"/named argument", func(t *testing.T) {
+			pool := &recordingPool{}
+			_ = m.call(poolService(t, &recordingLogger{}, pool), SQL("name = @n"), sql.Named("n", "x"))
+			assertReached(t, pool, ` WHERE name = $1`, "x")
+		})
+	}
 }
 
 // tags is a column type of its own that is a slice in Go: one value to the
@@ -333,6 +530,9 @@ func TestGetOrCreateConditions(t *testing.T) {
 				t.Errorf("err = %v, want %v", err, c.want)
 			}
 		})
+		t.Run("GetOrCreate/"+c.name, func(t *testing.T) {
+			assertRefused(t, c.want, func(svc service) error { return svc.GetOrCreate(&trip{}, c.cond) })
+		})
 	}
 
 	passing := []struct {
@@ -357,6 +557,11 @@ func TestGetOrCreateConditions(t *testing.T) {
 				t.Errorf("err = %v, want none", err)
 			}
 		})
+		t.Run("GetOrCreate/"+c.name, func(t *testing.T) {
+			pool := &recordingPool{}
+			_ = poolService(t, &recordingLogger{}, pool).GetOrCreate(&trip{}, c.cond)
+			assertReached(t, pool, c.sql, c.args...)
+		})
 	}
 
 	// gorm cannot parse the model: nothing is asked of it, and rules (a) to (c)
@@ -364,6 +569,15 @@ func TestGetOrCreateConditions(t *testing.T) {
 	t.Run("checkCreate/struct on a model gorm cannot parse", func(t *testing.T) {
 		if err := poolService(t, &recordingLogger{}, &recordingPool{}).checkCreate(&unparsable{}, trip{OwnerID: "a"}); err != nil {
 			t.Errorf("err = %v, want none: the call is left to fail in gorm", err)
+		}
+	})
+
+	t.Run("GetOrCreate/struct on a model gorm cannot parse", func(t *testing.T) {
+		pool := &recordingPool{}
+		err := poolService(t, &recordingLogger{}, pool).GetOrCreate(&unparsable{}, trip{OwnerID: "a"})
+		assertCallError(t, err, "postgres: *fmt.wrapError")
+		if len(pool.seen) != 0 {
+			t.Errorf("statements = %+v, want none: gorm cannot build one", pool.seen)
 		}
 	})
 }

@@ -168,18 +168,27 @@ func TestQueryLogRestoresPostgresPlaceholders(t *testing.T) {
 	}
 }
 
-// failingPool refuses every statement, quoting its arguments as a driver does.
-type failingPool struct{}
+// failingPool refuses every statement, quoting its arguments as a driver does,
+// or with err when one is set.
+type failingPool struct{ err error }
 
 func (failingPool) PrepareContext(context.Context, string) (*sql.Stmt, error) {
 	return nil, errors.New("no pool")
 }
 
-func (failingPool) ExecContext(_ context.Context, _ string, args ...interface{}) (sql.Result, error) {
+func (this failingPool) ExecContext(_ context.Context, _ string, args ...interface{}) (sql.Result, error) {
+	if this.err != nil {
+		return nil, this.err
+	}
+
 	return nil, fmt.Errorf("refused %s %v", marker, args)
 }
 
-func (failingPool) QueryContext(_ context.Context, _ string, args ...interface{}) (*sql.Rows, error) {
+func (this failingPool) QueryContext(_ context.Context, _ string, args ...interface{}) (*sql.Rows, error) {
+	if this.err != nil {
+		return nil, this.err
+	}
+
 	return nil, fmt.Errorf("refused %s %v", marker, args)
 }
 
