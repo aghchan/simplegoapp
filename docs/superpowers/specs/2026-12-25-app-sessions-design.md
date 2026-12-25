@@ -48,7 +48,7 @@ Anti-goals:
 - A session id, token, code or email in a log line, or stored unhashed where a hash serves.
 - Different behaviour for an app with neither entry.
 
-Named, not closed (owner, 2026-12-03): another app on the phone can start the phone flow for a person whose Safari is signed in to Google, until universal links, which need the paid Apple programme. "Security" says what bounds it.
+Named, not closed (owner, 2026-12-03): another app on the phone can start the phone flow for a person whose Safari is signed in to Google, until universal links. Those need the Associated Domains capability (https://developer.apple.com/tutorials/data/documentation/xcode/supporting-associated-domains.json, the data file behind Apple's "Supporting associated domains" page, read 2026-12-25), which Apple's capability table gives its two paid programmes and not a free account (https://developer.apple.com/help/account/reference/supported-capabilities-ios, read 2026-12-25). "Security" says what bounds it.
 
 ## Fit with existing features
 
@@ -63,7 +63,7 @@ Named, not closed (owner, 2026-12-03): another app on the phone can start the ph
 | `exchangeAnswer` (pkg/auth/webcallback.go:176-180) | With a session entry, `user.email` is read too (**Account email**). | With neither entry only `user.id` is read, as today (owner, pages design). |
 | The exchange limit (pkg/auth/weblimit.go:8-12) | The phone callback's exchange takes its slots from the same limiter. | Page sign-ins share 4 in flight and 60 a minute with phone sign-ins. |
 | `App.Handler()` (app/app.go:130-159) | With an entry: the auth slot holds `SessionMiddleware()` for every request but the connector's; the new public routes join the public check; a web app request passes neither `TimeoutMW` nor `Buffered`. | Unchanged with neither entry. |
-| `mountPages` (app/router.go:546-662) | Mounts the new routes. Its panic at :561-562 fires only when none of `app.WebSignIn`, `app.WebApp` and `app.AppSignIn` is present; its text is unchanged. | An app with `auth_client_id` set and only `app.WebApp` now starts. |
+| `mountPages` (app/router.go:546-662) | Mounts the new routes; its check at :561-562 changes as **Registration mistakes**' first row says. | Unchanged for an app with neither new entry. |
 | The router's `404` (app/router.go:290) | With `app.WebApp`, a `GET` or `HEAD` no route matches, outside **Reserved paths**, gets the web app. | Unchanged without it. |
 | `postgres.Service` (pkg/postgres/service.go:15-26) | Gains `Update` and `DeleteReturning`. | The two test fakes embed the interface (app/signin_test.go:55, main_test.go:30-32), so they compile unchanged. |
 | go.mod:129 | `golang.org/x/net v0.57.0` moves from indirect to direct. | No new download. |
@@ -122,7 +122,17 @@ func New(dist fs.FS, production bool, log logger.Logger) http.Handler
 //   DeleteReturning(rows interface{}, conds ...interface{}) (int64, error)
 ```
 
-`NewApp` calls each `Enable` method at most once, while it mounts routes and before `Handler()` serves; what they set is read-only afterwards, so it needs no lock. Each panics with `auth: sessions need postgres` when `db` is nil. `Session` and `SignOut` handlers are the same from either struct; the router mounts them once. `budget` is `App.budget`, as `WebCallback` takes it (pkg/auth/service.go:55-60).
+**`EnableWebSessions` and `EnableAppSignIn`** (in pkg/auth, on `Service`)
+- Is: `EnableWebSessions() WebRoutes` turns web sessions on and returns their handlers; `EnableAppSignIn(budget time.Duration) AppRoutes` does the same for phone sessions. What each sets is read-only afterwards, so it needs no lock.
+- Inputs: `budget`, the request's `TimeoutMW` budget, as `WebCallback` takes it (pkg/auth/service.go:55-60). `NewApp`, the only caller, passes `App.budget`, one fixed value (app/app.go:28, :93), so no range is checked.
+- Does:
+  1. Turns its kind of session on: from then **Caller resolution** reads the cookie (web) or the **App session token** (phone), and each element that says "with web sessions on" applies (S3, N3).
+  2. Returns the handlers **Routes** lists for its entry. `Session`, `SignOut` and `SignOutAll` are the same handlers from either struct, and the router mounts each once (S22).
+- Fails: `db` is nil: it panics with `auth: sessions need postgres`. A startup mistake; not retried (S19, N8).
+- Bounds: `NewApp` calls each at most once, while it mounts routes and before `Handler()` serves; **Registration mistakes** refuses a second entry of one kind.
+- Applies: `EnableWebSessions` with `app.WebApp`, `EnableAppSignIn` with `app.AppSignIn`. A service on which neither was called behaves as today (S16).
+- Tests: S3, S16, S19, S22, N3, N8.
+- Sources: pkg/auth/service.go:55-60; app/app.go:28, :93.
 
 **Routes**
 
@@ -158,7 +168,7 @@ A public route is public for its listed method only, as a page is (app/router.go
   3. Otherwise: today's `401`, detail `authentication required` (pkg/auth/middleware.go:39) (S5, S16).
   - The lookup:
     1. The value must decode as unpadded base64url to exactly 32 bytes; else `401` with no query (S5).
-    2. It takes a slot of **The session limit**, held to its last statement.
+    2. It takes a slot of **The session limit**, held to its last statement (S17).
     3. `First(&row, "id_hash = ?", sha256(bytes))`. `ErrNotFound`, or a row of the other kind: `401` (S9).
     4. `now >= row.ExpiresAt`: `Delete(&Session{}, "id_hash = ?", hash)`, its error logged and ignored, then `401` (S6).
     5. `now - row.LastSeenAt >= ` the touch interval: `Update(&Session{}, {"last_seen_at": now, "expires_at": min(row.CreatedAt + absolute, now + idle)}, "id_hash = ? AND last_seen_at <= ?", hash, now - <touch interval>)`. Whatever it returns, the request goes on: 0 rows means another request touched the row or the session just ended; an error is logged as `auth: session touch failed` (S7).
@@ -171,7 +181,7 @@ A public route is public for its listed method only, as a page is (app/router.go
 - Bounds: one primary-key read per request; at most one row change per session per touch interval, though each request in flight when the interval lapses sends the statement ("Scaling"); no query for a value of the wrong shape.
 - Applies: every non-public route but the connector's, websocket handshakes included. Whether every browser sends `Sec-Fetch-Site` on a websocket handshake is not verified; a client that opens one from the web app checks it in its own design.
 - Tests: S5-S10, S16, S17, S22, N7, N9.
-- Sources: the lines cited above; the probe: the conditional update changed 1 row, then 0; of 16 concurrent ones, 1 changed the row.
+- Sources: the lines cited above; the probe: the conditional update changed 1 row, then 0; of 16 concurrent ones, 1 changed the row. Script cannot set a header whose name starts `Sec-`: it is a forbidden request header (https://raw.githubusercontent.com/mdn/content/main/files/en-us/glossary/forbidden_request_header/index.md, the source of MDN's "Forbidden request header" page, read 2026-12-25; the Fetch standard it summarises is not reachable from this session). Browsers send `Sec-Fetch-Site` from Chrome 76 (2019-07-30), Firefox 90 (2021-07-13) and Safari 16.4 (2023-03-27) (`http.headers.Sec-Fetch-Site` and the release dates in https://registry.npmjs.org/@mdn/browser-compat-data/-/browser-compat-data-8.1.14.tgz, read 2026-12-25).
 
 **The session limit** (in pkg/auth)
 - Is: at most 32 of this design's requests inside Postgres at once, per instance: a counter under a mutex, or a buffered channel.
@@ -202,23 +212,23 @@ Inputs, Fails, Bounds and Sources: None, because they are constants chosen here;
 - Inputs: `subject`, 1-255 bytes (the column's width); `email`, 0-320 bytes (**Account email**); `kind`, `web` or `app`.
 - Does, holding one slot of **The session limit**, its caller's when the caller already holds one:
   1. Makes 32 random bytes and inserts a `Session`: `IDHash` their SHA-256, `CreatedAt` = `LastSeenAt` = now, `ExpiresAt` = now + the kind's idle expiry (S3, N3).
-  2. Trims: `Delete(&Session{}, "subject = ? AND id_hash NOT IN (SELECT id_hash FROM auth_sessions WHERE subject = ? ORDER BY last_seen_at DESC, id_hash LIMIT ?)", subject, subject, 20)` (S13).
+  2. Trims: `Delete(&Session{}, "subject = ? AND id_hash NOT IN (SELECT id_hash FROM auth_sessions WHERE subject = ? ORDER BY last_seen_at DESC, id_hash LIMIT ?)", subject, subject, cap)`, `cap` being the session cap (**Lifetimes**) (S13).
   3. Runs **Sweep** when it is due (S18).
 - Fails: a `subject` out of range, no slot, or an insert error returns an error before anything is kept; the caller maps it (S4, N4). A trim or sweep error is logged (`auth: session trim failed`, `auth: sweep failed`) and the start succeeds (S13, S18). None is retried.
-- Bounds: three statements, or five with a sweep. Insert-then-trim converges: each trim runs after its own insert, so the last trim to start sees every committed row, and once the starts in flight finish a subject holds at most 20 rows. A trim keeps the newest by `last_seen_at`; a new row loses only to 20 rows as new, which takes 21 starts for one subject in one instant, and that person signs in again.
+- Bounds: three statements, or five with a sweep. Insert-then-trim converges: each trim runs after its own insert, so the last trim to start sees every committed row, and once the starts in flight finish a subject holds at most the session cap. A trim keeps the newest by `last_seen_at`; a new row loses only to a full cap of rows as new, which takes one start more than the cap for one subject in one instant, and that person signs in again.
 - Applies: every completed sign-in of a client.
 - Tests: S3, S4, S13, S18, N3, N4.
 - Sources: the probe: the trim left 19 of 22 rows with `LIMIT 19`, and 16 concurrent insert-then-trim starts over 20 rows left 20.
 
 **Sweep** (in pkg/auth)
-- Is: removal of expired rows, run inside a sign-in's request, never by a timer: the host stops the process after 15 idle minutes (delegated: one Render free instance), so a timer cannot be relied on.
+- Is: removal of expired rows, run inside a sign-in's request, never by a timer: the host (delegated: one Render free instance) stops an idle process, so a timer cannot be relied on.
 - Inputs: the clock, and the instance's last sweep time, held under a mutex and zero at start.
 - Does: when now - last sweep >= the sweep interval, it records now, then runs `Delete(&Session{}, "expires_at <= ?", now)` and `Delete(&Handoff{}, "expires_at <= ?", now)` (S18). The first sign-in after a start always sweeps.
 - Fails: an error is logged as `auth: sweep failed` and the sign-in goes on; the next due sign-in runs it again (S18).
 - Bounds: two statements an hour per instance at most, each an index range scan (`idx_auth_sessions_expires_at`, `idx_auth_handoffs_expires_at`). Rows are made only by sign-ins and every due sign-in sweeps, so no row outlives its expiry by more than the gap to the next sign-in an hour or more after the last sweep; an expired row is refused at use whether or not it was swept (**Caller resolution** 4, **`POST /auth/app/token`** 2).
 - Applies: **Start a session** step 3 and **`GET /auth/app/callback`** step 6.
 - Tests: S18.
-- Sources: the probe's plan for the first statement: `Index Scan using idx_auth_sessions_expires_at`.
+- Sources: the probe's plan for the first statement: `Index Scan using idx_auth_sessions_expires_at`. Render stops a free instance after 15 minutes without inbound traffic: https://render.com/docs/free, as a search summary read 2026-12-25, not verified, because the host is not reachable from this session; reading the page verifies it. Any idle stop defeats a timer, so nothing here depends on the figure.
 
 **`GET /auth/web/start`** (in pkg/auth, `WebRoutes.Start`)
 - Is: the web app's sign-in start. The client's sign-in screen, at the fixed address `/signin`, links to it.
@@ -258,7 +268,7 @@ Inputs, Fails, Bounds and Sources: None, because they are constants chosen here;
 - Sources: pkg/auth/websignin.go:46-58; `SignedIn` already has to be safe to run twice for one subject (docs/superpowers/specs/2026-11-27-web-sign-in-and-pages-design.md, "At most once").
 
 **The session cookie** (in pkg/auth)
-- Is: `__Host-session=<value>; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Strict`. The value is the 32-byte session id as unpadded base64url, ⌈32 × 4 / 3⌉ = 43 characters. `Max-Age` is the web absolute expiry, 30 × 86,400 s. Clearing it sends the same attributes with an empty value and `Max-Age=0`.
+- Is: `__Host-session=<value>; Path=/; Max-Age=<seconds>; HttpOnly; Secure; SameSite=Strict`. The value is the 32-byte session id as unpadded base64url, ⌈32 × 4 / 3⌉ = 43 characters. `Max-Age` is the web absolute expiry (**Lifetimes**) in seconds. Clearing it sends the same attributes with an empty value and `Max-Age=0`.
 - Inputs: None, because the server makes the value.
 - Does: set only on a callback's `303` (S3, S14); cleared on sign-out, sign-out everywhere, and a `401` on the cookie path (S6, S11, S12).
 - Fails: a browser that refuses it stays signed out; L1 shows a real browser keep it.
@@ -292,7 +302,7 @@ Inputs, Fails, Bounds and Sources: None, because they are constants chosen here;
 - Inputs: None; a body is not read.
 - Does, holding one slot: sign-out runs `Delete(&Session{}, "id_hash = ?", hash)`; sign-out everywhere runs `Delete(&Session{}, "subject = ?", subject)`, then `Delete(&Handoff{}, "subject = ?", subject)`. Each answers `204` and, on the cookie path, clears the cookie (S11, S12, N10).
 - Fails: a connector-token caller: `403`, detail `sign-out needs a session` (S11). A Postgres error or no slot: `503` `apierror.Unavailable`, detail `sign-out unavailable`, cookie kept; a repeat is harmless (S11, S12).
-- Bounds: sign-out, one row by primary key. Sign-out everywhere, at most the session cap plus starts in flight, by `auth_sessions_subject_seen`, and a scan of `auth_handoffs`, which has no subject index ("Scaling", "Rows").
+- Bounds: sign-out, one row by primary key. Sign-out everywhere, at most the session cap plus starts in flight, by `auth_sessions_subject_seen`, and the handoff delete, whose cost "Scaling" states ("Reads").
 - Applies: with either new entry. A cross-site form cannot reach them: **Caller resolution** 2.
 - Tests: S11, S12, N10.
 - Sources: pkg/postgres/service.go:61-64 (`Delete`).
@@ -341,7 +351,7 @@ Inputs, Fails, Bounds and Sources: None, because they are constants chosen here;
   5. A `user.id` over 255 bytes is `unavailable`. Otherwise it makes a 32-byte code and, holding one slot, inserts a `Handoff`: `CodeHash` its SHA-256, the subject, the **Account email**, the app's challenge, `ExpiresAt` = now + the handoff lifetime. No slot or an insert error is `unavailable` (N3, N4).
   6. Runs **Sweep** when due, in step 5's slot, then answers `303` to `<auth_app_redirect_uri>?code=<the code as 43 unpadded base64url characters>` (N3).
 - Fails: every failure is `303` to `<auth_app_redirect_uri>?error=<reason>` (N4). Every answer carries `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
-- Bounds: one WorkOS call, under the exchange limit and its 5 s deadline; one insert.
+- Bounds: one WorkOS call, under the exchange limit and its 5 s deadline; one insert. `state`'s 512 bytes is `code`'s bound (pkg/auth/webcallback.go:21) reused: a state this server made is 150 characters (**App sign-in state**), so no valid one is refused.
 - Applies: with `app.AppSignIn`.
 - Tests: N3, N4.
 - Sources: the lines cited above.
@@ -356,7 +366,7 @@ Inputs, Fails, Bounds and Sources: None, because they are constants chosen here;
   4. **Start a session** (kind `app`) with the handoff's subject and email (N3).
   5. `200`, `Cache-Control: no-store`, body `{"token":"<App session token>","subject":"<id>","email":"<email>","expiresAt":"<CreatedAt + the app absolute expiry, RFC 3339, UTC>"}` (N3).
 - Fails: `413` `apierror.TooLarge`: a body over 1,024 bytes. `415` `apierror.UnsupportedMedia`: another or no media type. `400` `apierror.Invalid`, detail `malformed body`: a body that does not parse, trailing data, an unknown field, or a field of the wrong type or bounds (N6). `400`, detail `code is invalid or used`: steps 2 and 3; one wrong attempt spends the code (N5). `503` `apierror.Unavailable`, detail `sign-in unavailable`: a Postgres error or no slot (N5).
-- Bounds: one delete, then the start. No guessing risk: a code is 256 random bits, used once, bound to a verifier only the starting app holds.
+- Bounds: one delete, then the start. The largest valid body without whitespace is `{"code":"…","verifier":"…"}`, 9 + 43 + 14 + 128 + 2 = 196 bytes, so the 1,024-byte cap leaves five times that for an encoder's whitespace. No guessing risk: a code is 256 random bits, used once, bound to a verifier only the starting app holds.
 - Applies: with `app.AppSignIn`.
 - Tests: N3, N5, N6.
 - Sources: pkg/http/apierror/apierror.go:19-42 (the constructors). The verifier's alphabet and 43-128 length are RFC 7636 §4.1's as the draft cites it; not verified, the RFC's host is not reachable from this session; they are this route's own input bounds either way. The probe: `DeleteReturning` filled the slice and returned 1, and of 16 concurrent redemptions 1 got the row.
@@ -390,7 +400,7 @@ Inputs, Fails, Bounds and Sources: None, because they are constants chosen here;
   - Elsewhere it logs `app.WebApp: no web export` once, and a request that would get `index.html` gets `503` `apierror.Unavailable`, detail `web app not built` (V6).
   - An export over 64 MiB or 10,000 files panics, naming the bound (V7).
   - A path that leaves `dist` names no file: an unclean path is answered `404` before the router (app/app.go:243-251), and files are found by exact key among those read at startup (V8).
-- Bounds: 64 MiB and 10,000 files, held for the life of the process ("Scaling"). No per-request copy. An answer must be written within the server's 15 s `WriteTimeout` (app/app.go:257).
+- Bounds: 64 MiB and 10,000 files, held for the life of the process. Both are chosen caps that stop a wrong `dist` at startup, not measurements of an export, whose real size is the client design's to measure ("Scaling", "Memory"). 64 MiB is the largest power of two under a fifth of the memory limit that bullet names, 400 / 5 = 80 MiB. 10,000 files caps what the byte count leaves out, each file's record: a path key, a 34-character `ETag`, a content type and a slice header, about 200 bytes by estimate, so 10,000 × 200 = 2 MB at most, 3% of 64 MiB. No per-request copy. An answer must be written within the server's 15 s `WriteTimeout` (app/app.go:257).
 - Applies: one entry per app. The answers are public and read no cookie (V5).
 - Tests: V1-V10.
 - Sources: `web.output: "single"` writes one `index.html` (`build/ExpoConfig.d.ts:652-654` in @expo/config-types 58.0.3, read 2026-12-25). That `npx expo export --platform web` writes `dist/`, that every route falls back to `index.html`, whether `index.html` holds inline scripts, and whether react-native-web needs `'unsafe-inline'` for styles are not verified (docs.expo.dev search summaries); the hashes cover inline scripts either way, and the client design's browser test fails on any policy violation.
@@ -410,6 +420,7 @@ Inputs, Fails, Bounds and Sources: None, because they are constants chosen here;
 
 | Mistake | Message |
 |---|---|
+| `auth_client_id` set with none of `app.WebSignIn`, `app.WebApp` and `app.AppSignIn` (changed: today the check looks for `app.WebSignIn` alone, app/router.go:561-562) | `auth_client_id is set but the routes have no app.WebSignIn entry`, today's text |
 | Either entry with no `auth.Service` | `app.WebApp requires auth.NewService in the service list` (or `app.AppSignIn …`) |
 | Either entry with `auth_client_id` empty | `app.WebApp requires auth_client_id: web sign-in is off` (or `app.AppSignIn …`) |
 | `app.AppSignIn` with `auth_app_redirect_uri` empty | `app.AppSignIn requires auth_app_redirect_uri` |
@@ -421,7 +432,7 @@ Inputs, Fails, Bounds and Sources: None, because they are constants chosen here;
 | A route that answers one of **Routes**' paths | `<path> is already answered by a route on the router` (the wording at app/router.go:636) |
 
 - Inputs: the routes, services and models `main.go` passes to `NewApp`.
-- Does: each mistake panics at startup; the route clashes are probed as the callback's is today (app/router.go:633-638) (S19, N8).
+- Does: each mistake panics at startup; the route clashes are probed as the callback's is today (app/router.go:633-638) (S19, N8). Under the changed first row, an app with `auth_client_id` set and only `app.WebApp`, or only `app.AppSignIn`, starts (S19, N8).
 - Fails: None beyond the panics.
 - Bounds: None, because the checks run once.
 - Applies: an app with either entry.
@@ -464,7 +475,12 @@ type Handoff struct {
 func (Handoff) TableName() string { return "auth_handoffs" }
 ```
 
-- `auth_sessions.expires_at` is the earlier of the absolute and the idle expiry, rewritten at each touch (**Caller resolution** 5), so one column and one index serve both the validity check and **Sweep**. `Session` ships in §1, `Handoff` in §2.
+| Element | Is | Inputs | Does | Fails | Bounds | Applies | Tests | Sources |
+|---|---|---|---|---|---|---|---|---|
+| `auth.Session` (in pkg/auth; table `auth_sessions`) | The struct above: one row per live session, of either kind. | Its rows are written only by **Start a session** (insert, trim), **Caller resolution** 4 and 5 (delete, touch), the sign-out routes and **Sweep** (delete); each column's range is in those elements' Inputs. | AutoMigrate makes the table and the indexes listed below (Q3). | None, because a type runs nothing; a model missing from `models` is **Registration mistakes**' (S19). | A row's width: "Scaling", "Rows". | With either new entry; ships in §1. | Q3, S19 | The probe's AutoMigrate, for the index names and column types. |
+| `auth.Handoff` (in pkg/auth; table `auth_handoffs`) | The struct above: one row per phone sign-in, from its callback to its redemption. | Its rows are written only by **`GET /auth/app/callback`** 5 (insert), **`POST /auth/app/token`** 1, sign-out everywhere and **Sweep** (delete); each column's range is in those elements' Inputs. | AutoMigrate makes the table and the indexes listed below (Q3). | None, because a type runs nothing; a model missing from `models` is **Registration mistakes**' (N8). | A row's width: "Scaling", "Rows". | With `app.AppSignIn`; ships in §2. | Q3, N8 | The probe's AutoMigrate, for the index names and column types. |
+
+- `auth_sessions.expires_at` is the earlier of the absolute and the idle expiry, rewritten at each touch (**Caller resolution** 5), so one column and one index serve both the validity check and **Sweep**.
 - Indexes, as the probe's AutoMigrate made them: `auth_sessions_pkey (id_hash)`, `auth_sessions_subject_seen (subject, last_seen_at)`, `idx_auth_sessions_expires_at (expires_at)`, `auth_handoffs_pkey (code_hash)`, `idx_auth_handoffs_expires_at (expires_at)`; the timestamps are `timestamp with time zone` (Q3).
 - Safe for the version still serving: only new tables; a version without this design never reads them.
 - Backups: this design adds none. Losing both tables signs everyone out and loses nothing else. A restore from an older copy brings back sessions that were ended since, so whoever restores empties both tables (`TRUNCATE auth_sessions, auth_handoffs`); pkg/auth/CLAUDE.md says so.
@@ -473,9 +489,9 @@ func (Handoff) TableName() string { return "auth_handoffs" }
 
 - Load. The design point is 10 people (the pages design's figure, docs/superpowers/specs/2026-11-27-web-sign-in-and-pages-design.md:840), each sending at most one signed-in request a second at peak: 10 requests a second; ten times that is 100.
 - Hot path. A signed-in request adds one primary-key read. The probe measured 105 µs a read, averaged over 2,000, against 200,000 rows on a local PostgreSQL; the network to a hosted Postgres is extra and not measured here.
-- Writes. At most one row change per session per touch interval: 10 people × 20 sessions = 200 an hour, 0.056 a second; at ten times, 0.56. A sign-in writes one insert and one trim, plus two sweep statements at most hourly.
-- Rows. `auth_sessions`: at most 20 per subject once starts settle (**Start a session**), so 200 rows, 2,000 at ten times. The probe's 200,000 rows took 44,523,520 bytes with indexes, 223 bytes a row, so 2,000 rows are about 0.45 MB; a row's columns hold at most 32 + 255 + 8 + 320 + 24 = 639 bytes. `auth_handoffs`: a row needs a completed Google sign-in, the exchange limit admits 60 a minute, and a due sign-in sweeps hourly, so at most 60 × 60 + 60 = 3,660 rows per instance, about 2.4 MB at 658 bytes a row (32 + 255 + 320 + 43 + 8).
-- Reads are bounded: every statement is by primary key, by `subject` under the cap, or a range on an indexed `expires_at`; none uses `Find` without a key. The one statement with no index to serve it is sign-out everywhere's handoff delete, over the `auth_handoffs` bound above.
+- Writes. At most one row change per session per touch interval: 10 people × the session cap (**Lifetimes**) = 200 an hour, 0.056 a second; at ten times, 0.56. A sign-in writes one insert and one trim, plus two sweep statements at most hourly.
+- Rows. `auth_sessions`: at most the session cap per subject once starts settle (**Start a session**), so 200 rows for 10 people, 2,000 at ten times. The probe's 200,000 rows took 44,523,520 bytes with indexes, 223 bytes a row, so 2,000 rows are about 0.45 MB; a row's columns hold at most 32 + 255 + 8 + 320 + 24 = 639 bytes. `auth_handoffs`: a row needs a completed Google sign-in, the exchange limit admits 60 a minute, and a due sign-in sweeps hourly, so at most 60 × 60 + 60 = 3,660 rows per instance, about 2.4 MB at 658 bytes a row (32 + 255 + 320 + 43 + 8).
+- Reads are bounded: every statement is by primary key, by `subject` under the cap, or a range on an indexed `expires_at`; none uses `Find` without a key. The one statement with no index to serve it is sign-out everywhere's handoff delete: `auth_handoffs` has no subject index, so it scans the table, within the `auth_handoffs` bound above.
 - Memory. The export is held once, at most 64 MiB (**`app.WebApp`**): 16% of the 400 MiB `GOMEMLIMIT` the framework's deploy guide sets on a 512 MiB host (docs/BEST_PRACTICES.md:219-227), leaving 336 MiB. The export's real size is the client design's to measure and budget; 64 MiB is what the framework admits before it panics.
 - Locks. The session limit's count and the last sweep time each sit under a mutex; nothing else in this design is mutable after startup.
 - What breaks first. Postgres latency: lookups queue no further than 32 slots, then signed-in requests get `503` (**The session limit**'s working). Next, a slow reader of a large file: an answer must finish within 15 s, which at 1 Mbit/s is 15 × 125,000 = 1,875,000 bytes; a larger file to a slower reader is cut. The framework does not compress; behind a host's buffering proxy the reader is the proxy. Whether the chosen host's edge buffers and compresses is the hosting design's to state.
@@ -489,7 +505,7 @@ func (Handoff) TableName() string { return "auth_handoffs" }
 - CI: the Postgres service runs inside the existing `verify` job on `ubuntu-latest` (.github/workflows/ci.yml:10). That standard runners cost a public repository nothing is not verified here (GitHub's billing page was not read; reading it verifies it); the account's Actions budget is $0 (owner, 2026-12-03), so a run stops, not bills.
 - The host: this design's Postgres connections are bounded by **The session limit** and its memory by **`app.WebApp`**'s Bounds. The hosted Postgres's connection ceiling was not read; the hosting design states it against that limit plus the app's own queries.
 - One-time owner steps: add `<auth_resource's origin>/auth/app/callback` to the WorkOS dashboard's Redirects, beside the web callback's; a redirect address must match a configured one (https://workos.com/docs/reference/authkit/authentication/get-authorization-url/redirect-uri, read 2026-12-25). Run L1, D1 and D2.
-- Secrets: none new. `auth_api_key` and `auth_web_secret` are held in the host's environment and rotated as pkg/auth/CLAUDE.md:193-197 says. Rotating `auth_web_secret` also ends phone sign-ins started in the last 10 minutes; sessions outlive it, since a session id is random, not sealed. No sealing key is committed: every test makes its own.
+- Secrets: none new. `auth_api_key` and `auth_web_secret` are held in the host's environment and rotated as pkg/auth/CLAUDE.md:193-197 says. Rotating `auth_web_secret` also ends phone sign-ins started within the app state lifetime (**Lifetimes**); sessions outlive it, since a session id is random, not sealed. No sealing key is committed: every test makes its own.
 
 **Config keys**
 
@@ -502,12 +518,12 @@ The export's directory is not a framework key: the app passes `dist` (**`app.Web
 ## Security
 
 - Callers: **Routes** names each route's caller. The connector's route takes only a connector token, as today (S22).
-- A cookie request from another site. Two layers, each sufficient: the cookie is `SameSite=Strict`, and every cookie-authenticated request must carry `Sec-Fetch-Site: same-origin`, which script cannot set; a browser too old to send it is refused. The request's media type is not a layer: a body with no `Content-Type` binds as JSON (pkg/http/codec.go:34-37). `CORS` never sends `Access-Control-Allow-Credentials` (pkg/http/middleware.go:320-339).
+- A cookie request from another site. Two layers, each sufficient: the cookie is `SameSite=Strict`, and every cookie-authenticated request must carry `Sec-Fetch-Site: same-origin`, which script cannot set; a browser too old to send it is refused (**Caller resolution**, Sources, for both). The request's media type is not a layer: a body with no `Content-Type` binds as JSON (pkg/http/codec.go:34-37). `CORS` never sends `Access-Control-Allow-Credentials` (pkg/http/middleware.go:320-339).
 - Script. The session cookie is `HttpOnly`; the web app's policy admits only its own files and the inline scripts hashed at startup. The phone's token is never in a URL: it travels once, in **`POST /auth/app/token`**'s body.
 - At rest. Session ids and handoff codes are stored as SHA-256 hashes; a copy of the database signs nobody in.
 - Session fixation and replay: **The web callback with web sessions on**.
-- The handoff. A code is useless without the verifier the starting app kept, is spent by its first redemption attempt, and lives 60 s. A callback address replayed in another person's browser hands that browser a code bound to the attacker's challenge, which the victim's app never asked for and cannot redeem.
-- Another app on the phone (owner, 2026-12-03: named, not closed). An app can open the start with its own challenge in a sign-in sheet; iOS is reported to ask the person first, which is not verified: Apple's reference could not be read from this session, and D1's run shows whether the prompt appears. A web page cannot do the same from a current browser: its navigation carries `Sec-Fetch-Site: cross-site`, and the start refuses it. Even if it could, the code goes only to the configured address, so the page gains nothing without an app on the phone that receives that address, which is the named risk again. That is why D2's fallback may drop the check.
+- The handoff. A code is useless without the verifier the starting app kept, is spent by its first redemption attempt, and lives the handoff lifetime (**Lifetimes**). A callback address replayed in another person's browser hands that browser a code bound to the attacker's challenge, which the victim's app never asked for and cannot redeem.
+- Another app on the phone (owner, 2026-12-03: named, not closed). An app can open the start with its own challenge in a sign-in sheet; iOS asks the person first: "the operating system shows a modal view telling them which domain the app is authenticating with and asking whether to proceed" (https://developer.apple.com/tutorials/data/documentation/authenticationservices/aswebauthenticationsession.json, the data file behind Apple's `ASWebAuthenticationSession` reference, read 2026-12-25). It is not seen on a device here; D1's run shows whether the prompt appears. A web page cannot do the same from a current browser: its navigation carries `Sec-Fetch-Site: cross-site`, and the start refuses it. Even if it could, the code goes only to the configured address, so the page gains nothing without an app on the phone that receives that address, which is the named risk again. That is why D2's fallback may drop the check.
 - Input bounds: each element's Inputs. Nothing a request sends reaches a redirect target, a log line or a problem's detail, except the validated return path in a `Location`.
 - Anonymous cost: a value of the wrong shape costs no query; a well-shaped one costs one read under **The session limit**; no anonymous request makes the server call WorkOS without a flow cookie or sealed state this server made, and those calls are under the exchange limit. Per-caller limits are the server-limits design's ("Scaling").
 - Caches: every answer to a session caller, and every `/auth/` answer with a body, carries `Cache-Control: no-store`. Web app files carry no personal data.
@@ -517,7 +533,7 @@ Personal data:
 
 | Data | Stored | Sent | Logged | Kept |
 |---|---|---|---|---|
-| Subject (WorkOS `user.id`) | `auth_sessions`, `auth_handoffs` | to the person, in `/auth/session` and the token answer | no | until the session ends or expires; a handoff, 60 s plus the gap to the next sweep |
+| Subject (WorkOS `user.id`) | `auth_sessions`, `auth_handoffs` | to the person, in `/auth/session` and the token answer | no | until the session ends or expires; a handoff, the handoff lifetime plus the gap to the next sweep |
 | Email | the same two tables | to the person, in the same two answers | no | the same |
 | Session id, handoff code | as SHA-256 only | once, in the cookie, the redirect or the token answer | no | the same |
 
@@ -553,10 +569,10 @@ Every test below is a Go test that runs in the `verify` job. Phone and browser f
 
 **The fake WorkOS** (in pkg/auth/authtest; `authtest/fakeworkos`, a `main`)
 - Is: `authtest.NewWorkOS(clientID string) *WorkOS`, an `http.Handler` with `SetUser(id, email string)`, beside the token issuer (pkg/auth/authtest/issuer.go:1-4), which fakes a different WorkOS surface; and `go run ./pkg/auth/authtest/fakeworkos -addr :9100 -client-id client_test`, a few lines serving the same handler for the client design's browser tests.
-- Inputs: the client id; the current user, `user_01TEST` and `user_01TEST@example.test` until `SetUser`; request bodies up to 64 KiB.
+- Inputs: the client id; the current user, `user_01TEST` and `user_01TEST@example.test` until `SetUser`; request bodies up to 64 KiB, the cap the callback puts on WorkOS's answers (`maxExchangeAnswer`, pkg/auth/webcallback.go:23), reused: the bodies the fake reads, the exchange's five strings (pkg/auth/webcallback.go:198-204) and `/_fake/user`'s two, are far under it.
 - Does: `GET /user_management/authorize` answers `302` to the request's `redirect_uri` with a fresh `code` and the given `state`, remembering the code and `code_challenge`. `POST /user_management/authenticate` answers `{"user":{"id":…,"email":…}}` when `client_id` matches, `client_secret` is set, the code is known and unused, and S256 of `code_verifier` equals the challenge. The `main` adds `POST /_fake/user` with `{"id","email"}` (F1).
 - Fails: `400` for any failed check; never `5xx` (F1).
-- Bounds: test only; codes are kept in memory for 10 minutes.
+- Bounds: test only; codes are kept in memory for the app state lifetime (**Lifetimes**): no flow of either kind lives longer, so an older code could not be redeemed anyway.
 - Applies: S, N and the client design's browser tests.
 - Tests: F1.
 - Sources: app/pages_helpers_test.go:133-152 (the existing double, which stays).
@@ -580,10 +596,10 @@ Every test below is a Go test that runs in the `verify` job. Phone and browser f
 - S16: an app with neither entry: a well-formed `__Host-session` cookie and an `sgs1_` bearer get today's `401`s; a version-2 flow cookie ends `expired`; an exchange answer whose `user.email` is a number signs in with no email log line; `NewService` with a nil `db` runs every existing test unchanged but for that argument.
 - S17: with 32 lookups held open in Postgres, the 33rd request gets `503` `sign-in check busy` with no query, and one more once a slot frees is served; a lookup error gets `503` `sign-in check unavailable` with the cookie kept.
 - S18: the first sign-in after start deletes expired sessions and handoffs and leaves live ones; a second within the hour runs no sweep; one an hour later does; a failing sweep is logged and the sign-in succeeds; building and running an app starts no goroutine of this design.
-- S19: each row of **Registration mistakes** for `app.WebApp` panics with its message.
+- S19: each row of **Registration mistakes** for `app.WebApp` panics with its message; an app with `auth_client_id` set and only `app.WebApp` starts, and one with none of the three entries panics with today's message; `EnableWebSessions` on a service built with a nil `db` panics with `auth: sessions need postgres`.
 - S20: a callback that arrives carrying a `__Host-session` cookie issues a new id and never the one sent.
 - S21: a callback replayed with the same cookie, `state` and `code` ends `expired` with one session in all; a flow cookie's value sent as a phone `state`, and a phone `state` sent as the flow cookie, end `expired`.
-- S22: `POST /auth/web/start`, `GET /auth/signout` and `DELETE /auth/session` with a caller get `405`; with both entries and a connector, a live session cookie and a live `sgs1_` token on the connector's path get today's `401` with no session query, and a connector token works.
+- S22: `POST /auth/web/start`, `GET /auth/signout` and `DELETE /auth/session` with a caller get `405`; with both entries and a connector, a live session cookie and a live `sgs1_` token on the connector's path get today's `401` with no session query, and a connector token works; that app's `GET /auth/session` answers a cookie caller and an `sgs1_` caller alike.
 - S23: with the fake closed, a live session's request is served and a new sign-in ends `unavailable`.
 
 **Phone sign-in (§2)**
@@ -594,7 +610,7 @@ Every test below is a Go test that runs in the `verify` job. Phone and browser f
 - N5: an unknown code, a second redemption, a wrong verifier, and the right verifier after a wrong one all get `400` `code is invalid or used`; a handoff is live at 59 s and refused at 60 s; of 16 concurrent redemptions one gets `200`; with Postgres stopped, `503`.
 - N6: a 1,025-byte body gets `413`; `text/plain` and no `Content-Type` get `415`; a non-JSON body, trailing data, an unknown field, a 42-character code and a 129-character verifier get `400` `malformed body`.
 - N7: a phone session is live one second before 30 idle days and before 90 days in all, and `401` at each; a `sgs1_` value of 47 or 49 characters gets today's `401` with no session query.
-- N8: each bad `auth_app_redirect_uri` (an `https` address, one with a query, one with a fragment, 201 bytes, no scheme) panics naming the key; each **Registration mistakes** row for `app.AppSignIn` panics with its message.
+- N8: each bad `auth_app_redirect_uri` (an `https` address, one with a query, one with a fragment, 201 bytes, no scheme) panics naming the key; each **Registration mistakes** row for `app.AppSignIn` panics with its message; an app with `auth_client_id` set and only `app.AppSignIn` starts; `EnableAppSignIn` on a service built with a nil `db` panics with `auth: sessions need postgres`.
 - N9: with `app.WebApp` only, an `sgs1_` token gets today's `401` with no query and the `/auth/app/` paths are not mounted; with `app.AppSignIn` only, a session cookie is ignored.
 - N10: sign-out with a phone token answers `204` and the token then gets `401`; sign-out everywhere also deletes the subject's handoffs.
 
@@ -681,10 +697,10 @@ Delegated to the coordinator on 2026-12-25, recorded as the coordinator's, not t
 
 The designer's, carried from the draft:
 - Sessions are rows behind an `HttpOnly`, `Secure`, `__Host-`, `SameSite=Strict` cookie, with no session cache **(designer's call)**. Why: sign-out everywhere takes effect on the next request on every instance. Over: a per-instance cache, which keeps an ended session alive for its lifetime. Accepts: the read on every signed-in request.
-- Every cookie-authenticated request, `GET` included, must carry `Sec-Fetch-Site: same-origin` **(designer's call)**. Why: script cannot set the header, and one rule for every method leaves no method to forget. Over: checking only writes, which leaves cross-site reads of personal data to `SameSite` alone. Accepts: `403` for an API address typed into the address bar, and for a browser from before 2023.
+- Every cookie-authenticated request, `GET` included, must carry `Sec-Fetch-Site: same-origin` **(designer's call)**. Why: script cannot set the header (**Caller resolution**, Sources), and one rule for every method leaves no method to forget. Over: checking only writes, which leaves cross-site reads of personal data to `SameSite` alone. Accepts: `403` for an API address typed into the address bar, and for a browser older than the versions **Caller resolution**'s Sources list.
 - The phone flow's state rides sealed in WorkOS's `state`, not a cookie **(designer's call)**. Why: the sign-in sheet's cookie store is not the app's, and Safari refuses `Secure` cookies on `http://localhost` in development. Over: a second flow cookie, which fails in exactly those two places. Accepts: an unverified `state` length limit until D1.
 - Lifetimes as the **Lifetimes** table has them **(designer's call)**. Why: its Working column. Over: one lifetime for both kinds, which either signs a phone out mid-trip or leaves a browser session open for 90 days. Accepts: a stolen phone token works for up to 90 days unless the person signs out everywhere.
-- A page's sign-in with a live web session skips Google, and a page's `SignedIn` runs before the session starts **(designer's call)**. Why: the owner's shared sign-in in both directions; the page's action is what the person clicked for. Over: starting the session first, which leaves a person signed in to the web app after the page's action failed. Accepts: one more click in a rare half-failure, and a page trusting a session for up to 30 days.
+- A page's sign-in with a live web session skips Google, and a page's `SignedIn` runs before the session starts **(designer's call)**. Why: the owner's shared sign-in in both directions; the page's action is what the person clicked for. Over: starting the session first, which leaves a person signed in to the web app after the page's action failed. Accepts: one more click in a rare half-failure, and a page trusting a session for up to the web absolute expiry.
 - The flow cookie's version names its kind **(designer's call)**. Why: a pages-only app's cookie stays byte for byte. Over: a kind field in a new layout, which changes every app's cookie. Accepts: version-2 cookies in flight end `expired` when `app.WebApp` is removed.
 - `postgres.Service` gains `Update` and `DeleteReturning` **(designer's call)**. Why: a touch must not re-insert a deleted session, and a code must be spent and read in one statement. Over: `Upsert` and `First`-then-`Delete`, which revive ended sessions and let two redemptions both read the row. Accepts: two more methods on the interface.
 - `app.WebApp` reads the export from disk at startup **(designer's call)**. Why: `go build` and the Go tests need no Node. Over: `go:embed` (Approaches). Accepts: the deploy image carries the directory beside the binary.
@@ -695,13 +711,13 @@ The designer's, carried from the draft:
 The designer's, new in this design:
 - Expired rows are removed inside a sign-in's request, at most hourly **(designer's call)**. Why: the host stops the idle process, and expiry is already enforced at use. Over: the draft's hourly goroutine, which never fires on that host. Accepts: an expired row can sit until the next sign-in, and that sign-in runs two more statements.
 - One `expires_at` column holds the earlier of the idle and absolute expiry **(designer's call)**. Why: one comparison at lookup, one index and one statement for the sweep. Over: the draft's per-kind idle deletes, which filtered on `kind` and needed a third index. Accepts: a touch writes two columns.
-- A start inserts, then trims to the newest 20 in one statement **(designer's call)**. Why: it converges under concurrent starts, as the probe showed. Over: the draft's read, delete, insert, which left a row over the cap per racing start. Accepts: the edge **Start a session**'s Bounds names.
+- A start inserts, then trims to the session cap in one statement **(designer's call)**. Why: it converges under concurrent starts, as the probe showed. Over: the draft's read, delete, insert, which left a row over the cap per racing start. Accepts: the edge **Start a session**'s Bounds names.
 - The phone start refuses `Sec-Fetch-Site` only when it is present and not `none`, and D2's fallback is to drop the check **(designer's call)**. Why: an absent header must not lock out a phone, and "Security" shows the code never reaches a web page's author. Over: the draft's rule that the header must be `none`, with a stop for an owner ruling, which fails every phone if the sheet sends none and stalls the phone build. Accepts: a client that sends no fetch metadata can start a flow, which gains it nothing.
 - A refused phone start answers `403`, not a redirect to the return address **(designer's call)**. Why: a web page must not be able to make a browser open the phone app. Over: the draft's redirect with `error=restart`. Accepts: a bare problem in the sheet if D2 fails.
 - Every web app file answers `no-cache` with an `ETag` **(designer's call)**. Why: always correct, with no assumption about the export's file names. Over: a year's `immutable` for `/_expo/static/`, which rests on hashed names nobody verified and would pin a stale bundle. Accepts: one conditional request per file per page load.
 - Content types come from a fixed table **(designer's call)**. Why: `mime.TypeByExtension` reads the host's files, so an answer would differ by image. Over: the standard library's table. Accepts: a new asset type is `application/octet-stream` until the table gains it.
 - `Middleware()` is untouched and a second `SessionMiddleware()` is added **(designer's call)**. Why: goal 5 and the connector's route then run today's code, not a branch of new code. Over: one middleware with flags. Accepts: two entry points in pkg/auth.
-- pkg/auth takes Postgres as a constructor parameter **(designer's call)**. Why: the service pattern declares dependencies there (CLAUDE.md, "New service"). Over: handing it in through `EnableWebSessions`, which spares fourteen test call sites and hides a dependency. Accepts: those call sites pass `nil`.
+- pkg/auth takes Postgres as a constructor parameter **(designer's call)**. Why: the service pattern declares dependencies there (CLAUDE.md:23-25, "New service"). Over: handing it in through `EnableWebSessions`, which spares fourteen test call sites and hides a dependency. Accepts: those call sites pass `nil`.
 - The export's server is its own package, `pkg/webapp` **(designer's call)**. Why: it needs neither the router nor sign-in, and is tested alone. Over: more code in app/router.go. Accepts: one more package and guide.
 - The fake WorkOS is a handler in `authtest` with a small `main` beside it **(designer's call)**. Why: Go tests and the client design's browser tests need the same fake. Over: a `cmd/` directory, which the repository's layout has none of. Accepts: a `package main` under pkg/.
 - `verify` runs Postgres, and a closed port fails under `REQUIRE_POSTGRES=1` **(designer's call)**. Why: a session test that skips proves nothing. Over: fakes of `postgres.Service`, which cannot show a conditional update or a `RETURNING` delete. Accepts: one image pull per run, and the floating `16-alpine` tag the package already names.
