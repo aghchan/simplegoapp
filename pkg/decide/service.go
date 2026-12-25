@@ -8,7 +8,6 @@ package decide
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"maps"
 	"net/http"
@@ -91,12 +90,14 @@ func (this *service) Decide(ctx context.Context, req Request) (Result, error) {
 	}
 	start := time.Now()
 
-	// A marshal error can name the caller's types and values, so it is
-	// dropped, never wrapped.
-	state, err := json.Marshal(req.State)
+	// Validation comes next, before anything is sent, and a refusal logs
+	// nothing either: an unvalidated question name may hold anything.
+	state, err := validate(req)
 	if err != nil {
-		return Result{}, ErrInvalid
+		return Result{}, err
 	}
+
+	// encodeRequest fails only on an unknown Kind, which validate refused.
 	body, err := encodeRequest(this.model, state, req.Questions)
 	if err != nil {
 		return Result{}, ErrInvalid
