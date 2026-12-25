@@ -2,8 +2,10 @@ package postgres
 
 import (
 	"bytes"
+	"database/sql"
 	"errors"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,6 +54,12 @@ func newTestServiceLogging(t *testing.T, log logger.Logger) Service {
 		},
 		log,
 	)
+	// a pool left open holds its connections until the test binary exits
+	t.Cleanup(func() {
+		if pool, err := svc.(*service).db.DB(); err == nil {
+			pool.Close()
+		}
+	})
 	svc.RunMigrations([]interface{}{&testRecord{}, &createRecord{}})
 	if err := svc.(*service).db.Exec("TRUNCATE TABLE test_records, create_records").Error; err != nil {
 		t.Fatalf("truncating test table: %v", err)
@@ -256,6 +264,9 @@ func TestDuplicateKeyCode(t *testing.T) {
 	if err := svc.Insert(&testRecord{Name: "dup"}); err != nil {
 		t.Fatalf("first insert: %v", err)
 	}
+	// counted from here: the setup's statements log through rec too, and a slow
+	// one would add a line
+	rec.calls = nil
 	err := svc.Insert(&testRecord{Name: "dup"})
 	assertCallError(t, err, "postgres: SQLSTATE 23505")
 	if got := Code(err); got != "23505" {
@@ -271,6 +282,8 @@ func TestNotFoundPassesThroughLive(t *testing.T) {
 	rec := &recordingLogger{}
 	svc := newTestServiceLogging(t, rec)
 
+	// counted from here, as in TestDuplicateKeyCode
+	rec.calls = nil
 	err := svc.First(&testRecord{}, "name = ?", "missing")
 	if err != ErrNotFound {
 		t.Errorf("First = %#v, want ErrNotFound itself", err)
@@ -326,6 +339,48 @@ func TestGetOrCreateConditionsLive(t *testing.T) {
 				t.Errorf("second call gave id %d and %d rows, want id %d and still %d rows", found.Id, len(after), created.Id, len(before))
 			}
 			t.Logf("inserted %+v, found again as id %d", stored, found.Id)
+		})
+	}
+}
+
+// TestPostgresRefusesWhatGormMisbuilds covers the conditions checkConds passes
+// and gorm builds into a statement that is not one: what keeps them from
+// reading or deleting a row is Postgres itself.
+func TestPostgresRefusesWhatGormMisbuilds(t *testing.T) {
+	svc := newTestService(t)
+
+	seed := []testRecord{{Name: "a"}, {Name: "b"}, {Name: "c"}}
+	if err := svc.Insert(&seed); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	cases := []struct {
+		name  string
+		conds []interface{}
+	}{
+		{"map key starting with a dot", []interface{}{map[string]interface{}{`.id IS NOT NULL OR 1=1 --`: "x"}}},
+		{"map key starting with three quotes", []interface{}{map[string]interface{}{`"""x OR 1=1 --`: "x"}}},
+		{"placeholder bound to a named argument", []interface{}{"?", sql.Named("n", true)}},
+		{"SQL placeholder bound to a named argument", []interface{}{SQL("?"), sql.Named("n", true)}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var read []testRecord
+			findErr := svc.Find(&read, c.conds...)
+			deleteErr := svc.Delete(&testRecord{}, c.conds...)
+			// class 42: a syntax error, or a name the database does not have
+			if !strings.HasPrefix(Code(findErr), "42") || !strings.HasPrefix(Code(deleteErr), "42") {
+				t.Errorf("Find = %v, Delete = %v, want Postgres to refuse both statements", findErr, deleteErr)
+			}
+
+			var left []testRecord
+			if err := svc.Find(&left); err != nil {
+				t.Fatalf("find: %v", err)
+			}
+			if len(read) != 0 || len(left) != len(seed) {
+				t.Errorf("read %d rows and left %d, want none read and all %d left", len(read), len(left), len(seed))
+			}
+			t.Logf("Find: %v, Delete: %v, %d rows left", findErr, deleteErr, len(left))
 		})
 	}
 }

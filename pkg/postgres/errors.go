@@ -11,8 +11,10 @@ import (
 	"gorm.io/gorm/schema"
 )
 
-// SQL is condition text the caller declares to be SQL that binds no value, as
-// in postgres.SQL("deleted_at IS NOT NULL").
+// SQL is condition text the caller declares to be SQL, for what a plain string
+// is refused for: text with no ? and its values, as in
+// postgres.SQL("deleted_at IS NOT NULL"), or the @name form with its sql.Named
+// values after it.
 type SQL string
 
 // ErrStringCondition is returned for a condition whose first part is a plain

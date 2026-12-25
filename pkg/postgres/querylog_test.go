@@ -470,6 +470,11 @@ func TestCallFailedLine(t *testing.T) {
 			if len(pool.seen) != 0 {
 				t.Errorf("statements = %+v, want none", pool.seen)
 			}
+			// gorm's parser logs its error on every parse and keeps no schema
+			// that failed: once for checkConds' own parse, once for the call's
+			if n := countLines(rec, "postgres"); n != 2 || len(rec.calls) != 3 {
+				t.Errorf("calls = %+v, want the parser's line twice and the one `postgres call failed`", rec.calls)
+			}
 		})
 	}
 

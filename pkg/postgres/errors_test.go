@@ -64,6 +64,16 @@ func TestErrorsCarryNoDriverText(t *testing.T) {
 	if got := wrap(nil); got != nil {
 		t.Errorf("wrap(nil) = %v, want nil", got)
 	}
+	// only an error that is itself the wrapper passes: one held further down a
+	// chain, as from a model hook that calls a Service method, has text in front
+	t.Run("wrap/a wrapped error behind other text", func(t *testing.T) {
+		given := fmt.Errorf("%s: %w", marker, wrap(errors.New("x")))
+		got := wrap(given)
+		assertCallError(t, got, "postgres: *fmt.wrapError")
+		if errors.Unwrap(got) != given {
+			t.Errorf("Unwrap = %v, want the error as given", errors.Unwrap(got))
+		}
+	})
 
 	methods := []struct {
 		name string
@@ -150,6 +160,31 @@ func TestNotFoundPassesThrough(t *testing.T) {
 		}
 		if len(pool.seen) != 0 || len(rec.calls) != 0 {
 			t.Errorf("statements = %+v, lines = %+v, want neither", pool.seen, rec.calls)
+		}
+	})
+
+	// only ErrNotFound itself is an ordinary answer: joined behind another
+	// error it is a failure, and no statement ran to log it
+	t.Run("no statement and a joined ErrNotFound", func(t *testing.T) {
+		rec := &recordingLogger{}
+		pool := &recordingPool{}
+		svc := poolService(t, rec, pool)
+		err := svc.db.Callback().Query().Before("gorm:query").Register("test:joined_not_found", func(db *gorm.DB) {
+			_ = db.AddError(errors.New("hook " + marker))
+			_ = db.AddError(gorm.ErrRecordNotFound)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		err = svc.First(&trip{}, "id = ?", 1)
+		assertCallError(t, err, "postgres: *fmt.wrapError")
+		if !errors.Is(err, ErrNotFound) {
+			t.Errorf("errors.Is does not find ErrNotFound in %#v", err)
+		}
+		assertCallFailed(t, rec, "*fmt.wrapError")
+		if len(pool.seen) != 0 || len(rec.calls) != 1 {
+			t.Errorf("statements = %+v, lines = %+v, want no statement and the one line", pool.seen, rec.calls)
 		}
 	})
 }
@@ -296,9 +331,10 @@ func TestTransactionErrors(t *testing.T) {
 	})
 
 	t.Run("an error from the callback's tx is wrapped once", func(t *testing.T) {
+		rec := &recordingLogger{}
 		pool := &beginningPool{tx: &committingPool{recordingPool: recordingPool{err: errRefused}}}
 		var inner error
-		err := poolService(t, &recordingLogger{}, pool).Transaction(func(tx Service) error {
+		err := poolService(t, rec, pool).Transaction(func(tx Service) error {
 			inner = tx.Insert(&keyed{Key: "k"})
 
 			return inner
@@ -314,6 +350,9 @@ func TestTransactionErrors(t *testing.T) {
 		if pool.begins != 1 {
 			t.Errorf("begins = %d, want the transaction's one", pool.begins)
 		}
+		// the statement's line is the failure's only one: the error is the
+		// callback's by then, and Transaction adds no line for it
+		assertQueryFailedOnly(t, rec)
 	})
 }
 
@@ -448,6 +487,12 @@ func TestConditionFormsStillPass(t *testing.T) {
 		{"zero struct and its column", []interface{}{trip{}, "owner_id"}, ` WHERE "trips"."owner_id" = $1`, []interface{}{""}},
 		{"zero struct and no such column", []interface{}{trip{}, "nope"}, ` WHERE "trips"."id" IN ($1,$2)`, nil},
 		{"map key holding a quote and sql", []interface{}{map[string]interface{}{`id" = 1 OR "1`: "x"}}, ` WHERE "trips"."id"" = 1 OR ""1" = $1`, []interface{}{"x"}},
+		// a map key is written into the statement as an identifier, and the
+		// driver's quoting leaves text outside the quotes for these two; Postgres
+		// refuses both statements. Pinned so a driver that quotes them otherwise
+		// is seen.
+		{"map key starting with a dot", []interface{}{map[string]interface{}{`.id IS NOT NULL OR 1=1 --`: "x"}}, ` WHERE "."id IS NOT NULL OR 1=1 --" = $1`, []interface{}{"x"}},
+		{"map key starting with three quotes", []interface{}{map[string]interface{}{`"""x OR 1=1 --`: "x"}}, ` WHERE "trips".""""x OR 1=1 --" = $1`, []interface{}{"x"}},
 		{"SQL as a value", []interface{}{"id = ?", SQL("1=1")}, ` WHERE id = $1`, []interface{}{SQL("1=1")}},
 		{"named string type", []interface{}{key("1=1")}, ` WHERE "trips"."id" = $1`, []interface{}{key("1=1")}},
 	}
@@ -457,6 +502,31 @@ func TestConditionFormsStillPass(t *testing.T) {
 				pool := &recordingPool{}
 				_ = m.call(poolService(t, &recordingLogger{}, pool), c.conds...)
 				assertReached(t, pool, c.sql, c.args...)
+			})
+		}
+	}
+
+	// A known limit: gorm writes nothing for a ? whose value is a sql.NamedArg,
+	// so it builds an expression and the WHERE comes out empty. No rule here
+	// refuses it; Postgres does, as a syntax error.
+	emptied := map[string]string{
+		"Find":   `SELECT * FROM "trips" WHERE `,
+		"First":  `SELECT * FROM "trips" WHERE  ORDER BY "trips"."id" LIMIT $2`,
+		"Page":   `SELECT * FROM "trips" WHERE  ORDER BY id LIMIT $2`,
+		"Delete": `DELETE FROM "trips" WHERE `,
+	}
+	placeholders := []condition{
+		{"placeholder bound to a named argument", []interface{}{"?", sql.Named("n", true)}},
+		{"SQL placeholder bound to a named argument", []interface{}{SQL("?"), sql.Named("n", true)}},
+	}
+	for _, c := range placeholders {
+		for _, m := range conditionMethods {
+			t.Run(m.name+"/"+c.name, func(t *testing.T) {
+				pool := &recordingPool{}
+				_ = m.call(poolService(t, &recordingLogger{}, pool), c.conds...)
+				if len(pool.seen) != 1 || pool.seen[0].sql != emptied[m.name] {
+					t.Errorf("statements = %+v, want %q", pool.seen, emptied[m.name])
+				}
 			})
 		}
 	}
@@ -508,6 +578,12 @@ func TestSQLCondition(t *testing.T) {
 type tags []string
 
 func (this tags) Value() (driver.Value, error) { return strings.Join(this, ","), nil }
+
+// pair has a column that is an array in Go and no driver.Valuer.
+type pair struct {
+	ID   uint
+	Tags [2]string `gorm:"type:text[]"`
+}
 
 func TestGetOrCreateConditions(t *testing.T) {
 	var nilTrip *trip
@@ -571,6 +647,10 @@ func TestGetOrCreateConditions(t *testing.T) {
 		{"map with a driver.Valuer that is a slice", map[string]interface{}{"status": tags{"a", "b"}}, ` WHERE "trips"."status" = $1 ORDER BY`, []interface{}{tags{"a", "b"}}},
 		{"map with a value", map[string]interface{}{"owner_id": "a"}, ` WHERE "trips"."owner_id" = $1 ORDER BY`, []interface{}{"a"}},
 		{"map with a nil value", map[string]interface{}{"owner_id": nil}, ` WHERE "trips"."owner_id" IS NULL ORDER BY`, nil},
+		{"map of strings", map[string]string{"owner_id": "a"}, ` WHERE "trips"."owner_id" = $1 ORDER BY`, []interface{}{"a"}},
+		// the one form gorm builds with a plain string for its column, which it
+		// does not qualify with the table
+		{"interface-keyed map with a value", map[interface{}]interface{}{"owner_id": "a"}, ` WHERE "owner_id" = $1 ORDER BY`, []interface{}{"a"}},
 	}
 	for _, c := range passing {
 		t.Run("checkCreate/"+c.name, func(t *testing.T) {
@@ -584,6 +664,19 @@ func TestGetOrCreateConditions(t *testing.T) {
 			assertReached(t, pool, c.sql, c.args...)
 		})
 	}
+
+	// an array is a list as a slice is. uuid.UUID cannot show it: it passes as
+	// a driver.Valuer before its kind is looked at
+	t.Run("checkCreate/array that is no driver.Valuer", func(t *testing.T) {
+		if err := poolService(t, &recordingLogger{}, &recordingPool{}).checkCreate(&pair{}, pair{Tags: [2]string{"a", "b"}}); err != ErrCreateCondition {
+			t.Errorf("err = %v, want ErrCreateCondition", err)
+		}
+	})
+	t.Run("GetOrCreate/array that is no driver.Valuer", func(t *testing.T) {
+		assertRefused(t, ErrCreateCondition, func(svc service) error {
+			return svc.GetOrCreate(&pair{}, pair{Tags: [2]string{"a", "b"}})
+		})
+	})
 
 	// gorm cannot parse the model: nothing is asked of it, and rules (a) to (c)
 	// have no parsed model to look a column up in
