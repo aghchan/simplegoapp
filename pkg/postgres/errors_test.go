@@ -99,6 +99,8 @@ func TestCode(t *testing.T) {
 		{"wrapped driver error", wrap(duplicate), "23505"},
 		{"wrapped plain error", wrap(errors.New("boom")), ""},
 		{"joined, the code only in the text", wrap(fmt.Errorf("%v; %w", duplicate, errors.New("conn closed"))), ""},
+		// wrap replaces the text, so only the bare join shows a Code that reads it
+		{"joined and not wrapped", fmt.Errorf("%v; %w", duplicate, errors.New("conn closed")), ""},
 		{"joined, the rollback has a code", wrap(fmt.Errorf("%v; %w", duplicate, codeError{"57P01"})), "57P01"},
 		{"nil", nil, ""},
 	}
