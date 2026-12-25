@@ -17,7 +17,7 @@
 ## Global Constraints
 
 **Branch and PR**
-- Work in the worktree `/home/user/sga-pgerrors-code`, on branch `claude/sleepy-babbage-yagb39-pgerrors-code`. This plan file is the first commit on top of the design's commit 7c33455, and it is the PR's only plan file.
+- Work in the worktree `/home/user/sga-pgerrors-code`, on branch `claude/sleepy-babbage-yagb39-pgerrors-code`. This plan file is the first commit on top of main at 600ec89, the merge of the design at revision 13, and it is the PR's only plan file.
 - Tasks 1-8 never push and never open a pull request. The controlling session does both in Task 9.
 - No file under `docs/superpowers/specs/` changes, and no plan file already on main changes.
 - The complete file list, 9 files:
@@ -67,13 +67,12 @@ Where the design leaves a choice open, or the code demanded one, this is the cal
 6. **The test model `trip` (querylog_test.go:227) gains fields, and stays the model of every fake-pool test.** Why: the design writes its cases as `Trip{OwnerID: …}` and `"trips.owner_id"`; one model keeps the tests readable against it. The existing tests assert on `FROM "trips"` and do not see the new columns. Cost if wrong: a second model and a rename in the tables.
 7. **`failingPool` gains an `err` field.** Its zero value answers as it does today; with `err` set it answers with that error itself. Why: E1 needs the pool to return a sentinel that `errors.Is` can find, through "the failing pool". Cost if wrong: E1 moves to another fake.
 8. **Cases beyond the design's lists.** The review record's declined test notes say "the plan may add them"; the others come from the trial run, where removing a rule left every listed case green.
-   - C1: `"id = ?"` with no value after it.
    - C2: a `postgres.SQL` in a value position, and a named string type as the first condition, each reaching the pool as a bound value.
-   - C3: `[]Trip{}`, `[]interface{}{}` as one condition, `struct{}{}`, and a zero struct followed by nil.
+   - C3: `[]Trip{}`, `[]interface{}{}` as one condition, `struct{}{}`, a zero struct followed by nil, and a white-space-only `postgres.SQL` followed by a value. The last pins "whatever follows" for white space: the design's own case with a value after it is `postgres.SQL("")`.
    - C5: a slice of one struct, a `json.RawMessage` map value and a nil `*sql.NullString` (refused); a map value that is a `driver.Valuer` and a slice of strings (passes). The last pins the `driver.Valuer` exemption: `uuid.UUID` alone cannot, because its elements are bytes and pass by the other exemption.
    - E4: the fake counts its begins. The fake hands the same transaction to every begin, so "went to the transaction's pool" alone would not notice a statement that began a transaction of its own.
    - N1: a failed statement and then a failed begin on one service, which pins that a mark ends with its call; and the returned text.
-   - N4: `GetOrCreate` on a model gorm cannot parse. No statement runs there, so it is the case that shows `GetOrCreate` adds no not-run line; the design's closed-port case cannot, because its statement fails and is logged.
+   - N4: `GetOrCreate` on a model gorm cannot parse. No statement runs there, so it is the case that shows `GetOrCreate` adds no not-run line; the design's closed-port case cannot, because its statement fails and is logged. C5's case on such a model pins the error and the absent panic, not the lines.
 9. **N1's unparsable model is `struct{ C chan int }`.** gorm's schema parser logs lines of its own for it, with the message `postgres`. That is why N1 counts lines by message.
 10. **In the two documents, the design's `\"` is written `"`.** Why: the backslash escapes a quote inside the design's own quoted text. Task 8 copies the text by command and re-wraps it; it is never retyped.
 11. **The tag is not part of this plan.** The design calls the change a minor release; tagging happens after the merge, outside the PR.
@@ -267,12 +266,12 @@ func (this service) built(model interface{}, conds []interface{}) (exprs []claus
 1. `conds == nil`, the caller wrote no condition: return `conds, nil`.
 2. `len(conds) == 0`, the caller spread a list that turned out empty: `ErrEmptyCondition`.
 3. The first element is a `string`: `ErrStringCondition` unless it holds a `?` and at least one more element follows.
-4. The first element is a `SQL`: it is converted to `string` in a copy of `conds`, whatever follows. Never write into the caller's slice. gorm type-asserts `string` (statement.go:293), so an unconverted `SQL` would be read as a key.
+4. The first element is a `SQL`: `ErrEmptyCondition` when its text is empty or only white space (`strings.TrimSpace` leaves nothing), whatever follows. Otherwise it is converted to `string` in a copy of `conds`, whatever follows. Never write into the caller's slice. gorm type-asserts `string` (statement.go:293), so an unconverted `SQL` would be read as a key. The empty test cannot be left to rule 6: from an empty string with one value after it gorm builds `"" = value` (statement.go:315-316), and from white space alone it builds a `WHERE` of that white space (:300-303).
 5. The first element is a nil pointer, by reflection: `ErrEmptyCondition`. This comes before rule 6 because `BuildCondition` calls `Value()` on a `driver.Valuer` before any nil test (statement.go:327-328), and panics on a nil `*sql.NullString`.
 6. Ask gorm what it would build: take `this.db.Session(&gorm.Session{}).Model(model).Statement`, call its `Parse(model)`, then `BuildCondition(conds[0], conds[1:]...)`. No expressions gives `ErrEmptyCondition`. When `Parse` fails, skip this rule: the call then fails in gorm as it would have.
 7. Otherwise return the conditions, converted or as given, and nil.
 
-Nothing is logged and no statement is run. Not caught, and not to be caught: a slice holding a nil pointer (`[]*Trip{nil}`) panics inside gorm in rule 6, as it does today in the call itself.
+Nothing is logged and no statement is run. Not caught, and not to be caught: a slice holding a nil pointer (`[]*Trip{nil}`) panics inside gorm (statement.go:445) in rule 6, as it does today in the call itself.
 
 - [ ] **Step 1: Extend the test model.** In `pkg/postgres/querylog_test.go`, add `"github.com/google/uuid"` to the import block, in the group with gorm, and replace the `trip` struct (lines 227-230) with (ruling 6):
 
@@ -380,12 +379,14 @@ type condition struct {
 var stringConditions = []condition{
 	{"sql alone", []interface{}{"1=1"}},
 	{"empty string", []interface{}{""}},
+	{"only spaces", []interface{}{"  "}},
+	{"placeholder with no value", []interface{}{"id = ?"}},
+	{"placeholder in a comment, no value", []interface{}{"1=1 --?"}},
 	{"numeric key", []interface{}{"10"}},
 	{"column and value", []interface{}{"a", "b"}},
 	{"three keys", []interface{}{"a", "b", "c"}},
 	{"sql with a space, then a key", []interface{}{"1=1 or 1 = 1 --", "b"}},
 	{"named argument", []interface{}{"name = @n", sql.Named("n", "x")}},
-	{"placeholder with no value", []interface{}{"id = ?"}},
 }
 
 // emptyConditions builds its list anew for each caller: checkConds must not
@@ -410,6 +411,10 @@ func emptyConditions() []condition {
 		{"nil *string", []interface{}{nilString}},
 		{"nil *sql.NullString", []interface{}{nilNullString}},
 		{"empty SQL", []interface{}{SQL("")}},
+		{"SQL of only spaces", []interface{}{SQL("  ")}},
+		{"SQL of a tab and a newline", []interface{}{SQL("\t\n")}},
+		{"empty SQL, then a value", []interface{}{SQL(""), "v"}},
+		{"SQL of only spaces, then a value", []interface{}{SQL("  "), "v"}},
 		{"empty []byte", []interface{}{[]byte{}}},
 		{"zero time", []interface{}{time.Time{}}},
 		{"pointer to a nil pointer", []interface{}{&nilTrip}},
@@ -509,9 +514,9 @@ func (this service) checkCreate(result, condition interface{}) error
 ```
 
 **Rules** (design, `checkConds`, Does, "`GetOrCreate` differs"). `checkCreate` returns nil or an error, in this order:
-1. The condition is a `string` or a `SQL`: `ErrEmptyCondition` when it is empty, `ErrCreateCondition` otherwise.
+1. The condition is a `string` or a `SQL`: `ErrEmptyCondition` when it is empty or only white space, by the test of Task 2's rule 4 (`strings.TrimSpace` leaves nothing), `ErrCreateCondition` otherwise. One test serves both paths, and here it covers a plain `string` too.
 2. The condition is a nil pointer, by reflection: `ErrEmptyCondition` (Task 2, rule 5).
-3. Ask gorm, with `result` as the model and the one condition (Task 2, rule 6). When `Parse` fails, return nil. No expressions gives `ErrEmptyCondition`.
+3. Ask gorm, with `result` as the model and the one condition (Task 2, rule 6). When `Parse` fails, return nil: rule 4's (a) to (c) are skipped with the question, since there is no parsed model to look a column up in, and the call fails in gorm as it would have. No expressions gives `ErrEmptyCondition`.
 4. Then `ErrCreateCondition` unless all three hold:
    - (a) the condition, after following pointers, is a struct or a map by reflection;
    - (b) every expression built is a `clause.Eq`, or a `clause.AndConditions` holding only those;
@@ -556,7 +561,9 @@ func TestGetOrCreateConditions(t *testing.T) {
 		{"json.RawMessage as a map value", map[string]interface{}{"hash": json.RawMessage("ab")}, ErrCreateCondition},
 		{"nil", nil, ErrEmptyCondition},
 		{"empty string", "", ErrEmptyCondition},
+		{"only spaces", "  ", ErrEmptyCondition},
 		{"empty SQL", SQL(""), ErrEmptyCondition},
+		{"SQL of only spaces", SQL("  "), ErrEmptyCondition},
 		{"zero struct", trip{}, ErrEmptyCondition},
 		{"typed nil struct pointer", nilTrip, ErrEmptyCondition},
 		{"nil *sql.NullString", nilNullString, ErrEmptyCondition},
@@ -593,6 +600,14 @@ func TestGetOrCreateConditions(t *testing.T) {
 			}
 		})
 	}
+
+	// gorm cannot parse the model: nothing is asked of it, and rules (a) to (c)
+	// have no parsed model to look a column up in
+	t.Run("checkCreate/struct on a model gorm cannot parse", func(t *testing.T) {
+		if err := poolService(t, &recordingLogger{}, &recordingPool{}).checkCreate(&unparsable{}, trip{OwnerID: "a"}); err != nil {
+			t.Errorf("err = %v, want none: the call is left to fail in gorm", err)
+		}
+	})
 }
 ```
 
@@ -600,7 +615,7 @@ func TestGetOrCreateConditions(t *testing.T) {
 
 - [ ] **Step 3: Add `ErrCreateCondition` and `checkCreate`** to `errors.go`, to the interface and rules above.
 
-- [ ] **Step 4: Run it again.** Same command. Expected: PASS, 31 subtests. Then the per-task command. Expected: `ok`.
+- [ ] **Step 4: Run it again.** Same command. Expected: PASS, 34 subtests. The case on a model gorm cannot parse is the one that fails when rule 3 does not return on a failed `Parse`: it then gets `ErrEmptyCondition` or `ErrCreateCondition` where nil is wanted. Then the per-task command. Expected: `ok`.
 
 - [ ] **Step 5: Commit** the two files: `feat: checkCreate holds GetOrCreate to equalities on the model's columns`.
 
@@ -661,7 +676,7 @@ func (failingPool) QueryRowContext(context.Context, string, ...interface{}) *sql
 }
 ```
 
-- [ ] **Step 2: Write the failing tests.** In `pkg/postgres/errors_test.go`, add `"reflect"` to the import block. Add the transaction fakes, the two test-only types and the method table. `beginningPool` and `committingPool` are the pools Tasks 5 and 6 use too; `keyed` is the model for every write that must succeed on a fake, since a model with a returned column is inserted with a query, which the fake cannot answer:
+- [ ] **Step 2: Write the failing tests.** In `pkg/postgres/errors_test.go`, add `"reflect"` to the import block. Add the transaction fakes, the two test-only types and the method table. `beginningPool` and `committingPool` are the pools Tasks 5 and 6 use too. Write them as given: `BeginTx` hands out a pointer, and `Commit` and `Rollback` have pointer receivers, because gorm's `Commit` asks `reflect.ValueOf(committer).IsNil()` of the pool (gorm finisher_api.go:717), which panics for a struct value (the design's round-13 builder note). `keyed` is the model for every write that must succeed on a fake, since a model with a returned column is inserted with a query, which the fake cannot answer:
 
 ```go
 // beginningPool is a pool gorm can begin on (its ConnPoolBeginner), and
@@ -907,21 +922,36 @@ func TestTransactionErrors(t *testing.T) {
 		})
 ```
 
-- [ ] **Step 3: Run them.** Run `gofmt -l pkg/postgres` first; expected: nothing. Then:
+  And at the end of the function, after the `checkCreate/struct on a model gorm cannot parse` subtest (C5's case on such a model: gorm's error comes back, wrapped, and nothing panics):
 
-```bash
-go test ./pkg/postgres -count=1 -run 'TestErrorsCarryNoDriverText|TestTransactionErrors|TestStringConditionRefused|TestSQLCondition|TestGetOrCreateConditions|TestConditionFormsStillPass'
+```go
+	t.Run("GetOrCreate/struct on a model gorm cannot parse", func(t *testing.T) {
+		pool := &recordingPool{}
+		err := poolService(t, &recordingLogger{}, pool).GetOrCreate(&unparsable{}, trip{OwnerID: "a"})
+		assertCallError(t, err, "postgres: *fmt.wrapError")
+		if len(pool.seen) != 0 {
+			t.Errorf("statements = %+v, want none: gorm cannot build one", pool.seen)
+		}
+	})
 ```
 
-  Expected: FAIL in five of the six.
+- [ ] **Step 3: Run them.** Run `gofmt -l pkg/postgres` first; expected: nothing. Then, as two commands:
+
+```bash
+go test ./pkg/postgres -count=1 -run 'TestErrorsCarryNoDriverText|TestTransactionErrors|TestStringConditionRefused|TestSQLCondition|TestConditionFormsStillPass'
+go test ./pkg/postgres -count=1 -run TestGetOrCreateConditions
+```
+
+  Expected from the first: FAIL in four of the five.
   - `TestErrorsCarryNoDriverText`: its seven method subtests, each `err is *errors.errorString, want *callError`.
   - `TestTransactionErrors/an_error_from_the_callback's_tx_is_wrapped_once`: the same message.
-  - `TestStringConditionRefused`: its 32 method subtests, for example `err = refused MARKER-3f9a, want postgres: a string condition must be SQL …`.
+  - `TestStringConditionRefused`: its 40 method subtests, for example `err = refused MARKER-3f9a, want postgres: a string condition must be SQL …`.
   - `TestSQLCondition`: its 8 method subtests; the text went to gorm as a key, `WHERE "trips"."id" = $1`.
-  - `TestGetOrCreateConditions`: `GetOrCreate/` subtests of the `refused` list.
   - `TestConditionFormsStillPass` passes already. It is the guard that the wiring breaks none of these forms.
 
-  `TestEmptyConditionRefused` is left out of the command on purpose: before the wiring its `Find/nil_*sql.NullString` case panics inside gorm (`value method database/sql.NullString.Value called using nil *NullString pointer`), which ends the whole run. That panic is today's behaviour, and Step 4 removes it.
+  Expected from the second: FAIL in the `GetOrCreate/` subtests of the `refused` list, down to `GetOrCreate/nil_*sql.NullString`, where the run ends in a panic inside gorm (`value method database/sql.NullString.Value called using nil *NullString pointer`). The subtests after it do not run; `GetOrCreate/struct_on_a_model_gorm_cannot_parse` is among them, and run by its own name it fails with `err is *fmt.wrapError, want *callError`.
+
+  `TestEmptyConditionRefused` is left out of both commands on purpose: before the wiring its `Find/nil_*sql.NullString` case panics the same way, which ends the whole run. `TestGetOrCreateConditions` has its own command for that reason. The panic is today's behaviour, and Step 4 removes it.
 
 - [ ] **Step 4: Wire the methods** in `service.go`, to the interface and rules above.
 
@@ -1486,7 +1516,7 @@ git checkout -- pkg/postgres/service_test.go
 - Modify: `docs/BEST_PRACTICES.md:624-629`
 
 **Interfaces:**
-- Consumes: the design's text, lines 87 and 98-102 of the design file.
+- Consumes: the design's text at revision 13, lines 87 and 98-102 of the design file. Edits 4 and 5 are the ones whose text changed after revision 10; the commands take whatever the lines hold.
 - Produces: the finished text of the branch.
 
 No test reads these files, so there is no red step. The design gives every sentence; the commands below copy them (ruling 10). Never retype or reword the text: a wording problem in it is a design revision.
@@ -1560,7 +1590,7 @@ grep -c 'is the exception' $B
 grep -c '\\"' $C $B
 ```
 
-  Expected: `6	6	docs/BEST_PRACTICES.md` and `35	16	pkg/postgres/CLAUDE.md` (another `fmt` may wrap differently; the counts below decide); six lines of `1`, one per design sentence found whole; `1` for the new phrase; `0` for the old phrases; `0` for the old rule; and `pkg/postgres/CLAUDE.md:0` and `docs/BEST_PRACTICES.md:0`, no backslash-quote left.
+  Expected: `6	6	docs/BEST_PRACTICES.md` and `37	16	pkg/postgres/CLAUDE.md` (another `fmt` may wrap differently; the counts below decide); six lines of `1`, one per design sentence found whole; `1` for the new phrase; `0` for the old phrases; `0` for the old rule; and `pkg/postgres/CLAUDE.md:0` and `docs/BEST_PRACTICES.md:0`, no backslash-quote left.
 
   Then read the diff once. Expected: six bullets changed, nothing else, and the bullets before and after each one still start with `- `.
 
@@ -1585,7 +1615,7 @@ go test ./... -count=1 -race
 
   Expected: the first line prints nothing, and neither does staticcheck; `make check-api` exits 0 and leaves `git status --short` empty; `go test` prints `ok` or `no test files` for every package.
 
-- [ ] **Step 2: The file list and the wrap.** `git diff --name-only 7c33455..HEAD | sort`. Expected: exactly these 9 lines.
+- [ ] **Step 2: The file list and the wrap.** `git diff --name-only 600ec89..HEAD | sort`. Expected: exactly these 9 lines.
 
 ```
 docs/BEST_PRACTICES.md
@@ -1599,7 +1629,7 @@ pkg/postgres/service.go
 pkg/postgres/service_test.go
 ```
 
-  `git log --no-merges 7c33455..HEAD --format=%B | grep -c '^Claude-Session: '` equals `git rev-list --no-merges --count 7c33455..HEAD`.
+  `git log --no-merges 600ec89..HEAD --format=%B | grep -c '^Claude-Session: '` equals `git rev-list --no-merges --count 600ec89..HEAD`.
 
   `grep -n ')\.Error\|return .*err' pkg/postgres/service.go`: read each hit. Expected: every gorm error passes through `wrap` before it is returned, or is the callback's own in `Transaction`, or belongs to `RunMigrations` and `connect`, which return none (Review Focus 1). `grep -rn 'jackc' --include=*.go pkg/postgres` prints nothing: pgx is not imported.
 
@@ -1608,11 +1638,14 @@ pkg/postgres/service_test.go
 | Behaviour removed | Must fail |
 |---|---|
 | `run` returns gorm's error without `wrap` | E1 `TestErrorsCarryNoDriverText`, E4, E5 |
-| `GetOrCreate` returns its error without `wrap` | E1 |
+| `GetOrCreate` returns its error without `wrap` | E1, C5 (`GetOrCreate/…cannot_parse`) |
 | `wrap` wraps `ErrNotFound` too | E3 `TestNotFoundPassesThrough` and its live case |
 | `wrap` passes anything `errors.Is(err, ErrNotFound)` | E3 (the joined case) |
 | `Code` falls back to the code in the text | E2 `TestCode` |
 | `checkConds` rule 3, the string rule | C1 `TestStringConditionRefused` |
+| `checkConds` rule 4, the empty and white-space test for a `SQL` | C3 (the two white-space cases, and the two with a value after) |
+| `checkConds` rule 4 tests for `""` alone, with no `strings.TrimSpace` | C3 (the white-space cases) |
+| `checkConds` rule 4 refuses an empty `SQL` only when nothing follows | C3 (`…then_a_value`) |
 | `checkConds` rule 4, the `SQL` conversion | C4 `TestSQLCondition` |
 | `checkConds` rule 4 writes into the caller's slice | C4 (`converted_in_a_copy`) |
 | `checkConds` rule 5, the nil pointer | C3 `TestEmptyConditionRefused` (a panic in gorm) |
@@ -1621,6 +1654,8 @@ pkg/postgres/service_test.go
 | `checkConds` rule 1: nil `conds` refused | C2 `TestConditionFormsStillPass` |
 | a failed `Parse` treated as nothing built | C2 (`…cannot_parse`), N1 |
 | `checkCreate` rule 1 for `SQL`; rule 2; rule 3's empty answer | C5 `TestGetOrCreateConditions` |
+| `checkCreate` rule 1 tests for `""` alone, for a `string` or for a `SQL` | C5 (`only_spaces`; `SQL_of_only_spaces`) |
+| `checkCreate` goes on to rule 4 after a failed `Parse`, or answers it as nothing built | C5 (`checkCreate/…cannot_parse`) |
 | `checkCreate` rule 4 (a), (b), each part of (c) | C5 |
 | `checkCreate` refuses bytes, or a `driver.Valuer` | C5, and C5's live case for bytes |
 | `Delete` skips `checkConds`; `GetOrCreate` skips `checkCreate` | C1 and C3; C5 |
@@ -1637,7 +1672,7 @@ pkg/postgres/service_test.go
 
 - [ ] **Step 4: The live output.** `go test ./pkg/postgres -count=1 -v -run 'TestDuplicateKeyCode|Live' 2>&1 | grep -E '^\s*(---|service_test)'`. Keep the output for the description: the design asks for E5's and for E3's and C5's live cases from a run against a live Postgres.
 
-- [ ] **Step 5: Put the branch on main.** The branch sits on the design's own commits. `git fetch origin main`; once main holds the design file, rebase onto it, so that the PR's diff holds no file under `docs/superpowers/specs/`: `git diff --name-only origin/main...HEAD | grep -c '^docs/superpowers/specs/'` prints `0`. Repeat Step 1 after the rebase. If main does not hold the design yet, wait for the design PR to merge before opening this one.
+- [ ] **Step 5: Keep the branch on main.** Main holds the design at revision 13 (600ec89), and the branch is rebased onto it. `git fetch origin main`; if main has moved, rebase onto it and repeat Step 1. The PR's diff holds no file under `docs/superpowers/specs/`: `git diff --name-only origin/main...HEAD | grep -c '^docs/superpowers/specs/'` prints `0`.
 
 - [ ] **Step 6: Run the review,** before the PR opens: `/code-review high` on the branch, as `plugins/standard/rules.md` line 13 says. Fix or answer each Important finding; a real one of the access-control, secret, personal-data or caller-input kind is fixed. After a fix, repeat Steps 1-3.
 
@@ -1663,8 +1698,8 @@ pkg/postgres/service_test.go
 | wrap | applied to the seven methods' results | 4 |
 | wrap | applied to `Transaction`'s begin and commit errors; not to a callback's error | 5, with E4 from 4 |
 | Code | the SQLSTATE by method, never by text; a joined error gives `""` or the rollback's code | 1 |
-| checkConds | nil passes, an empty spread is refused, the string rule, the `SQL` copy, the nil pointer, asking gorm, the skipped step on a failed `Parse` | 2 |
-| checkConds | `GetOrCreate`'s own rules: a `string` or `SQL` first, then the nil pointer and gorm, then (a), (b), (c) | 3 |
+| checkConds | nil passes, an empty spread is refused, the string rule, an empty or white-space-only `SQL` refused whatever follows, the `SQL` copy, the nil pointer, asking gorm, the skipped step on a failed `Parse` | 2 |
+| checkConds | `GetOrCreate`'s own rules: a `string` or `SQL` first, empty or only white space as `ErrEmptyCondition`; then the nil pointer and gorm; then (a), (b), (c), skipped with step 4 on a failed `Parse` | 3 |
 | checkConds | "returns the error before running anything, and otherwise passes gorm the returned slice"; Fails: nothing is logged | 4 |
 | The not-run line | `Transaction`: a failed begin, a failed commit | 5 |
 | The not-run line | the mark, `Trace` setting it, the six methods, not for `ErrNotFound`, not in `GetOrCreate`, at most one line | 6 |
@@ -1681,11 +1716,11 @@ pkg/postgres/service_test.go
 | E3 | `TestNotFoundPassesThrough`; `TestNotFoundPassesThroughLive` | 1 (identity, joined), 6 (the callback case), 7 (live) |
 | E4 | `TestTransactionErrors` | 4 |
 | E5 | `TestDuplicateKeyCode` | 7 |
-| C1 | `TestStringConditionRefused` | 2 (`checkConds/`), 4 (the four methods, pool and log) |
+| C1 | `TestStringConditionRefused`, the design's ten forms | 2 (`checkConds/`), 4 (the four methods, pool and log) |
 | C2 | `TestConditionFormsStillPass` | 2, 4 |
-| C3 | `TestEmptyConditionRefused` | 2, 4 |
+| C3 | `TestEmptyConditionRefused`, with the three `SQL` cases added after revision 10 | 2, 4 |
 | C4 | `TestSQLCondition` | 2, 4 |
-| C5 | `TestGetOrCreateConditions`; `TestGetOrCreateConditionsLive` | 3 (`checkCreate/`), 4 (`GetOrCreate/`), 7 (live) |
+| C5 | `TestGetOrCreateConditions`, with `"  "`, `postgres.SQL("  ")` and the model gorm cannot parse; `TestGetOrCreateConditionsLive` | 3 (`checkCreate/`), 4 (`GetOrCreate/`), 7 (live) |
 | N1 | `TestCallFailedLine`, replacing the write half of `TestDatabaseDownLogsTheKind` | 6 |
 | N2 | `TestBuiltButRefusedLogsOnce` | 6 |
 | N3 | `TestTransactionBeginAndCommitLog` | 5 |
@@ -1694,10 +1729,12 @@ pkg/postgres/service_test.go
 | "seen to fail with the behaviour removed, and the PR lists them" | Task 9 Step 3; Tasks 6 and 7 for the guards |
 | "the output of E5 and of E3's and C5's live cases" | Task 9 Step 4 |
 
-**Builder notes from the review record, each in its task.** N3's pool has `BeginTx`, `Commit` and `Rollback`, and its `SAVEPOINT` and `ROLLBACK TO SAVEPOINT` succeed (`beginningPool`, `committingPool`; Tasks 4 and 5). N4's failed commit uses a model with no returned column (`keyed`; Task 6). E4 uses N3's pool (Task 4). N1 counts lines by message (`assertCallFailed`; Tasks 5 and 6). A mark does not outlive its call (Task 6). The extra filterless shapes for C3 and the two extra forms for C2 are in the lists (Tasks 2 and 4).
+**Builder notes from the review record, each in its task.** N3's pool has `BeginTx`, `Commit` and `Rollback`, and its `SAVEPOINT` and `ROLLBACK TO SAVEPOINT` succeed (`beginningPool`, `committingPool`; Tasks 4 and 5). N4's failed commit uses a model with no returned column (`keyed`; Task 6). E4 uses N3's pool (Task 4). That pool is handed out as a pointer, and its `Commit` and `Rollback` have pointer receivers, as round 13's note asks (Task 4). N1 counts lines by message (`assertCallFailed`; Tasks 5 and 6). A mark does not outlive its call (Task 6). The extra filterless shapes for C3 and the two extra forms for C2 are in the lists (Tasks 2 and 4).
 
 **Names.** New in `errors.go`: `callError`, `wrap`, `Code`, `SQL`, `ErrStringCondition`, `ErrEmptyCondition`, `ErrCreateCondition`, `checkConds`, `checkCreate`, and the helper that asks gorm. In `service.go`: `run`. In `querylog.go`: `markKey`, `withMark`. Test fakes: `recordingPool`, `beginningPool`, `committingPool`, `failingPool` (changed); models `trip` (changed), `keyed`, `unparsable`, `hooked`, `createRecord`; types `key`, `tags`, `codeError`; helpers `poolService`, `downService`, `newTestServiceLogging`, `assertCallError`, `assertRefused`, `assertReached`, `assertCallFailed`, `assertQueryFailedOnly`, `countLines`.
 
 **Checked by a trial run on 2026-12-25,** in a scratch copy since deleted, against gorm v1.31.2, the postgres driver v1.6.0 and the live Postgres on :5434: the tests as given here, at the end of every task, with `-race`, and staticcheck clean at each; the failing output quoted in each red step; every row of Task 9's table; Task 8's commands and their output; the whole repository's `go test ./... -race` with the finished package; and the skip with the port closed. `make check-api`, the review, the rebase and the PR were not tried. The trial's implementation is not in this plan; where it found something the design does not say, it is a ruling or a rule above. The trial created the table `create_records` in the test database and dropped it again.
+
+**Brought up to the design's revision 13 on 2026-12-25.** The plan was written against revision 10. What revisions 11 to 13 changed is in Tasks 2, 3, 4, 8 and 9, in ruling 8's lists and in the tables above: white space counts as empty for a `SQL` in `checkConds` and for a `string` or `SQL` in `checkCreate`; an empty or white-space-only `SQL` is refused whatever follows it; `checkCreate` skips (a) to (c) when `Parse` fails; the new cases of C1, C3 and C5; the round-13 builder note on the fake pool; and the texts of package-notes edits 4 and 5, which Task 8 takes from the same design lines as before. Tasks 1, 5, 6 and 7 hold no rule or case that those revisions touch. Tried again in a scratch copy, since deleted, with an implementation that is not in this plan: the tests of Tasks 2 to 4 as given here, red and then green at each task, with `-race` and staticcheck; the rows of Task 9's table on rule 4 of `checkConds`, on rules 1 and 3 of `checkCreate` and on `GetOrCreate`'s `wrap`; and Task 8's commands and their output against the design file as it is now. That run found Task 4's red step ending in a panic that the plan did not name, in `GetOrCreate/nil_*sql.NullString`; the step now runs `TestGetOrCreateConditions` as its own command. Postgres on :5434 was not up for that run, so the live tests skipped and Task 7 was not tried again; nothing in it changed. Tasks 5 and 6 were not tried again either.
 
 **Not built here.** No tag (ruling 11). No change to `Controller.Problem`, `pkg/mongo`, `Page`'s `order`, or `GetOrCreate`'s two calls at once (the design's non-goals and its round-10 notes). No guard for a struct condition with some fields zero or for a spread of a nil list: the package notes warn about both.
