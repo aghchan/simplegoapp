@@ -585,6 +585,12 @@ type pair struct {
 	Tags [2]string `gorm:"type:text[]"`
 }
 
+// twice is a condition with two fields on one column.
+type twice struct {
+	First  string `gorm:"column:owner_id"`
+	Second string `gorm:"column:owner_id"`
+}
+
 func TestGetOrCreateConditions(t *testing.T) {
 	var nilTrip *trip
 	var nilNullString *sql.NullString
@@ -609,6 +615,13 @@ func TestGetOrCreateConditions(t *testing.T) {
 		{"table-qualified key", map[string]interface{}{"trips.owner_id": "a"}, ErrCreateCondition},
 		{"no such column", map[string]interface{}{"nope": "a"}, ErrCreateCondition},
 		{"one field named twice", map[string]interface{}{"owner_id": "a", "OwnerID": "b"}, ErrCreateCondition},
+		{"struct with two fields on one column", twice{First: "a", Second: "b"}, ErrCreateCondition},
+		// gorm finds the field under these names and writes them into the
+		// statement as given, where the table has no such column
+		{"Go field name as a key", map[string]interface{}{"OwnerID": "a"}, ErrCreateCondition},
+		{"Go field name in a map of strings", map[string]string{"OwnerID": "a"}, ErrCreateCondition},
+		{"Go field name in an interface-keyed map", map[interface{}]interface{}{"OwnerID": "a"}, ErrCreateCondition},
+		{"name the naming strategy turns into the column", map[string]interface{}{"OwnerId": "a"}, ErrCreateCondition},
 		{"[]byte as a map value", map[string]interface{}{"hash": []byte("ab")}, ErrCreateCondition},
 		{"json.RawMessage as a map value", map[string]interface{}{"hash": json.RawMessage("ab")}, ErrCreateCondition},
 		{"nil", nil, ErrEmptyCondition},

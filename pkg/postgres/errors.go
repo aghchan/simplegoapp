@@ -160,9 +160,8 @@ func (this service) checkCreate(result, condition interface{}) error {
 		return ErrCreateCondition
 	}
 
-	// Keyed by the field and not the name: gorm finds one field under its
-	// column and its Go name, and the second equality on it overwrites the
-	// first in the new row.
+	// A second equality on a field overwrites the first in the new row: a
+	// struct condition can map two of its fields to one column.
 	named := map[*schema.Field]bool{}
 	for _, expr := range exprs {
 		inner := []clause.Expression{expr}
@@ -186,8 +185,11 @@ func (this service) checkCreate(result, condition interface{}) error {
 				return ErrCreateCondition
 			}
 
+			// LookUpField also finds a field under its Go name, and gorm writes
+			// the name into the statement as given: a column the table does not
+			// have, so the name must be the column's own.
 			field := model.LookUpField(name)
-			if field == nil || named[field] || isList(eq.Value) {
+			if field == nil || field.DBName != name || named[field] || isList(eq.Value) {
 				return ErrCreateCondition
 			}
 			named[field] = true
