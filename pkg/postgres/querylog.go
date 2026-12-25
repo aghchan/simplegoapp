@@ -32,6 +32,18 @@ func newQueryLog(logger logger.Logger) queryLog {
 	return queryLog{logger: logger}
 }
 
+// markKey keys a call's "logged" mark in its context: the statement's context
+// is all gorm hands the logger that ties a Trace to the call behind it.
+type markKey struct{}
+
+// withMark returns ctx with a new mark, which Trace sets when it logs a failed
+// statement.
+func withMark(ctx context.Context) (context.Context, *bool) {
+	logged := new(bool)
+
+	return context.WithValue(ctx, markKey{}, logged), logged
+}
+
 func (this queryLog) LogMode(gormlogger.LogLevel) gormlogger.Interface {
 	return this
 }
@@ -50,7 +62,7 @@ func (this queryLog) Error(_ context.Context, format string, _ ...interface{}) {
 	this.logger.Error("postgres", "message", format)
 }
 
-func (this queryLog) Trace(_ context.Context, begin time.Time, fc func() (string, int64), err error) {
+func (this queryLog) Trace(ctx context.Context, begin time.Time, fc func() (string, int64), err error) {
 	elapsed := time.Since(begin)
 	failed := err != nil && !errors.Is(err, gorm.ErrRecordNotFound)
 	if !failed && elapsed <= slowQuery {
@@ -62,6 +74,10 @@ func (this queryLog) Trace(_ context.Context, begin time.Time, fc func() (string
 	kv := []interface{}{"sql", sql, "rows", rows, "ms", elapsed.Milliseconds()}
 	if failed {
 		this.logger.Error("postgres query failed", append(kv, "error", errorKind(err))...)
+		// gorm also traces statements no run started, which carry no mark
+		if logged, ok := ctx.Value(markKey{}).(*bool); ok {
+			*logged = true
+		}
 
 		return
 	}

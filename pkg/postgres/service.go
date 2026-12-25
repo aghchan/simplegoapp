@@ -150,10 +150,7 @@ func (this service) Transaction(fn func(tx Service) error) error {
 
 	// What is left is a failed begin or commit, which ran no statement and so
 	// reached no log line.
-	this.logger.Error(
-		"postgres call failed",
-		"error", errorKind(err),
-	)
+	this.logCallFailed(err)
 
 	return wrap(err)
 }
@@ -168,9 +165,25 @@ func (this service) RunMigrations(models []interface{}) {
 }
 
 // run is the one place a method's gorm call ends, so none can return the
-// driver's error unwrapped.
+// driver's error unwrapped, or fail with no line in the log.
 func (this service) run(call func(db *gorm.DB) *gorm.DB) error {
-	return wrap(call(this.db).Error)
+	// A fresh mark per call: one kept on the service or its db would let one
+	// call's failed statement silence the next call's line.
+	ctx, logged := withMark(this.db.Statement.Context)
+	err := call(this.db.WithContext(ctx)).Error
+	// gorm does not say whether it ran a statement, so the mark does
+	if err != nil && err != ErrNotFound && !*logged {
+		this.logCallFailed(err)
+	}
+
+	return wrap(err)
+}
+
+func (this service) logCallFailed(err error) {
+	this.logger.Error(
+		"postgres call failed",
+		"error", errorKind(err),
+	)
 }
 
 // gormConfig also sets two process-wide gorm variables, which gorm reads in

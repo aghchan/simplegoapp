@@ -131,6 +131,25 @@ func TestNotFoundPassesThrough(t *testing.T) {
 	if joined == ErrNotFound || !errors.Is(joined, ErrNotFound) {
 		t.Errorf("a joined ErrNotFound = %#v, want it wrapped and still matching ErrNotFound", joined)
 	}
+
+	t.Run("no statement and ErrNotFound", func(t *testing.T) {
+		rec := &recordingLogger{}
+		pool := &recordingPool{}
+		svc := poolService(t, rec, pool)
+		err := svc.db.Callback().Query().Before("gorm:query").Register("test:not_found", func(db *gorm.DB) {
+			_ = db.AddError(gorm.ErrRecordNotFound)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if err := svc.First(&trip{}, "id = ?", 1); err != ErrNotFound {
+			t.Errorf("First = %#v, want ErrNotFound itself", err)
+		}
+		if len(pool.seen) != 0 || len(rec.calls) != 0 {
+			t.Errorf("statements = %+v, lines = %+v, want neither", pool.seen, rec.calls)
+		}
+	})
 }
 
 // errRefused is what a fake pool answers with: a sentinel a test can find
