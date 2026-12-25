@@ -213,119 +213,141 @@ Panel: BLD, GOAL, QLT, SCL, INF, SEC, FUN. Why: a full design; it has no screen.
 
 Round 1:
 Pre-check: 19 found, 19 fixed
-- BLD-1, GOAL-1, QLT-1, SCL-1, FUN-1 (blocking): a `Delete` with no condition builds its SQL, so `queryLog` logs it and the not-run line never fires. Revised: the not-run line's Sources and Applies, N2, package-notes edit 2, and the Decisions entry.
-- SEC-1 (blocking): positional string keys still ran the first as SQL. Revised: goal 3, `checkConds` (a first string must hold a `?` and be followed by values), Security, the non-goals, package-notes edits 4 and 5, C1, C2.
-- GOAL-2 (blocking): goals 1 and 4 and the §8 rule were absolute against the design's own exceptions. Revised: goals 1 and 4, the success line, the logging rule.
-- GOAL-3 (blocking), QLT-6 (note): `Kind()` and the exported type serve no goal. Revised: `callError` is unexported with no `Kind()`; Decisions.
-- GOAL-4 (blocking), BLD-3 (note): pkg/postgres/CLAUDE.md:60-62 would stay false. Revised: package-notes edit 3.
-- BLD-2, GOAL-5, QLT-4, SCL-2, FUN-4 (note): `GetOrCreate` logged two lines. Revised: it is left out of the not-run line; N4; Decisions.
-- BLD-4 (note): the mark was not in Decisions. Revised: added.
-- GOAL-6 (note): the constraint name. Revised: a non-goal and a Decisions entry.
-- GOAL-7 (note): several string keys. Revised with SEC-1.
-- GOAL-8 (note): querylog.go missing from Delivery. Revised.
-- QLT-2, SEC-2 (note): the §8 rule overstated. Revised with GOAL-2.
-- QLT-3 (note): text matching does not keep working. Revised: Existing callers, Failure and rollback.
-- QLT-5 (note): gorm's error translation. Revised: Approaches.
-- SCL-3 (note): per-call cost. Revised: Scaling.
-- SCL-4 (note): one message under sampling. Revised: goal 4, Scaling, Decisions.
-- FUN-2 (note): no double gives an empty result. Revised: E3 split into a unit case and a live case; the section says what CI runs.
-- FUN-3 (note): duplicate key checked only by hand. Revised: E5.
-- Test note (INF): a local `SQLState()` type in E2. Added.
-- Test note (BLD, FUN): N3's fake pool with a failing commit. Added.
-- Test note (FUN): `errors.As` still reaches the driver's error. Added to E1.
-- Test note (FUN, SCL): an empty-slice `Insert` and an unconditioned `Delete` pin their line. Added to N2.
-- Test note (GOAL): a callback error quoting the marker comes back unchanged. Added to E4.
-- Test note (SEC): positional strings and a `[]string`. Added to C1 and C2.
-- Test note (BLD, QLT, SCL, GOAL): `GetOrCreate` whose find matches nothing and whose create cannot begin. Declined as written: it needs a pool that answers a read and fails a begin; N4's closed-port case holds the same rule (its own line, no not-run line).
+- BLD-1 a `Delete` with no condition builds its SQL, so `queryLog` logs it and the not-run line never fires: revised Fit with existing features, How we'll know it works, Decisions
+- GOAL-1 a `Delete` with no condition builds its SQL, so `queryLog` logs it and the not-run line never fires: revised Fit with existing features, How we'll know it works, Decisions
+- QLT-1 a `Delete` with no condition builds its SQL, so `queryLog` logs it and the not-run line never fires: revised Fit with existing features, How we'll know it works, Decisions
+- SCL-1 a `Delete` with no condition builds its SQL, so `queryLog` logs it and the not-run line never fires: revised Fit with existing features, How we'll know it works, Decisions
+- FUN-1 a `Delete` with no condition builds its SQL, so `queryLog` logs it and the not-run line never fires: revised Fit with existing features, How we'll know it works, Decisions
+- SEC-1 positional string keys still ran the first as SQL: revised Goals, non-goals, anti-goals, Fit with existing features, How we'll know it works, Security
+- GOAL-2 goals 1 and 4 and the §8 rule were absolute against the design's own exceptions: revised Why, Goals, non-goals, anti-goals, Fit with existing features
+- GOAL-3 `Kind()` and the exported type serve no goal: revised Fit with existing features, Decisions
+- QLT-6 `Kind()` and the exported type serve no goal: revised Fit with existing features, Decisions
+- GOAL-4 pkg/postgres/CLAUDE.md:60-62 would stay false: revised Fit with existing features
+- BLD-3 pkg/postgres/CLAUDE.md:60-62 would stay false: revised Fit with existing features
+- BLD-2 `GetOrCreate` logged two lines: revised Fit with existing features, How we'll know it works, Decisions
+- GOAL-5 `GetOrCreate` logged two lines: revised Fit with existing features, How we'll know it works, Decisions
+- QLT-4 `GetOrCreate` logged two lines: revised Fit with existing features, How we'll know it works, Decisions
+- SCL-2 `GetOrCreate` logged two lines: revised Fit with existing features, How we'll know it works, Decisions
+- FUN-4 `GetOrCreate` logged two lines: revised Fit with existing features, How we'll know it works, Decisions
+- BLD-4 the mark was not in Decisions: revised Decisions
+- GOAL-6 the constraint name: revised Goals, non-goals, anti-goals, Decisions
+- GOAL-7 several string keys: revised Goals, non-goals, anti-goals, Fit with existing features, How we'll know it works, Security
+- GOAL-8 querylog.go missing from Delivery: revised Delivery
+- QLT-2 the §8 rule overstated: revised Why, Goals, non-goals, anti-goals, Fit with existing features
+- SEC-2 the §8 rule overstated: revised Why, Goals, non-goals, anti-goals, Fit with existing features
+- QLT-3 text matching does not keep working: revised Fit with existing features, Failure and rollback
+- QLT-5 gorm's error translation: revised Approaches
+- SCL-3 per-call cost: revised Scaling
+- SCL-4 one message under sampling: revised Goals, non-goals, anti-goals, Decisions, Scaling
+- FUN-2 no double gives an empty result: revised How we'll know it works
+- FUN-3 duplicate key checked only by hand: revised How we'll know it works
+Test note: a local `SQLState()` type in E2: added How we will know it works
+Test note: N3's fake pool with a failing commit: added How we will know it works
+Test note: `errors.As` still reaches the driver's error: added E1
+Test note: an empty-slice `Insert` and an unconditioned `Delete` pin their line: added N2
+Test note: a callback error quoting the marker comes back unchanged: added E4
+Test note: positional strings and a `[]string`: added C1, C2
+Test note: `GetOrCreate` whose find matches nothing and whose create cannot begin: declined: it needs a pool that answers a read and fails a begin; N4's closed-port case holds the same rule (its own line, no not-run line)
 
 Round 2:
 Pre-check: 5 found, 5 fixed
-- SCL: clear on revision 2.
-- SEC-3 (blocking): an empty `[]string` of keys, a zero struct, an empty map or nil ran as no filter. Revised: `checkConds` refuses a condition with nothing in it (`ErrEmptyCondition`), goal 3, Security, package-notes edit 4, C3, Decisions.
-- GOAL-9 (blocking): goal 2 and its anti-goal were absolute against `Code` on a joined error. Revised: goal 2's exception, the anti-goal, package-notes edit 1.
-- BLD-5, QLT-7 (note): `Code` on a joined error can give the rollback's code. Revised: `Code` Does, Security, E2, Decisions.
-- SEC-4 (note): `wrap` let joined text through with `ErrNotFound` in the chain. Revised: identity and type assertion; E3; Decisions.
-- GOAL-10 (note): gorm's `"column", value` form is refused unlisted. Revised: `checkConds` Applies and Sources, C1, Decisions.
-- GOAL-11 (note): static conditions had no spelling. Revised: `postgres.SQL`, C4, package-notes edit 5, Decisions.
-- FUN-5 (note): C1 gave `GetOrCreate` argument lists it cannot take. Revised: C1, `checkConds` Applies, edit 5.
-- FUN-6 (note): the not-run line was tested for `Insert` only. Revised: N1 covers all six methods.
-- FUN-7 (note): `ErrNotFound`'s silence was proven only live. Revised: E3's callback case runs in CI, and its live output is asked for.
-- Test note (FUN): a sentinel and `errors.Is` in E1. Added.
-- Test note (FUN): `GetOrCreate`'s refusal writes no line. Added to C1.
-- Test note (BLD, QLT): a joined error whose rollback has a code. Added to E2.
-- Test note (BLD): `GetOrCreate` one-string cases. Added to C1.
-- Test note (SEC): empty and nil `[]string`; a joined `ErrNotFound`. Added as C3 and to E3.
-- Test note (GOAL): `Upsert` and `Delete` at a closed port; a read with no statement; a three-string case. Added to N1 and C1.
+SCL clear on revision 2.
+- SEC-3 an empty `[]string` of keys, a zero struct, an empty map or nil ran as no filter: revised Goals, non-goals, anti-goals, Fit with existing features, How we'll know it works, Decisions, Security
+- GOAL-9 goal 2 and its anti-goal were absolute against `Code` on a joined error: revised Goals, non-goals, anti-goals, Fit with existing features
+- BLD-5 `Code` on a joined error can give the rollback's code: revised Fit with existing features, How we'll know it works, Decisions, Security
+- QLT-7 `Code` on a joined error can give the rollback's code: revised Fit with existing features, How we'll know it works, Decisions, Security
+- SEC-4 `wrap` let joined text through with `ErrNotFound` in the chain: revised How we'll know it works, Decisions
+- GOAL-10 gorm's `"column", value` form is refused unlisted: revised Fit with existing features, How we'll know it works, Decisions
+- GOAL-11 static conditions had no spelling: revised Fit with existing features, How we'll know it works, Decisions
+- FUN-5 C1 gave `GetOrCreate` argument lists it cannot take: revised Fit with existing features, How we'll know it works
+- FUN-6 the not-run line was tested for `Insert` only: revised How we'll know it works
+- FUN-7 `ErrNotFound`'s silence was proven only live: revised How we'll know it works
+Test note: a sentinel and `errors.Is` in E1: added How we will know it works
+Test note: `GetOrCreate`'s refusal writes no line: added C1
+Test note: a joined error whose rollback has a code: added E2
+Test note: `GetOrCreate` one-string cases: added C1
+Test note: empty and nil `[]string`; a joined `ErrNotFound`: added C3, E3
+Test note: `Upsert` and `Delete` at a closed port; a read with no statement; a three-string case: added N1, C1
 
 Round 3:
 Pre-check: 7 found, 7 fixed
-- GOAL-12, SEC-5 (blocking): a typed nil pointer, `postgres.SQL("")`, a pointer to an empty slice and a slice of zero structs passed the empty check. Revised: `checkConds` step 3 decides by asking gorm what the condition builds; goal 3, Scaling, Security, C3, Decisions.
-- GOAL-13 (note): a zero struct followed by column names is a real filter. Revised: it passes, since gorm builds a filter from it; `checkConds` Applies, C2.
-- GOAL-14 (note): Why did not name the empty-condition hole. Revised: Why.
-- Test note (GOAL, SEC): the typed nil, `SQL("")`, `&[]string{}`, `[]Trip{{}}` cases without a panic. Added to C3.
-- Test note (GOAL): `Trip{}, "owner_id"`. Added to C2.
+- GOAL-12 a typed nil pointer, `postgres.SQL("")`, a pointer to an empty slice and a slice of zero structs passed the empty check: revised Goals, non-goals, anti-goals, Fit with existing features, How we'll know it works, Decisions, Scaling, Security
+- SEC-5 a typed nil pointer, `postgres.SQL("")`, a pointer to an empty slice and a slice of zero structs passed the empty check: revised Goals, non-goals, anti-goals, Fit with existing features, How we'll know it works, Decisions, Scaling, Security
+- GOAL-13 a zero struct followed by column names is a real filter: revised Fit with existing features, How we'll know it works
+- GOAL-14 Why did not name the empty-condition hole: revised Why
+Test note: the typed nil, `SQL("")`, `&[]string{}`, `[]Trip{{}}` cases without a panic: added C3
+Test note: `Trip{}, "owner_id"`: added C2
 
 Round 4:
 Pre-check: 4 found, 4 fixed
-- GOAL, SEC: clear on revision 4.
-- SEC-6 (note): an empty spread of conditions reads every row. Revised: a non-nil empty `conds` is refused; the nil spread is listed as open and documented; C2, C3.
-- SEC-7 (note): a nil pointer to a `driver.Valuer` type panicked in the outcome check. Revised: a nil-pointer step before it; `[]*Trip{nil}` stated as panicking as today.
-- Test note (SEC): `*sql.NullString`, `sql.NullString{}`, a nil `*string`, the empty spread. Added to C3 and C2. `[]*Trip{nil}`: declined, since the design leaves gorm's panic as it is.
+GOAL, SEC clear on revision 4.
+- SEC-6 an empty spread of conditions reads every row: revised How we'll know it works
+- SEC-7 a nil pointer to a `driver.Valuer` type panicked in the outcome check: revised Fit with existing features
+Test note: `*sql.NullString`, `sql.NullString{}`, a nil `*string`, the empty spread: added C3, C2
 
 Round 5:
 Pre-check: 2 found, 2 fixed
-- Closing sweep on revision 5: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear. Its notes were revised, so another closing sweep is owed.
-- BLD-6 (note): the callback pass-through was not in Decisions. Revised: added.
-- BLD-7 (note): `GetOrCreate` with a `SQL` inserts a row that ignores the condition. Revised: `GetOrCreate` refuses a `SQL`; `checkConds` Applies, edit 5, C4, Decisions.
-- GOAL-15 (note): goal 3 did not state the spreads. Revised: goal 3 and a non-goal.
-- GOAL-16, FUN-8 (note): errors from an app's model hook were not placed. Revised: goal 1, Failure and rollback, package-notes edit 1, Decisions.
-- QLT-8 (note): `logTypeOnly` already logs by type on page requests. Revised: Why, Other parts, approach 2.
-- QLT-9 (note): `pkg/mongo`'s empty-filter refusal. Revised: Duplication.
-- SCL-5 (note): the extra build grows with the values. Revised: Scaling.
-- Test note (GOAL): a missing comma in C3; `Trip{}, "nope"`. Fixed; added to C2.
-- Test note (FUN): name C4's methods; a default transaction's failed commit. Added to C4 and N4.
-- Test note (BLD): E3's callback order; N2's pool. Added.
+Closing sweep on revision 5: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear. Its notes were revised, so another closing sweep is owed.
+- BLD-6 the callback pass-through was not in Decisions: revised Decisions
+- BLD-7 `GetOrCreate` with a `SQL` inserts a row that ignores the condition: revised Fit with existing features, How we'll know it works, Decisions
+- GOAL-15 goal 3 did not state the spreads: revised Goals, non-goals, anti-goals
+- GOAL-16 errors from an app's model hook were not placed: revised Goals, non-goals, anti-goals, Fit with existing features, Decisions, Failure and rollback
+- FUN-8 errors from an app's model hook were not placed: revised Goals, non-goals, anti-goals, Fit with existing features, Decisions, Failure and rollback
+- QLT-8 `logTypeOnly` already logs by type on page requests: revised Why
+- QLT-9 `pkg/mongo`'s empty-filter refusal: revised Fit with existing features
+- SCL-5 the extra build grows with the values: revised Scaling
+Test note: a missing comma in C3; `Trip{}, "nope"`: added C2
+Test note: name C4's methods; a default transaction's failed commit: added C4, N4
+Test note: E3's callback order; N2's pool: added How we will know it works
 
 Round 6:
 Pre-check: 5 found, 5 fixed
-- Closing sweep on revision 6: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear. Its notes were revised, so another closing sweep is owed.
-- BLD-8, GOAL-17, QLT-10 (note): `GetOrCreate` still passed a number, a key list and a map holding a list, each of which inserts a row that does not match. Revised: `GetOrCreate` takes only what gorm builds from equalities (`ErrCreateCondition`); goal 3, `checkConds`, edit 5, C5, Decisions.
-- BLD-9 (note): C3 and `checkConds` disagreed on `GetOrCreate(postgres.SQL(""))`. Revised: `GetOrCreate`'s cases moved to C5, where it gives `ErrEmptyCondition`.
-- SCL-6 (note): the per-call cost left out `checkConds`' session and a map holding a list. Revised: `checkConds` Bounds, Scaling.
-- Test note (FUN): a model with no returned column for the failed commit; N3's pool for E4; a hook error; a tx-bound statement goes to the transaction's pool. Added to N4, E4, N5.
-- Test note (BLD): a nested `Transaction` whose callback errors. Added to N3.
-- Test note (GOAL, QLT): `GetOrCreate` with a number, a key list and a map holding a list; which methods C2 runs. Added as C5 and to C2.
+Closing sweep on revision 6: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear. Its notes were revised, so another closing sweep is owed.
+- BLD-8 `GetOrCreate` still passed a number, a key list and a map holding a list, each of which inserts a row that does not match: revised Goals, non-goals, anti-goals, Fit with existing features, How we'll know it works, Decisions
+- GOAL-17 `GetOrCreate` still passed a number, a key list and a map holding a list, each of which inserts a row that does not match: revised Goals, non-goals, anti-goals, Fit with existing features, How we'll know it works, Decisions
+- QLT-10 `GetOrCreate` still passed a number, a key list and a map holding a list, each of which inserts a row that does not match: revised Goals, non-goals, anti-goals, Fit with existing features, How we'll know it works, Decisions
+- BLD-9 C3 and `checkConds` disagreed on `GetOrCreate(postgres.SQL(""))`: revised How we'll know it works
+- SCL-6 the per-call cost left out `checkConds`' session and a map holding a list: revised Fit with existing features, Scaling
+Test note: a model with no returned column for the failed commit; N3's pool for E4; a hook error; a tx-bound statement goes to the transaction's pool: added N4, E4, N5
+Test note: a nested `Transaction` whose callback errors: added N3
+Test note: `GetOrCreate` with a number, a key list and a map holding a list; which methods C2 runs: added C5, C2
 
 Round 7:
 Pre-check: 3 found, 3 fixed
-- Closing sweep on revision 7: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear. One note was revised, so another closing sweep is owed.
-- BLD-10, GOAL-18, QLT-11, FUN-9 (note): the equality rule still passed a list of structs, a table-qualified map key and a `map[interface{}]interface{}` holding a list, each inserting a row that does not match. Revised: `GetOrCreate` also requires one struct or map, each column found on the model and named once, and no list value; goal 3, `checkConds` Does, Applies and Sources, edit 5, C5, Decisions.
-- Test note (BLD, GOAL, FUN): a slice of two structs and a table-qualified key in `GetOrCreate`. Added to C5.
-- Test note (FUN): C2's result for `Trip{}, "nope"` as `ErrEmptyCondition`. Declined: gorm builds a `clause.IN` from it (the author's third probe), so it is not empty; C2 already holds that it never runs without a `WHERE`.
+Closing sweep on revision 7: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear. One note was revised, so another closing sweep is owed.
+- BLD-10 the equality rule still passed a list of structs, a table-qualified map key and a `map[interface{}]interface{}` holding a list, each inserting a row that does not match: revised Goals, non-goals, anti-goals, Fit with existing features, How we'll know it works, Decisions
+- GOAL-18 the equality rule still passed a list of structs, a table-qualified map key and a `map[interface{}]interface{}` holding a list, each inserting a row that does not match: revised Goals, non-goals, anti-goals, Fit with existing features, How we'll know it works, Decisions
+- QLT-11 the equality rule still passed a list of structs, a table-qualified map key and a `map[interface{}]interface{}` holding a list, each inserting a row that does not match: revised Goals, non-goals, anti-goals, Fit with existing features, How we'll know it works, Decisions
+- FUN-9 the equality rule still passed a list of structs, a table-qualified map key and a `map[interface{}]interface{}` holding a list, each inserting a row that does not match: revised Goals, non-goals, anti-goals, Fit with existing features, How we'll know it works, Decisions
+Test note: a slice of two structs and a table-qualified key in `GetOrCreate`: added C5
+Test note: C2's result for `Trip{}, "nope"` as `ErrEmptyCondition`: declined: gorm builds a `clause.IN` from it (the author's third probe), so it is not empty; C2 already holds that it never runs without a `WHERE`
 
 Round 8:
 Pre-check: 2 found, 2 fixed
-- Closing sweep on revision 8: QLT, SCL, INF, SEC, FUN clear; BLD and GOAL challenged.
-- GOAL-19 (blocking), BLD-12 (note): the no-list rule refused a column whose own type is an array or a named slice, such as `uuid.UUID`. Fixed: a slice or array value is refused only when it is neither a `driver.Valuer` nor bytes; `checkConds` Does, Applies and Sources, edit 5, C5.
-- BLD-11 (blocking): `GetOrCreate(postgres.SQL(""))` gave `ErrCreateCondition` under the steps and `ErrEmptyCondition` under C5. Fixed: `GetOrCreate` decides a `string` or `SQL` condition first, empty as `ErrEmptyCondition`; `checkConds` Does.
-- QLT-12 (note): edit 2 dropped the sentence on a default transaction's failed commit. Revised: kept in edit 2.
-- Test note (GOAL, SEC): `uuid.UUID` in `GetOrCreate`. Added to C5.
-- Test note (SEC): more empty shapes; a map key holding SQL. Added to C3 and C2.
-- Test note (FUN): a miss that inserts the condition's values; N1 counts by message. Added to C5 (live) and N1.
+Closing sweep on revision 8: QLT, SCL, INF, SEC, FUN clear; BLD and GOAL challenged.
+- GOAL-19 the no-list rule refused a column whose own type is an array or a named slice, such as `uuid.UUID`: revised Fit with existing features, How we'll know it works
+- BLD-12 the no-list rule refused a column whose own type is an array or a named slice, such as `uuid.UUID`: revised Fit with existing features, How we'll know it works
+- BLD-11 `GetOrCreate(postgres.SQL(""))` gave `ErrCreateCondition` under the steps and `ErrEmptyCondition` under C5: revised Fit with existing features
+- QLT-12 edit 2 dropped the sentence on a default transaction's failed commit: revised Fit with existing features
+Test note: `uuid.UUID` in `GetOrCreate`: added C5
+Test note: more empty shapes; a map key holding SQL: added C3, C2
+Test note: a miss that inserts the condition's values; N1 counts by message: added C5, N1
 
 Round 9:
 Pre-check: 1 found, 1 fixed
-- Re-check on revision 9: BLD and GOAL clear; BLD-11 and GOAL-19 closed.
-- BLD-13, GOAL-20 (note): a `[]byte` or `json.RawMessage` as a `map[string]interface{}` value is refused by rule (b), where the text said it passes. Revised: `checkConds` Does, Applies and Sources, edit 5, C5.
-- Test note (BLD, GOAL): the `[]byte` map case, and the live `[]byte` case as a struct. Added to C5.
+Re-check on revision 9: BLD and GOAL clear; BLD-11 and GOAL-19 closed.
+- BLD-13 a `[]byte` or `json.RawMessage` as a `map[string]interface{}` value is refused by rule (b), where the text said it passes: revised Fit with existing features, How we'll know it works
+- GOAL-20 a `[]byte` or `json.RawMessage` as a `map[string]interface{}` value is refused by rule (b), where the text said it passes: revised Fit with existing features, How we'll know it works
+Test note: the `[]byte` map case, and the live `[]byte` case as a struct: added C5
 
 Round 10:
 Pre-check: 3 found, 3 fixed
-- Closing sweep on revision 10: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear.
-- SCL-7 (note): `GetOrCreate` is a find and then a create with no guard, so two calls at once can both insert. noted: it is today's behaviour and no goal here covers it; a unique index is the guard, and saying so in the package notes is queued for a later revision.
-- QLT-13 (note): `checkConds`' signature cannot tell a `GetOrCreate` call from a `Find` call. noted: the behaviour of both is fully stated; a mode argument or a second function is the builder's choice, and the builder lens found either behaves the same.
-- GOAL-21 (note): a nil for a field that cannot hold nil, a zero value for a column with a default, and a read-only column pass `GetOrCreate`'s rules and still insert a row that does not match. noted: goal 3 holds as worded, it is today's behaviour and needs such a model; documenting or refusing them is queued for a later revision.
-- Test note (SEC): more filterless shapes for C3; a `postgres.SQL` in a value position and a named string type for C2. Declined in the design: C3 and C2 already hold the rule each would pin; the plan may add them as cases.
-- Test note (FUN): a mark that outlives its call; N1 asserting the returned text; N3's nested pool answering `SAVEPOINT`. Declined in the design: each is a case or a fixture detail of N1, N3 and N4 as written; the plan carries them.
+Closing sweep on revision 10: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear.
+- SCL-7 `GetOrCreate` is a find and then a create with no guard, so two calls at once can both insert: noted: it is today's behaviour and no goal here covers it; a unique index is the guard, and saying so in the package notes is queued for a later revision
+- QLT-13 `checkConds`' signature cannot tell a `GetOrCreate` call from a `Find` call: noted: the behaviour of both is fully stated; a mode argument or a second function is the builder's choice, and the builder lens found either behaves the same
+- GOAL-21 a nil for a field that cannot hold nil, a zero value for a column with a default, and a read-only column pass `GetOrCreate`'s rules and still insert a row that does not match: noted: goal 3 holds as worded, it is today's behaviour and needs such a model; documenting or refusing them is queued for a later revision
+Test note: more filterless shapes for C3; a `postgres.SQL` in a value position and a named string type for C2: declined: C3 and C2 already hold the rule each would pin; the plan may add them as cases
+Test note: a mark that outlives its call; N1 asserting the returned text; N3's nested pool answering `SAVEPOINT`: declined: each is a case or a fixture detail of N1, N3 and N4 as written; the plan carries them
+- Patrol GOAL-1 Round challenge lines lack a required closing: revised Design review
 
 Quorum: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear on revision 10
