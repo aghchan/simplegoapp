@@ -1,7 +1,7 @@
 # Postgres errors and conditions
 
 - Size: full
-- Status: in review
+- Status: approved 2026-12-25
 - From: docs/superpowers/specs/2026-12-24-postgres-query-log-design.md, Delivery ("Later designs, before thetraveler stores callers' data") and its first, second and fourth non-goals.
 
 Citations of `gorm` are to `gorm.io/gorm@v1.31.2` and of `driver` to `gorm.io/driver/postgres@v1.6.0`, the versions in go.mod:24-25; of `pgconn` to `github.com/jackc/pgx/v5@v5.10.0/pgconn` (go.mod:75). Other paths are this repository at 5e1ebaf.
@@ -371,3 +371,7 @@ Closing sweep on revision 12: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear; the pre-
 
 Round 13:
 Pre-check: 3 found, 3 fixed
+- GOAL-22 "What we're building" and "Why" do not name the problem ErrCreateCondition solves: noted: goal 3 states the stricter rule, so the PR can be judged done; the mismatched-row insert it prevents is named in checkConds (Applies) and in Decisions, and revising two more sections would owe a fourth closing sweep for no change in behaviour
+Test note: N3 and E4's fake transaction pool needs pointer receivers for Commit and Rollback and a pointer from BeginTx (gorm finisher_api.go:717): declined: it is how the fake is written, not a case; it goes to the plan as a builder note
+Closing sweep on revision 13: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear.
+Quorum: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear on revision 13
