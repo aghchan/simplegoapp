@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"database/sql/driver"
 	"errors"
 	"reflect"
 	"strings"
@@ -21,6 +22,10 @@ var ErrStringCondition = errors.New("postgres: a string condition must be SQL wi
 // ErrEmptyCondition is returned for a condition gorm would build no filter
 // from.
 var ErrEmptyCondition = errors.New("postgres: a condition with nothing in it would match every row")
+
+// ErrCreateCondition is returned by GetOrCreate for a condition that is not
+// equalities on the model's own columns, each with one value.
+var ErrCreateCondition = errors.New("postgres: GetOrCreate takes a struct or a map of column to value")
 
 // callError is what a Service method returns for a driver or gorm failure. Its
 // text is the error's kind alone: a driver's message quotes the caller's
@@ -112,6 +117,84 @@ func (this service) checkConds(model interface{}, conds []interface{}) ([]interf
 	return conds, nil
 }
 
+// checkCreate returns the error that refuses GetOrCreate's condition, or nil.
+// On a miss gorm fills the new row only from equalities on the model's own
+// fields, so any other condition inserts a row that does not match it, again
+// on every call.
+func (this service) checkCreate(result, condition interface{}) error {
+	text, isText := condition.(string)
+	if declared, ok := condition.(SQL); ok {
+		text, isText = string(declared), true
+	}
+	if isText {
+		if strings.TrimSpace(text) == "" {
+			return ErrEmptyCondition
+		}
+
+		return ErrCreateCondition
+	}
+
+	// Before gorm is asked, as in checkConds: it would panic on a nil
+	// *sql.NullString.
+	if isNilPointer(condition) {
+		return ErrEmptyCondition
+	}
+
+	// A model gorm cannot parse has no fields to look a column up in, and fails
+	// in the call itself.
+	exprs, model, parsed := this.built(result, []interface{}{condition})
+	if !parsed {
+		return nil
+	}
+	if len(exprs) == 0 {
+		return ErrEmptyCondition
+	}
+
+	shape := reflect.ValueOf(condition)
+	for shape.Kind() == reflect.Ptr {
+		shape = shape.Elem()
+	}
+	if shape.Kind() != reflect.Struct && shape.Kind() != reflect.Map {
+		return ErrCreateCondition
+	}
+
+	// Keyed by the field and not the name: gorm finds one field under its
+	// column and its Go name, and the second equality on it overwrites the
+	// first in the new row.
+	named := map[*schema.Field]bool{}
+	for _, expr := range exprs {
+		inner := []clause.Expression{expr}
+		if and, ok := expr.(clause.AndConditions); ok {
+			inner = and.Exprs
+		}
+
+		for _, expr := range inner {
+			eq, ok := expr.(clause.Eq)
+			if !ok {
+				return ErrCreateCondition
+			}
+
+			var name string
+			switch column := eq.Column.(type) {
+			case clause.Column:
+				name = column.Name
+			case string:
+				name = column
+			default:
+				return ErrCreateCondition
+			}
+
+			field := model.LookUpField(name)
+			if field == nil || named[field] || isList(eq.Value) {
+				return ErrCreateCondition
+			}
+			named[field] = true
+		}
+	}
+
+	return nil
+}
+
 // built asks gorm what it would build from conds, on a statement that is
 // thrown away, so no SQL is run. The last result is false when gorm cannot
 // parse the model.
@@ -128,4 +211,19 @@ func isNilPointer(value interface{}) bool {
 	reflected := reflect.ValueOf(value)
 
 	return reflected.Kind() == reflect.Ptr && reflected.IsNil()
+}
+
+// isList reports whether gorm would write value as a list and not bind it as
+// one value: an equality on a list is an IN, which fills no field of a new row.
+func isList(value interface{}) bool {
+	if _, ok := value.(driver.Valuer); ok {
+		return false
+	}
+
+	reflected := reflect.ValueOf(value)
+	if reflected.Kind() != reflect.Slice && reflected.Kind() != reflect.Array {
+		return false
+	}
+
+	return reflected.Type().Elem() != reflect.TypeOf(byte(0))
 }

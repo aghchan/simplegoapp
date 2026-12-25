@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
@@ -279,6 +281,89 @@ func TestSQLCondition(t *testing.T) {
 		}
 		if given[0] != SQL("name = @n") {
 			t.Errorf("the caller's slice now holds %#v", given[0])
+		}
+	})
+}
+
+// tags is a column type of its own that is a slice in Go: one value to the
+// database, through its Valuer.
+type tags []string
+
+func (this tags) Value() (driver.Value, error) { return strings.Join(this, ","), nil }
+
+func TestGetOrCreateConditions(t *testing.T) {
+	var nilTrip *trip
+	var nilNullString *sql.NullString
+	id := uuid.MustParse("7d0f1f0a-3c58-4b3e-9a51-0c6f6f1f2a77")
+	owner := map[string]interface{}{"owner_id": "a"}
+
+	refused := []struct {
+		name string
+		cond interface{}
+		want error
+	}{
+		{"sql string", "1=1", ErrCreateCondition},
+		{"numeric string", "10", ErrCreateCondition},
+		{"SQL", SQL("a = 1"), ErrCreateCondition},
+		{"number", 10, ErrCreateCondition},
+		{"list of keys", []string{"a"}, ErrCreateCondition},
+		{"map holding a list", map[string]interface{}{"owner_id": []string{"a", "b"}}, ErrCreateCondition},
+		{"interface-keyed map holding a list", map[interface{}]interface{}{"owner_id": []string{"a", "b"}}, ErrCreateCondition},
+		{"slice of two structs", []trip{{OwnerID: "a"}, {OwnerID: "b"}}, ErrCreateCondition},
+		{"slice of one struct", []trip{{OwnerID: "a"}}, ErrCreateCondition},
+		{"pointer to a map", &owner, ErrCreateCondition},
+		{"table-qualified key", map[string]interface{}{"trips.owner_id": "a"}, ErrCreateCondition},
+		{"no such column", map[string]interface{}{"nope": "a"}, ErrCreateCondition},
+		{"one field named twice", map[string]interface{}{"owner_id": "a", "OwnerID": "b"}, ErrCreateCondition},
+		{"[]byte as a map value", map[string]interface{}{"hash": []byte("ab")}, ErrCreateCondition},
+		{"json.RawMessage as a map value", map[string]interface{}{"hash": json.RawMessage("ab")}, ErrCreateCondition},
+		{"nil", nil, ErrEmptyCondition},
+		{"empty string", "", ErrEmptyCondition},
+		{"only spaces", "  ", ErrEmptyCondition},
+		{"empty SQL", SQL(""), ErrEmptyCondition},
+		{"SQL of only spaces", SQL("  "), ErrEmptyCondition},
+		{"zero struct", trip{}, ErrEmptyCondition},
+		{"typed nil struct pointer", nilTrip, ErrEmptyCondition},
+		{"nil *sql.NullString", nilNullString, ErrEmptyCondition},
+		{"empty map", map[string]interface{}{}, ErrEmptyCondition},
+	}
+	for _, c := range refused {
+		t.Run("checkCreate/"+c.name, func(t *testing.T) {
+			if err := poolService(t, &recordingLogger{}, &recordingPool{}).checkCreate(&trip{}, c.cond); err != c.want {
+				t.Errorf("err = %v, want %v", err, c.want)
+			}
+		})
+	}
+
+	passing := []struct {
+		name string
+		cond interface{}
+		sql  string
+		args []interface{}
+	}{
+		{"struct with one value", trip{OwnerID: "a"}, ` WHERE "trips"."owner_id" = $1 ORDER BY`, []interface{}{"a"}},
+		{"struct with two values", trip{OwnerID: "a", Status: "open"}, ` WHERE "trips"."owner_id" = $1 AND "trips"."status" = $2 ORDER BY`, []interface{}{"a", "open"}},
+		{"pointer to a struct", &trip{OwnerID: "a"}, ` WHERE "trips"."owner_id" = $1 ORDER BY`, []interface{}{"a"}},
+		{"struct with a []byte field", trip{Hash: []byte("ab")}, ` WHERE "trips"."hash" = $1 ORDER BY`, []interface{}{[]byte("ab")}},
+		{"struct with a uuid.UUID", trip{Ref: id}, ` WHERE "trips"."ref" = $1 ORDER BY`, []interface{}{id}},
+		{"map with a uuid.UUID", map[string]interface{}{"ref": id}, ` WHERE "trips"."ref" = $1 ORDER BY`, []interface{}{id}},
+		{"map with a driver.Valuer that is a slice", map[string]interface{}{"status": tags{"a", "b"}}, ` WHERE "trips"."status" = $1 ORDER BY`, []interface{}{tags{"a", "b"}}},
+		{"map with a value", map[string]interface{}{"owner_id": "a"}, ` WHERE "trips"."owner_id" = $1 ORDER BY`, []interface{}{"a"}},
+		{"map with a nil value", map[string]interface{}{"owner_id": nil}, ` WHERE "trips"."owner_id" IS NULL ORDER BY`, nil},
+	}
+	for _, c := range passing {
+		t.Run("checkCreate/"+c.name, func(t *testing.T) {
+			if err := poolService(t, &recordingLogger{}, &recordingPool{}).checkCreate(&trip{}, c.cond); err != nil {
+				t.Errorf("err = %v, want none", err)
+			}
+		})
+	}
+
+	// gorm cannot parse the model: nothing is asked of it, and rules (a) to (c)
+	// have no parsed model to look a column up in
+	t.Run("checkCreate/struct on a model gorm cannot parse", func(t *testing.T) {
+		if err := poolService(t, &recordingLogger{}, &recordingPool{}).checkCreate(&unparsable{}, trip{OwnerID: "a"}); err != nil {
+			t.Errorf("err = %v, want none: the call is left to fail in gorm", err)
 		}
 	})
 }
