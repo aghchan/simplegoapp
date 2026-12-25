@@ -133,9 +133,29 @@ func (this service) Page(models interface{}, order string, limit int, conds ...i
 // Transaction runs fn atomically; use fn's tx-bound Service inside the
 // callback. Nested calls run in savepoints (mongo forbids nesting).
 func (this service) Transaction(fn func(tx Service) error) error {
-	return this.db.Transaction(func(txDB *gorm.DB) error {
-		return fn(&service{logger: this.logger, db: txDB})
+	var fnErr error
+	err := this.db.Transaction(func(txDB *gorm.DB) error {
+		fnErr = fn(&service{logger: this.logger, db: txDB})
+
+		return fnErr
 	})
+	if err == nil {
+		return nil
+	}
+	// The callback's error is the caller's own: they compare it with == and
+	// wrote its text, so it is neither wrapped nor logged.
+	if fnErr != nil {
+		return err
+	}
+
+	// What is left is a failed begin or commit, which ran no statement and so
+	// reached no log line.
+	this.logger.Error(
+		"postgres call failed",
+		"error", errorKind(err),
+	)
+
+	return wrap(err)
 }
 
 func (this service) RunMigrations(models []interface{}) {

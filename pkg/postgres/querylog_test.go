@@ -351,3 +351,87 @@ func TestDatabaseDownLogsTheKind(t *testing.T) {
 		t.Errorf("calls = %+v, want none: the begin failed before any statement", rec.calls)
 	}
 }
+
+func countLines(rec *recordingLogger, msg string) int {
+	n := 0
+	for _, call := range rec.calls {
+		if call.msg == msg {
+			n++
+		}
+	}
+
+	return n
+}
+
+// assertCallFailed checks rec holds one `postgres call failed` line, counted
+// by message since gorm's parser logs lines of its own, carrying kind alone.
+func assertCallFailed(t *testing.T, rec *recordingLogger, kind string) {
+	t.Helper()
+	if n := countLines(rec, "postgres call failed"); n != 1 {
+		t.Fatalf("calls = %+v, want one `postgres call failed`", rec.calls)
+	}
+	for _, call := range rec.calls {
+		if call.msg != "postgres call failed" {
+			continue
+		}
+		if call.level != "error" || len(call.kv) != 2 || call.kv[0] != "error" || call.kv[1] != kind {
+			t.Errorf("line = %+v, want an error line with the kind %q alone", call, kind)
+		}
+	}
+	if n := countLines(rec, "postgres query failed"); n != 0 {
+		t.Errorf("calls = %+v, want no `postgres query failed`", rec.calls)
+	}
+}
+
+func TestTransactionBeginAndCommitLog(t *testing.T) {
+	t.Run("a begin that fails", func(t *testing.T) {
+		rec := &recordingLogger{}
+		ran := false
+		err := poolService(t, rec, &beginningPool{beginErr: errors.New("begin " + marker)}).Transaction(func(Service) error {
+			ran = true
+
+			return nil
+		})
+		assertCallError(t, err, "postgres: *errors.errorString")
+		assertCallFailed(t, rec, "*errors.errorString")
+		if ran || len(rec.calls) != 1 {
+			t.Errorf("ran = %v, calls = %+v, want no callback and the one line", ran, rec.calls)
+		}
+	})
+
+	t.Run("a commit that fails", func(t *testing.T) {
+		rec := &recordingLogger{}
+		pool := &beginningPool{tx: &committingPool{commitErr: errors.New("commit " + marker)}}
+		err := poolService(t, rec, pool).Transaction(func(Service) error { return nil })
+		assertCallError(t, err, "postgres: *errors.errorString")
+		assertCallFailed(t, rec, "*errors.errorString")
+		if len(rec.calls) != 1 {
+			t.Errorf("calls = %+v, want the one line", rec.calls)
+		}
+	})
+
+	given := errors.New("callback " + marker)
+	t.Run("a callback error", func(t *testing.T) {
+		rec := &recordingLogger{}
+		err := poolService(t, rec, &beginningPool{tx: &committingPool{}}).Transaction(func(Service) error { return given })
+		if err != given || len(rec.calls) != 0 {
+			t.Errorf("err = %#v, calls = %+v, want the callback's error and no line", err, rec.calls)
+		}
+	})
+
+	// the transaction's pool answers SAVEPOINT and ROLLBACK TO SAVEPOINT; a
+	// refusal of either would log a failed statement of its own
+	t.Run("a callback error in a nested transaction", func(t *testing.T) {
+		rec := &recordingLogger{}
+		pool := &beginningPool{tx: &committingPool{}}
+		err := poolService(t, rec, pool).Transaction(func(tx Service) error {
+			return tx.Transaction(func(Service) error { return given })
+		})
+		if err != given || len(rec.calls) != 0 {
+			t.Errorf("err = %#v, calls = %+v, want the callback's error and no line", err, rec.calls)
+		}
+		if len(pool.tx.seen) != 2 || !strings.HasPrefix(pool.tx.seen[0].sql, "SAVEPOINT ") || !strings.HasPrefix(pool.tx.seen[1].sql, "ROLLBACK TO SAVEPOINT ") {
+			t.Errorf("statements = %+v, want the savepoint and its rollback", pool.tx.seen)
+		}
+	})
+}
