@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +19,43 @@ const (
 	testLat = 38.7223
 	testLon = -9.1393
 )
+
+const (
+	// guard bounds every wait for something that must happen. It is below
+	// GetBytes's 10s on purpose: a call that loses its cancel still returns
+	// at the client's own cut.
+	guard = 5 * time.Second
+	// settle is how long a test sleeps before it checks that something has
+	// not happened.
+	settle = 50 * time.Millisecond
+	// markerName is a place name no log line or error may hold.
+	markerName = "Zzyzx-MARKER-7f3a"
+)
+
+// statusCases is every non-200 status a test answers with, and the sentinel
+// it maps to.
+var statusCases = []struct {
+	code int
+	want error
+}{
+	{429, ErrRateLimited},
+	{500, ErrUnavailable},
+	{502, ErrUnavailable},
+	{503, ErrUnavailable},
+	{599, ErrUnavailable},
+	{400, ErrBadResponse},
+	{401, ErrBadResponse},
+	{403, ErrBadResponse},
+	{404, ErrBadResponse},
+	{499, ErrBadResponse},
+	{301, ErrBadResponse},
+	{302, ErrBadResponse},
+	{304, ErrBadResponse},
+	{307, ErrBadResponse},
+	{201, ErrBadResponse},
+	{204, ErrBadResponse},
+	{600, ErrBadResponse},
+}
 
 // testNow is the clock every fake's service reads. On it, today (UTC) is
 // 2026-11-27 and today + 14 is 2026-12-11.
@@ -80,16 +119,26 @@ type request struct {
 type fake struct {
 	t      *testing.T
 	server *httptest.Server
+	// arrived holds one token per request received and not yet counted by
+	// waitArrived.
+	arrived chan struct{}
 
 	mu       sync.Mutex
 	requests []request
+	handlers map[string]http.HandlerFunc
+	inFlight int
+	high     int
 }
 
 func newFake(t *testing.T) *fake {
 	t.Helper()
 	t.Setenv("ENV", "")
 
-	f := &fake{t: t}
+	f := &fake{
+		t:        t,
+		arrived:  make(chan struct{}, 4096),
+		handlers: map[string]http.HandlerFunc{},
+	}
 	f.server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.server.Close)
 
@@ -97,15 +146,33 @@ func newFake(t *testing.T) *fake {
 }
 
 func (this *fake) serve(w http.ResponseWriter, r *http.Request) {
-	this.mu.Lock()
-	this.requests = append(this.requests, request{
-		kind:  strings.TrimPrefix(r.URL.Path, "/v1/"),
-		query: r.URL.Query(),
-	})
-	this.mu.Unlock()
+	kind := strings.TrimPrefix(r.URL.Path, "/v1/")
 
-	this.t.Errorf("fake: no answer for %s?%s", r.URL.Path, r.URL.RawQuery)
-	w.WriteHeader(http.StatusNotFound)
+	this.mu.Lock()
+	this.requests = append(this.requests, request{kind: kind, query: r.URL.Query()})
+	this.inFlight++
+	if this.inFlight > this.high {
+		this.high = this.inFlight
+	}
+	handler := this.handlers[kind]
+	this.mu.Unlock()
+	this.arrived <- struct{}{}
+
+	// The count drops before the handler's return lets a buffered response
+	// go, so a request the client sends after this answer is never counted
+	// beside it.
+	defer func() {
+		this.mu.Lock()
+		this.inFlight--
+		this.mu.Unlock()
+	}()
+
+	if handler == nil {
+		this.t.Errorf("fake: no answer for %s?%s", r.URL.Path, r.URL.RawQuery)
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	handler(w, r)
 }
 
 // service returns a service whose three URLs are the fake's and whose clock
@@ -121,10 +188,111 @@ func (this *fake) service(log logger.Logger) *service {
 	return s
 }
 
+// handle replaces the answer for one kind: forecast, archive or search.
+func (this *fake) handle(kind string, h http.HandlerFunc) {
+	this.mu.Lock()
+	defer this.mu.Unlock()
+
+	this.handlers[kind] = h
+}
+
+// search makes search requests answer testdata/<file>.
+func (this *fake) search(file string) {
+	this.handle("search", func(w http.ResponseWriter, r *http.Request) {
+		this.file(w, file)
+	})
+}
+
+// file writes testdata/<name> as a 200. A missing file fails the test. It
+// runs on a handler's goroutine, so it reports with Errorf, never Fatalf.
+func (this *fake) file(w http.ResponseWriter, name string) {
+	body, err := os.ReadFile(filepath.Join("testdata", filepath.FromSlash(name)))
+	if err != nil {
+		this.t.Errorf("fake: %v", err)
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(body)
+}
+
 // total is the number of requests received, of every kind.
 func (this *fake) total() int {
 	this.mu.Lock()
 	defer this.mu.Unlock()
 
 	return len(this.requests)
+}
+
+// seen is the queries of one kind's requests, in arrival order.
+func (this *fake) seen(kind string) []url.Values {
+	this.mu.Lock()
+	defer this.mu.Unlock()
+
+	var queries []url.Values
+	for _, r := range this.requests {
+		if r.kind == kind {
+			queries = append(queries, r.query)
+		}
+	}
+
+	return queries
+}
+
+// waitArrived waits for n more arrivals, of any kind: n requests that no
+// earlier waitArrived counted. It fails the test after guard. Call it from the
+// test's own goroutine.
+func (this *fake) waitArrived(n int) {
+	this.t.Helper()
+
+	timeout := time.After(guard)
+	for i := 0; i < n; i++ {
+		select {
+		case <-this.arrived:
+		case <-timeout:
+			this.t.Fatalf("%d of %d requests arrived", i, n)
+		}
+	}
+}
+
+// highWater is the most requests the server has held at once.
+func (this *fake) highWater() int {
+	this.mu.Lock()
+	defer this.mu.Unlock()
+
+	return this.high
+}
+
+// fixture reads testdata/<name>. Call it from the test's own goroutine.
+func fixture(t *testing.T, name string) []byte {
+	t.Helper()
+
+	body, err := os.ReadFile(filepath.Join("testdata", filepath.FromSlash(name)))
+	if err != nil {
+		t.Fatalf("fixture: %v", err)
+	}
+
+	return body
+}
+
+// blockUntilGone is a handler that answers nothing and returns when its
+// request's context ends.
+func blockUntilGone(w http.ResponseWriter, r *http.Request) {
+	<-r.Context().Done()
+}
+
+// await returns the next value on ch, and fails the test when none comes
+// within guard. Call it from the test's own goroutine.
+func await[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+
+	var value T
+	select {
+	case value = <-ch:
+	case <-time.After(guard):
+		t.Fatalf("%s: nothing within %v", what, guard)
+	}
+
+	return value
 }

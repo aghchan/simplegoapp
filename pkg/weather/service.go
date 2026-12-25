@@ -119,14 +119,6 @@ func readURL(config map[string]interface{}, key, fallback string) string {
 	return value
 }
 
-func (this *service) FindPlace(ctx context.Context, name string) ([]Place, error) {
-	if pagectx.Guard(ctx) != nil {
-		return nil, ErrFromPage
-	}
-
-	return nil, ErrUnavailable
-}
-
 func (this *service) Days(ctx context.Context, latitude, longitude float64, from, to string) ([]Day, error) {
 	if pagectx.Guard(ctx) != nil {
 		return nil, ErrFromPage
