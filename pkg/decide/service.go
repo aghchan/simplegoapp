@@ -103,6 +103,38 @@ func (this *service) Decide(ctx context.Context, req Request) (Result, error) {
 		return Result{}, ErrInvalid
 	}
 
+	result, status, err := this.attempt(ctx, body, req.Questions)
+
+	// From the request onward every outcome logs one line. It holds the
+	// status alone of what the provider sent, and the error's fixed text.
+	questions := slices.Sorted(maps.Keys(req.Questions))
+	if err != nil {
+		this.logger.Error(
+			"decide failed",
+			"model", this.model,
+			"questions", questions,
+			"status", status,
+			"duration_ms", time.Since(start).Milliseconds(),
+			"error", err.Error(),
+		)
+
+		return Result{}, err
+	}
+
+	this.logger.Info(
+		"decide",
+		"model", this.model,
+		"questions", questions,
+		"cost_usd", result.CostUSD,
+		"duration_ms", time.Since(start).Milliseconds(),
+	)
+
+	return result, nil
+}
+
+// attempt sends the request once. status is the status that came back, 0
+// when none did. Its error is one of this package's sentinels.
+func (this *service) attempt(ctx context.Context, body []byte, questions map[string]Question) (result Result, status int, err error) {
 	// PostBytes adds no Content-Type of its own.
 	header := pkghttp.Header{}
 	header.Set("Authorization", "Bearer "+this.apiKey)
@@ -111,24 +143,19 @@ func (this *service) Decide(ctx context.Context, req Request) (Result, error) {
 	// A PostBytes error holds the URL, so it is never returned or logged.
 	status, _, respBody, err := pkghttp.PostBytes(ctx, this.baseURL, header, body, maxResponse)
 	if err != nil {
-		return Result{}, ErrUnavailable
+		// A response past maxResponse is a bad response. ErrTooLarge is for
+		// the caller's state, and pkghttp's error of that name is another.
+		if errors.Is(err, pkghttp.ErrTooLarge) {
+			return Result{}, status, ErrBadResponse
+		}
+
+		return Result{}, status, ErrUnavailable
 	}
 	if status != http.StatusOK {
-		return Result{}, ErrBadResponse
+		return Result{}, status, ErrBadResponse
 	}
 
-	result, err := decodeResponse(respBody, req.Questions)
-	if err != nil {
-		return Result{}, err
-	}
+	result, err = decodeResponse(respBody, questions)
 
-	this.logger.Info(
-		"decide",
-		"model", this.model,
-		"questions", slices.Sorted(maps.Keys(req.Questions)),
-		"cost_usd", result.CostUSD,
-		"duration_ms", time.Since(start).Milliseconds(),
-	)
-
-	return result, nil
+	return result, status, err
 }
