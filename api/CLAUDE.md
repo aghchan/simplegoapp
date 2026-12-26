@@ -18,6 +18,6 @@
   limit clamp in app/controller/orders/).
 - Breaking changes: new `v2/` directory beside `v1/`; published versions are
   immutable.
-- `/health`, websocket routes, pages (`app.Page`, see app/page/CLAUDE.md)
-  and the web sign-in callback `/auth/web/callback` are deliberately
-  out-of-contract.
+- `/health`, websocket routes, pages (`app.Page`, see app/page/CLAUDE.md),
+  the framework's own routes under `/auth/` and the web app (`app.WebApp`)
+  are deliberately out-of-contract.
