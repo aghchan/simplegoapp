@@ -210,7 +210,7 @@ func (this callbackRun) startWebSession(w http.ResponseWriter, who account) bool
 		this.logger.Error("auth: session not started", "error", err.Error(), "request_id", this.id)
 		return false
 	}
-	setSessionCookie(w, id)
+	this.setSessionCookie(w, id)
 	return true
 }
 

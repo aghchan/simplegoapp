@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -265,18 +264,18 @@ func TestS15Google(t *testing.T) {
 			bed.clock.Advance(webIdle)
 			return []string{cookie}
 		}},
-		{"an unknown id", 1, func(*testing.T, *sessionBed) []string {
-			return []string{strings.Repeat("A", 43)}
+		{"an unknown id", 1, func(_ *testing.T, bed *sessionBed) []string {
+			return []string{bed.svc.checkedValue(kindWeb, make([]byte, 32))}
 		}},
 		{"a phone's session", 1, func(t *testing.T, bed *sessionBed) []string {
 			id, _, err := bed.svc.startSession(bed.db, testSubject, testEmail, "app")
 			if err != nil {
 				t.Fatal(err)
 			}
-			return []string{base64.RawURLEncoding.EncodeToString(id)}
+			return []string{bed.svc.checkedValue(kindWeb, id)}
 		}},
 		{"a malformed cookie", 0, func(t *testing.T, bed *sessionBed) []string {
-			return []string{bed.signIn(t, testSubject, testEmail)[:42]}
+			return []string{bed.signIn(t, testSubject, testEmail)[:63]}
 		}},
 		{"two cookies", 0, func(t *testing.T, bed *sessionBed) []string {
 			cookie := bed.signIn(t, testSubject, testEmail)
@@ -323,7 +322,7 @@ func TestS16Off(t *testing.T) {
 	fake := newFakeWorkOS(t)
 	s, log, _, db := newSessionService(t, fake.url())
 	id, _ := start(t, s, testSubject)
-	cookie := base64.RawURLEncoding.EncodeToString(id)
+	cookie := s.checkedValue(kindWeb, id)
 	db.Reset()
 
 	t.Run("a session cookie", func(t *testing.T) {

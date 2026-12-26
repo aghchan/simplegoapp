@@ -80,6 +80,7 @@ func start(t *testing.T, s *service, subject string) ([]byte, Session) {
 	}
 	leak := &s.logger.(*recordingLogger).leak
 	leak.session(id, row)
+	leak.secret(s.checkedValue(kindWeb, id), "Set-Cookie")
 	leak.secret(subject)
 	leak.secret(email)
 	return id, row
@@ -362,6 +363,9 @@ func (this *sessionBed) finishAt(t *testing.T, h http.Handler, flow startedFlow)
 	rec := this.sendTo(t, h, this.callback(flow, returnQuery(flow.state, flow.code)))
 	if value := sessionValue(rec); value != "" {
 		this.secret(value, "Set-Cookie")
+		if id, ok := this.svc.checkedID(kindWeb, value); ok {
+			this.secret(base64.RawURLEncoding.EncodeToString(id), "Set-Cookie")
+		}
 	}
 	return rec
 }
@@ -408,10 +412,12 @@ func (this *sessionBed) signIn(t *testing.T, subject, email string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	value := this.svc.checkedValue(kindWeb, id)
 	this.leak.session(id, row)
+	this.secret(value, "Set-Cookie")
 	this.secret(subject, "/auth/session", "/guarded")
 	this.secret(email, "/auth/session", "/guarded")
-	return base64.RawURLEncoding.EncodeToString(id)
+	return value
 }
 
 // connectorToken is a valid connector token for subject.
