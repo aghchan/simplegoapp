@@ -62,6 +62,9 @@ type callback struct {
 }
 
 func (this *callback) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if this.webSessions {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	// The contexts keep the request's values, the page mark among them, but
 	// not its cancellation: a browser that leaves after WorkOS consumed the
 	// code must not cut SignedIn off.
@@ -76,6 +79,11 @@ func (this *callback) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		this.logger.Error("auth: web sign-in returned an unsafe path", "request_id", run.id)
 		path = "/"
 	}
+	seeOther(w, path)
+}
+
+// seeOther answers 303 to path, a path on this site.
+func seeOther(w http.ResponseWriter, path string) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	// Set directly: http.Redirect would clean the path and add a body.
 	w.Header().Set("Location", path)
@@ -91,13 +99,16 @@ type callbackRun struct {
 }
 
 // end runs the callback's steps in the design's order and returns the path
-// the app chose.
+// the browser goes to next: the app's choice for a page's flow, the start's
+// return path or the sign-in screen for the web app's own.
 func (this callbackRun) end(w http.ResponseWriter, r *http.Request) string {
 	f, reason := this.readFlow(r)
 	if reason != "" {
 		this.logger.Info("auth: web sign-in flow cookie refused", "reason", reason, "request_id", this.id)
 		clearFlowCookie(w)
-		return this.failed(FailExpired, "")
+		// No flow says whose this was. An app with no result has only the
+		// web app's.
+		return this.fail(this.result == nil, FailExpired, "")
 	}
 
 	// A return that does not prove it belongs to this browser leaves the
@@ -107,33 +118,62 @@ func (this callbackRun) end(w http.ResponseWriter, r *http.Request) string {
 	want := base64.RawURLEncoding.EncodeToString(f.state[:])
 	if len(states) != 1 || len(states[0]) != stateLength || subtle.ConstantTimeCompare([]byte(states[0]), []byte(want)) != 1 {
 		this.logger.Info("auth: web sign-in state does not match", "request_id", this.id)
-		return this.failed(FailExpired, "")
+		return this.fail(f.web, FailExpired, "")
 	}
 
 	clearFlowCookie(w)
 	if errs, ok := query["error"]; ok {
 		this.logger.Info("auth: web sign-in denied", "error", loggedError(errs[0]), "request_id", this.id)
-		return this.failed(FailDenied, f.data)
+		return this.fail(f.web, FailDenied, f.data)
 	}
 
 	codes := query["code"]
 	if len(codes) != 1 || len(codes[0]) < 1 || len(codes[0]) > maxCode {
 		this.logger.Info("auth: web sign-in return has no usable code", "request_id", this.id)
-		return this.failed(FailExpired, f.data)
+		return this.fail(f.web, FailExpired, f.data)
 	}
 
 	ctx, cancel := context.WithDeadline(this.base, this.start.Add(this.deadlines.exchange))
-	subject, failure := this.exchange(ctx, codes[0], base64.RawURLEncoding.EncodeToString(f.verifier[:]))
+	who, failure := this.exchange(ctx, codes[0], base64.RawURLEncoding.EncodeToString(f.verifier[:]))
 	cancel()
 	if failure != "" {
-		return this.failed(failure, f.data)
+		return this.fail(f.web, failure, f.data)
 	}
 
-	path, ok := this.signedIn(Identity{Subject: subject}, f.data)
+	if f.web {
+		if !this.startWebSession(w, who) {
+			return this.fail(true, FailUnavailable, f.data)
+		}
+		return f.data
+	}
+
+	path, ok := this.signedIn(Identity{Subject: who.subject}, f.data)
 	if !ok {
 		return this.failed(FailUnavailable, f.data)
 	}
 	return path
+}
+
+// fail returns where a flow that ended with reason goes: the sign-in screen
+// for the web app's own, with data as its return path, else the path the app's
+// Failed chooses.
+func (this callbackRun) fail(web bool, reason FailReason, data string) string {
+	if web {
+		return signInPath(string(reason), data)
+	}
+	return this.failed(reason, data)
+}
+
+// startWebSession starts a session for who and sets its cookie. It reports
+// false, with no cookie set, when the session did not start.
+func (this callbackRun) startWebSession(w http.ResponseWriter, who account) bool {
+	id, _, err := this.startSession(this.db, who.subject, who.email, kindWeb)
+	if err != nil {
+		this.logger.Error("auth: session not started", "error", err.Error(), "request_id", this.id)
+		return false
+	}
+	setSessionCookie(w, id)
+	return true
 }
 
 // readFlow opens the request's flow cookie. The reason is "" on success,
@@ -171,26 +211,31 @@ type exchangeRequest struct {
 	CodeVerifier string `json:"code_verifier"`
 }
 
-// exchangeAnswer holds the one field read from WorkOS's answer: the tokens
-// and the profile are never decoded.
+// exchangeAnswer holds the fields read from WorkOS's answer: the tokens and the
+// rest of the profile are never decoded. Email is kept raw, so that one of
+// another type does not fail the sign-in.
 type exchangeAnswer struct {
 	User struct {
-		ID string `json:"id"`
+		ID    string          `json:"id"`
+		Email json.RawMessage `json:"email"`
 	} `json:"user"`
 }
 
-// exchange trades code for the WorkOS user id. It is the one call to WorkOS,
+// account is who WorkOS says signed in; email is "" unless web sessions are on.
+type account struct{ subject, email string }
+
+// exchange trades code for the WorkOS account. It is the one call to WorkOS,
 // and reason is "" on success. It logs the status and a fixed word for the
 // error, never the error's text or the answer.
 //
 // It first takes a slot in the exchange limit, and gives it back when
 // PostBytes returns, on every path, so a SignedIn or Failed that ignores its
 // context holds none.
-func (this *service) exchange(ctx context.Context, code, verifier string) (subject string, reason FailReason) {
+func (this *service) exchange(ctx context.Context, code, verifier string) (who account, reason FailReason) {
 	release, ok := this.exchanges.start(this.now())
 	if !ok {
 		this.logger.Warn("auth: web sign-in exchange limit reached", "request_id", ctx.Value(pkghttp.RequestIDKey))
-		return "", FailUnavailable
+		return account{}, FailUnavailable
 	}
 	defer release()
 
@@ -215,7 +260,11 @@ func (this *service) exchange(ctx context.Context, code, verifier string) (subje
 	case status >= 200 && status < 300 && err == nil:
 		var decoded exchangeAnswer
 		if json.Unmarshal(answer, &decoded) == nil && decoded.User.ID != "" {
-			return decoded.User.ID, ""
+			who.subject = decoded.User.ID
+			if this.webSessions {
+				who.email = this.usableEmail(ctx, decoded.User.Email)
+			}
+			return who, ""
 		}
 		reason = FailUnavailable
 	case status >= 400 && status < 500:
@@ -232,7 +281,19 @@ func (this *service) exchange(ctx context.Context, code, verifier string) (subje
 		kv = append(kv, "error_class", errorClass(err))
 	}
 	this.logger.Warn("auth: web sign-in exchange failed", kv...)
-	return "", reason
+	return account{}, reason
+}
+
+// usableEmail is raw's string when it is 1 to 320 bytes, else "": an unusable
+// email never ends a sign-in. U+0000 is unusable because Postgres refuses it
+// in text.
+func (this *service) usableEmail(ctx context.Context, raw json.RawMessage) string {
+	var email string
+	if json.Unmarshal(raw, &email) != nil || email == "" || len(email) > maxEmail || strings.ContainsRune(email, 0) {
+		this.logger.Warn("auth: sign-in answer has no usable email", "request_id", ctx.Value(pkghttp.RequestIDKey))
+		return ""
+	}
+	return email
 }
 
 // errorClass is PostBytes's error as a fixed word.

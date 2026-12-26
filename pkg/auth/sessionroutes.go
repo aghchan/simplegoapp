@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"net/url"
 
 	pkghttp "github.com/aghchan/simplegoapp/pkg/http"
 	"github.com/aghchan/simplegoapp/pkg/http/apierror"
@@ -12,6 +13,8 @@ import (
 const (
 	sessionCookieName  = "__Host-session"
 	sessionValueLength = 43 // base64url of 32 bytes, unpadded
+
+	maxReturn = 512 // bytes
 )
 
 // WebRoutes are the handlers of an app with web sessions. All but Start need a
@@ -24,10 +27,46 @@ func (this *service) EnableWebSessions() WebRoutes {
 	}
 	this.webSessions = true
 	return WebRoutes{
+		Start:      http.HandlerFunc(this.serveStart),
 		Session:    http.HandlerFunc(serveSession),
 		SignOut:    http.HandlerFunc(this.serveSignOut),
 		SignOutAll: http.HandlerFunc(this.serveSignOutAll),
 	}
+}
+
+// serveStart starts the web app's own sign-in from a click on its sign-in
+// screen. A start it refuses goes back to that screen.
+func (this *service) serveStart(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	path := startReturn(r)
+	if !isClick(r) {
+		seeOther(w, signInPath("restart", path))
+		return
+	}
+	if err := this.beginFlow(w, r, path, true); err != nil {
+		this.logger.Error("auth: web sign-in not started", "error", err.Error(), "request_id", r.Context().Value(pkghttp.RequestIDKey))
+		seeOther(w, signInPath(string(FailUnavailable), path))
+	}
+}
+
+// startReturn is the path the sign-in ends at: the query's one return, or /
+// when it is not a safe path of 1 to 512 bytes.
+func startReturn(r *http.Request) string {
+	values := r.URL.Query()["return"]
+	if len(values) != 1 || len(values[0]) > maxReturn || !safeReturnPath(values[0]) {
+		return "/"
+	}
+	return values[0]
+}
+
+// signInPath is the web app's sign-in screen, told why the person is back
+// there. An empty returnPath is left out.
+func signInPath(reason, returnPath string) string {
+	path := "/signin?error=" + reason
+	if returnPath != "" {
+		path += "&return=" + url.QueryEscape(returnPath)
+	}
+	return path
 }
 
 // serveSession answers who is signed in. A connector token's caller has no

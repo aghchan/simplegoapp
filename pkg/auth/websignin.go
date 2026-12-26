@@ -56,8 +56,13 @@ func (this *service) BeginWebSignIn(w http.ResponseWriter, r *http.Request, data
 	if !isClick(r) {
 		return ErrCrossSite
 	}
+	return this.beginFlow(w, r, data, false)
+}
 
-	f := flow{expiry: this.now().Add(flowCookieTTL), data: data}
+// beginFlow sets the flow cookie, carrying data, and redirects to WorkOS. web
+// makes the flow the web app's own. It writes nothing when it returns an error.
+func (this *service) beginFlow(w http.ResponseWriter, r *http.Request, data string, web bool) error {
+	f := flow{expiry: this.now().Add(flowCookieTTL), data: data, web: web}
 	if _, err := io.ReadFull(this.rand, f.state[:]); err != nil {
 		return fmt.Errorf("auth: reading state: %w", err)
 	}

@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -102,25 +104,56 @@ func wantFreeSlots(t *testing.T, s *service) {
 	}
 }
 
-// sessionBed is a service with web sessions on behind SessionMiddleware. When
-// its test ends it fails the test if a secret leaked (G1) or a slot is held.
+// sessionBed is a service with web sessions on, its sign-in routes, and the
+// rest behind SessionMiddleware. When its test ends it fails the test if a
+// secret leaked (G1) or a slot is held.
 type sessionBed struct {
-	svc   *service
-	log   *recordingLogger
-	clock *testClock
-	db    *postgrestest.Hooked
-	iss   *authtest.Issuer
-	h     http.Handler // SessionMiddleware around the routes; every other path, /guarded among them, answers 200 and the caller's subject, or "none"
-	leak  leakCheck
+	svc    *service
+	log    *recordingLogger
+	clock  *testClock
+	db     *postgrestest.Hooked
+	iss    *authtest.Issuer
+	result *resultRecorder // the callback's result
+	h      http.Handler    // the sign-in routes, and SessionMiddleware around the others; every other path, /guarded among them, answers 200 and the caller's subject, or "none"
+	leak   leakCheck
+
+	workos      *authtest.WorkOS // the WorkOS in use, unless scripted is set
+	workosSrv   *httptest.Server
+	workosCalls atomic.Int32 // the code exchanges workos received
+	scripted    *fakeWorkOS  // nil but for newScriptedBed
 }
 
+// newSessionBed is a bed against authtest's fake WorkOS.
 func newSessionBed(t *testing.T) *sessionBed {
 	t.Helper()
-	iss := authtest.NewIssuer(t)
-	s, log, clock, db := newSessionServiceFor(t, iss, "")
-	bed := &sessionBed{svc: s, log: log, clock: clock, db: db, iss: iss}
+	bed := &sessionBed{workos: authtest.NewWorkOS("client_TEST")}
+	bed.workosSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			bed.workosCalls.Add(1)
+		}
+		bed.workos.ServeHTTP(w, r)
+	}))
+	t.Cleanup(bed.workosSrv.Close)
+	bed.serveOver(t, bed.workosSrv.URL)
+	return bed
+}
 
-	routes := s.EnableWebSessions()
+// newScriptedBed is a bed whose code exchange a test scripts.
+func newScriptedBed(t *testing.T) *sessionBed {
+	t.Helper()
+	bed := &sessionBed{scripted: newFakeWorkOS(t)}
+	bed.serveOver(t, bed.scripted.url())
+	return bed
+}
+
+// serveOver builds the bed's service and routes with WorkOS at base.
+func (this *sessionBed) serveOver(t *testing.T, base string) {
+	t.Helper()
+	this.iss = authtest.NewIssuer(t)
+	this.svc, this.log, this.clock, this.db = newSessionServiceFor(t, this.iss, base)
+	this.result = newResultRecorder()
+
+	routes := this.svc.EnableWebSessions()
 	mux := http.NewServeMux()
 	mux.Handle("/auth/session", routes.Session)
 	mux.Handle("/auth/signout", routes.SignOut)
@@ -132,15 +165,159 @@ func newSessionBed(t *testing.T) *sessionBed {
 		}
 		_, _ = w.Write([]byte(subject))
 	})
-	bed.h = s.SessionMiddleware()(mux)
+	// the router mounts these two without the auth layer
+	open := http.NewServeMux()
+	open.Handle("/auth/web/start", routes.Start)
+	open.Handle("/auth/web/callback", this.svc.WebCallback(this.result, 10*time.Second))
+	open.Handle("/", this.svc.SessionMiddleware()(mux))
+	this.h = open
 
 	t.Cleanup(func() {
-		for _, leak := range bed.leak.found(log.Entries()) {
+		for _, leak := range this.leak.found(this.log.Entries()) {
 			t.Error(leak)
 		}
-		wantFreeSlots(t, s)
+		wantFreeSlots(t, this.svc)
 	})
-	return bed
+}
+
+// exchanged is how many code exchanges the WorkOS in use received.
+func (this *sessionBed) exchanged() int {
+	if this.scripted != nil {
+		return this.scripted.requests()
+	}
+	return int(this.workosCalls.Load())
+}
+
+// click is a person's click on /auth/web/start with returnQuery as its raw
+// query. When it starts a flow, the flow's secrets join the leak check.
+func (this *sessionBed) click(t *testing.T, returnQuery string) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodGet, "https://a.example/auth/web/start?"+returnQuery, nil)
+	clickHeaders(r)
+	rec := this.send(t, r)
+	if rec.Code != http.StatusFound {
+		return rec
+	}
+
+	location, err := url.Parse(rec.Header().Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := flowCookie(t, rec).Value
+	f, reason := this.svc.openFlow(cookie)
+	if reason != "" {
+		t.Fatalf("the start's cookie does not open: %s", reason)
+	}
+	this.secret(cookie, "Set-Cookie")
+	// http.Redirect repeats the Location as a link in the 302's body
+	this.secret(location.Query().Get("state"), "Location", "/auth/web/start")
+	this.secret(location.Query().Get("code_challenge"), "Location", "/auth/web/start")
+	this.secret(base64.RawURLEncoding.EncodeToString(f.verifier[:]), "")
+	if this.scripted != nil {
+		this.scripted.allowChallenge(location.Query().Get("code_challenge"))
+	}
+	return rec
+}
+
+// startedFlow is a web app sign-in the person has come back from WorkOS with.
+type startedFlow struct{ cookie, state, code string }
+
+// startFlow clicks through to WorkOS and signs in there.
+func (this *sessionBed) startFlow(t *testing.T, returnPath string) startedFlow {
+	t.Helper()
+	rec := this.click(t, "return="+url.QueryEscape(returnPath))
+	if rec.Code != http.StatusFound {
+		t.Fatalf("the start answered %d to %q, want 302", rec.Code, rec.Header().Get("Location"))
+	}
+	location := rec.Header().Get("Location")
+	parsed, err := url.Parse(location)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flow := startedFlow{cookie: flowCookie(t, rec).Value, state: parsed.Query().Get("state"), code: testCode}
+	if this.scripted == nil {
+		flow.code = this.authorize(t, location)
+	}
+	this.secret(flow.code, "")
+	return flow
+}
+
+// authorize follows location to the fake WorkOS and returns the code it sends
+// the browser back with.
+func (this *sessionBed) authorize(t *testing.T, location string) string {
+	t.Helper()
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	answer, err := client.Get(location)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer answer.Body.Close()
+	back, err := answer.Location()
+	if err != nil {
+		t.Fatalf("authorize answered %d: %v", answer.StatusCode, err)
+	}
+	return back.Query().Get("code")
+}
+
+// callback is flow's browser returning from WorkOS with query.
+func (this *sessionBed) callback(flow startedFlow, query string) *http.Request {
+	r := httptest.NewRequest(http.MethodGet, "https://a.example/auth/web/callback?"+query, nil)
+	r.Header.Set("Sec-Fetch-Site", "cross-site")
+	if flow.cookie != "" {
+		r.AddCookie(&http.Cookie{Name: flowCookieName, Value: flow.cookie})
+	}
+	return r
+}
+
+// finish returns flow to the callback as WorkOS sent it back.
+func (this *sessionBed) finish(t *testing.T, flow startedFlow) *httptest.ResponseRecorder {
+	t.Helper()
+	return this.finishAt(t, this.h, flow)
+}
+
+// finishAt is finish at h. A session cookie in the answer joins the leak check.
+func (this *sessionBed) finishAt(t *testing.T, h http.Handler, flow startedFlow) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := this.sendTo(t, h, this.callback(flow, returnQuery(flow.state, flow.code)))
+	if value := sessionValue(rec); value != "" {
+		this.secret(value, "Set-Cookie")
+	}
+	return rec
+}
+
+// signInThrough signs the fake's user in to the web app, from the click to the
+// callback's answer.
+func (this *sessionBed) signInThrough(t *testing.T, returnPath string) *httptest.ResponseRecorder {
+	t.Helper()
+	return this.finish(t, this.startFlow(t, returnPath))
+}
+
+// setUser makes id and email the fake's user, whose values may appear only in
+// an answer to themself.
+func (this *sessionBed) setUser(id, email string) {
+	this.workos.SetUser(id, email)
+	this.secret(id, "/auth/session", "/guarded")
+	this.secret(email, "/auth/session", "/guarded")
+}
+
+// sessionValue is the session cookie rec sets, or "".
+func sessionValue(rec *httptest.ResponseRecorder) string {
+	for _, cookie := range rec.Result().Cookies() {
+		if cookie.Name == sessionCookieName {
+			return cookie.Value
+		}
+	}
+	return ""
+}
+
+// allRows are the sessions of every subject.
+func allRows(t *testing.T, db postgres.Service) []Session {
+	t.Helper()
+	var rows []Session
+	if err := db.Find(&rows); err != nil {
+		t.Fatal(err)
+	}
+	return rows
 }
 
 // signIn starts a web session and returns its cookie's value.

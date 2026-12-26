@@ -19,12 +19,13 @@ const (
 	sessionCap      = 20 // per subject
 	maxSessionCalls = 32
 	maxSubject      = 255 // bytes
+	maxEmail        = 320 // bytes
 
 	kindWeb = "web"
 )
 
 var (
-	errSessionBusy = errors.New("auth: session limit full")
+	errSessionBusy = errors.New("auth: no free session slot")
 	errSubject     = fmt.Errorf("auth: session subject must be 1 to %d bytes", maxSubject)
 )
 
