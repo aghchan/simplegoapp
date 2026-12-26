@@ -1,7 +1,7 @@
 # The UI standard and the kit's components
 
 - Size: full
-- Status: in review
+- Status: approved 2026-12-26
 - From: https://claude.ai/code/session_012U8BKMDCPmZpReTXvAzVWm. The look carries over from the unapproved draft "App standard and Expo starter" (branch `claude/sleepy-babbage-yagb39-expo-design`, commit ba7f382, docs/superpowers/specs/2026-12-03-app-standard-and-expo-starter-design.md), which three designs now split ("Decisions").
 
 Outside sources, read 2026-12-25 unless a line or a citation gives another date, are cited by these short names:
