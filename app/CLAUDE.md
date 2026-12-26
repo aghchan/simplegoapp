@@ -88,9 +88,9 @@ never public.
   - `routed` asks the router again under every other method, since `mux`
     reports a method mismatch as a plain miss once any one matcher of a later
     route passes (a subrouter repeats its prefix in each of its routes). A path
-    it finds served stays guarded and gets the `405` with a caller. The
-    callback's, `/auth/` routes' and `/signin`'s startup checks ask the same
-    way.
+    it finds served stays guarded and gets the `405` with a caller. With
+    `app.WebApp`, the startup checks of the callback, the `/auth/` routes and
+    `/signin` ask the same way.
   A `NotFoundHandler` a mount sets on the root router is replaced.
 - `app.ReservedPaths(routes)` returns, as regular expressions, what the web
   app never answers: `/v<n>`, `/auth/`, `/.well-known/`, `/health` and the
@@ -116,8 +116,10 @@ never public.
   host, header or query and goes over plain http, so, as for the
   connector's, a route whose `Host`, `Headers`, `Queries`, `Schemes` or
   `MatcherFunc` condition it fails is not seen either. The callback's check
-  probes `/auth/web/callback` with the same bare request under every method,
-  so it counts a route of any.
+  probes `/auth/web/callback` with the same bare request: under every method
+  with `app.WebApp`, so it counts a route of any; with `app.WebSignIn` alone
+  with one `GET`, which, like the connector's probe, can miss a route of
+  another method only. Widening that one would stop an app that starts today.
 - In an app with a page or the callback, a path `mux` would clean (`unclean`:
   empty, no leading `/`, `//`, `/./`, `/../`, or ending in `/.` or `/..`)
   gets the `404` `no such route`, with no `Location` and no `instance`, where

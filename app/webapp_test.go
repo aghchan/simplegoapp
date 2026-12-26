@@ -89,6 +89,14 @@ func TestS19WebAppMistakes(t *testing.T) {
 			post("/session")(s)
 			get("/x")(s)
 		})}}, "/auth/session is already answered by a route on the router"},
+		{"POST /auth/web/callback in a subrouter", webAppOptions{routes: []interface{}{
+			specMount(func(r *Router) {
+				s := r.PathPrefix("/auth").Subrouter()
+				post("/web/callback")(s)
+				get("/x")(s)
+			}),
+			WebSignIn(&pmResult{}),
+		}}, callbackTaken},
 		{"a page at /signin", webAppOptions{routes: []interface{}{Page("/signin", &aboutPage{})}}, signInTaken},
 		{"/{slug}", webAppOptions{routes: []interface{}{specMount(get("/{slug}"))}}, signInTaken},
 		{"a page over /auth/session", webAppOptions{routes: []interface{}{Page("/auth/{x}", &aboutPage{})}},
@@ -113,6 +121,25 @@ func TestS19WebAppMistakes(t *testing.T) {
 				t.Errorf("%d migrations ran before the panic", db.migrations)
 			}
 		})
+	}
+}
+
+// TestS16CallbackCheck: an app with app.WebSignIn alone still starts beside a
+// preflight catch-all, which only app.WebApp's check of every method reports.
+func TestS16CallbackCheck(t *testing.T) {
+	app, _ := newWebApp(t, webAppOptions{bare: true, routes: []interface{}{
+		specMount(func(r *Router) {
+			s := r.PathPrefix("/").Subrouter()
+			s.PathPrefix("/").Methods("OPTIONS").HandlerFunc(hit)
+			get("/x")(s)
+		}),
+		WebSignIn(&pmRecordResult{}),
+	}})
+	w := httptest.NewRecorder()
+	app.Handler().ServeHTTP(w, click(webCallbackPath))
+	expectStatus(t, w, nethttp.StatusSeeOther, "the callback")
+	if got := w.Header().Get("Location"); got != "/failed" {
+		t.Errorf("Location = %q, want Failed's /failed", got)
 	}
 }
 

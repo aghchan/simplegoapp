@@ -715,7 +715,13 @@ func mountPages(
 		sessions = signIn.EnableWebSessions()
 	}
 	if entry != nil || web != nil {
-		refuseAnswered(router, webCallbackPath)
+		// An app with app.WebSignIn alone keeps the narrower check it had before
+		// app.WebApp existed, so none that started then stops starting.
+		if web != nil {
+			refuseAnswered(router, webCallbackPath)
+		} else if answeredGET(router, webCallbackPath) {
+			panic(webCallbackPath + alreadyAnswered)
+		}
 		var result auth.WebSignInResult
 		if entry != nil {
 			injectFields(log, singletons, reflect.ValueOf(entry.result).Elem())
@@ -770,6 +776,14 @@ func answered(router *mux.Router, path string) bool {
 	return routed(router, methodsOf(router), &nethttp.Request{URL: &url.URL{Path: path}})
 }
 
+// answeredGET reports whether one GET on path meets a route, of any method. It
+// misses a route of another method when mux forgets the mismatch (routed).
+func answeredGET(router *mux.Router, path string) bool {
+	probe := &nethttp.Request{Method: nethttp.MethodGet, URL: &url.URL{Path: path}}
+	var m mux.RouteMatch
+	return (router.Match(probe, &m) && m.MatchErr == nil) || m.MatchErr == mux.ErrMethodMismatch
+}
+
 // methodsOf returns the standard methods and every other one that a route on
 // the router names.
 func methodsOf(router *mux.Router) []string {
@@ -801,11 +815,13 @@ func routed(router *mux.Router, methods []string, r *nethttp.Request) bool {
 	})
 }
 
+const alreadyAnswered = " is already answered by a route on the router"
+
 // refuseAnswered stops startup when a route already serves path, one of the
 // framework's own under /auth/.
 func refuseAnswered(router *mux.Router, path string) {
 	if answered(router, path) {
-		panic(path + " is already answered by a route on the router")
+		panic(path + alreadyAnswered)
 	}
 }
 
