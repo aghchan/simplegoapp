@@ -4,27 +4,29 @@
 - Status: in review
 - From: owner ruling Q8, recorded in docs/superpowers/specs/2026-11-17-connector-and-sign-in-design.md:190-203; session https://claude.ai/code/session_012U8BKMDCPmZpReTXvAzVWm
 
-Paths are this repository at 600ec89. "The connector design" is docs/superpowers/specs/2026-11-17-connector-and-sign-in-design.md. "The app-sessions design" and "the trips design" are docs/superpowers/specs/2026-12-25-app-sessions-design.md on this repository's app-sessions branch and docs/superpowers/specs/2026-12-25-trips-design.md in thetraveler, both in review and read on 2026-12-26. `server.go` is net/http's at go1.25.0, the version go.mod:3 names (https://raw.githubusercontent.com/golang/go/go1.25.0/src/net/http/server.go, read 2026-12-26). "The probe" is a throwaway build of this design in a copy of the repository, run on 2026-12-26 on Linux 6.18 with go1.25.0 and not committed. The host's pages are outside this session's network, so a fact marked "search summary" was read on 2026-12-26 in a search engine's summary of the page named and is not verified; reading the page verifies it. "Delegated" marks a decision the coordinator made under the owner's 2026-12-25 authority.
+Paths are this repository at 600ec89. "The connector design" is docs/superpowers/specs/2026-11-17-connector-and-sign-in-design.md. "The app-sessions design" and "the trips design" are docs/superpowers/specs/2026-12-25-app-sessions-design.md on this repository's app-sessions branch and docs/superpowers/specs/2026-12-25-trips-design.md in thetraveler, both read on 2026-12-26, the first approved and merged at cebcd43, the second in review at c2e4a56. `server.go` is net/http's at go1.25.0, the version go.mod:3 names (https://raw.githubusercontent.com/golang/go/go1.25.0/src/net/http/server.go, read 2026-12-26). "The probe" is a throwaway build of this design in a copy of the repository, run on 2026-12-26, before and after round 1 of the review, on Linux 6.18 with go1.25.0 and not committed. The host's pages are outside this session's network, so a fact marked "search summary" was read on 2026-12-26 in a search engine's summary of the page named and is not verified; reading the page verifies it. "Delegated" marks a decision the coordinator made under the owner's 2026-12-25 authority.
 
 ## What we're building
 
-Limits on what one connection, one request, one answer and one caller may cost the server, a cap on how many requests run at once, and a clean stop when the host asks. Every app built on the framework gets them with no code and no configuration, and may change each in its config. The first app that needs them is thetraveler, on a host with 512 MB of memory and 0.1 of a CPU.
+Limits on what one connection, one request, one answer and one caller may cost the server, a cap on how many requests run at once, and a clean stop when the host asks. Every app built on the framework gets them with no code, and may change each in its config. One key is for the app to set: behind a proxy, the name of the header that holds the caller's address. Until it is set the limits hold, but every caller shares one address's allowance ("Security"). The first app that needs them is thetraveler, on a host with 512 MB of memory and 0.1 of a CPU.
 
 ## Why
 
 `Run` sets a read and a write timeout and nothing else (app/app.go:253-267). About 34 anonymous connections, each sending 1 MiB of short header lines, exhaust a 512 MiB host (the connector design, :1883-1899). An API body and a response buffer have no cap (pkg/http/http.go:371, :396; pkg/http/middleware.go:154-167), one caller can take every database connection, and a deploy cuts requests in flight. The owner ruled that this design merges before thetraveler goes public (Q8), so its first public deploy waits for it.
 
-Success: with the defaults, the floods in F1 and A1 to A4 leave the process running and `/health` answering, and an app under the limits sees no difference (P1).
+The app-sessions design says that deploy "waits for all of" a list it hands here ("Scaling", Needed from the server-limits design). The ruling on GOAL-6 in "Decisions" narrows that to the list without its last two items, the pool limits and the call deadline of `pkg/postgres`. The coordinator corrects the sentence there; this PR does not edit that file.
+
+Success: with the defaults, the request floods of A1 to A4 leave the process running and `/health` answering throughout; the connection flood of F1 leaves the process running, and `/health` answering once those connections have timed out; and an app under the limits sees no difference (P1).
 
 ## Goals, non-goals, anti-goals
 
 Goals:
 
-1. Memory: no number of callers, signed in or not, makes the framework hold more than the sum in "Scaling", Memory. Done: H1, H2, N1, N2, B1, B2, F1.
-2. Share: one address, or one signed-in person on the app's own routes, cannot take every place or every database connection. Done: A1 to A6, S1. This holds where the host's proxy is in front; "Security" says what is left without one.
+1. Memory: no number of callers, signed in or not, makes the framework hold more than the sum in "Scaling", Memory, as long as a body decodes to elements of at most 128 bytes; that section gives the rule for an app with larger ones. On a 512 MiB host the sum rests on `GOMEMLIMIT` ("Infrastructure and dependencies", Host): without it the heap may reach about twice its live bytes. Done: H1, H2, N1, N2, B1, B2, F1, F2.
+2. Share: one address, or one signed-in person on the app's own routes, cannot take every place, every database connection, or the web sign-in exchanges of everyone else. Done: A1 to A7, S1, E1, E2. It needs callers told apart, so behind a proxy it needs `limit_client_ip_header`. It does not cover the connections themselves: "Security" says what one client can do to those, and V1 checks it on the host.
 3. A request holds its place until its handler has returned, not until its answer was cut (delegated; the app-sessions design's SCL-9 ruling). Done: A2.
-4. Defaults: an app with no new config key is protected, and each key can be changed. Done: C1, P1.
-5. Stop: on `SIGTERM`, requests in flight are answered before the process exits. Done: D1, D2, D3.
+4. Defaults: an app with no new config key is protected from running out of memory or database connections, and each key can be changed. Done: C1, C2, P1.
+5. Stop: on `SIGTERM`, requests that finish within `limit_shutdown_seconds` are answered before the process exits; websockets are not covered (**Clean stop**, Applies). Done: D1, D2, D3, and V2 on the host.
 
 Non-goals:
 
@@ -35,13 +37,15 @@ Non-goals:
 
 Anti-goals:
 
-- An honest page load, or a health check, refused by a limit meant for a flood.
-- A limit an attacker resets by sending a header.
-- A place that leaks, so that the server refuses everyone after some hours.
+- An honest page load of up to `limit_address_burst` web app files, or a health check, refused by a rate or a count meant for a flood. A connection flood can still keep a health check waiting ("Security").
+- A limit an attacker resets by sending a header. One exception is left: `Upgrade: websocket` still lifts the 10 s cut on a route of the app's own ("Decisions"). The rates, the places and both size limits hold for such a request (B5).
+- A place that leaks: one not given back once its handler has returned. A handler that never returns keeps its place, by goal 3; "Failure and rollback" says for how long.
 
 ## Fit with existing features
 
-The middleware chain (app/app.go:146-154) becomes, outermost first, with the new layers in bold: `logPathMW` when the app has pages, **body grace**, `RequestID`, `RequestLogger`, `Recover`, `CORS`, **address limit**, the timeout slot, the auth slot, **subject limit**, the inner handler. **Size limits** sit inside `TimeoutMW`, so a page and the connector, which do not pass `TimeoutMW` (app/app.go:135-144), keep their own caps.
+The middleware chain (app/app.go:146-154) becomes, outermost first, with the new layers in bold: `logPathMW` when the app has pages, **body grace**, `RequestID`, `RequestLogger`, `Recover`, `CORS`, **address limit**, the timeout slot (`TimeoutMW`, then **size limits**), the auth slot, **subject limit**, the inner handler. **Size limits** is composed with `TimeoutMW` before `skipConnector` and `publicTimeout` wrap the slot (app/app.go:135-144), so a page, the web callback and the connector never meet it and keep their own caps, while a request that takes `TimeoutMW`'s websocket bypass does.
+
+Refusals come in that order. An address over its limit gets `429`, or anyone `503` with no place left, whatever the body. Then a `Content-Length` over the limit gets `413`, signed in or not, with no token check, no session lookup and no subject token spent. Then `401`, then the subject's `429`. A chunked body declares no length, so it gets `413` only when the handler reads past the limit, after both.
 
 **Server settings** (in app/app.go, `Run`, changed)
 - Is: the `http.Server` gains `MaxHeaderBytes`, `ReadHeaderTimeout` and `IdleTimeout`; `ReadTimeout` and `WriteTimeout` stay 15 s.
@@ -54,73 +58,73 @@ The middleware chain (app/app.go:146-154) becomes, outermost first, with the new
 - Sources: app/app.go:253-267; the `431` text is at server.go:2049-2050. The probe's 21,000-byte header got the `431` and its 20,300-byte one did not.
 
 **Connection limit** (in pkg/http/limits.go, new; used by `Run`)
-- Is: `func LimitListener(l net.Listener, n int) net.Listener`: `netutil.LimitListener` over a small listener whose `Accept` calls `SetReadBuffer` and `SetWriteBuffer` with 64 KiB on each TCP connection.
+- Is: `func LimitListener(l net.Listener, n int) net.Listener`, a listener that counts the connections it has accepted and not yet seen closed, and calls `SetReadBuffer` and `SetWriteBuffer` with 64 KiB on each TCP connection. Each connection it returns passes `CloseWrite` through.
 - Inputs: `limit_connections`.
-- Does: (1) holds at most `n` accepted connections, a websocket's included until it closes; (2) fixes each connection's kernel buffers, so an answer a client does not read waits in the request's place and not in the kernel.
+- Does: (1) holds at most `n` accepted connections, a websocket's included until it closes; (2) fixes each connection's kernel buffers, so an answer a client does not read waits in the request's place and not in the kernel; (3) lets net/http end its sending side before it closes, so a `431` is read whole.
 - Fails: at the cap a new connection waits in the kernel's accept queue, with no answer, until one closes. Nothing is logged. A failed buffer call is ignored: the connection works with the kernel's own sizes.
 - Bounds: Linux doubles the size it is given: `getsockopt` in the probe read 131,072 bytes each way. The probe's 200 clients that never read a 786,516-byte answer held 53,338 pages of 4 KiB (208 MiB) of socket memory before and 6,484 (25 MiB) after.
 - Applies: every connection.
-- Tests: N1, N2, N4, F1.
-- Sources: `golang.org/x/net` v0.57.0 is in the build (go.mod:129). The connector design measured the same kernel growth, about 0.77 MiB a connection (:1780-1792).
+- Tests: N1, N2, N4, H1, F1.
+- Sources: net/http half-closes only through a `CloseWrite` method (server.go:1808-1825). `netutil.LimitListener` (`golang.org/x/net` v0.57.0, netutil/listen.go:71-86) returns a connection without one, so the `431` ended in a reset; with this listener the probe read it to a clean end 20 times of 20. That is why the count is written here. The connector design measured the same kernel growth, about 0.77 MiB a connection (:1780-1792).
 
 **Body grace** (in pkg/http/limits.go, new)
 - Is: `func BodyGrace(next http.Handler) http.Handler`.
-- Inputs: None, because the 500 ms is a constant.
-- Does: when a request that declared a body, or sent one in chunks, returns from `next`, sets the connection's read deadline to 500 ms from then with `http.NewResponseController`. net/http sets a new deadline for the next request on the connection.
-- Fails: a client still sending gets the answer already written and then a closed connection. An error from `SetReadDeadline`, as from a writer with no connection under it, is ignored. On a hijacked connection the call succeeds, so a websocket whose handshake declared a body reads nothing more after 500 ms once its handler returns; a handshake with no body, the ordinary one, is not touched. The probe showed both.
-- Bounds: without it, net/http waits for up to 256 KiB of unread body (server.go:1139-1148, :1453-1454) until the 15 s read timeout, so a refused or signed-out caller sending one byte holds a connection for 15 s; at the default address rate that is 20 × 15 = 300 connections, over the cap. The probe measured 15.0 s for a `429` without it, and with it 0.50 s for a `429`, a `GET /health` and a preflight.
+- Inputs: None, because the 250 ms is a constant.
+- Does: when a request that declared a body, or sent one in chunks, returns from `next`, sets the connection's read deadline to 250 ms from then with `http.NewResponseController`. net/http sets a new deadline for the next request on the connection.
+- Fails: a client still sending gets the answer already written and then a closed connection. An error from `SetReadDeadline`, as from a writer with no connection under it, is ignored. On a hijacked connection the call succeeds, so a websocket whose handshake declared a body reads nothing more after 250 ms once its handler returns; a handshake with no body, the ordinary one, is not touched. The probe showed both.
+- Bounds: without it, net/http waits for up to 256 KiB of unread body (server.go:1139-1148, :1453-1454) until the 15 s read timeout, so a refused caller sending one byte holds a connection for 15 s, and 128 / 15 = 9 such requests a second hold them all. With it that takes 128 / 0.25 = 512 a second, and each needs a connection of its own, which cost the probe about 0.26 ms of CPU, its client included: 0.13 s of CPU a second, where the host has 0.1. So the CPU gives way first. The probe measured 15.0 s for a `429` without it, and with it 0.25 s for a `429`, a `GET /health` and a preflight.
 - Applies: every request, exempt ones included. It is outside every layer that wraps the writer, since the framework's `statusWriter` does not unwrap (pkg/http/middleware.go:105-124).
 - Tests: N3, N5.
 - Sources: as cited above; `SetReadDeadline` does not check for a hijack (server.go:499-501).
 
 **Limiter** (in pkg/http/limits.go, new)
-- Is: `func NewLimiter(total, each, rate, burst int, key func(*http.Request) string) *Limiter` with `func (this *Limiter) Middleware(next http.Handler) http.Handler`. It holds one mutex, a count of places, and 4,096 buckets, each with a count of places, a token balance and the time it was last filled.
-- Inputs: `total` 0 means no server-wide count. `key` returning `""` means the request is not limited.
-- Does: (1) picks the key's bucket by a hash seeded at startup; (2) refills it at `rate` tokens a second up to `burst`, a new bucket being full; (3) refuses with no token left or `each` places held, then with `total` places held; a refusal spends no token and takes no place; (4) otherwise spends one token, takes one place, puts the place and the key in the request's context and runs `next`; (5) gives the place back when every hold on it is dropped. `Middleware` has one hold, dropped when `next` returns or panics. `Buffered` takes a second before it starts its goroutine and drops it when that goroutine ends (pkg/http/middleware.go:220-265, changed by two lines).
+- Is: `func NewLimiter(total, each, rate, burst int, key func(*http.Request) string, light func(*http.Request) bool) *Limiter` with `func (this *Limiter) Middleware(next http.Handler) http.Handler`. It holds one mutex, a count of places, and 4,096 buckets, each with a count of places, a token balance and the time it was last filled.
+- Inputs: `total` 0 means no server-wide count. `key` returning `""` means the request is not limited. `light` reports a request that spends a token and takes no place; nil means none does.
+- Does: (1) picks the key's bucket by a hash seeded at startup; (2) refills it at `rate` tokens a second up to `burst`, a new bucket being full; (3) refuses with no token left, then, unless the request is light, with `each` places held, then with `total` places held; a refusal spends no token and takes no place; (4) otherwise spends one token, takes one place unless the request is light, puts the place in the request's context and runs `next`; (5) gives the place back when every hold on it is dropped. `Middleware` has one hold, dropped when `next` returns or panics. `Buffered` takes a second, on the place it finds in its own request's context, before it starts its goroutine, and drops it when that goroutine ends (pkg/http/middleware.go:220-265, changed by two lines). That place is the address limit's: the subject limit runs inside the goroutine, so its `next` returns only when the handler does and its place needs no second hold.
 - Fails: `429` or `503` with `Retry-After: 1` ("API contract"). The only log is the request's own `request` line with its status, which carries no address. The client may retry.
 - Bounds: 4,096 × 40 bytes = 160 KiB, whatever the number of callers. Two keys share a bucket with a chance of 1 in 4,096, and the seed keeps an attacker from choosing whose.
 - Applies: the two uses below. `Buffered` without a place in the context, as in `pkg/mcp`, behaves as today.
-- Tests: A1, A2, A3, A4, A6.
-- Sources: the two-hold place is the connector's own (`takeReader`, pkg/mcp/limits.go:52-77). `Buffered`'s goroutine outlives its answer (pkg/http/middleware.go:187-189, :270-276).
+- Tests: A1, A2, A3, A4, A6, A9, A10.
+- Sources: the two-hold place is the connector's own (`takeReader`, pkg/mcp/limits.go:52-77). `Buffered`'s goroutine outlives its answer (pkg/http/middleware.go:187-189, :270-276). `rate.Limiter` of `golang.org/x/time`, already in the build (go.mod:133), is not used: the refill is one line of arithmetic under a mutex the place counts need anyway, and the library adds a second mutex to each bucket and 80 bytes (v0.15.0, measured in the probe) where the balance and time take 32.
 
 **Address limit** (in app/app.go, `NewApp` and `Handler`, changed)
-- Is: one `Limiter` per app with `limit_in_flight`, `limit_address_in_flight`, `limit_address_rate` and `limit_address_burst`, keyed on `pkghttp.AddressKey(header string) func(*http.Request) string`.
+- Is: one `Limiter` per app with `limit_in_flight`, `limit_address_in_flight`, `limit_address_rate` and `limit_address_burst`, keyed on the caller's address. `func CallerKey(ctx context.Context) (key string, named bool)`, in pkg/http/limits.go, gives a handler that key and whether it was read from the named header.
 - Inputs: the header `limit_client_ip_header` names, and `RemoteAddr`.
-- Does: (1) with a header named and present, takes the text after the last comma of its last value; (2) when that is not an IP address, or no header is named or sent, takes `RemoteAddr`'s; (3) keys an IPv4 address whole, an IPv4-mapped one as IPv4, and an IPv6 address by its first 64 bits. `func CallerKey(ctx context.Context) string` returns the key, `""` without one.
-- Fails: **Limiter**, Fails. With `ENV=PRODUCTION` and no header named, `NewApp` logs one Warn, `limits: no client address header, callers behind a proxy share one allowance`.
+- Does: (1) with a header named and present, takes the text after the last comma of its last value; (2) when that is not an IP address, or no header is named or sent, takes `RemoteAddr`'s; (3) keys an IPv4 address whole, an IPv4-mapped one as IPv4, and an IPv6 address by its first 64 bits; (4) stores the key for `CallerKey`, which never returns a subject: the subject limit does not write that value. It is `""` and false wherever this limit did not apply: `GET /health`, the connector, or no limiter in the chain.
+- Fails: **Limiter**, Fails. Two Warn lines, neither with an address or a header's value in it: with `ENV=PRODUCTION` and no header named, `NewApp` logs `limits: no client address header, callers behind a proxy share one allowance`; and the first time in a process that a named header is absent or its last value is not an IP address, on a request this limit counts, the app logs `limits: client address header missing or not an address, callers share one allowance` with the header's name. The request is served under `RemoteAddr`'s key.
 - Bounds: the config table's.
-- Applies: every request that reaches the timeout slot: API, pages, the callback, websockets for as long as they are open, and paths no route serves. Not `GET /health`, whose failure makes the host restart the app ("Infrastructure and dependencies", Host). Not a request the router hands the connector (`isConnector`, app/app.go:136-138), whose callers share the addresses of Claude's servers and which has its own 40 places; the trips design counts it apart too (its "Fit with existing features", Server limits, 2). Not a preflight, which `CORS` answers first (pkg/http/middleware.go:330-335). Once the app-sessions design merges, its routes and web app files are covered with no change here: they skip the timeout slot's buffer, not this layer.
-- Tests: A1, A3, A5, A6, A7, A8.
-- Sources: as cited above.
+- Applies: every request that reaches the timeout slot: API, pages, the callback, and paths no route serves. A websocket is counted, in its address's places and in the total, for as long as it is open. An app with websockets sets `limit_in_flight` to the sockets it expects open plus its ordinary requests, raises `limit_address_in_flight` and, with sign-in, `limit_subject_in_flight` for the sockets one address or person opens, keeps the total under `limit_connections`, and works its own memory and database sums, since the defaults' sums are for 32. The trips design names no websocket, so thetraveler needs none of this. A web app file (the app-sessions design, `app.WebApp`) is light: it spends a token and takes no place, since places bound database connections and buffered answers and a file uses neither. Not counted: `GET /health`; a request the router hands the connector (`isConnector`, app/app.go:136-138), whose callers share the addresses of Claude's servers and which has its own 40 places; and a preflight, which `CORS` answers first (pkg/http/middleware.go:330-335).
+- Tests: A1, A3, A5, A6, A7, A8, A9, S1.
+- Sources: as cited above. The trips design counts the connector apart too (its "Fit with existing features", Server limits, 2).
 
 **Subject limit** (in app/app.go, `NewApp` and `Handler`, changed)
 - Is: a second `Limiter` with `total` 0, `limit_subject_in_flight`, `limit_subject_rate` and `limit_subject_burst`, keyed on `auth.FromContext(r.Context())`'s `Subject`.
 - Inputs: the identity the auth slot verified (pkg/auth/middleware.go:17-21, :50).
-- Does: holds one person to a share of their own, whatever addresses they call from.
+- Does: holds one person to a share of their own, whatever addresses they call from. It stores nothing for `CallerKey`.
 - Fails: **Limiter**, Fails.
 - Bounds: the config table's.
 - Applies: a request with a verified subject, but not the connector's (`skipConnector`, app/app.go:163-174). With no sign-in registered, on a public route, or with a `SetAuthMiddleware` hook, there is no subject and no limit.
 - Tests: S1.
 - Sources: asked for by the trips design ("Fit with existing features", Server limits, 3; its delegated ruling SEC-2), whose own figures it sets by config.
 
-**Size limits** (in pkg/http/limits.go, new; pkg/http/http.go, changed)
-- Is: `func LimitSizes(body, response int, log logger.Logger) Middleware`, and three changes to `Controller`.
+**Size limits** (in pkg/http/limits.go, new; pkg/http/middleware.go and pkg/http/http.go, changed)
+- Is: `func LimitSizes(body, response int, log logger.Logger) Middleware`; a maximum on the buffer `Buffered` already makes (`bufferedWriter`, pkg/http/middleware.go:154-182), which `LimitSizes` sets, so there is no second buffer; and changes to five `Controller` methods.
 - Inputs: `limit_body_bytes`, `limit_response_bytes`.
-- Does: (1) refuses a request whose `Content-Length` is over the body limit; (2) wraps the body in `http.MaxBytesReader`; (3) refuses a write that takes the buffered answer over the response limit, and once the handler returns replaces the whole answer, headers included, with a `500`; (4) `Bind` and `ParseBody` return `apierror.TooLarge("request body too large")` when the read hit the limit, and their other errors are as today; (5) `Upgrade` sets the connection's `SetReadLimit` to the body limit.
-- Fails: body, `413`. Answer, the `500` problem and one Error line, `response too large`, with `request_id` and `limit`; retrying does not help. A websocket message over the limit closes the socket.
-- Bounds: the config table's.
-- Applies: requests inside `TimeoutMW`. An `Upgrade: websocket` request, which `TimeoutMW` does not buffer (pkg/http/middleware.go:194-197), has the body limit and no response limit. Pages keep 64 KiB and 1 MiB (app/router.go:527, pkg/http/page.go:15), the connector 256 KiB each way (pkg/mcp/handler.go:26, pkg/mcp/call.go:21).
-- Tests: B1, B2, B3.
-- Sources: `Bind` and `ParseBody` read with no cap (pkg/http/http.go:370-401); `Upgrade` sets none (:293-314).
+- Does: (1) refuses a request whose `Content-Length` is over the body limit; (2) wraps the body in `http.MaxBytesReader`; (3) the buffer refuses, whole, a write that takes it over the response limit, as `pageBuffer` does (pkg/http/page.go:39-51), and once the handler returns the whole answer, headers included, is replaced with a `500`; (4) gives an `Upgrade: websocket` request, which `TimeoutMW` does not buffer (pkg/http/middleware.go:194-197), a buffer of the same kind that hands over the connection when asked, so an answer written without taking the connection meets the same limit; (5) `Bind`, `ParseBody` and `Problem` turn an error that wraps `*http.MaxBytesError` into `apierror.TooLarge("request body too large")`, so a handler that reads `r.Body` itself and passes the error to `Problem` answers the same `413`; their other errors are as today; (6) `Upgrade` sets the connection's `SetReadLimit` to the body limit.
+- Fails: body, `413`, with no `parsing payload` and no `unhandled error` line; a handler that writes its own answer for a read error keeps that answer. Answer, the `500` problem and one Error line, `response too large`, with `request_id` and `limit`; retrying does not help. A websocket message over the limit closes the socket with code 1009, which the library sends (gorilla/websocket v1.5.3, conn.go:924-926), and `ReadSocket` logs one Warn, `socket message too large`, with nothing from the message, in place of its Error line, and returns the error as today. That is at most one line a socket, and each new socket spends a token of its address's rate.
+- Bounds: the config table's. The response limit bounds the framework's copy: `Respond` encodes the whole answer in memory before its one write (pkg/http/codec.go:29), so an answer far over the limit is built once and then refused. "Scaling", Memory, counts both copies of an answer at the limit.
+- Applies: requests inside `TimeoutMW` ("Fit with existing features", the chain). Pages keep 64 KiB and 1 MiB (app/router.go:527, pkg/http/page.go:15), the connector 256 KiB each way (pkg/mcp/handler.go:26, pkg/mcp/call.go:21).
+- Tests: B1, B2, B3, B4, B5.
+- Sources: `Bind` and `ParseBody` read with no cap (pkg/http/http.go:370-401); `Problem` masks an error it does not know as a `500` (:427-440); `Upgrade` sets no read limit (:293-314); `ReadSocket` logs an Error for any other read error (:316-331).
 
 **Exchange share** (in pkg/auth/weblimit.go, changed)
-- Is: `const maxExchangesPerCaller = 15`; `start` becomes `start(now time.Time, caller string)`, and each start in the window keeps its caller.
-- Inputs: `pkghttp.CallerKey(ctx)`; `""` is held only to the limits of today.
+- Is: `const maxExchangesPerCaller = 15`; `start` becomes `start(now time.Time, caller string)`, and each start in the window keeps a hash of its caller, seeded at startup, and never the address.
+- Inputs: the key from `pkghttp.CallerKey(ctx)` when it was read from the named header, else `""`, which is held only to the limits of today.
 - Does: refuses a caller with 15 starts in the last 60 s, before the instance's own 60 are reached.
 - Fails: as the exchange limit does today: `Failed(unavailable, …)` and its Warn line (pkg/auth/webcallback.go:189-194).
 - Bounds: a quarter of the 60, so it takes four addresses to lock others out where it took one; 15 sign-ins a minute is more than one household's.
-- Applies: the web callback, and the phone callback once the app-sessions design adds it to the same limiter.
-- Tests: E1.
+- Applies: the web callback, and the phone callback once the app-sessions build adds it to the same limiter. Only where the header tells callers apart: when every caller has the proxy's address, a share of 15 would be the whole app's, a cheaper lockout than today's 60.
+- Tests: E1, E2.
 - Sources: pkg/auth/weblimit.go:8-52. The address rate alone allows 20 × 60 = 1,200 a minute, so it does not protect the 60.
 
 **Clean stop** (in app/app.go, `Run`, changed)
@@ -137,11 +141,14 @@ What an existing app sees when it takes this version:
 
 | Existing thing | Afterwards |
 |---|---|
-| Every app | The defaults of the config table. The existing tests of `app`, `pkg/http`, `pkg/auth` and `pkg/mcp` passed unchanged against the probe, which lacked only **Exchange share**, the `ParseBody` and `Upgrade` changes, the Warn line and the check of one limit against another. |
+| Every app | The defaults of the config table. The existing tests of `app`, `pkg/http`, `pkg/auth` and `pkg/mcp` passed against the probe with no edit but `start`'s new argument; the probe lacked only the wiring of light requests. |
 | recruiter | Nothing until it moves off v0.3.1 (/home/user/recruiter/go.mod:6). Then the defaults; it serves its owner on localhost (/home/user/recruiter/main.go:46-48). |
-| `ParseBody` callers | A body over the limit is `413`, where any `ParseBody` error passed to `Problem` is a masked `500` today. |
+| `ParseBody` callers | A body over the limit is `413`, where any `ParseBody` error passed to `Problem` is a masked `500` today, and writes no `parsing payload` line. |
+| Handlers that read `r.Body` themselves | A body over the limit is a read error; passed to `Problem` it is the `413`, with no `unhandled error` line. |
+| `ReadSocket` callers | A message over 16 KiB, the body limit, closes the socket with code 1009 and one Warn line in place of an Error line. |
+| Websockets | Each open one holds a place: at the defaults 12 an address and 32 in all, where nothing counted them before. **Address limit**, Applies, says what such an app sets. |
 | `X-Request-Id` (owner, Q9) | No change: `RequestID` already checks it in every app (pkg/http/middleware.go:38-67, tested at pkg/http/middleware_test.go:244-290). Nothing is left to close. |
-| CLAUDE.md files | pkg/http, app and pkg/auth describe their new parts; docs/BEST_PRACTICES.md §4 gains the config table and the host's two settings. |
+| CLAUDE.md files | pkg/http, app and pkg/auth describe their new parts. docs/BEST_PRACTICES.md §4 gains the config table with each key's `env:` name, that 0 or unset means the default and no limit is turned off with 0, what an app with websockets sets, the rule for `limit_in_flight` ("Scaling", Memory), that an app behind a proxy sets `limit_client_ip_header`, and the host's two settings, `ENV=PRODUCTION` and `GOMEMLIMIT` ("Infrastructure and dependencies", Host), :219-229 being widened from a host that serves a connector to every one. |
 
 Duplication: `pkg/mcp/limits.go` and `pkg/auth/weblimit.go` also count callers. They stay: one is keyed after sign-in with two kinds of place, the other bounds calls to WorkOS. The limiter is not shared with them, since that would redesign limits that are out of scope.
 
@@ -151,16 +158,16 @@ Duplication: `pkg/mcp/limits.go` and `pkg/auth/weblimit.go` also count callers. 
 |---|---|
 | Header size and time; open connections; kernel send buffers (the connector design, :190-203) | **Server settings**, **Connection limit**. |
 | `TimeoutMW`'s buffer (same) | **Size limits**, and the address limit's place is held while the answer is written. |
-| `TimeoutMW`'s websocket bypass (same; :2486-2494) | Kept, now under both limiters and the body limit. Narrowing it to a real handshake is declined: any client can send those headers. |
-| A log write that cannot block (:205-223) | Declined. No caller can block stderr, and the connection limit now bounds the requests that wait on it to 256, whose memory is F1's figure. The app still stalls until the host reads its log. |
-| A mark when zap drops lines; a test of zap's sampler (same; :5095-5132) | Declined. It protects no resource; the cost is that a flood hides some `request` lines with no trace. |
+| `TimeoutMW`'s websocket bypass (same; :2486-2494) | Kept for the 10 s cut, declined in "Decisions"; now under both limiters and both size limits. |
+| A log write that cannot block (:205-223) | Declined in "Decisions". The connection limit now bounds the requests that wait on it to 128. |
+| A mark when zap drops lines; a test of zap's sampler (same; :5095-5132) | Declined in "Decisions". |
 | The length of a `request` line (same) | Bounded by the header limit: a path of at most 20 KiB, about 40 KiB once escaped, where it was about 2 MB (:2107-2114). |
-| The log volume against the host's price (same) | The hosting design's. Its input: at 200 requests a second zap writes 101 `request` lines (:2084-2088), so at most about 4 MB a second. |
-| Logging a panic after the cut on every route (:4408-4418) | Declined. It is a diagnostic, not a limit. |
+| The log volume against the host's price (same) | The hosting design's. Its input: the sampler writes the first 100 lines of one message a second and 1 in 100 after (:2084-2086), so at the 900 requests a second that use up the CPU ("Scaling", What breaks first) 100 + 8 = 108 `request` lines, about 4.3 MB a second if every path is as long as the row above allows. |
+| Logging a panic after the cut on every route (:4408-4418) | Declined in "Decisions". |
 | A per-caller limit (the pages design's non-goal, docs/superpowers/specs/2026-11-27-web-sign-in-and-pages-design.md:119-121; the app-sessions design, "Scaling") | **Address limit**, **Subject limit**, **Exchange share**. |
 | `WriteTimeout` (the app-sessions design, "Scaling") | Unchanged. |
-| Pool limits and a call deadline for `pkg/postgres` (same) | Declined; "Decisions" has the reason and what it leaves open. |
-| A server-wide count apart from the connector, a cap that admits an itinerary, a bounded `Bind` (the trips design, "Fit with existing features") | `limit_in_flight`; 850,000 bytes is under the 1 MiB default; **Size limits**, Does 4. |
+| Pool limits and a call deadline for `pkg/postgres` (same) | Declined in "Decisions"; a later design ("Delivery"). |
+| A server-wide count apart from the connector, a bound for a caller with no subject, a cap that admits an itinerary (the trips design, "Fit with existing features") | `limit_in_flight`; **Address limit**; 850,000 bytes is under the 1 MiB default. |
 
 ## API contract
 
@@ -182,7 +189,7 @@ The constructors of the last three exist (pkg/http/apierror/apierror.go:33-39). 
 - Fails: None, because it only fills a struct.
 - Bounds: None, because its one input is a fixed text in the framework.
 - Applies: **Limiter** uses it for a rate or place refusal and sets `Retry-After` itself. A controller may pass one to `Problem`.
-- Tests: A1.
+- Tests: A1, A11.
 - Sources: the shape of its neighbours, pkg/http/apierror/apierror.go:19-42; `Write` renders it (:57-78).
 
 ## Data model and migrations
@@ -191,57 +198,64 @@ None: every count is in memory, and a restart clears it.
 
 ## Scaling
 
-**Load.** thetraveler's design point is 10 people at one request a second each, 10 a second, and ten times that is 100 (the app-sessions design, "Scaling", Load). At an assumed 200 ms a request that is 2 and 20 requests at once, under the 48 places.
+**Load.** thetraveler's design point is 10 people at one request a second each, 10 a second, and ten times that is 100 (the app-sessions design, "Scaling", Load). At an assumed 200 ms a request that is 2 and 20 requests at once, which is under the 32 places. That says nothing about the CPU, which "What breaks first" works.
 
-**Cost.** Each request takes one mutex twice for its address and twice for its subject, each for a few arithmetic steps, and in an app with a connector two more route matches. The probe answered a `429` over one kept-alive connection in 113 µs of CPU and a `404` in 160 µs, the test's own client included. No query, no outbound call.
+**Cost.** Each request takes one mutex twice for its address and twice for its subject, each for a few arithmetic steps, and in an app with a connector two more route matches. The probe answered a `429` over one kept-alive connection in 113 µs of CPU and a `404` in 160 µs, the test's own client included, the higher of its runs. No query, no outbound call.
 
-**Memory**, everything at its worst at once, against the 400 MiB `GOMEMLIMIT` the deploy guide sets (docs/BEST_PRACTICES.md:219-229):
+**Memory**, everything at its worst at once:
 
 | Holder | Live MiB | Working |
 |---|---|---|
 | The process | 12.8 | the connector design's baseline (:1731, :1771-1772) |
-| Connections | 71.3 | F1's figure |
-| Requests in flight | 51.0 | 48 × (1 MiB answer + 64 KiB body) |
+| Connections | 35.3 | F1's figure |
+| Requests in flight | 90.1 | F2's figure, 2.82 for each of 32: a handler that has decoded a hostile 16 KiB body and is writing a 1 MiB answer, so the decoded body, the rows it answers with, their encoding and the buffer |
+| A web export | 32.0 | the cap of `app.WebApp` (the app-sessions design) |
 | The connector's 40 places | 152.8 | the connector design, for the framework's test shapes (:144-146, :1726-1727) |
-| Sum | 287.9 | leaves 112.1 for the app: its web export, and what 48 handlers hold |
+| Sum | 323.0 | 12.0 under the 335 below |
 
-Outside Go's count, the kernel holds at most 256 × 2 × 128 KiB = 64 MiB, so 464 of the host's 512 MiB. Live bytes near 400 MiB make the collector work harder; they do not end the process. An app whose handlers hold more lowers `limit_in_flight`: the trips design works its own figure from its own reads ("Scaling", What breaks first).
+- Why 335. With `GOMEMLIMIT=400MiB` the collector runs more often as live bytes near the limit, but it takes at most about half the CPU and then lets the heap pass the limit (https://raw.githubusercontent.com/golang/website/master/_content/doc/gc-guide.html, :804-812, read 2026-12-26). The probe held a fixed live heap on one core and decoded and encoded without pause for 10 s. With 323 MiB live Go held at most 400 MiB, with 335 it held 401, and with 367 it held 459. So live bytes stay at or under 335.
+- What it costs. At 323 MiB live the collector took 37% of the probe's CPU, so an instance in this state is slow as well as full. The connector and app-sessions designs count live bytes twice because they keep the collector at its usual pace; this sum asks only that the process survives.
+- Outside Go's count, the kernel holds at most 128 × 2 × 128 KiB = 32 MiB, so 432 of the host's 512 MiB, which leaves 80 for the binary and for what the collector lets past its limit.
+- A web app file being sent takes a copy buffer of 32 KiB (https://raw.githubusercontent.com/golang/go/go1.25.0/src/io/io.go, :418, read 2026-12-26), at most 4 MiB on 128 connections, out of the 12.0 left.
+- A decoded body is larger than its bytes. A body of n bytes holds at most n / 3 elements `{}`, each the size of the app's struct. In the probe 16 KiB of `[{},{},…]` decoded into structs of eight strings, 128 bytes each, held 0.76 MiB, and 64 KiB held 3.20. That is why the body default is 16 KiB: at 64 KiB the 32 places would hold 32 × (3.20 − 0.76) = 78 MiB more, and the sum would be 401.
+- An app whose places hold more. It lowers `limit_in_flight` to at most (335 − 12.8 − 35.3 − its export − its connector's live MiB) / m, m being what one place holds at its worst. With a full export and the framework's connector shapes that is 102.1 / m: 36 at 2.82, 20 at m = 5.1, which is a struct of 512 bytes in place of the 128. The trips design's costliest read, about 3 MB or 2.86 MiB, gives 35; its own formula counts live bytes twice and gives fewer, which is safe.
 
-A decoded body is larger than its bytes. 65,536 bytes of `[{},{},…]` decoded into structs of eight strings held 3.2 MiB and allocated 14.7 MiB in the probe, which is why the body default is 64 KiB: one person's 8 places then hold 26 MiB, and at the connector's 256 KiB they would hold four times that.
-
-**Database connections.** Each `postgres.Service` call is one gorm call on the shared pool, and a `Transaction` runs its callback on one connection (pkg/postgres/service.go:46-101). So a handler that makes its calls one after another, and inside a `Transaction` uses only the `tx` it is given, uses one connection at a time. For such handlers an instance opens at most 48 + the connector's 32 running calls (pkg/mcp/limits.go:9) = 80, under Postgres's stock 100 (the trips design's probe R1). Nothing enforces that shape: an app whose handlers run calls in parallel lowers `limit_in_flight`.
+**Database connections.** Each `postgres.Service` call is one gorm call on the shared pool, and a `Transaction` runs its callback on one connection (pkg/postgres/service.go:46-101). So a handler that makes its calls one after another, and inside a `Transaction` uses only the `tx` it is given, uses one connection at a time. For such handlers an instance opens at most 32 + the connector's 32 running calls (pkg/mcp/limits.go:9) = 64, under Postgres's stock 100 (the trips design's probe R1). Nothing enforces that shape: an app whose handlers run calls in parallel lowers `limit_in_flight`.
 
 **What breaks first.**
 
-- The CPU. A refusal at about 0.11 ms means some 900 refused requests a second use all of 0.1 CPU. Nothing inside the process prevents that; the host's network does or does not.
-- Places, from several addresses. Three addresses at 16 places each fill the 48, and others get `503` until those requests end, at 10 s (app/app.go:28) when handlers heed the cut. An attacker with many addresses is the first non-goal.
+- The CPU, at ten times the load. 0.1 CPU is 100 ms of CPU a second. At the design point's 10 requests a second each may cost 10 ms; at 100 a second, 1 ms. The framework's own part for a request with no sign-in is under 0.16 ms (the probe's `404`, its client included). A served request's whole cost, with its token check, queries, encoding and logging, is not measured here.
+  - If it is c ms, the instance serves about 100 / c requests a second: 50 at 2 ms, 20 at 5 ms. So this design claims the design point for a request under 10 ms, and does not claim ten times on this host unless the app shows its requests cost under 1 ms.
+  - Past that rate answers slow down, places fill, and callers get `503` or `504`; memory stays inside its sum. The remedy is a larger instance, which costs money and is the owner's choice. The hosting design measures a signed-in read on the host and records c. That is not a condition of this PR.
+- The CPU, under a flood. A refusal at about 0.11 ms means some 900 refused requests a second use all of 0.1 CPU. Nothing inside the process prevents that; the host's network does or does not.
+- Places, from several addresses. Three addresses at 12 places each fill the 32, and others get `503` until those requests end. A request that passes through `Buffered` ends at 10 s (app/app.go:28) when its handler heeds the cut. A socket's place is freed only when its handler returns, which may be never ("Failure and rollback"). An attacker with many addresses is the first non-goal.
 - Places, when handlers hang. A handler waiting on a database that never answers keeps its place, by goal 3. See "Failure and rollback".
 
 ## Infrastructure and dependencies
 
 **Config keys** (`NewLimits` and `Limits`, in pkg/http/limits.go, new)
 - Is: `func NewLimits(config map[string]interface{}) Limits`. `Limits` is a struct with one field for each key in the table: a string for the header, an `int` in the key's own unit for every other.
-- Inputs: the app's config map. A key that is absent or `""` gives the default. The header key is text; every other is a whole number, as a YAML integer or as text, since an `env:` field must be a string (app/config.go:42-45). An app that wants another value declares the field in its config struct like any other key, with an `env:` tag if the host sets it. None is a secret.
+- Inputs: the app's config map. A key that is absent, `""` or the integer 0 gives the default, since a declared `int` field that the loaded file leaves out arrives as 0 (app/config.go:35-55). No range includes 0, so the text `"0"` is refused like any other bad value. The header key is text; every other is a whole number, as a YAML integer or as text, since an `env:` field must be a string (app/config.go:42-45). An app that wants another value declares the field in its config struct like any other key, with an `env:` tag if the host sets it, named as the key in upper case (`LIMIT_IN_FLIGHT`). None is a secret.
 - Does: (1) reads each key, or takes its default; (2) checks each number against its range; (3) checks that `limit_address_in_flight` is below `limit_in_flight`, so one address can never hold every place; (4) returns the `Limits`. `NewApp` calls it once, before any service is built, and every element above takes its figures from the result.
 - Fails: a value that is not a whole number in its range panics at startup with `<key> must be a whole number from <min> to <max>`; step 3 panics with `limit_address_in_flight must be below limit_in_flight`. Neither is retried: the app does not start.
 - Bounds: the table's ranges, whose ends are explained under it.
 - Applies: every app, with or without a config struct.
-- Tests: C1, P1, and the tests of the element that uses the key.
+- Tests: C1, C2, P1, and the tests of the element that uses the key.
 - Sources: the map holds each field under its `config:` tag (app/config.go:31-58), and is empty for an app with no config struct (app/app.go:61-64).
 
 | Key | Default | Range | Working |
 |---|---|---|---|
 | `limit_client_ip_header` | `""` | text | The header the host's proxy sets with the caller's address; trusted only when named (**Address limit**). |
-| `limit_connections` | 256 | 1 to 65,536 | 48 + 40 places, the rest for idle and arriving connections; its memory is in "Scaling". |
+| `limit_connections` | 128 | 1 to 65,536 | 32 + 40 places, the other 56 for idle and arriving connections; its memory is in "Scaling". |
 | `limit_header_bytes` | 16,384 | 1,024 to 1,048,576 | The 8,192-byte token cap (pkg/auth/middleware.go:13), the 4 KiB flow cookie and 2 KiB of browser headers are 14,336. |
 | `limit_header_seconds` | 5 | 1 to 15 | Headers are one or a few packets; 15 is the read timeout, which ends them anyway. |
 | `limit_idle_seconds` | 120 | 1 to 3,600 | Must outlast the proxy's own idle time, or the proxy reuses a connection the app has closed and the caller sees `502`. People on the host's forum say it recommends 120 s (https://community.render.com/t/some-percentage-of-requests-are-returning-502/281, search summary). Today it is 15, the read timeout (server.go:3636-3641). |
-| `limit_body_bytes` | 65,536 | 1 to 67,108,864 | The page form's cap (app/router.go:527), and "Scaling", Memory. thetraveler's largest body is under 3 KB (the trips design, "Every `/v1` operation"). |
+| `limit_body_bytes` | 16,384 | 1 to 67,108,864 | "Scaling", Memory, has the working. It is the trips design's own body bound, and thetraveler's largest body is under 3 KB (its "Every `/v1` operation"). |
 | `limit_response_bytes` | 1,048,576 | 1 to 67,108,864 | A rendered page's cap (pkg/http/page.go:15). |
-| `limit_in_flight` | 48 | 2 to 65,536 | What "Scaling", Database connections, leaves once 20 connections are kept for a migration and a console. If a deploy overlaps two instances, or the plan allows fewer connections, the hosting design lowers it. |
-| `limit_address_in_flight` | 16 | 1 to 65,535 | A third of 48, so one machine with both an IPv4 and an IPv6 address leaves a third; and half of the app-sessions design's 32 lookups. |
+| `limit_in_flight` | 32 | 2 to 65,536 | "Scaling", Memory: 102.1 MiB at 2.82 a place is 36, and 32 is the largest power of two under it. It leaves "Scaling", Database connections, 36 of 100 for a migration and a console. If a deploy overlaps two instances, or the plan allows fewer connections, the hosting design lowers it. |
+| `limit_address_in_flight` | 12, or three eighths of `limit_in_flight` rounded down, at least 1, when that is less | 1 to 65,535 | One machine with both an IPv4 and an IPv6 address holds 24 of 32 and leaves 8; it is under the app-sessions design's 32 lookups and the two thirds of the total the trips design asks for. The default follows `limit_in_flight` down, so a host can lower that key alone. |
 | `limit_address_rate` | 20 a second | 1 to 1,000,000 | Twice thetraveler's 10 people behind one address. |
-| `limit_address_burst` | 100 | 1 to 1,000,000 | A first page load of up to 100 files at once in number; 5 s of the rate. |
+| `limit_address_burst` | 100 | 1 to 1,000,000 | A first load of up to 100 web app files, or two people at one address with 50 each; 5 s of the rate. The client design counts its files. |
 | `limit_subject_in_flight` | 8 | 1 to 65,536 | The connector's figure for one person (pkg/mcp/limits.go:10). |
 | `limit_subject_rate` | 10 a second | 1 to 1,000,000 | Half the address rate, so two people behind one address each have theirs. |
 | `limit_subject_burst` | 40 | 1 to 1,000,000 | 4 s of the rate; a page's reads and a retry. |
@@ -249,7 +263,7 @@ A decoded body is larger than its bytes. 65,536 bytes of `[{},{},…]` decoded i
 
 The ranges are chosen here. A low end is the least that still serves a request: 1 for most, 2 for `limit_in_flight` because one address must stay below it, and 1,024 header bytes, room for a request line and a few short headers. A high end only catches a mistyped value; "Scaling" is worked for the defaults, and an app that raises a key works its own sum.
 
-- 65,536 connections or places is 256 times the connection default; 65,535 is one below it, for the rule in step 3.
+- 65,536 connections or places is 512 times the connection default; 65,535 is one below it, for the rule in step 3.
 - 1,048,576 header bytes is net/http's own default (server.go:931), so a key can restore it and not exceed it.
 - 67,108,864 body or answer bytes is 64 times the answer default, for an app on a larger host.
 - 15 s of headers is the read timeout; 3,600 s idle is one hour, 30 times the default; 300 s of shutdown is ten times the host's 30 (Host).
@@ -259,83 +273,112 @@ Fixed, not keys, since none depends on what an app does:
 
 | Constant | Value | Working |
 |---|---|---|
-| Socket buffer, each way | 64 KiB | The largest power of two that fits. The kernel's 64 MiB in "Scaling", Memory, would be 128 MiB at 128 KiB, and with the 400 MiB that is 528 of the host's 512. |
-| Body grace | 500 ms | At the default address rate it holds 20 × 0.5 = 10 connections, 4% of 256, where **Body grace**, Bounds, has 300 without it. It leaves a body already on its way half a second to arrive, so its sender reads the answer. |
+| Socket buffer, each way | 64 KiB | At 128 KiB the kernel's 32 MiB in "Scaling", Memory, would be 64, and leave 48 of the host's 512 MiB for the binary and the collector where 80 are left now. |
+| Body grace | 250 ms | **Body grace**, Bounds: the largest round figure at which a flood runs out of CPU before connections. It leaves a body already on its way a quarter of a second to arrive, so its sender reads the answer. |
 | Buckets | 4,096 | With 100 addresses at once, ten times the 10 people of "Scaling", Load, one of them shares a bucket with another with a chance of 99 in 4,096, 2.4%. Their memory is in **Limiter**, Bounds. |
 | Exchanges a caller | 15 | **Exchange share**, Bounds. |
 
-**Libraries.** `golang.org/x/net` v0.57.0, for `netutil`, moves from indirect to direct (go.mod:129). No other.
+**Libraries.** No new one, and go.mod does not change: **Connection limit** and **Limiter**, Sources, say why `golang.org/x/net/netutil` and `golang.org/x/time/rate` are not used.
 
 **Host.** One Render free web service (delegated). What the design relies on it for, each a search summary:
 
 - It ends TLS and forwards requests to the app; the app sees the proxy's address (https://render.com/articles/how-render-handles-ddos-attacks).
-- It sends `SIGTERM`, then kills the process 30 s later unless `maxShutdownDelaySeconds` says otherwise (https://docs.render.com/deploys). Whether a free service gets the same is not verified.
+- It sends `SIGTERM`, then kills the process 30 s later unless `maxShutdownDelaySeconds` says otherwise (https://docs.render.com/deploys). Whether a free service gets the same is not verified; V2 checks it.
 - It restarts an instance whose health check fails for 60 s (https://render.com/docs/health-checks), which is why `GET /health` is never limited.
 - It sends the caller's address in `CF-Connecting-IP` as well as in `X-Forwarded-For` (https://render.com/articles/how-to-proxy-analytics-through-your-own-domain, one test, not a promise). It passes on an `X-Forwarded-For` the caller sent and adds to it (https://feedback.render.com/features/p/send-the-correct-xforwardedfor), so that header's last entry may be a proxy's. thetraveler therefore names `CF-Connecting-IP`. That a caller cannot forge it there is not verified: V1 verifies it before the first public deploy.
+- It does not hold a connection to the app for a client that has sent only part of a request. No page read says so; V1 (c) verifies it.
+- The free plan gives 750 instance hours a month for a workspace, stops a service after 15 minutes without traffic and takes about a minute to start it again (https://render.com/docs/free, search summary of 2026-12-25). One service awake all month uses at most 744 hours. Its outbound bandwidth and log limits were not found.
+- The hosting design reads those from the host's own pages before the first public deploy and checks them against the app's own load figures and the log figure in "Inherited questions". No limit here caps bytes sent in a month.
+- A stop or restart clears the counts. An idle stop gives a caller nothing: a bucket refills within 5 s and the exchange window is 60 s, both shorter than the 15 idle minutes a stop needs.
 
-It is relied on for nothing else: not for filtering floods, not for buffering slow requests.
+It is relied on for nothing else: not for filtering floods.
 
-**Cost.** $0: no service, no store, no paid resource.
+Two settings on the host, each set once, in thetraveler's case in `render.yaml`:
+
+- `ENV=PRODUCTION`, as today (docs/BEST_PRACTICES.md:216-217).
+- `GOMEMLIMIT=400MiB` on every 512 MiB host, with or without a connector. On a larger host at the default limits it is the host's memory less 112 MiB: 32 of kernel buffers and the 80 of "Scaling", Memory. A connector with no memory limit in production panics at startup, as today (app/router.go:377-381). Any other app with `ENV=PRODUCTION` and no memory limit logs one Warn, `limits: no memory limit, set GOMEMLIMIT`, and starts (A8).
+
+**Cost.** $0: no service, no store, no paid resource. On the free plan that holds while the load stays inside the plan's limits, which the hosting design shows.
 
 ## Security
 
 - Callers: anyone may reach every limit; none needs or reads a credential except the subject limit, which reads the verified identity.
-- A forged address. A header is read only when the app names it, and only its last value counts, so text a caller puts in front changes nothing (A5). If the host passed a caller's own `CF-Connecting-IP` through, each request could claim a new address and the address limit would be gone; the server-wide, subject and memory limits would still hold. V1 is the check.
-- No header named behind a proxy: every caller shares one allowance. That is safe and too tight, and the Warn line says so.
-- Without a proxy in front, one client can hold all 256 connections by opening them slowly. The process survives (F1); others wait. An app exposed that way is not protected from it.
+- A forged address. A header is read only when the app names it, and only its last value counts, so text a caller puts in front changes nothing (A5). If the host passed a caller's own `CF-Connecting-IP` through, each request could claim a new address and the address limit would be gone; the server-wide, subject and memory limits would still hold. V1 (a) is the check.
+- No header named behind a proxy, or one that does not arrive: every caller shares one allowance of 12 places and 20 requests a second, and one of them can use it up for the rest. The design point, 10 a second and 2 at once, fits inside it, so the app works; the Warn lines of **Address limit** say what is wrong.
+- Connections. Behind a proxy every connection is the proxy's, so nothing here can count them for each caller. A client that can hold connections to the app, because no proxy stands in front or because the proxy opens one for an unfinished request, can hold all 128 by reopening each as it times out, about 128 / 5 = 26 a second. The process survives (F1), but others wait, `/health` too, and a host that restarts the app after 60 s of failed checks only gives the client a fresh one to fill. An app exposed that way is not protected from it. V1 (c) shows whether thetraveler is.
+- Requests outside the address limit. `GET /health`, a preflight and a connector call with no valid token reach no handler that queries and take no place, and nothing counts them; the last costs a token check. Each may declare a body it never sends and hold a connection for the body grace; **Body grace**, Bounds, has the figures. A bearer token's form would not tell an honest connector call from a hostile one, since anybody can write a well-formed token.
 - An IPv6 holder with more than one /64 counts as several addresses, as a non-goal.
-- Shared addresses: people behind one address share its 16 places and 20 requests a second. A person inside can use them up for the rest.
-- Personal data: addresses are hashed into buckets, held in memory for the request, and in the exchange window for up to 60 s; they are never stored, logged or sent. Subjects are treated the same.
+- Shared addresses: people behind one address share its places and its rate. A person inside can use them up for the rest.
+- Personal data: addresses are held in memory for the request, and as hashes seeded at startup in the buckets and the exchange window; they are never stored, logged or sent. Subjects are treated the same.
 - Secrets: none.
 
 ## Failure and rollback
 
 | Failure | What happens |
 |---|---|
-| Postgres hangs | Its requests get `504` at 10 s, and their handlers keep their places until the connection breaks, since `postgres.Service` takes no context (pkg/postgres/service.go:15-26). Once 48 hang, other routes get `503` `server busy`; `/health` still answers. Without the limit they would pile up until memory ran out. |
+| Postgres hangs | Its requests get `504` at 10 s, and their handlers keep their places until their statements end, since `postgres.Service` takes no context (pkg/postgres/service.go:15-26). A connection whose other end is gone is broken by the kernel: after 15 + 9 × 15 = 150 s of Go's keep-alive (https://raw.githubusercontent.com/golang/go/go1.25.0/src/net/dial.go, :17-26, read 2026-12-26; pgx v5.10.0 keeps Go's settings, pgconn/config.go:978-981), or about 15 minutes when the statement itself was never acknowledged (`tcp_retries2`, https://raw.githubusercontent.com/torvalds/linux/master/Documentation/networking/ip-sysctl.rst, :853-861, read 2026-12-26). A statement that waits on a lock over a healthy connection has no bound here: it ends when the lock does, or when the app restarts. Once 32 hang, other routes get `503` `server busy`; `/health` and the connector still answer (A3). Without the limit they would pile up until memory ran out. The bound is the later `pkg/postgres` design's ("Delivery"). |
 | A handler panics | Its place is given back (A2). |
-| A limit is too tight for an honest app | Set its key on the host and restart; no code. |
+| The named address header is misspelled or the host stops sending it | Every caller shares the proxy's allowance, so honest callers get `429`; one Warn line a process says why; correct the key and restart. |
+| Open websockets fill the places | Other requests get `503` `server busy` until sockets close; `/health` and the connector still answer; raise the keys of **Address limit**, Applies. Nothing ends an idle socket: 32 silent ones from three addresses do this for as long as their owners like, to an app that has a socket route they may open. |
+| A connection flood | The process survives; "Security", Connections. |
+| A limit is too tight for an honest app | An app that has declared the key with an `env:` tag sets the variable on the host and restarts. Any other adds the field to its config struct, or a value to its config file, and deploys. thetraveler declares the six keys that "Delivery" names. |
 | The clock steps back | None: elapsed time between two `time.Now` readings uses the monotonic clock (https://raw.githubusercontent.com/golang/go/go1.25.0/src/time/time.go, :10-20, read 2026-12-26). |
 | The host kills the process without `SIGTERM`, or it runs out of memory | Requests in flight are lost, as today. |
 | A bad release | Revert the PR, or pin the commit before it. There is no data to undo, and an older version ignores the keys, since the config map takes any key (app/config.go:31-58). |
 
 ## How we'll know it works
 
-Committed Go tests, run by CI with `-race`. Tests on a real listener use small limits set by config; A4 and E1 pass times in, so none sleeps for them. The evidence is the CI run and F1's logged figures.
+Committed Go tests, run by CI with `-race`. Tests on a real listener use small limits set by config; A4 and E1 pass times in, so none sleeps for them. The evidence is the CI run and, since CI prints no passing test's log (.github/workflows/ci.yml:21), the output of `go test -v` for F1 and F2 pasted into the PR's description.
 
-- C1: each key absent, `""`, `"32"` and `32` gives its default or 32; `"x"`, `1.5`, and one below and above the range panic with the key's name; an address limit equal to the server's panics.
+- C1: each key absent, `""` or the integer 0 gives its default, and a value in its range, as text and as a number, gives that value; `"0"`, `"x"`, `1.5`, and one below and above the range panic with the key's name, the one below being text where the range starts at 1; a declared `int` field left out of the YAML file gives the default. `limit_in_flight` alone at 14 gives an address limit of 5, at 2 one of 1; an address limit set equal to the server's panics.
+- C2: an app config struct with `limit_in_flight` under `env:"LIMIT_IN_FLIGHT"`: with the variable set to 14, the 15th request at once, over three addresses, gets `503`, and without it the file's value holds.
 - P1: an app with no key gets every default in the table on its server and limiters; the existing suites pass with no edit but `start`'s new argument.
-- H1: headers of 16,000 bytes are served; of 21,000 get `431` and a closed connection.
+- H1: on the listener of `Run`, headers of 16,000 bytes are served; of 21,000 get the whole `431`, read to a clean end of the connection with no reset.
 - H2: with a 1 s header time, half a header block is closed within 2 s, and a whole request sent beside it is answered.
 - H3: with a 1 s idle time, a second request 500 ms after the first is answered on the same connection, which is then closed between 0.5 s and 2 s after that answer.
 - N1: with 2 connections allowed and both held, a third gets no answer until one closes; a stop while it waits still returns.
 - N2 (Linux): an accepted connection's send and receive buffers are 128 KiB.
-- N3: a `POST` refused `429`, a `GET /health` and a preflight, each with a declared body that never comes, are answered and closed within 2 s; a connection whose body did arrive serves a second request 1 s later.
+- N3: a `POST` refused `429`, a `GET /health` and a preflight, each with a declared body that never comes, are answered and closed within 1 s; a connection whose body did arrive serves a second request 1 s later.
 - N4: a listener whose `Accept` returns a TCP connection already closed, so that both buffer calls fail: `LimitListener`'s `Accept` returns that connection and no error.
 - N5: a request with a body through `BodyGrace` into a test recorder, whose `SetReadDeadline` fails, gets the handler's answer unchanged; a websocket whose handshake declared no body still reads a message 1 s after its handler returned, and one whose handshake declared a body does not.
-- B1: through `Bind` and `ParseBody`, a body at the limit decodes; one byte more is `413`, declared or chunked; a 200 KiB connector call and a 64 KiB page form still pass.
-- B2: an answer at the limit arrives whole with its headers; one byte more is the `500`, none of the handler's headers, and one `response too large` line.
-- B3: a websocket message at the limit is read; one byte more closes the socket.
-- A1: with 2 places an address, two blocked requests and a third: the `429` problem of "API contract", with its `code`, `detail` and `Retry-After: 1`; another address is served.
-- A2: a request cut at the budget, one whose client hung up, and one whose handler panicked: the first two count until the handler returns and not after; the third is given back at once.
-- A3: with every place held, another address gets `503` `server busy`; `GET /health` and a connector call are served.
-- A4: burst 3, rate 1: the fourth call at the same instant is refused, refusals spend nothing, and one call is admitted 1 s later.
-- A5: the key, as a table: header unnamed and sent; named and absent; a forged value before the real one, in one line and in two; text that is no address; two addresses in one /64 and in two; an IPv4-mapped address.
+- B1: through `Bind` and `ParseBody`, a body at the limit decodes; one byte more is the `413` of "API contract" with its `code` and `detail`, declared or chunked, the chunked one with its last bytes inside the JSON value, since a decoder stops at the value's end; so is a chunked one that a handler reads from `r.Body` and passes to `Problem`. None logs an Error line, and on a logged path no line holds the body or the query. A signed-out request with an oversize `Content-Length` is `413` and does not reach the auth layer; a 200 KiB connector call and a 64 KiB page form still pass.
+- B2: an answer at the limit arrives whole with its headers; one byte more is the `500`, none of the handler's headers, a `Set-Cookie` among them, and one `response too large` line.
+- B3: a websocket message at the limit is read; one byte more closes the socket with code 1009, and logs one Warn line and no Error line.
+- B4: a handler that never reads its body does not run for an oversize `Content-Length`, and the caller gets the `413`.
+- B5: an ordinary JSON route sent `Upgrade: websocket` is refused as any other over its address's places and over both size limits, and an answer under the limit arrives unchanged; it is not cut at the budget, as today (app/pages_timeout_test.go:94-108).
+- A1: with 2 places an address, two blocked requests and a third: the `429` problem of "API contract", with its `code`, `detail` and `Retry-After: 1`; another address and `GET /health` are served. On a page path that carries a capability the `429` has no `instance` and its `request` line has the template path.
+- A2: a request cut at the budget, one whose client hung up, and one whose handler panicked: the first two count until the handler returns and not after; the third is given back at once. `GET /health` is served meanwhile. A signed-in request cut at the budget keeps both its address place and its subject place until the handler returns.
+- A3: with every place held by handlers that do not return, another address gets the `503` of "API contract" with its `code`, `detail` and `Retry-After: 1`, and still does once the holders have been answered `504`; `GET /health` and a connector call are served and a preflight gets its `204`; when the handlers return, the address is served.
+- A4: burst 3, rate 1: the fourth call at the same instant is refused, refusals spend nothing, and one call is admitted 1 s later; through an app over its rate, `GET /health` answers `200`.
+- A5: the key and whether it is named, as a table: header unnamed and sent; named and absent; named and empty; a last value that ends in a comma; a forged value before the real one, in one line and in two; text that is no address; two addresses in one /64 and in two; an IPv4-mapped address.
 - A6: a refused request reaches neither the auth layer nor the handler.
-- A7: a page, the web callback, a websocket and an unknown path each count against their address.
-- A8: `NewApp` with `ENV=PRODUCTION` and no header named writes the Warn line once; with a header named, or outside production, not at all.
-- S1: one subject from two addresses is refused at its limit while another subject is served; its connector calls do not count; an app without sign-in has no subject limit.
-- E1: one caller's 16th exchange in 60 s is refused and another caller's is not; the 61st of all callers still is.
+- A7: a page, the web callback, a websocket and an unknown path each count against their address, and each gives its place back when it ends. With every place held by open sockets, a request gets `503`, and is served once one closes.
+- A8: `NewApp` with `ENV=PRODUCTION` writes the line for no header named once, and with a header named, or outside production, not at all; the line for no memory limit the same, by whether a limit is set. With a header named, two requests without it write its line once; `GET /health` without it, and a request with a good address, write nothing.
+- A9: with every place held, 100 light requests from one address at once are all served and the 101st is `429` for its rate; two addresses' counts stay apart. Run on a `Limiter` here, and through an app with `app.WebApp` and the defaults in the later of this build and that one: 100 files at once from one address, and two people behind one address with 50 each, meet no `429`.
+- A10: a client that does not read a 1 MiB answer keeps its place after the handler has returned, and gives it back when it reads or the write times out.
+- A11: through an app with burst 1 and rate 1, a second request with no other in flight gets the `429`.
+- S1: through an app, one subject from two addresses is refused at its places, with requests held, and in another run at its rate, with none held, while another subject is served; its connector calls do not count; an app without sign-in has no subject limit. In a signed-in handler `CallerKey` returns the address's key.
+- E1: one caller's 16th exchange in 60 s is refused and another caller's is not; the 61st of all callers still is; with caller `""`, 60 are started and the 61st is refused.
+- E2: through `Handler()` with the fake WorkOS (app/pages_e2e_test.go:236-369) and a header named, one address makes 16 callbacks with made-up codes: the 16th ends `unavailable` with no call to WorkOS, and a second address's callback still makes one. With no header named, the 16th still makes one.
 - D1: a request in flight when the stop begins is answered, a new connection is refused, and `Run` returns.
 - D2: a handler that outlasts a 1 s shutdown limit does not hold `Run` past it, and the Warn line is written.
-- D3: `Run` in the test process, sent `SIGTERM`, returns.
-- D4: `Run` on a port in use logs `server stopped`.
+- D3: `Run`, sent `SIGTERM`, returns.
+- D4: a child process that calls `Run` on a port in use logs `server stopped` at Fatal and exits 1.
 - D5: a child process holding a request is sent `SIGTERM` and, once it has logged `stopping server`, a second one: it is gone within 1 s, with the request unanswered and the shutdown time not run out.
-- F1: with the defaults, 256 connections each hold 20,401 bytes of short, unfinished header lines; live heap grows by at most 100 MiB (71.3 in the probe, the higher of two runs; the other gave 70.3), and `/health` answers once they time out.
+- F1: with the defaults, 128 connections each hold 20,401 bytes of short, unfinished header lines; live heap grows by at most 45 MiB (35.3 in the probe, 41.1 with `-race`). A `/health` sent while they are held is answered once they time out, within 7 s, and its wait is logged.
+- F2: with the defaults, 32 requests each hold what "Scaling", Memory, counts for a place: 16 KiB of `[{},{},…]` decoded through `Bind` into structs of eight strings, and an encoder stopped in its write of a 1 MiB answer; live heap grows by at most 97 MiB (90.1 in the probe, with and without `-race`).
 
-One live check, before thetraveler's first public deploy, run by the session that makes the deploy and recorded on its deploy issue:
+Two live checks, before thetraveler's first public deploy, run by the session that makes the deploy and recorded on its deploy issue. V1 holds the deploy; V2 must be run and recorded, and its result does not hold it.
 
-- V1: from one machine, 200 requests, 50 at a time, each with a different forged `CF-Connecting-IP` and `X-Forwarded-For` to the deployed app: `429`s appear. While they run, a request from a second network is served. If no `429` appears, the header is forgeable: the app does not go public until another header passes.
+- V1, the host's proxy, with `GET /v1/trips` and no token, which the app answers `401`:
+  - (a) One machine sends it for 60 s, 20 at a time, each with a different forged `CF-Connecting-IP` and `X-Forwarded-For`. Some answers are `429` with `code` `too_many_requests` in the body, which is the app's and not the edge's. If none is, the header is forgeable.
+  - (b) During all of (a) a machine on a second network sends one a second. All 60 get the app's `401`. If one is refused, the two share an allowance: the header is misnamed or does not arrive.
+  - (c) The first machine holds 300 connections open for 30 s, each having sent half a header block, and then 300 that each declare a body and send a byte a second, while the second network goes on as in (b). All of its requests are answered. If not, the proxy passes unfinished requests on and one client can hold the app's connections.
+  - A failure of (a) or (b) keeps the app from going public until a header passes both; a failure of (c), until a revision of this design closes it.
+- V2, the stop: with a client sending one request every 100 ms to the deployed app, redeploy it. The old instance's log shows `stopping server` and no `requests cut at shutdown`, and the number of requests that got no answer from the app is recorded.
+  - If `stopping server` never appears, the app got no usable `SIGTERM`. Goal 5 is then recorded as not met on this host; requests in flight at a deploy are lost as today, which "Failure and rollback" has.
+  - If the host's pages or the run show less than 20 s between the signal and the kill, thetraveler sets `limit_shutdown_seconds` below that time in its config.
+  - If the log is right and some requests still fail, that is the host's switch between instances, and goes to the hosting design.
 
 ## Approaches
 
@@ -345,35 +388,128 @@ One live check, before thetraveler's first public deploy, run by the session tha
 
 ## Delivery
 
-- §1, one PR here: everything above, with its tests and the CLAUDE.md and BEST_PRACTICES.md text. It depends on no other design. Whichever of this and the app-sessions build merges second resolves `Handler()` to the chain order in "Fit with existing features" and `start`'s new argument.
+- §1, one PR here: everything above, with its tests and the CLAUDE.md and BEST_PRACTICES.md text. It depends on no other design. Whichever of this and the app-sessions build merges second resolves `Handler()` to the chain order in "Fit with existing features" and `start`'s new argument, makes the web app's files light, and adds the second half of A9.
 
-Consumers to bump: thetraveler, whose bump sets its own figures and the header, carries the trips design's L1 and L2, and comes before its first public deploy. recruiter needs nothing until its next bump.
+Consumers to bump:
+
+- thetraveler, before its first public deploy. The bump adds six keys with `env:` tags, as the trips design's config table has them: `limit_client_ip_header`, `limit_in_flight`, `limit_address_in_flight` and the subject limit's three; `limit_shutdown_seconds` joins them only if V2 calls for it. It carries the trips design's L1 and L2. An address's places are always fewer than the total, so a test that fills every place, as L2 does, calls from two addresses or more. The hosting design sets `limit_in_flight` so that it plus the connector's 32 running calls stays under the database plan's connection ceiling, a condition of the public deploy that the trips design's "Delivery" already lists.
+- recruiter needs nothing until its next bump.
+
+Follow-up, which holds nothing: a design for `pkg/postgres`, not yet written, for an idle count, an idle time, and a context or deadline through every `postgres.Service` method.
 
 ## Decisions
 
 - This is its own design, and thetraveler does not go public before it merges **(owner)**, ruling Q8.
 - The `X-Request-Id` rule applies in every app **(owner)**, ruling Q9; it already does.
+- delegated 2026-12-25: pool limits and a call deadline for `pkg/postgres` are not conditions of thetraveler's first public deploy, which waits for this design's one PR, taken by thetraveler's go.mod, and for V1, V2 and the app-sessions design's L2 **(owner)**. Why: the address, subject and server-wide places already bound the database connections a caller can hold, and no caller can make Postgres fail at will. Accepts: until the later design ships, a hung Postgres fills the places until its connections break, with other routes at `503` and `/health` answering; and connections past the 2 idle ones are opened and closed again, at the cost of a TLS handshake each. Answers GOAL-6.
+- delegated 2026-12-25: `LimitSizes` sits directly inside `TimeoutMW`, ahead of the auth slot and the subject limit, and is composed with it before `skipConnector` and `publicTimeout` **(owner)**. Why: refusing on the declared length costs nothing, so it comes before a token check or a session lookup. Accepts: a signed-out caller learns the size limit from the `413`. Answers BLD-1 and QLT-5.
+- delegated 2026-12-25: `CallerKey` always returns the address limit's key and never a subject, and only the address limit stores it **(owner)**. Why: its one user needs an address, and a handler reads the subject from `auth.FromContext`. Answers BLD-2.
+- delegated 2026-12-25: the four declined questions and the `GET /health` exemption are recorded as designer's calls, below **(owner)**. Answers BLD-4.
+- delegated 2026-12-25: an integer 0 means the default, as absent and `""` do, and the text `"0"` panics **(owner)**. Why: a declared field left out of a file arrives as 0, and must not stop the app. Accepts: someone who writes `0` to mean "off" gets the default with no message, which errs toward being protected. Answers QLT-2.
+- delegated 2026-12-25: `Problem` maps a body over the limit to the `413`, and `ReadSocket` logs an oversize message at Warn **(owner)**. Why: the caller's fault must not read as the server's, and an Error line any client can trigger hides real ones. Answers QLT-4.
+- delegated 2026-12-25: the CPU is what breaks first at ten times the load, stated with its arithmetic and no invented measurement **(owner)**. Why: the promise is that the server survives a flood, not that 0.1 CPU serves 100 requests a second. Answers SCL-6.
+- delegated 2026-12-25: every app on a 512 MiB host sets `GOMEMLIMIT=400MiB`; an app with no connector that does not gets a Warn and starts **(owner)**. Why: goal 1 rests on it, and a panic would break existing apps. Accepts: one more value a host sets once. Answers INF-2.
+- delegated 2026-12-25: the hosting design owns the free plan's limits and checks them against the load; this one states what is known **(owner)**. Answers INF-3.
+- delegated 2026-12-25: V2 is run and recorded before the first public deploy and does not hold it **(owner)**. Why: a request lost at a deploy is an inconvenience, and is what happens today. Answers INF-4.
+- delegated 2026-12-25: a named header that does not arrive is logged once a process, and the request is served under `RemoteAddr`'s key **(owner)**. Why: nothing else in the log would explain a working limiter refusing honest people. Answers FUN-3.
+- delegated 2026-12-25: open sockets count in both their address's places and the total, and an app with websockets raises the keys **(owner)**. Why: any client can send `Upgrade: websocket` on a request that reaches the sign-in check and the database, so leaving such requests out would let callers past the bound by adding a header. Answers FUN-4.
 - Safe defaults, each changeable by config; no new infrastructure; one instance, in memory **(designer's call)**, delegated 2026-12-25. Why: no app then goes public unprotected because a line was forgotten, and nothing here costs money. Over: limits each app opts into, which changes no existing app. Accepts: a restart clears the counts, and two instances would each allow the full figures.
 - A place is held until the handler returns **(designer's call)**, delegated 2026-12-25 (the app-sessions design's SCL-9). Why: a handler outlives its `504` (pkg/http/middleware.go:187-189), so a count released at the cut lets one caller that sends and hangs up hold every session lookup. Over: releasing at the answer, which recovers sooner when handlers hang. Accepts: hung handlers use up places ("Failure and rollback").
 - One signed-in person is held to a limit of their own on the app's routes **(designer's call)**, delegated 2026-12-25 (the trips design's SEC-2). Why: one account calling from several addresses would otherwise take every place. Over: a limiter in each app, which waits on no design but is built again for each. Accepts: a second limiter on every signed-in request.
 - The first limit is keyed on the address, ahead of sign-in **(designer's call)**. Why: a flood without a token must be refused before a session lookup reaches Postgres, and nothing else tells such callers apart. Over: the subject alone, which is fairer to people sharing an address but bounds no anonymous caller. Accepts: people behind one address share its allowance.
-- The address header is named by config, with no default **(designer's call)**. Why: a default of `CF-Connecting-IP` would let anyone forge an address wherever no such proxy stands in front. Over: reading that header whenever it is present, which needs no setting on Render. Accepts: one more value an app behind a proxy must set, and a Warn until it does.
+- The address header is named by config, with no default, and an app in production without one starts with a Warn **(designer's call)**. Why: a default of `CF-Connecting-IP` would let anyone forge an address wherever no such proxy stands in front; and the shared allowance an unset key leaves still serves the design point ("Security"). Over: a panic at startup, which would stop every existing app that takes this version, against P1; or no address limit until the key is set, which would leave an app with no proxy open to one anonymous caller. Accepts: behind a proxy goal 2 fails until the key is set.
 - A fixed table of 4,096 hashed buckets **(designer's call)**. Why: its memory cannot grow and it needs no sweep. Over: a map with one entry an address, which never mixes two callers but needs a cap, a sweep and an answer for when it is full. Accepts: two callers share an allowance with a chance of 1 in 4,096.
-- Over the limit is refused at once, not queued **(designer's call)**. Why: a waiting request holds a connection and memory, which is what a flood wants. Over: a short wait for a place, which would smooth a page that asks for more than 16 files at once. Accepts: such a page gets `429`s; the client design keeps its first load to 16 files at a time or raises the key.
-- At the connection cap the server stops accepting **(designer's call)**. Why: it costs nothing per waiting client and needs no code of ours. Over: closing the longest-idle connection to make room, which helps an app with no proxy in front, though a client that sends headers slowly defeats it too. Accepts: with no proxy, one client can keep others waiting ("Security").
-- The connector's requests are outside the address and subject limits **(designer's call)**. Why: its callers share Claude's addresses, so an address limit would make them one caller, and it already has places per person. Over: counting them, which makes `limit_in_flight` the one figure for the whole server. Accepts: a refused connector call costs a token check, and total places are 48 + 40.
-- One address gets 15 of the 60 sign-in exchanges a minute **(designer's call)**. Why: without it one caller at one request a second stops every sign-in, which the app-sessions design does not accept for a deploy in use ("Security", Anonymous cost). Over: a lower address rate, which would have to be under one request a second. Accepts: four addresses can still do it.
-- A body limit of 64 KiB, below the connector's **(designer's call)**. Why: a decoded body is far larger than its bytes ("Scaling", Memory), and `Bind` has none of the connector's checks on shape (pkg/mcp/handler.go:27-28). Over: 256 KiB everywhere, one figure for the framework. Accepts: an app with larger bodies raises it for all its routes, since there is no limit per route.
+- Over the limit is refused at once, not queued, and web app files take no place **(designer's call)**. Why: a waiting request holds a connection and memory, which is what a flood wants; and a browser fetches a page's files together, which the places would refuse from the 13th on, though a file uses nothing they protect. Over: a short wait for a place, which would smooth bursts of API reads too, at the cost of a queue with its own limit. Accepts: more than 12 API requests at once from one address get `429`s, which their clients retry; and a slow reader of a file is bounded only by the connection limit and the write timeout.
+- At the connection cap the server stops accepting **(designer's call)**. Why: it costs nothing per waiting client. Over: a reserve for `/health`, which cannot be told apart until its request is read, on a connection already accepted; or closing the longest-idle connection to make room, which a client that sends headers slowly defeats. Accepts: "Security", Connections.
+- The connector's requests are outside the address and subject limits **(designer's call)**. Why: its callers share Claude's addresses, so an address limit would make them one caller, and it already has places per person. Over: counting them, which makes `limit_in_flight` the one figure for the whole server. Accepts: a refused connector call costs a token check, and total places are 32 + 40.
+- One address gets 15 of the 60 sign-in exchanges a minute, where the header tells addresses apart **(designer's call)**. Why: without it one caller at one request a second stops every sign-in, which the app-sessions design does not accept for a deploy in use ("Security", Anonymous cost). Over: a lower address rate, which would have to be under one request a second; or the same share for every key, which behind an unnamed proxy would let 15 made-up codes stop all sign-ins. Accepts: four addresses can still do it, and an app with no header named keeps today's exposure.
+- A body limit of 16 KiB, 32 places and 128 connections **(designer's call)**. Why: "Scaling", Memory: these are the figures at which everything at its worst at once stays under the 335 MiB that held in the probe, and `Bind` has none of the connector's checks on shape (pkg/mcp/handler.go:27-28). Over: 64 KiB, 48 places and 256 connections, which refuse less and come to 12.8 + 71.3 + 48 × 5.26 + 32 + 152.8 = 521 MiB; or the connector's checks in front of `Bind`, which allow a larger body but parse each one twice. Accepts: an app with larger bodies raises the limit for all its routes, since there is none per route, and lowers its places to match.
 - An answer over the limit is a `500` **(designer's call)**. Why: only the app decides how much it returns, so it is the app's fault and must be seen. Over: sending it unbuffered, which lets a timeout meet a half-written body, what the buffer exists to stop (pkg/http/middleware.go:152-153). Accepts: an app with a larger answer finds out from the error line.
 - `Shutdown` with no hook for an app's own goroutines **(designer's call)**. Why: the host can end the process without warning, so work must survive that in any case. Over: a `Stop(ctx)` that services may implement, which saves a job some repeated work. Accepts: a deploy repeats the step a job was in.
-- Pool limits and a call deadline for `pkg/postgres` are declined **(designer's call)**. Why: the in-flight limits already bound the connections a flood can open ("Scaling", Database connections), and no caller can make Postgres hang; a deadline needs a context through every method of `postgres.Service`, which is that package's design and would hold up this one. Over: setting them here, as the app-sessions design lists under what its deploy waits for. Accepts: `database/sql` still opens and closes connections past its 2 idle ones (https://raw.githubusercontent.com/golang/go/go1.25.0/src/database/sql/sql.go, :960, read 2026-12-26; `pkg/postgres` sets no other figure, pkg/postgres/service.go:123-140), and a hung Postgres fills the places until its connections break. The app-sessions design's deploy check L2 asks only for the per-caller limits, which are here; its list needs the coordinator's word that these two do not hold the deploy.
+- Pool limits and a call deadline for `pkg/postgres` are declined **(designer's call)**. Why: the in-flight limits already bound the connections a flood can open ("Scaling", Database connections), and no caller can make Postgres hang; a deadline needs a context through every method of `postgres.Service`, which is that package's design and would hold up this one. Over: setting them here, as the app-sessions design lists under what its deploy waits for. Accepts: `database/sql` still opens and closes connections past its 2 idle ones (https://raw.githubusercontent.com/golang/go/go1.25.0/src/database/sql/sql.go, :960, read 2026-12-26; `pkg/postgres` sets no other figure, pkg/postgres/service.go:123-140), and a hung Postgres fills the places until its connections break. Ruled (delegated, 2026-12-26): these two do not hold thetraveler's first public deploy.
+- Four inherited questions are declined: (a) a log write that cannot block; (b) a mark for lines zap drops, and a test of its sampler; (c) logging a panic after the cut on every route; (d) narrowing the websocket bypass of the 10 s cut to a real handshake **(designer's call)**.
+  - Why: (a) no caller can block stderr; (b) it protects no resource; (c) it is a diagnostic, not a limit; (d) any client can send a whole handshake's headers. A list of socket routes cannot replace the check either: a handler under `app.Spec` may upgrade too (app/pages_logpath_test.go:493-494), and existing tests and the app-sessions design's S17 rest on the bypass for any route of the app's own (app/pages_timeout_test.go:94-108).
+  - Over: (a) a buffered writer that drops lines when full; (b) a counter written once a second; (c) `Buffered` with a logger everywhere; (d) lifting the cut only once a handler takes the connection, which would cut every other request at the price of a second way through `Buffered`.
+  - Accepts: (a) the app stalls until the host reads its log; (b) a flood hides some `request` lines with no trace; (c) such a panic leaves no line; (d) a request with that header is not cut, so a handler that would stop at its deadline keeps its place until its own calls end.
+- `GET /health` is outside the address limit **(designer's call)**. Why: a refused health check makes the host restart a working app. Over: limiting it like any route. Accepts: a flood of `/health` costs CPU and connections, bounded by the connection cap only; it reads no database.
 
 ## Left to the builder
 
 - Whether pkg/http/limits.go is one file or several, and the unexported names in it.
-- How `Buffered` finds the place in the context.
-- How tests swap the 500 ms, and whether D3 runs `Run` in the test process or in a child.
+- How `Buffered` finds the place in the context, how the address limit's key is kept apart from the subject limit, and how the key function reaches the logger.
+- How tests swap the 250 ms, and whether D3 runs `Run` in the test process or in a child.
 
 ## Design review
 
 Panel: GOAL, BLD, QLT, SCL, INF, SEC, FUN. Why: the full panel; no screen is added or changed, so `magic-carpet` and `bluebird` do not join.
+
+Round 1:
+Pre-check: 17 found, 17 fixed
+- GOAL-1 Success says /health answers during F1; F1 only checks it after the flood ends, and goal 2 leans on an unrelied-on proxy
+- GOAL-2 The default 16 places an address refuses an honest page load, which is the first anti-goal
+- GOAL-3 With no new config, every user behind a proxy shares one address allowance
+- GOAL-4 Sending `Upgrade: websocket` lifts the answer limit and the 10 s cut, which the second anti-goal forbids
+- GOAL-5 Hung handlers hold all 48 places with no bound, which is the third anti-goal
+- GOAL-6 Does thetraveler's public deploy still wait for pool limits and a Postgres call deadline?: owner: delegated 2026-12-25: no; the two are dropped as conditions of the first public deploy and go to a later `pkg/postgres` design that holds nothing
+- GOAL-7 Goal 1's memory sum omits decoded bodies, and no listed test measures the sum
+- GOAL-8 Exchange share ships scope that no goal asks for
+- GOAL-9 Goal 5 is absolute, but the design cuts some requests at shutdown: revised Goals, non-goals, anti-goals
+- GOAL-10 Fifteen public config keys, when the first app is said to need only a few: noted: that an app may change each limit by config and not by code is the delegated decision of 2026-12-25, and the tests on a real listener set them that way
+- BLD-1 Position of LimitSizes relative to the auth slot and subject limit is not stated: owner: delegated 2026-12-25: directly inside `TimeoutMW`, ahead of the auth slot and the subject limit
+- BLD-2 CallerKey's answer is ambiguous once the subject limiter also stores a key: owner: delegated 2026-12-25: it always returns the address limit's key, never a subject
+- BLD-3 Trips bump's in-flight values (floor 12, L2 uses 8) panic under the address-below-total check: revised Infrastructure and dependencies, Delivery
+- BLD-4 Declined inherited questions are not listed as decisions, and one decision ends in an open question: owner: delegated 2026-12-25: the four declines and the `GET /health` exemption are listed as designer's calls, and the ruling on GOAL-6 closes the open question
+- BLD-5 D3's process is fixed by the test list but left open here: revised How we'll know it works
+- BLD-6 "Set its key on the host; no code" holds only if the app already declared that key with an env tag: revised Failure and rollback
+- QLT-1 netutil.LimitListener hides CloseWrite, so net/http's 431 ends in a connection reset: revised Fit with existing features
+- QLT-2 The config loader is not named: a declared but unset int key arrives as 0, not absent, and panics: owner: delegated 2026-12-25: an integer 0 means the default, and the text `"0"` panics
+- QLT-3 A new response cap and token bucket beside pageBuffer/bufferedWriter and x/time/rate: revised Fit with existing features
+- QLT-4 No outcome for callers that read r.Body themselves, or for ReadSocket's log on an oversize message: owner: delegated 2026-12-25: `Problem` answers the `413`, and `ReadSocket` logs one Warn
+- QLT-5 Size limits has no fixed place relative to the auth and subject layers: owner: delegated 2026-12-25: directly inside `TimeoutMW`, ahead of the auth slot and the subject limit
+- SCL-1 Open websockets keep request places forever; 48 idle sockets make every route answer 503
+- SCL-2 Memory sum counts a body as 64 KiB; the same section measures it at 3.2 MiB decoded
+- SCL-3 16 places an address refuses an honest first page load of more than 16 parallel files
+- SCL-4 The response cap acts after the whole answer is already encoded in memory: revised Fit with existing features, Scaling
+- SCL-5 Lowering only limit_in_flight to 16 or less stops the app at startup: revised Infrastructure and dependencies
+- SCL-6 Ten times load is checked for places only, not for the 0.1 CPU: owner: delegated 2026-12-25: the CPU breaks first at ten times, stated with its arithmetic; the hosting design measures a request's cost
+- SCL-7 "At most about 4 MB a second" of log holds only at 200 requests a second: revised Fit with existing features
+- INF-1 A limit cannot be changed on the host without code, though the failure path says it can
+- INF-2 GOMEMLIMIT and "the host's two settings" are relied on but not listed: owner: delegated 2026-12-25: every app on a 512 MiB host sets `GOMEMLIMIT=400MiB`, and one without a connector that does not gets a Warn
+- INF-3 Render free-tier limits are not stated: owner: delegated 2026-12-25: the hosting design owns them; this one states what is known
+- INF-4 Clean stop rests on host behaviour that no check verifies: owner: delegated 2026-12-25: V2, run and recorded before the first public deploy, does not hold it
+- INF-5 Hand-written token bucket while golang.org/x/time is already in the build: revised Fit with existing features
+- SEC-1 Idle websockets hold places forever, so three addresses can 503 the whole app with no end
+- SEC-2 With no address header named, the exchange share cuts sign-in to 15 a minute for all users together
+- SEC-3 Hostile 64 KiB bodies in all 48 places exceed the memory left, by the design's own probe
+- SEC-4 /health, preflights and unauthenticated connector calls have no rate limit but use the shared connections: revised Security, Fit with existing features
+- SEC-5 A caller's address in the exchange window can stay far longer than the stated 60 s: revised Fit with existing features, Security
+- SEC-6 V1 can pass when the address header is missing and every caller shares one allowance: revised How we'll know it works
+- FUN-1 V1 can pass while the address header is never read, and names no request
+- FUN-2 E1 passes even if the callback never passes the caller's key to the exchange limit
+- FUN-3 A named address header that does not arrive puts all callers on one allowance, silently: owner: delegated 2026-12-25: one Warn a process, and the request is served under `RemoteAddr`'s key
+- FUN-4 Open websockets hold places for good; 48 of them turn every other request into 503: owner: delegated 2026-12-25: sockets stay counted in both counts, and an app with websockets raises the keys
+- FUN-5 Several stated behaviours have no listed test that would fail without them: revised How we'll know it works
+- FUN-6 F1's logged figures will not appear in the CI run: revised How we'll know it works
+Test note: Anti-goal 1: load a page with more files at once than limit_address_in_flight from one address with the defaults and assert no 429; repeat with two people behind one address.: added A9
+Test note: F1: request /health while the 256 connections are still held, not only after they time out, and record how long it waits.: added F1
+Test note: A1, A2 and A4: also assert that GET /health answers 200 during the flood, since the success line names them.: added A1, A2, A4
+Test note: An ordinary JSON route sent `Upgrade: websocket` without a real handshake: assert the 10 s cut and the response limit still apply.: added B5
+Test note: Hold all 48 places with handlers that never return and assert what frees them, and after how long.: added A3
+Test note: B1 chunked: json.Decoder returns once the value is complete, so make the byte past the limit part of the JSON value. Trailing padding decodes with no 413.: added B1
+Test note: C1: limit_in_flight set alone to 16 or less must panic with the address/total message, not only the equal pair set explicitly.: declined: the address default now follows `limit_in_flight` down, so that key alone starts the app; C1 asserts it
+Test note: CallerKey: on a signed-in request behind both limiters, assert which key it returns.: added S1
+Test note: H1: read the 431 through to a clean EOF behind the real LimitListener; a status-only check passes while the connection is reset.: added H1
+Test note: On a signed-in request with both limiters: CallerKey still returns the address, and Buffered's second hold is on the address place, not overwritten by the subject limiter's context values.: added S1, A2
+Test note: C1: a config struct that declares an int limit key and leaves it unset in YAML behaves as the design decides (default or panic).: added C1
+Test note: With websockets open up to the cap, a plain request from another address is still served.: declined: open sockets count in the total by the ruling on FUN-4; A7 asserts the `503` and that a close ends it
+Test note: 48 blocked handlers each holding a decoded worst-case 64 KiB body: measure live heap against the Memory table.: added F2
+Test note: A page load of more than 16 parallel files from one address gets no 429.: added A9
+Test note: No test sets a limit through an environment variable on an app config struct with an `env:` tag, the path a host uses to change a limit.: added C2
+Test note: A5: add a named header that is present but empty, and one whose last value ends in a comma; both must fall back to RemoteAddr.: added A5
+Test note: A1 or A7: a 429 on a page path that carries a capability has no `instance` and logs the template path, not the path as sent.: added A1
+Test note: B1: the 413 from ParseBody writes no log line holding the body or the query string on a logged path.: added B1
+Test note: E1: one caller behind an unnamed header does not lower the limit for all callers below today's 60.: added E1, E2
+Test note: B2: a Set-Cookie the handler set before the answer went over the limit is absent from the 500.: added B2
+Test note: A3: also assert `Retry-After: 1` and `code` `unavailable` on the `503`; B1: assert `code` `payload_too_large` and `detail` on the `413`.: added A3, B1
+Test note: A7: after the websocket, page and callback requests end, assert each gave its place back (a further request from that address is served).: added A7
+Test note: S1: say whether the subject is refused on places or rate, and cover both through the app.: added S1
