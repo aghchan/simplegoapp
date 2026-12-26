@@ -74,6 +74,8 @@ func (this service) Delete(model interface{}, conds ...interface{}) error {
 	})
 }
 
+// GetOrCreate loads the row that matches conditions into result, a pointer to a
+// struct, inserting one when there is none.
 func (this service) GetOrCreate(result, conditions interface{}) error {
 	// Returned before the line below: a refusal is the caller's to see, and is
 	// not logged.
@@ -81,6 +83,8 @@ func (this service) GetOrCreate(result, conditions interface{}) error {
 		return err
 	}
 
+	// Not through run: the line below carries the kind of every failure, so
+	// run's own would repeat it. A failed statement also has the query log's.
 	err := this.db.FirstOrCreate(result, conditions).Error
 	if err != nil {
 		this.logger.Error(
