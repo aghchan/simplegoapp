@@ -80,7 +80,7 @@ Choices the design leaves to the builder, or that it does not settle. A reviewer
 Ways this can be wrong with most tests green.
 
 1. **An app without the entry changes.** Expected: `Middleware()`, the callback's answers and headers, `BeginWebSignIn` and the router's `404` are byte for byte today's. Tests: S16, R1 (Tasks 8, 11) and every existing test.
-2. **A web app request is decided public wrongly.** `isWebApp` must be true only for `GET`/`HEAD`, off the reserved paths, with `m.MatchErr == mux.ErrNotFound`. mux's `Match` returns `true` for a miss and for a method mismatch alike, so its boolean alone is wrong. Tests: V4, V8, S22 (Task 10).
+2. **A web app request is decided public wrongly.** `isWebApp` must be true only for `GET`/`HEAD`, off the reserved paths, with `m.MatchErr == mux.ErrNotFound`, and only when no other method matches a route. mux's `Match` returns `true` for a miss and for a method mismatch alike, so its boolean alone is wrong; and it reports a mismatch as a miss once a matcher of a later route passes, so one `Match` is not enough. Tests: V4, V8, S22 (Task 10).
 3. **The connector accepts a cookie.** The auth slot gives the connector's requests `Middleware()`. Test: S22.
 4. **A session id is made, or a cookie read as a session, before the exchange.** Tests: S20, S21 (Task 7).
 5. **A session slot is held across `SignedIn`, or leaks on a path.** Tests: S17 in Tasks 5, 6 and 7; each ends by showing 32 free slots.
@@ -605,9 +605,9 @@ func newWebApp(t *testing.T, opts webAppOptions) (*App, *kvLogger) // pagesConfi
 **Rules**
 - `EnableWebSessions()` is called once, before `WebCallback`. `/auth/web/start` (`GET`, `marked`) and the callback join `mounted` and `logged`; the three session routes are ordinary guarded routes.
 - `ReservedPaths`: `^/v[0-9]+(/|$)`, `^/auth/`, `^/\.well-known/`, `^/health(/|$)`, then `^` + `regexp.QuoteMeta(path)` + `(/|$)` for an `app.MCP` entry. It reads the slice only and works without `app.WebApp`.
-- `isWebApp(r)`: method `GET` or `HEAD`; no reserved pattern matches `r.URL.Path`; and `router.Match(r, &m)` leaves `m.MatchErr == mux.ErrNotFound`. An unclean path that matches no route is a web app request: it passes the auth slot and `uncleanNotFound` answers `404` (BLD-11). `isPublic` is unchanged for pages.
+- `isWebApp(r)`: method `GET` or `HEAD`; no reserved pattern matches `r.URL.Path`; and `router.Match(r, &m)` leaves `m.MatchErr == mux.ErrNotFound`; and the same path under every other method matches no route either. A path another method serves keeps the `401`, and the `405` with a caller. An unclean path that matches no route is a web app request: it passes the auth slot and `uncleanNotFound` answers `404` (BLD-11). `isPublic` is unchanged for pages.
 - The router's `NotFoundHandler` becomes: `isWebApp(r)` → the web app, else `notFound`. The `405` handler is untouched.
-- `Handler()` with the entry: a web app request goes past `TimeoutMW` and `Buffered` and past the auth slot; `isConnector(r)` gets `signIn.Middleware()`; every other request `signIn.SessionMiddleware()`. Without the entry the chain is built exactly as today.
+- `Handler()` with the entry: a web app request goes past `TimeoutMW` and `Buffered` and past the auth slot; a request on the connector's path, whatever its method, gets `signIn.Middleware()`; every other request `signIn.SessionMiddleware()`. Without the entry the chain is built exactly as today.
 
 - [ ] **Step 1: Write the failing tests.**
 
@@ -743,3 +743,4 @@ Not this PR's: BLD-8, BLD-10, INF-6 and the N4, N6 and N8 notes are §2's; QLT-9
 4. **An email holding U+0000 counts as unusable** (ruling 4). Why: the design keeps any JSON string of 1-320 bytes, and Postgres refuses this one, which would end the sign-in against the same element's Fails.
 5. **S12, S13, S18 and S21 run here without their phone halves, and S9 with its web half only.** Why: "Delivery" gives those cases to §2; S18's text names handoffs, which §1 does not have.
 6. **The fake WorkOS keeps codes for 10 minutes by a constant of its own.** Why: the design names the app state lifetime, which ships in §2; the figure is the same.
+7. **The web app ignores a `Range` header and sends the whole file.** Why: the design writes answers with `http.ServeContent`, whose own `416` is plain text and drops `Cache-Control`, against "headers on every answer" (Does 4). A server may always ignore `Range`.

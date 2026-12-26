@@ -765,13 +765,40 @@ func isSessionModel(model interface{}) bool {
 	return false
 }
 
-// answered reports whether a route on the router serves path. As for the
-// connector, a route that answers it under another method counts, whatever
-// Match returned.
+// answered reports whether a route on the router serves path under any method.
 func answered(router *mux.Router, path string) bool {
-	probe := &nethttp.Request{Method: nethttp.MethodGet, URL: &url.URL{Path: path}}
-	var m mux.RouteMatch
-	return (router.Match(probe, &m) && m.MatchErr == nil) || m.MatchErr == mux.ErrMethodMismatch
+	return routed(router, methodsOf(router), &nethttp.Request{URL: &url.URL{Path: path}})
+}
+
+// methodsOf returns the standard methods and every other one that a route on
+// the router names.
+func methodsOf(router *mux.Router) []string {
+	methods := []string{
+		nethttp.MethodGet, nethttp.MethodHead, nethttp.MethodPost, nethttp.MethodPut, nethttp.MethodPatch,
+		nethttp.MethodDelete, nethttp.MethodOptions, nethttp.MethodConnect, nethttp.MethodTrace,
+	}
+	_ = router.Walk(func(route *mux.Route, _ *mux.Router, _ []*mux.Route) error {
+		named, _ := route.GetMethods()
+		for _, method := range named {
+			if !slices.Contains(methods, method) {
+				methods = append(methods, method)
+			}
+		}
+		return nil
+	})
+	return methods
+}
+
+// routed reports whether the router has a route for r under one of methods. It
+// asks for each in turn: mux v1.8.1 reports a method mismatch as a plain miss
+// once any one matcher of a later route passes, a subrouter's prefix included.
+func routed(router *mux.Router, methods []string, r *nethttp.Request) bool {
+	return slices.ContainsFunc(methods, func(method string) bool {
+		probe := r.WithContext(r.Context())
+		probe.Method = method
+		var m mux.RouteMatch
+		return router.Match(probe, &m) && m.MatchErr == nil
+	})
 }
 
 // refuseAnswered stops startup when a route already serves path, one of the
@@ -799,10 +826,11 @@ func mountWebApp(router *mux.Router, connector *mcpRoute, web *webAppRoute, log 
 	for _, expr := range reservedPaths(connector) {
 		reserved = append(reserved, regexp.MustCompile(expr))
 	}
-	// These requests need no caller, so anything unsure is not one: Match
-	// returns true for a miss and for a method mismatch alike, and a miss that
-	// still names a route is a subrouter's, whose own not-found handler answers.
-	isWebApp := func(r *nethttp.Request) bool {
+	// missed reports a GET or HEAD outside the reserved paths that no route
+	// takes. Match returns true for a miss and for a method mismatch alike, and
+	// a miss that still names a route is a subrouter's, whose own not-found
+	// handler answers.
+	missed := func(r *nethttp.Request) bool {
 		if r.Method != nethttp.MethodGet && r.Method != nethttp.MethodHead {
 			return false
 		}
@@ -815,14 +843,18 @@ func mountWebApp(router *mux.Router, connector *mcpRoute, web *webAppRoute, log 
 		router.Match(r, &m)
 		return m.MatchErr == mux.ErrNotFound && m.Route == nil
 	}
+	methods := methodsOf(router)
 	router.NotFoundHandler = nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
-		if isWebApp(r) {
+		switch {
+		case !missed(r):
+			notFound(w, r)
+		case routed(router, methods, r):
+			methodNotAllowed(w, r)
+		default:
 			export.ServeHTTP(w, r)
-			return
 		}
-		notFound(w, r)
 	})
-	return isWebApp
+	return func(r *nethttp.Request) bool { return missed(r) && !routed(router, methods, r) }
 }
 
 // pathRegexp is the regexp mux builds for a page template, which takePages

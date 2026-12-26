@@ -75,6 +75,20 @@ func TestS19WebAppMistakes(t *testing.T) {
 
 		{"GET /signin", webAppOptions{routes: []interface{}{specMount(get("/signin"))}}, signInTaken},
 		{"POST /signin only", webAppOptions{routes: []interface{}{specMount(post("/signin"))}}, signInTaken},
+		{"POST /signin in a subrouter", webAppOptions{routes: []interface{}{specMount(func(r *Router) {
+			s := r.PathPrefix("/").Subrouter()
+			post("/signin")(s)
+			get("/x")(s)
+		})}}, signInTaken},
+		{"POST /signin before a method-first route", webAppOptions{routes: []interface{}{specMount(func(r *Router) {
+			post("/signin")(r)
+			r.Methods("GET").Path("/other").HandlerFunc(hit)
+		})}}, signInTaken},
+		{"POST /auth/session in a subrouter", webAppOptions{routes: []interface{}{specMount(func(r *Router) {
+			s := r.PathPrefix("/auth").Subrouter()
+			post("/session")(s)
+			get("/x")(s)
+		})}}, "/auth/session is already answered by a route on the router"},
 		{"a page at /signin", webAppOptions{routes: []interface{}{Page("/signin", &aboutPage{})}}, signInTaken},
 		{"/{slug}", webAppOptions{routes: []interface{}{specMount(get("/{slug}"))}}, signInTaken},
 		{"a page over /auth/session", webAppOptions{routes: []interface{}{Page("/auth/{x}", &aboutPage{})}},
@@ -205,6 +219,62 @@ func TestV4Reserved(t *testing.T) {
 	// under a subrouter with no 404 handler of its own.
 	for _, path := range []string{"/v1x", "/version", "/authors", "/auth", "/healthy", "/mcpx", "/plain/nope"} {
 		wantIndex(t, do(h, "GET", path, nil), "GET "+path)
+	}
+}
+
+// In each layout but the first, mux forgets that /things and /orders have a
+// route of another method.
+func TestV4OtherMethod(t *testing.T) {
+	flat := func(r *Router) {
+		post("/things")(r)
+		get("/orders")(r)
+	}
+	iss := authtest.NewIssuer(t)
+	token := bearer(validToken(iss, a16Resource, nil))
+	for _, layout := range []struct {
+		name  string
+		mount func(r *Router)
+	}{
+		{"flat", flat},
+		{"one subrouter", func(r *Router) {
+			s := r.PathPrefix("/").Subrouter()
+			flat(s)
+			get("/list")(s)
+		}},
+		{"a later subrouter on /", func(r *Router) {
+			flat(r)
+			r.PathPrefix("/").Subrouter()
+		}},
+		{"later subrouters on the paths", func(r *Router) {
+			flat(r)
+			r.PathPrefix("/things").Subrouter()
+			r.PathPrefix("/orders").Subrouter()
+		}},
+		{"method first", func(r *Router) {
+			r.Methods("POST").Path("/things").HandlerFunc(hit)
+			r.Methods("GET").Path("/orders").HandlerFunc(hit)
+			r.Methods("GET", "HEAD").Path("/other").HandlerFunc(hit)
+		}},
+		{"a later route that needs a query", func(r *Router) {
+			flat(r)
+			r.HandleFunc("/{any}", hit).Methods("GET", "HEAD").Queries("a", "b")
+		}},
+		{"a method of the app's own", func(r *Router) {
+			r.HandleFunc("/things", hit).Methods("PURGE")
+			r.HandleFunc("/orders", hit).Methods("PURGE")
+			r.PathPrefix("/").Subrouter()
+		}},
+	} {
+		t.Run(layout.name, func(t *testing.T) {
+			app, _ := newWebApp(t, webAppOptions{iss: iss, routes: []interface{}{specMount(layout.mount)}})
+			h := app.Handler()
+			for _, row := range [][2]string{{"GET", "/things"}, {"HEAD", "/things"}, {"HEAD", "/orders"}} {
+				what := row[0] + " " + row[1]
+				wantProblem(t, do(h, row[0], row[1], nil), nethttp.StatusUnauthorized, "authentication required", what)
+				want405(t, do(h, row[0], row[1], token), what+" with a caller")
+			}
+			wantIndex(t, do(h, "GET", "/trips", nil), "GET /trips")
+		})
 	}
 }
 
@@ -449,16 +519,19 @@ func TestS22Connector(t *testing.T) {
 	live := newSessionCookie(t, db, "user_01TEST", time.Now())
 	db.Reset()
 
-	r := httptest.NewRequest("POST", "/mcp", strings.NewReader(whoamiCall))
-	for name, value := range live {
-		r.Header.Set(name, value)
-	}
-	r.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
-	wantProblem(t, w, nethttp.StatusUnauthorized, "authentication required", "a session cookie on the connector")
-	if got := w.Header().Get("Cache-Control"); got != "" {
-		t.Errorf("a session cookie on the connector: Cache-Control = %q, want today's answer with none", got)
+	for _, method := range []string{"POST", "GET", "DELETE"} {
+		what := method + " with a session cookie on the connector"
+		r := httptest.NewRequest(method, "/mcp", strings.NewReader(whoamiCall))
+		for name, value := range live {
+			r.Header.Set(name, value)
+		}
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		wantProblem(t, w, nethttp.StatusUnauthorized, "authentication required", what)
+		if got := w.Header().Get("Cache-Control"); got != "" {
+			t.Errorf("%s: Cache-Control = %q, want today's answer with none", what, got)
+		}
 	}
 	if got := db.Calls(""); got != 0 {
 		t.Errorf("a session cookie on the connector: %d Postgres calls, want 0", got)

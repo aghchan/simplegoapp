@@ -79,17 +79,18 @@ never public.
 - A web app request (`isWebApp`) is a `GET` or `HEAD` outside
   `app.ReservedPaths` on a path no route serves under any method. It needs no
   caller, reads no cookie and gets the web app. Every other miss is today's:
-  the auth slot's `401`, then the `404` or `405` problem. Three rules keep it
+  the auth slot's `401`, then the `404` or `405` problem. Two rules keep it
   narrow:
   - It reads `RouteMatch.MatchErr`, never `Match`'s boolean, which is true for
-    a miss and for a method mismatch alike.
-  - A miss that names a route is a subrouter's, answered by that subrouter's
-    own `NotFoundHandler`, so it stays guarded.
-  - `mux` forgets a method mismatch when a later route or subrouter matches
-    the path and then fails (the case the connector clash check describes
-    below), so a `GET` on that `POST`-only path is a miss: it gets
-    `index.html` where it got the `404`. No route's own answer is ever served
-    this way.
+    a miss and for a method mismatch alike. A miss that names a route is a
+    subrouter's, answered by that subrouter's own `NotFoundHandler`, so it
+    stays guarded.
+  - `routed` asks the router again under every other method, since `mux`
+    reports a method mismatch as a plain miss once any one matcher of a later
+    route passes (a subrouter repeats its prefix in each of its routes). A path
+    it finds served stays guarded and gets the `405` with a caller. The
+    callback's, `/auth/` routes' and `/signin`'s startup checks ask the same
+    way.
   A `NotFoundHandler` a mount sets on the root router is replaced.
 - `app.ReservedPaths(routes)` returns, as regular expressions, what the web
   app never answers: `/v<n>`, `/auth/`, `/.well-known/`, `/health` and the
@@ -115,8 +116,8 @@ never public.
   host, header or query and goes over plain http, so, as for the
   connector's, a route whose `Host`, `Headers`, `Queries`, `Schemes` or
   `MatcherFunc` condition it fails is not seen either. The callback's check
-  probes `GET /auth/web/callback` the same way and, like the connector's,
-  counts a route of any method.
+  probes `/auth/web/callback` with the same bare request under every method,
+  so it counts a route of any.
 - In an app with a page or the callback, a path `mux` would clean (`unclean`:
   empty, no leading `/`, `//`, `/./`, `/../`, or ending in `/.` or `/..`)
   gets the `404` `no such route`, with no `Location` and no `instance`, where
@@ -174,9 +175,10 @@ never public.
   rationale in docs/superpowers/specs/2026-07-14-api-standard-design.md §5.
   Its auth slot holds the sign-in service's middleware, or `pkghttp.Auth()`
   when none is registered. With `app.WebApp` the slot is chosen per request
-  (`sessionAuth`): the connector's requests get `Middleware()`, so a session
-  cookie never reaches a tool, and every other request `SessionMiddleware()`,
-  which takes a bearer token or the session cookie. The budget is the package variable
+  (`sessionAuth`): a request on the connector's path, whatever its method, gets
+  `Middleware()`, so a session cookie is never read there, and every other
+  request `SessionMiddleware()`, which takes a bearer token or the session
+  cookie. The budget is the package variable
   `timeoutBudget` (10 s), which `NewApp` reads once, before `mountPages`,
   into `App.budget`; `Handler()` gives that to `TimeoutMW` and `mountPages`
   to `auth.WebCallback`, so the two cannot disagree. The callback refuses a

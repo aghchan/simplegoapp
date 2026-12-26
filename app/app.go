@@ -37,6 +37,8 @@ type App struct {
 	// isConnector reports the requests the router hands the connector; nil
 	// without an app.MCP entry.
 	isConnector func(*http.Request) bool
+	// mcpPath is the app.MCP entry's path; "" without one.
+	mcpPath string
 	// logged, isPublic and isWebApp are mountPages' results: all nil in an app
 	// with no page, no app.WebSignIn and no app.WebApp entry, and isWebApp nil
 	// without the last.
@@ -109,6 +111,9 @@ func NewApp(
 		isWebApp:    isWebApp,
 		budget:      budget,
 	}
+	if entry != nil {
+		app.mcpPath = entry.path
+	}
 
 	app.runMigrations(models)
 
@@ -125,9 +130,9 @@ func (this *App) runMigrations(models []interface{}) {
 // With a connector, the timeout slot lets the connector's requests past
 // TimeoutMW, since pkg/mcp cuts them itself.
 //
-// With app.WebApp, the auth slot holds SessionMiddleware for every request but
-// the connector's, and the web app's own requests go past the auth and timeout
-// slots.
+// With app.WebApp, the auth slot holds SessionMiddleware for every request
+// off the connector's path, and the web app's own requests go past the auth and
+// timeout slots.
 //
 // An app with a page or the sign-in callback gets four wrappers more, and
 // any other app none: logPathMW outside the whole chain, so every layer,
@@ -141,7 +146,7 @@ func (this *App) Handler() http.Handler {
 		authMW = this.signIn.Middleware()
 	}
 	if this.isWebApp != nil {
-		authMW = sessionAuth(this.isConnector, authMW, this.signIn.SessionMiddleware())
+		authMW = sessionAuth(this.mcpPath, authMW, this.signIn.SessionMiddleware())
 	}
 	timeout := pkghttp.TimeoutMW(this.budget)
 	if this.isConnector != nil {
@@ -188,16 +193,17 @@ func skipConnector(isConnector func(*http.Request) bool, timeout pkghttp.Middlew
 }
 
 // sessionAuth is the auth layer of an app with sessions: connector's for a
-// request for which isConnector is true, so a session never reaches a tool,
-// and session's for every other. isConnector is nil without a connector.
-func sessionAuth(isConnector func(*http.Request) bool, connector, session pkghttp.Middleware) pkghttp.Middleware {
-	if isConnector == nil {
+// request on mcpPath, whatever its method, so a session is never read there, and
+// session's for every other. mcpPath is "" without a connector, and with one a
+// clean path with no variable, which mux matches exactly.
+func sessionAuth(mcpPath string, connector, session pkghttp.Middleware) pkghttp.Middleware {
+	if mcpPath == "" {
 		return session
 	}
 	return func(next http.Handler) http.Handler {
 		withToken, withSession := connector(next), session(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if isConnector(r) {
+			if r.URL.Path == mcpPath {
 				withToken.ServeHTTP(w, r)
 				return
 			}
