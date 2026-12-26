@@ -6,6 +6,7 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
+    "./eslint": "./eslint.js",
     "./standard-check": "./src/standard-check.ts",
     "./UI_STANDARD.md": "./UI_STANDARD.md"
   },
