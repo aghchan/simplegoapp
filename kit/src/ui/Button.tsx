@@ -2,6 +2,7 @@ import { useId, useRef, type ComponentRef, type JSX } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
 import { hugRoot, hugTarget, type PressState, shade } from './control';
+import { useKeepFocus } from './focus';
 import { useInert } from './inert';
 import { useTokens } from './theme';
 import type { Tokens } from './tokens';
@@ -47,6 +48,7 @@ export function Button(props: ButtonProps): JSX.Element {
   const disabled = props.disabled === true;
   const busy = props.busy === true && !disabled;
   const inert = useInert(ref, { inert: busy, busy, disabled });
+  useKeepFocus(ref, { disabled });
   const look = disabled || busy ? off(looks[variant]) : looks[variant];
   // React Native's types do not know the attribute, which is the web's
   const described = disabled ? { 'aria-describedby': reasonId } : {};

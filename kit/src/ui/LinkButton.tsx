@@ -1,10 +1,11 @@
 import { Link } from 'expo-router';
-import type { JSX } from 'react';
+import { useRef, type ComponentRef, type JSX } from 'react';
 import { Linking, Platform, Pressable, Text as NativeText, View, type PressableProps } from 'react-native';
 
 import { assertAppPath } from './appPath';
 import { useUI } from './context';
 import { hugRoot, hugTarget, type PressState, shade } from './control';
+import { useKeepFocus } from './focus';
 import { Drawing } from './Icon';
 import { icons } from './icons';
 import { Text } from './Text';
@@ -35,6 +36,8 @@ type LinkFaceProps = Face & { trailing?: IconName } & Anchor & Omit<PressablePro
 /** What every link looks like. The router's Link hands its own props to its child, and the rest of them go to the Pressable. */
 function LinkFace({ label, part = 'LinkButton', leading, trailing, current, ...rest }: LinkFaceProps): JSX.Element {
   const t = useTokens();
+  const ref = useRef<ComponentRef<typeof View>>(null);
+  useKeepFocus(ref);
   const id = ids[part];
   const marked = Platform.OS === 'web' ? { 'aria-current': current } : { 'aria-selected': current && true };
 
@@ -43,6 +46,7 @@ function LinkFace({ label, part = 'LinkButton', leading, trailing, current, ...r
       <Pressable
         {...rest}
         {...marked}
+        ref={ref}
         testID={id.fill}
         style={(state: PressState) => ({
           ...hugTarget(t, state),

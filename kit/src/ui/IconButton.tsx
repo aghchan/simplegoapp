@@ -1,7 +1,8 @@
-import type { JSX } from 'react';
+import { useRef, type ComponentRef, type JSX } from 'react';
 import { Pressable, View, type ViewStyle } from 'react-native';
 
 import { hugRoot, hugTarget, type PressState, shade } from './control';
+import { useKeepFocus } from './focus';
 import { Drawing } from './Icon';
 import { icons } from './icons';
 import { useTokens } from './theme';
@@ -21,10 +22,13 @@ function Square({ component, icon, rest, label, onPress, id, style }: SquareProp
   if (label.trim() === '') throw new Error(`${component} needs a label`);
 
   const t = useTokens();
+  const ref = useRef<ComponentRef<typeof View>>(null);
+  useKeepFocus(ref, { id });
 
   return (
     <View testID={`${component}.root`} style={hugRoot}>
       <Pressable
+        ref={ref}
         testID={`${component}.fill`}
         id={id}
         role="button"

@@ -5,6 +5,8 @@ jest.mock('react-native/Libraries/Utilities/useColorScheme', () => jest.requireA
 jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => jest.requireActual('./mocks').windowDimensions);
 jest.mock('react-native-safe-area-context', () => jest.requireActual('./mocks').safeArea());
 
+process.env.EXPO_ROUTER_IMPORT_MODE = 'sync';
+
 beforeEach(() => {
   resetDevice();
   setInsets({});

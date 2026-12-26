@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 
-import { Button, DragHandle, IconButton, LinkButton } from '../src/ui';
+import { Button, DragHandle, Header, IconButton, LinkButton } from '../src/ui';
 import type { Part, State } from './states';
 
 export type Subject = {
@@ -51,5 +51,12 @@ export const subjects: Subject[] = [
     behind: ['bg', 'surface'],
     parts: both({ fill: 'LinkButton.fill', label: 'LinkButton.label', icon: 'LinkButton.icon' }),
     element: () => <LinkButton label="Airbnb" href="https://x.example" external />,
+  },
+  {
+    row: 'Header link',
+    behind: ['bg'],
+    parts: both({ fill: 'Header.link', label: 'Header.label' }),
+    // with no router around it the path is `/`
+    element: (state) => <Header links={[{ href: state === 'Current' ? '/' : '/trips', label: 'Trips' }]} />,
   },
 ];

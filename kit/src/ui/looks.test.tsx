@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ReactElement } from 'react';
 
+import { drawScreen } from '../../test/app';
 import { setDevice } from '../../test/device';
 import { draw } from '../../test/draw';
 import { enter } from '../../test/enter';
@@ -9,7 +10,7 @@ import { compareLook, partsOf } from '../../test/looks';
 import { readPairs } from '../../test/standard';
 import { drawnLook, readStates, type Part, type State } from '../../test/states';
 import { subjects } from '../../test/subjects';
-import { Button, LinkButton, tokens, type Tokens, UIProvider } from '.';
+import { Button, Header, LinkButton, Screen, Text, tokens, type Tokens, UIProvider } from '.';
 
 const standard = readFileSync(join(__dirname, '../../UI_STANDARD.md'), 'utf8');
 const states = readStates(standard);
@@ -107,6 +108,7 @@ const textColours: [name: string, element: ReactElement, part: string, colour: k
     'Button.reason', 'muted',
   ],
   ['a link that is no address', <LinkButton label="Site" href="www.example.com" external />, 'Text', 'text'],
+  ["the app's name", <Header links={[]} />, 'Header.name', 'text'],
 ];
 
 test.each(textColours.flatMap((row) => (['light', 'dark'] as const).map((scheme) => [...row, scheme] as const)))(
@@ -118,3 +120,11 @@ test.each(textColours.flatMap((row) => (['light', 'dark'] as const).map((scheme)
     expect(drawn.style(part, 'color')).toBe(tokens[scheme].color[colour]);
   },
 );
+
+// a Screen needs a router around it, which the elements above do without
+test.each(['light', 'dark'] as const)('C16 text colours: the title of a Screen, %s', async (scheme) => {
+  setDevice({ scheme });
+  const drawn = await drawScreen(<Screen title="Trips"><Text>Breakfast</Text></Screen>);
+
+  expect(drawn.style('Screen.title', 'color')).toBe(tokens[scheme].color.text);
+});

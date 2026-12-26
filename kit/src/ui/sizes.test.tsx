@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 
 import { draw } from '../../test/draw';
-import { Button, Card, DragHandle, IconButton, LinkButton, Text, tokens, type Tokens, UIProvider } from '.';
+import { Button, Card, DragHandle, Header, IconButton, LinkButton, Text, tokens, type Tokens, UIProvider } from '.';
 
 const { size, space, type, weight } = tokens.light;
 const press = () => {};
@@ -61,6 +61,16 @@ const rows: Row[] = [
     corners: { 'LinkButton.fill': 8 },
     padding: { 'LinkButton.fill': [8, 0] },
     gap: { 'LinkButton.fill': 8 },
+  },
+  {
+    name: 'Header link',
+    element: <Header links={[{ href: '/trips', label: 'Trips' }]} />,
+    root: 'Header.item',
+    target: { part: 'Header.link', square: true },
+    width: { hugs: 'Header.link' },
+    text: { 'Header.name': ['label', 'strong'], 'Header.label': ['label', 'regular'] },
+    corners: { 'Header.link': 8, 'Header.root': 0 },
+    padding: { 'Header.link': [8, 0], 'Header.root': [8, 16] },
   },
   {
     name: 'Card',
