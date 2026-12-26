@@ -244,7 +244,10 @@ app with no `auth.Service`; `newPagesBed` (pages_routing_test.go) adds a
 token and returns each answer with the log lines its request wrote. Web app
 tests build with `newWebApp` (webapp_helpers_test.go), over a
 `countingPostgres` or, for a live session, `newSessionDB` and
-`newSessionCookie` (real Postgres, pkg/postgres/postgrestest). A test
+`newSessionCookie` (real Postgres, pkg/postgres/postgrestest). A test of whole
+sign-ins uses `newWebAppBed`: `authtest`'s fake WorkOS behind it, and a check
+at its end that no secret left its carrier and every session answer is
+`no-store`; name a new secret with `secret`. A test
 that replaces `timeoutBudget` sets it before `NewApp` and restores it in
 `t.Cleanup`. `TestD6MemoryLimit` sets
 the process's memory limit and restores it; no test here uses `t.Parallel`.
