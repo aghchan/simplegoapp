@@ -52,17 +52,32 @@ func (f flow) encode() []byte {
 // sealFlow returns the flow cookie's value for f. It fails only when rand
 // does.
 func (this *service) sealFlow(f flow) (string, error) {
-	return this.sealBytes(f.encode(), flowCookieName)
+	return this.sealBytes(this.webKey, f.encode(), flowCookieName)
 }
 
-// sealBytes seals plain under a fresh nonce with name as associated data.
-func (this *service) sealBytes(plain []byte, name string) (string, error) {
+// sealBytes seals plain under key and a fresh nonce, with name as associated
+// data.
+func (this *service) sealBytes(key, plain []byte, name string) (string, error) {
 	nonce := make([]byte, nonceSize, nonceSize+len(plain)+16)
 	if _, err := io.ReadFull(this.rand, nonce); err != nil {
 		return "", fmt.Errorf("auth: reading a nonce: %w", err)
 	}
-	sealed := this.flowAEAD().Seal(nonce, nonce, plain, []byte(name))
+	sealed := aeadOf(key).Seal(nonce, nonce, plain, []byte(name))
 	return base64.RawURLEncoding.EncodeToString(sealed), nil
+}
+
+// openBytes opens what sealBytes made under the same key and name. plain holds
+// at least one byte when ok.
+func openBytes(key []byte, value, name string) (plain []byte, ok bool) {
+	sealed, err := base64.RawURLEncoding.DecodeString(value)
+	if err != nil || len(sealed) < nonceSize {
+		return nil, false
+	}
+	plain, err = aeadOf(key).Open(nil, sealed[:nonceSize], sealed[nonceSize:], []byte(name))
+	if err != nil || len(plain) == 0 {
+		return nil, false
+	}
+	return plain, true
 }
 
 // openFlow opens a flow cookie's value. The reason is "" on success, else the
@@ -73,12 +88,8 @@ func (this *service) openFlow(value string) (flow, string) {
 	if len(value) > maxFlowCookie {
 		return flow{}, "too large"
 	}
-	sealed, err := base64.RawURLEncoding.DecodeString(value)
-	if err != nil || len(sealed) < nonceSize {
-		return flow{}, "tampered"
-	}
-	plain, err := this.flowAEAD().Open(nil, sealed[:nonceSize], sealed[nonceSize:], []byte(flowCookieName))
-	if err != nil || len(plain) == 0 {
+	plain, ok := openBytes(this.webKey, value, flowCookieName)
+	if !ok {
 		return flow{}, "tampered"
 	}
 	web := plain[0] == flowVersionWeb && this.webSessions
@@ -99,10 +110,10 @@ func (this *service) openFlow(value string) (flow, string) {
 	return f, ""
 }
 
-// flowAEAD is AES-256-GCM under webKey. It is called only with web sign-in
-// on, when webKey is always 32 bytes, so neither constructor can fail.
-func (this *service) flowAEAD() cipher.AEAD {
-	block, err := aes.NewCipher(this.webKey)
+// aeadOf is AES-256-GCM under key. It is called only with web sign-in on, when
+// webKey and appKey are always 32 bytes, so neither constructor can fail.
+func aeadOf(key []byte) cipher.AEAD {
+	block, err := aes.NewCipher(key)
 	if err != nil {
 		panic(fmt.Sprintf("auth: web sign-in cipher: %v", err))
 	}

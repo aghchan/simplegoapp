@@ -114,3 +114,69 @@ func TestWebRedirectURI(t *testing.T) {
 		})
 	}
 }
+
+func TestN8RedirectAddress(t *testing.T) {
+	iss := authtest.NewIssuer(t)
+	const refused = "auth: auth_app_redirect_uri must be a URL of the phone app's own scheme with no ? or #, at most 200 bytes"
+	longest := "exp://a.example/" + strings.Repeat("p", 184)
+
+	bad := []string{
+		"http://a.example/x", "https://a.example/x", "HTTPS://a.example/x",
+		"javascript:alert(1)", "data:text/plain,x", "file:///x", "about:blank",
+		"exp://a.example/x?a=b", "exp://a.example/x?", "exp://a.example/x#f", "exp://a.example/x#",
+		"a.example/x", "/x", "127.0.0.1:8081/x", "EXP://a.example/x",
+		strings.Repeat("s", 33) + "://a.example/x",
+		"exp://a.example:port/x",
+		longest + "p",
+	}
+	for _, value := range bad {
+		t.Run("refused "+value, func(t *testing.T) {
+			t.Setenv("ENV", "")
+			config := webConfig(iss, "")
+			config["auth_app_redirect_uri"] = value
+			if got := panicMessage(t, func() { readConfig(config) }); got != refused {
+				t.Fatalf("panic = %v, want %q", got, refused)
+			}
+		})
+	}
+
+	t.Run("refused with web sign-in off", func(t *testing.T) {
+		t.Setenv("ENV", "")
+		config := baseConfig()
+		config["auth_app_redirect_uri"] = "https://a.example/x"
+		if got := panicMessage(t, func() { readConfig(config) }); got != refused {
+			t.Fatalf("panic = %v, want %q", got, refused)
+		}
+	})
+
+	good := []string{
+		longest,
+		"exp://192.0.2.1:8081/--/signed-in",
+		"myapp://signed-in",
+		strings.Repeat("s", 32) + "://a.example/x",
+		"",
+	}
+	for _, value := range good {
+		t.Run("starts "+value, func(t *testing.T) {
+			t.Setenv("ENV", "")
+			config := webConfig(iss, "")
+			config["auth_app_redirect_uri"] = value
+			if got := readConfig(config).appRedirect; got != value {
+				t.Fatalf("appRedirect = %q, want %q", got, value)
+			}
+		})
+	}
+
+	t.Run("key absent", func(t *testing.T) {
+		t.Setenv("ENV", "")
+		config := webConfig(iss, "")
+		config["auth_resource"] = "https://a.example:8443/v1/mcp"
+		s := readConfig(config)
+		if s.appRedirect != "" {
+			t.Fatalf("appRedirect = %q, want none", s.appRedirect)
+		}
+		if want := "https://a.example:8443/auth/app/callback"; s.appCallback != want {
+			t.Fatalf("appCallback = %q, want %q", s.appCallback, want)
+		}
+	})
+}

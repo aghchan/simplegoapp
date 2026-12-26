@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -17,7 +18,15 @@ const (
 	webCallbackPath      = "/auth/web/callback"
 	webKeyInfo           = "simplegoapp auth web sign-in v1"
 	minWebSecret         = 32
+
+	appCallbackPath = "/auth/app/callback"
+	appKeyInfo      = "simplegoapp auth app sign-in v1"
+	maxAppRedirect  = 200 // bytes
 )
+
+// appScheme matches a phone app's own scheme and its colon, as written:
+// url.Parse lower-cases a scheme.
+var appScheme = regexp.MustCompile(`^[a-z][a-z0-9+.-]{0,31}:`)
 
 type settings struct {
 	issuer        string
@@ -33,6 +42,10 @@ type settings struct {
 	checkKey         []byte // keys the check bytes; nil when web sign-in is off
 	workosBaseURL    string
 	redirectURI      string
+
+	appKey      []byte // the app sign-in state's AES-256 key; nil when web sign-in is off
+	appRedirect string // where a phone sign-in ends, auth_app_redirect_uri; "" when not set
+	appCallback string // the phone flow's WorkOS redirect target
 }
 
 func readConfig(config map[string]interface{}) settings {
@@ -100,9 +113,15 @@ func readConfig(config map[string]interface{}) settings {
 		metadataPaths: paths,
 		publicPaths:   append([]string{"/health"}, paths...),
 		redirectURI:   u.Scheme + "://" + u.Host + webCallbackPath,
+		appCallback:   u.Scheme + "://" + u.Host + appCallbackPath,
 	}
 	s.allowed = readAllowed(config)
 	readWebConfig(config, &s)
+
+	s.appRedirect, _ = config["auth_app_redirect_uri"].(string)
+	if s.appRedirect != "" && !isAppRedirect(s.appRedirect) {
+		panic("auth: auth_app_redirect_uri must be a URL of the phone app's own scheme with no ? or #, at most 200 bytes")
+	}
 	return s
 }
 
@@ -140,6 +159,12 @@ func readWebConfig(config map[string]interface{}, s *settings) {
 	}
 	s.webKey = key
 
+	key, err = hkdf.Key(sha256.New, []byte(secret), nil, appKeyInfo, 32)
+	if err != nil {
+		panic(fmt.Sprintf("auth: deriving the app sign-in key: %v", err))
+	}
+	s.appKey = key
+
 	// The list is part of the key, so a change to it refuses every earlier
 	// session without a read.
 	info := checkKeyInfo + "\n" + strings.Join(s.allowed, "\n")
@@ -148,6 +173,20 @@ func readWebConfig(config map[string]interface{}, s *settings) {
 		panic(fmt.Sprintf("auth: deriving the check key: %v", err))
 	}
 	s.checkKey = key
+}
+
+// isAppRedirect reports whether value can be the phone's return address: a URL
+// only an app opens, to which a query can be added as it stands.
+func isAppRedirect(value string) bool {
+	if len(value) > maxAppRedirect || strings.ContainsAny(value, "?#") {
+		return false
+	}
+	switch appScheme.FindString(value) {
+	case "", "http:", "https:", "javascript:", "data:", "file:", "about:":
+		return false
+	}
+	_, err := url.Parse(value)
+	return err == nil
 }
 
 func isAbsoluteURL(value string) bool {

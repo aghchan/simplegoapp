@@ -40,7 +40,7 @@ func flowVersionOf(t *testing.T, s *service, value string) byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain, err := s.flowAEAD().Open(nil, sealed[:nonceSize], sealed[nonceSize:], []byte(flowCookieName))
+	plain, err := aeadOf(s.webKey).Open(nil, sealed[:nonceSize], sealed[nonceSize:], []byte(flowCookieName))
 	if err != nil {
 		t.Fatal(err)
 	}

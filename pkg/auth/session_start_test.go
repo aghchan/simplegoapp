@@ -39,16 +39,16 @@ type catalogIndex struct {
 
 func (catalogIndex) TableName() string { return "pg_indexes" }
 
-func catalog(t *testing.T, db postgres.Service) ([]catalogColumn, []catalogIndex) {
+func catalog(t *testing.T, db postgres.Service, table string) ([]catalogColumn, []catalogIndex) {
 	t.Helper()
 	var columns []catalogColumn
-	if err := db.Find(&columns, "table_schema = 'public' AND table_name = ?", "auth_sessions"); err != nil {
+	if err := db.Find(&columns, "table_schema = 'public' AND table_name = ?", table); err != nil {
 		t.Fatal(err)
 	}
 	sort.Slice(columns, func(i, j int) bool { return columns[i].ColumnName < columns[j].ColumnName })
 
 	var indexes []catalogIndex
-	if err := db.Find(&indexes, "schemaname = 'public' AND tablename = ?", "auth_sessions"); err != nil {
+	if err := db.Find(&indexes, "schemaname = 'public' AND tablename = ?", table); err != nil {
 		t.Fatal(err)
 	}
 	sort.Slice(indexes, func(i, j int) bool { return indexes[i].Indexname < indexes[j].Indexname })
@@ -77,7 +77,37 @@ func TestQ3SessionTable(t *testing.T) {
 
 	for _, run := range []string{"first run", "second run"} {
 		db.RunMigrations([]interface{}{&Session{}})
-		columns, indexes := catalog(t, db)
+		columns, indexes := catalog(t, db, "auth_sessions")
+		if !reflect.DeepEqual(columns, wantColumns) {
+			t.Fatalf("%s: columns = %+v, want %+v", run, columns, wantColumns)
+		}
+		if !reflect.DeepEqual(indexes, wantIndexes) {
+			t.Fatalf("%s: indexes = %+v, want %+v", run, indexes, wantIndexes)
+		}
+	}
+	logLacks(t, log, "failed")
+}
+
+func TestQ3HandoffTable(t *testing.T) {
+	log := &recordingLogger{}
+	db := postgrestest.New(t, log)
+
+	wantColumns := []catalogColumn{
+		{"challenge", "character varying", 43, "NO"},
+		{"code_hash", "bytea", 0, "NO"},
+		{"email", "character varying", 320, "NO"},
+		{"expires_at", "timestamp with time zone", 0, "NO"},
+		{"subject", "character varying", 255, "NO"},
+	}
+	wantIndexes := []catalogIndex{
+		{"auth_handoffs_pkey", "CREATE UNIQUE INDEX auth_handoffs_pkey ON public.auth_handoffs USING btree (code_hash)"},
+		{"idx_auth_handoffs_expires_at", "CREATE INDEX idx_auth_handoffs_expires_at ON public.auth_handoffs USING btree (expires_at)"},
+		{"idx_auth_handoffs_subject", "CREATE INDEX idx_auth_handoffs_subject ON public.auth_handoffs USING btree (subject)"},
+	}
+
+	for _, run := range []string{"first run", "second run"} {
+		db.RunMigrations([]interface{}{&Handoff{}})
+		columns, indexes := catalog(t, db, "auth_handoffs")
 		if !reflect.DeepEqual(columns, wantColumns) {
 			t.Fatalf("%s: columns = %+v, want %+v", run, columns, wantColumns)
 		}

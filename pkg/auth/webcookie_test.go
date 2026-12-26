@@ -80,13 +80,13 @@ func TestW4CookieOpen(t *testing.T) {
 		flip[20] = 'A'
 	}
 
-	otherName, err := s.sealBytes(f.encode(), "__Host-other")
+	otherName, err := s.sealBytes(s.webKey, f.encode(), "__Host-other")
 	if err != nil {
 		t.Fatal(err)
 	}
 	v2 := f.encode()
 	v2[0] = 2
-	oldVersion, err := s.sealBytes(v2, flowCookieName)
+	oldVersion, err := s.sealBytes(s.webKey, v2, flowCookieName)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestW4CookieOpen(t *testing.T) {
 
 	t.Run("short body", func(t *testing.T) {
 		body := f.encode()
-		short, err := s.sealBytes(body[:len(body)-1], flowCookieName)
+		short, err := s.sealBytes(s.webKey, body[:len(body)-1], flowCookieName)
 		if err != nil {
 			t.Fatal(err)
 		}
