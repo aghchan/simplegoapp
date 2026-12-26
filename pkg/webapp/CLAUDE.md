@@ -9,8 +9,11 @@ web app answers. It reads no cookie.
 
 Every regular file, by its path within `dist`, with its content type and its
 `ETag` (the first 32 hex characters of the bytes' SHA-256, in quotes). Never a
-symlink, nor a file under a path segment that starts with `.`. Nothing on disk
-is read after startup, so a new export needs a restart, and a path that leaves
+symlink, nor a file under a path segment that starts with `.`, and it logs no
+file it skips. pnpm keeps packages under `.pnpm` and an export copies that name
+into an asset's path, so an image or font from a package would be missing: a
+client keeps its own copy of what it shows. Nothing on disk is read after
+startup, so a new export needs a restart, and a path that leaves
 `dist` names no file.
 
 - Over 32 MiB (33,554,432 bytes) or 10,000 files, `New` panics and names the
@@ -31,6 +34,12 @@ holds a `.`: the `404` problem, so a stale asset never gets HTML. Otherwise
 and `If-None-Match` gets a `304`. `Range` is ignored and the whole file sent:
 `ServeContent`'s own `416` is plain text and drops `Cache-Control`. Nothing is
 compressed; that is the host's to do.
+
+The server's 15 s `WriteTimeout` (app/app.go) cuts a slower download, and a
+retry starts from the first byte. At 1 Mbit/s that is 1,875,000 bytes for all
+the files a page fetches at once, added together, so a client tests its export
+against that number or relies on a host that compresses or buffers. Nothing
+here checks or logs it.
 
 ## Headers on every answer, problems included
 

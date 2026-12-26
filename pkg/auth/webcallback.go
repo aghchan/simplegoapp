@@ -166,8 +166,9 @@ func (this callbackRun) end(w http.ResponseWriter, r *http.Request) string {
 		return this.failed(FailUnavailable, f.data)
 	}
 	if this.webSessions {
-		// The page's action happened, so a session that does not start
-		// changes nothing for the page.
+		// The page's action happened, so a session that is refused changes
+		// nothing for the page. One that Postgres stalls is waited for, and
+		// can end in the 504 instead of the page's path.
 		this.startWebSession(w, who)
 	}
 	return path

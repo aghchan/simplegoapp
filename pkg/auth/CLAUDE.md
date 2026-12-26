@@ -444,13 +444,17 @@ One sign-in serves the pages and the web app, both ways:
 
 - A page's sign-in starts a session after `SignedIn` succeeds. A session that
   does not start is logged, and the browser still goes to `SignedIn`'s path.
+  The wait for it has no bound of its own: a stalled Postgres can end the
+  request in the `504`, with `SignedIn`'s action done.
 - A page's `BeginWebSignIn` that carries exactly one live session cookie ends
   inside the page's own request: `SignedIn(subject, data)`, then
   `Failed(unavailable, data)` if it fails, and a `303` to the path, with no flow
   cookie and no call to WorkOS. The result and deadlines are those of the last
   `WebCallback` call, `budget` − 2 s and `budget` − 1 s from the start of
-  `BeginWebSignIn`. Any other cookie, Postgres down and a full session limit go
-  to WorkOS as before.
+  `BeginWebSignIn`, not of the request, whose own budget is already running:
+  call it first in the handler, since time spent before it lets the `504` land
+  while `SignedIn` still runs. Any other cookie, Postgres down and a full session
+  limit go to WorkOS as before.
 
 ### Lifetimes
 
