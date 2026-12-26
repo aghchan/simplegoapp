@@ -104,11 +104,18 @@ type service struct {
 	lastSweep time.Time // zero until the first sweep
 }
 
-// NewService reads config and panics on a misconfiguration. It fetches
-// nothing. Only sessions use db: without them it may be nil.
+// NewService reads config, panics on a misconfiguration and logs whether only
+// named people can sign in. It fetches nothing. Only sessions use db: without
+// them it may be nil.
 func NewService(config map[string]interface{}, logger logger.Logger, db postgres.Service) Service {
+	s := readConfig(config)
+	if s.allowed == nil {
+		logger.Warn("auth: anyone can sign in")
+	} else {
+		logger.Info("auth: only named people can sign in", "count", len(s.allowed))
+	}
 	return &service{
-		settings:  readConfig(config),
+		settings:  s,
 		logger:    logger,
 		db:        db,
 		now:       time.Now,

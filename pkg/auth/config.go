@@ -26,6 +26,7 @@ type settings struct {
 	metadataURL   string
 	metadataPaths []string
 	publicPaths   []string
+	allowed       []string // who may sign in, lower-cased and sorted; nil: anyone
 
 	clientID, apiKey string
 	webKey           []byte // the flow cookie's AES-256 key; nil when web sign-in is off
@@ -99,6 +100,7 @@ func readConfig(config map[string]interface{}) settings {
 		publicPaths:   append([]string{"/health"}, paths...),
 		redirectURI:   u.Scheme + "://" + u.Host + webCallbackPath,
 	}
+	s.allowed = readAllowed(config)
 	readWebConfig(config, &s)
 	return s
 }

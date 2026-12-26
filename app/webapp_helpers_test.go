@@ -60,6 +60,9 @@ type webAppOptions struct {
 	config *pagesConfig     // nil: a new one
 	workos string           // "": a closed port
 
+	allowed    string // allowed_emails in the file
+	allowedEnv string // AUTH_ALLOWED_EMAILS; "" leaves the file's value
+
 	services []interface{} // beside Postgres and auth.NewService
 
 	noService  bool // no auth.NewService
@@ -85,7 +88,11 @@ func newWebApp(t *testing.T, opts webAppOptions) (*App, *kvLogger) {
 		workos = opts.workos
 	}
 	t.Setenv("ENV", env)
-	yml := fmt.Sprintf("auth:\n  provider: workos\n  issuer: %q\n  resource: %q\n", issuer, a16Resource)
+	// Set on every call: flattenConfig exports the file's value to the variable,
+	// where it would beat the next app's file.
+	t.Setenv("AUTH_ALLOWED_EMAILS", opts.allowedEnv)
+	yml := fmt.Sprintf("auth:\n  provider: workos\n  issuer: %q\n  resource: %q\n  allowed_emails: %q\n",
+		issuer, a16Resource, opts.allowed)
 	if !opts.noClientID {
 		yml += fmt.Sprintf("  client_id: client_TEST\n  api_key: MARKER-apikey\n  web_secret: %q\n  workos_base_url: %q\n",
 			testPagesWebSecret, workos)
