@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -202,17 +203,44 @@ func TestG1NoMarkers(t *testing.T) {
 		})
 	}
 
+	// crossEdited answers testdata/cross, with edit applied to the daily object
+	// of every response of kind, which then holds the echo too.
+	crossEdited := func(kind string, edit func(daily map[string]interface{})) func(f *fake, s *service) {
+		return func(f *fake, s *service) {
+			f.dir("cross")
+			files, err := filepath.Glob("testdata/cross/" + kind + "_*.json")
+			if err != nil || len(files) == 0 {
+				f.t.Fatalf("%d %s files in testdata/cross: %v", len(files), kind, err)
+			}
+			bodies := map[string][]byte{}
+			for _, file := range files {
+				name := filepath.Base(file)
+				bodies[name] = edited(f.t, "cross/"+name, func(daily map[string]interface{}) {
+					edit(daily)
+					daily["reason"] = echo
+				})
+			}
+			f.handle(kind, func(w http.ResponseWriter, r *http.Request) {
+				query := r.URL.Query()
+				w.Write(bodies[kind+"_"+query.Get("start_date")+"_"+query.Get("end_date")+".json"])
+			})
+		}
+	}
+
 	marked := pagectx.Mark(context.Background())
-	cases := []struct {
-		name    string
-		set     func(f *fake, s *service)
-		want    error
-		ctx     context.Context // nil for an unmarked one
-		place   string          // "" for markerName
-		from    string          // "" for the cross call's first date
-		cancel  bool            // the caller cancels once the requests have arrived
-		refused bool            // no request is sent and no line is logged
-	}{
+	type row struct {
+		name     string
+		set      func(f *fake, s *service)
+		want     error
+		ctx      context.Context // nil for an unmarked one
+		place    string          // "" for markerName
+		from     string          // "" for the cross call's first date
+		cancel   bool            // the caller cancels once the requests have arrived
+		waiting  bool            // every place is taken, and the caller cancels the waiting call
+		refused  bool            // no request is sent and no line is logged
+		daysOnly bool            // the row is about a daily response, which FindPlace has none of
+	}
+	cases := []row{
 		{name: "success", set: func(f *fake, s *service) {
 			f.handle("search", answerWith([]byte(
 				`{"results":[{"name":"`+markerEcho+`","latitude":12.345678,"longitude":-98.765432}]}`)))
@@ -232,6 +260,8 @@ func TestG1NoMarkers(t *testing.T) {
 			f.handle("forecast", answerWith([]byte(`{"daily":"`+markerEcho+`"}`)))
 			f.handle("archive", answerWith([]byte(`{"daily":"`+markerEcho+`"}`)))
 		}, want: ErrBadResponse},
+		{name: "a 200 that is an array", set: answerAll(answerWith([]byte(`["` + echo + `"]`))), want: ErrBadResponse},
+		{name: "a 200 that is null", set: answerAll(answerWith([]byte(`null`))), want: ErrBadResponse},
 		{name: "a body one byte too long", set: answerAll(answerWith(
 			[]byte(refusal + strings.Repeat(" ", 262145-len(refusal))))), want: ErrUnavailable},
 		{name: "a body cut short", set: answerAll(func(w http.ResponseWriter, r *http.Request) {
@@ -241,8 +271,46 @@ func TestG1NoMarkers(t *testing.T) {
 		{name: "a refused connection", set: func(f *fake, s *service) { f.server.Close() }, want: ErrUnavailable},
 		{name: "the client's own timeout", set: func(f *fake, s *service) { s.fetch = timedOutFetch }, want: ErrUnavailable},
 		{name: "the caller's cancel", set: answerAll(blockUntilGone), cancel: true, want: context.Canceled},
+		{name: "the caller's cancel, waiting for a place", waiting: true, want: context.Canceled},
 		{name: "invalid input", place: markerName + strings.Repeat("x", 200), from: "x", refused: true, want: ErrInvalid},
 		{name: "a page's context", ctx: marked, refused: true, want: ErrFromPage},
+		{name: "a forecast null", set: crossEdited("forecast", setEntry("temperature_2m_max", 0, nil)),
+			daysOnly: true, want: ErrBadResponse},
+		// Every response parses, and the call fails only once they are joined.
+		{name: "a null in every year", set: crossEdited("archive", setEntry("precipitation_sum", 1, nil)),
+			daysOnly: true, want: ErrBadResponse},
+		{name: "forecast dates out of order", set: crossEdited("forecast", func(daily map[string]interface{}) {
+			slices.Reverse(daily["time"].([]interface{}))
+		}), daysOnly: true, want: ErrBadResponse},
+	}
+	shapes := []struct {
+		name string
+		edit func(daily map[string]interface{})
+	}{
+		{"every array one longer", func(daily map[string]interface{}) {
+			for key := range daily {
+				lengthen(daily, key)
+			}
+		}},
+		{"unequal arrays", func(daily map[string]interface{}) { lengthen(daily, "wind_speed_10m_max") }},
+		{"no time", func(daily map[string]interface{}) { delete(daily, "time") }},
+		{"no temperature_2m_min", func(daily map[string]interface{}) { delete(daily, "temperature_2m_min") }},
+		{"a string for a number", setEntry("temperature_2m_max", 0, echo)},
+		{"an unasked date", setEntry("time", 0, echo)},
+		{"a date twice", func(daily map[string]interface{}) {
+			dates := daily["time"].([]interface{})
+			dates[1] = dates[0]
+		}},
+	}
+	for _, kind := range []string{"forecast", "archive"} {
+		cases = append(cases, row{name: kind + ": no daily", set: func(f *fake, s *service) {
+			f.dir("cross")
+			f.handle(kind, answerWith([]byte(refusal)))
+		}, daysOnly: true, want: ErrBadResponse})
+		for _, shape := range shapes {
+			cases = append(cases, row{name: kind + ": " + shape.name, set: crossEdited(kind, shape.edit),
+				daysOnly: true, want: ErrBadResponse})
+		}
 	}
 
 	for _, c := range cases {
@@ -255,6 +323,11 @@ func TestG1NoMarkers(t *testing.T) {
 			if c.set != nil {
 				c.set(f, s)
 			}
+			if c.waiting {
+				for i := 0; i < placeCount; i++ {
+					s.places <- struct{}{}
+				}
+			}
 			parent := c.ctx
 			if parent == nil {
 				parent = context.Background()
@@ -266,6 +339,10 @@ func TestG1NoMarkers(t *testing.T) {
 			go func() { done <- call(ctx, s) }()
 			if c.cancel {
 				f.waitArrived(requests)
+				cancel()
+			}
+			if c.waiting {
+				time.Sleep(settle)
 				cancel()
 			}
 			err := await(t, done, "the call")
@@ -294,16 +371,18 @@ func TestG1NoMarkers(t *testing.T) {
 			}
 		}
 
-		t.Run(c.name+"/FindPlace", func(t *testing.T) {
-			place := c.place
-			if place == "" {
-				place = markerName
-			}
-			run(t, 1, func(ctx context.Context, s *service) error {
-				_, err := s.FindPlace(ctx, place)
-				return err
+		if !c.daysOnly {
+			t.Run(c.name+"/FindPlace", func(t *testing.T) {
+				place := c.place
+				if place == "" {
+					place = markerName
+				}
+				run(t, 1, func(ctx context.Context, s *service) error {
+					_, err := s.FindPlace(ctx, place)
+					return err
+				})
 			})
-		})
+		}
 		t.Run(c.name+"/Days", func(t *testing.T) {
 			from := c.from
 			if from == "" {

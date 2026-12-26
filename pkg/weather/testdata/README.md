@@ -11,10 +11,11 @@ Open-Meteo sent. Nothing in it is written by hand, by a script or from memory.
 
 ## Rules
 
-- **File names** use only `a-z`, `0-9`, `.`, `_` and `-`. The repository is a
-  Go module, and a module zip refuses other names.
-- **Every numeric value in a daily file is a multiple of 0.25**, so each sum
-  is exact in a `float64` and a test compares a mean with `==`.
+- **Data file names** use only `a-z`, `0-9`, `.`, `_` and `-`. That is this
+  directory's convention. The repository is a Go module, and a module zip
+  refuses a name with some other characters, such as `?`, `*` and `:`.
+- **Every number inside a daily file's `daily` object is a multiple of 0.25**,
+  so each sum is exact in a `float64` and a test compares a mean with `==`.
 - **Daily files** are named `<dir>/<kind>_<start_date>_<end_date>.json`, where
   `<kind>` is `forecast` or `archive` and the dates are the request's
   `start_date` and `end_date`.

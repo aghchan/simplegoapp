@@ -189,6 +189,24 @@ func TestF7ForecastNulls(t *testing.T) {
 	}
 }
 
+// A rain chance is rounded to the nearest whole number, and a weather code
+// that is not a whole number names no weather.
+func TestF7ForecastFractions(t *testing.T) {
+	f := newFake(t)
+	f.handle("forecast", answerWith(edited(t, forecast3, func(daily map[string]interface{}) {
+		setEntry("precipitation_probability_max", 0, 12.6)(daily)
+		setEntry("precipitation_probability_max", 1, 12.4)(daily)
+		setEntry("weather_code", 2, 1.5)(daily)
+	})))
+	s := f.service(&recordingLogger{})
+
+	want := append([]Day{}, forecast3Days...)
+	want[0].RainChance = 13
+	want[1].RainChance = 12
+	want[2].Summary = "unknown"
+	wantDays(t, threeDays(context.Background(), s, testLat, testLon), want)
+}
+
 func TestF7ForecastShapes(t *testing.T) {
 	f := newFake(t)
 	s := f.service(&recordingLogger{})
@@ -211,6 +229,12 @@ func TestF7ForecastShapes(t *testing.T) {
 			}
 		}},
 		{"precipitation_sum cut to two", func(daily map[string]interface{}) { cut(daily, "precipitation_sum") }},
+		{"every array one longer", func(daily map[string]interface{}) {
+			for key := range daily {
+				lengthen(daily, key)
+			}
+		}},
+		{"precipitation_sum one longer", func(daily map[string]interface{}) { lengthen(daily, "precipitation_sum") }},
 		{"no time", func(daily map[string]interface{}) { delete(daily, "time") }},
 		{"time a string", func(daily map[string]interface{}) { daily["time"] = "2026-11-27" }},
 		{"a time entry a number", setAt("time", 1, 20261128)},

@@ -3,6 +3,7 @@ package weather
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -156,6 +157,55 @@ func TestF7FailureThenCallerCancel(t *testing.T) {
 		t.Error("the caller's context is alive after the call, want it cancelled")
 	}
 	wantDaysFailure(t, got, ErrRateLimited)
+}
+
+// stopContext is a caller's context that runs onStop when a context derived
+// from it is cancelled, before that cancel returns. The context package calls
+// AfterFunc on a parent that has one, and its stop function on the cancel.
+type stopContext struct {
+	context.Context
+	done   chan struct{}
+	onStop func()
+}
+
+func (this *stopContext) Done() <-chan struct{} { return this.done }
+
+func (this *stopContext) AfterFunc(func()) func() bool {
+	return func() bool {
+		this.onStop()
+		return true
+	}
+}
+
+// A failure cancels its call while its request still holds the place. Freed
+// first, the place could go to a waiting request that does not know yet.
+func TestF7FailureRecordedInItsPlace(t *testing.T) {
+	cases := []struct {
+		name   string
+		answer http.HandlerFunc
+		want   error
+	}{
+		{"a 500", status(http.StatusInternalServerError), ErrUnavailable},
+		{"a bad body", answerWith([]byte(`[]`)), ErrBadResponse},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFake(t)
+			f.handle("forecast", c.answer)
+			s := f.service(&recordingLogger{})
+
+			var taken []int
+			ctx := &stopContext{
+				Context: context.Background(),
+				done:    make(chan struct{}),
+				onStop:  func() { taken = append(taken, len(s.places)) },
+			}
+			wantDaysFailure(t, threeDays(ctx, s, testLat, testLon), c.want)
+			if !slices.Equal(taken, []int{1}) {
+				t.Errorf("places taken at each cancel = %v, want [1]", taken)
+			}
+		})
+	}
 }
 
 func TestF7FifteenPlacesTaken(t *testing.T) {

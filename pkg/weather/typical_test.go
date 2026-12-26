@@ -50,6 +50,12 @@ func setEntry(key string, index int, value interface{}) func(daily map[string]in
 	return func(daily map[string]interface{}) { daily[key].([]interface{})[index] = value }
 }
 
+// lengthen gives one daily array its last entry a second time.
+func lengthen(daily map[string]interface{}, key string) {
+	entries := daily[key].([]interface{})
+	daily[key] = append(entries, entries[len(entries)-1])
+}
+
 // wantDays checks a Days call that succeeds.
 func wantDays(t *testing.T, got answer, want []Day) {
 	t.Helper()
@@ -128,6 +134,11 @@ func TestF3RequestSpans(t *testing.T) {
 		{"2027-02-27", "2027-03-02", []string{
 			"2026-02-27..2026-03-02", "2025-02-27..2025-03-02", "2024-02-27..2024-03-02",
 			"2023-02-27..2023-03-02", "2022-02-27..2022-03-02",
+		}},
+		// 14 dates are 15 days in 2024, still one request.
+		{"2027-02-20", "2027-03-05", []string{
+			"2026-02-20..2026-03-05", "2025-02-20..2025-03-05", "2024-02-20..2024-03-05",
+			"2023-02-20..2023-03-05", "2022-02-20..2022-03-05",
 		}},
 	}
 
@@ -292,6 +303,14 @@ func TestF7ArchiveShapes(t *testing.T) {
 		})},
 		{"wind_speed_10m_max cut to two", edit(func(daily map[string]interface{}) {
 			daily["wind_speed_10m_max"] = daily["wind_speed_10m_max"].([]interface{})[:2]
+		})},
+		{"every array one longer", edit(func(daily map[string]interface{}) {
+			for key := range daily {
+				lengthen(daily, key)
+			}
+		})},
+		{"wind_speed_10m_max one longer", edit(func(daily map[string]interface{}) {
+			lengthen(daily, "wind_speed_10m_max")
 		})},
 		{"no daily", []byte(`{}`)},
 		{"no time", edit(remove("time"))},

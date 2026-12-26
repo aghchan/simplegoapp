@@ -25,7 +25,9 @@ rulings, so adding one is a design change, not a fix. Design:
   keeps an app under the limits above.
 - **One request counts as one call** while it asks for at most 10 daily
   variables over at most 14 days. A forecast asks for 6 and an archive request
-  for 4. Keep both bounds when adding a variable.
+  for 4. Keep both bounds when adding a variable. One request passes the
+  second: 14 dates of typical weather across the end of February are 15 days
+  in a past leap year, and Open-Meteo may count them as more than one call.
 
 ## Config
 
@@ -60,6 +62,10 @@ keys are also the test seam.
 - **Never move a date to a past year with `AddDate` alone; use `shiftDate`.**
   `AddDate` turns 29 February into 1 March in a year without it, where the
   right date is 28 February.
+- **Daily numbers have no range check.** A forecast's values, its rain chance
+  included, are what Open-Meteo sent, and a typical day's are the mean of
+  that, however absurd: a mean of huge values can be infinite, which
+  `encoding/json` refuses. Making one `ErrBadResponse` is a design change.
 - **The log line holds the call, the day count, the duration and, on failure,
   the HTTP status, and nothing else:** no coordinate, place name, URL, error
   text or part of a body. A call refused by the page guard or an input check
