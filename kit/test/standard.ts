@@ -88,6 +88,11 @@ function pairs(cell: string, isDark: boolean): Pair[] {
   })));
 }
 
+/** each pair the document lists, as `` `text` on `bg` `` */
+export function readPairs(markdown: string): string[] {
+  return (readTable(markdown, 'Contrast pairs') ?? []).flatMap((row) => pairs(row.Pair, false)).map(({ name }) => name);
+}
+
 function checkRow(row: Record<string, string>, column: 'Light' | 'Dark', tokens: Schemes): string[] {
   const color = tokens[column === 'Light' ? 'light' : 'dark'].color;
 

@@ -17,6 +17,18 @@ function readStyle(style: unknown, name: string): string | number | undefined {
   return [name, ...(wider[name] ?? [])].map((key) => flat[key]).find((found) => found !== undefined);
 }
 
+type Host = { props: Record<string, any>; children: (Host | string)[] };
+
+const parts = (host: Host): Host[] =>
+  host.children.flatMap((child) => (typeof child === 'string' ? [] : [child, ...parts(child)]));
+
+/** react-native-svg holds a colour as the number 0xAARRGGBB, on the group inside the svg */
+function strokeOf(host: Host): string | undefined {
+  const payload = parts(host)[0]?.props.stroke?.payload;
+
+  return payload === undefined ? undefined : `#${(payload & 0xffffff).toString(16).padStart(6, '0')}`.toUpperCase();
+}
+
 export async function draw(element: ReactElement): Promise<Drawn> {
   await render(element);
   const node = (id: string, index: number) => {
@@ -37,6 +49,14 @@ export async function draw(element: ReactElement): Promise<Drawn> {
     },
     style: (id, name, index = 0) => readStyle(node(id, index).props.style, name),
     contentStyle: (id, name, index = 0) => readStyle(node(id, index).props.contentContainerStyle, name),
+    stroke: (id, index = 0) => strokeOf(node(id, index) as Host),
+    inside: (id, index = 0) =>
+      parts(node(id, index) as Host).map(({ props }) => props.testID).filter((part) => part !== undefined),
+    focusable: (id, index = 0) => {
+      const { accessibilityState, editable } = node(id, index).props;
+
+      return !accessibilityState?.disabled && editable !== false;
+    },
     semantics: (id, index = 0) => {
       const drawn = node(id, index);
       const { role, accessibilityRole = role, accessibilityLabel } = drawn.props;

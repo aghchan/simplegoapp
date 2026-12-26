@@ -1,0 +1,55 @@
+import type { ReactElement } from 'react';
+
+import { Button, DragHandle, IconButton, LinkButton } from '../src/ui';
+import type { Part, State } from './states';
+
+export type Subject = {
+  /** its row in the document's `## Component states`, without the backticks */
+  row: string;
+  /** what a part with `no fill` is drawn on */
+  behind: ('bg' | 'surface')[];
+  /** the id of every part it draws there; `fill` is the pressable */
+  parts: { ios: Partial<Record<Part, string>>; web: Partial<Record<Part, string>> };
+  /** Hover, Pressed and Focus return the Rest element */
+  element(state: State): ReactElement;
+};
+
+const both = (parts: Partial<Record<Part, string>>): Subject['parts'] => ({ ios: parts, web: parts });
+const press = () => {};
+
+const button = (variant: 'primary' | 'secondary' | 'danger', bordered: boolean): Subject => ({
+  row: `Button ${variant}`,
+  behind: ['bg', 'surface'],
+  parts: both({ fill: 'Button.fill', label: 'Button.label', ...(bordered && { border: 'Button.fill' }) }),
+  element: (state) => {
+    const props = { label: 'Save', variant, onPress: press };
+    if (state === 'Disabled') return <Button {...props} disabled disabledReason="Add a name first." />;
+    if (state === 'Busy') return <Button {...props} busy busyLabel="Saving…" />;
+
+    return <Button {...props} />;
+  },
+});
+
+export const subjects: Subject[] = [
+  button('primary', false),
+  button('secondary', true),
+  button('danger', false),
+  {
+    row: 'IconButton',
+    behind: ['bg', 'surface'],
+    parts: both({ fill: 'IconButton.fill', icon: 'IconButton.icon' }),
+    element: () => <IconButton icon="edit" label="Edit" onPress={press} />,
+  },
+  {
+    row: 'DragHandle',
+    behind: ['bg', 'surface'],
+    parts: both({ fill: 'DragHandle.fill', icon: 'DragHandle.icon' }),
+    element: () => <DragHandle label="Move Breakfast" onPress={press} />,
+  },
+  {
+    row: 'LinkButton',
+    behind: ['bg', 'surface'],
+    parts: both({ fill: 'LinkButton.fill', label: 'LinkButton.label', icon: 'LinkButton.icon' }),
+    element: () => <LinkButton label="Airbnb" href="https://x.example" external />,
+  },
+];

@@ -6,6 +6,8 @@ import type { Drawn } from './drawn';
 const names: Record<string, string> = {
   borderColor: 'border-top-color', borderWidth: 'border-top-width', borderStyle: 'border-top-style',
   borderRadius: 'border-top-left-radius',
+  // react-native-web writes the shorthand, and jsdom reads no longhand out of it
+  textDecorationLine: 'text-decoration',
 };
 
 function value(text: string): string | number | undefined {
@@ -42,6 +44,10 @@ export async function draw(element: ReactElement): Promise<Drawn> {
     text: (id, index = 0) => node(id, index).textContent ?? '',
     style: (id, name, index = 0) => readStyle(node(id, index), name),
     contentStyle: (id, name, index = 0) => readStyle(node(id, index).firstElementChild as HTMLElement, name),
+    stroke: (id, index = 0) => node(id, index).getAttribute('stroke') ?? undefined,
+    inside: (id, index = 0) =>
+      [...node(id, index).querySelectorAll<HTMLElement>('[data-testid]')].map((part) => part.dataset.testid!),
+    focusable: (id, index = 0) => node(id, index).tabIndex >= 0 && !node(id, index).matches(':disabled'),
     semantics: (id, index = 0) => {
       const drawn = node(id, index);
       const level = drawn.getAttribute('aria-level');

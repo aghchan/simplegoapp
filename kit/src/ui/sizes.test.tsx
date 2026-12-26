@@ -1,0 +1,137 @@
+import type { ReactElement } from 'react';
+
+import { draw } from '../../test/draw';
+import { Button, Card, DragHandle, IconButton, LinkButton, Text, tokens, type Tokens, UIProvider } from '.';
+
+const { size, space, type, weight } = tokens.light;
+const press = () => {};
+
+type Row = {
+  name: string;
+  element: ReactElement;
+  root: string;
+  /** the element that is pressed, and whether it has a smallest width beside its smallest height */
+  target?: { part: string; square: boolean };
+  /** a control that hugs its content, or one that fills its column */
+  width: { hugs: string } | { fills: string[] };
+  text?: Record<string, [size: keyof Tokens['type'], weight: 'regular' | 'strong']>;
+  corners: Record<string, 8 | 0>;
+  padding: Record<string, [vertical: number, horizontal: number]>;
+  /** the space between a label and the icon beside it */
+  gap?: Record<string, number>;
+};
+
+/** the four rule lists of the document's `## Components`, as values */
+const rows: Row[] = [
+  {
+    name: 'Button',
+    element: <Button label="Save" onPress={press} disabled disabledReason="Add a name first." />,
+    root: 'Button.root',
+    target: { part: 'Button.fill', square: true },
+    width: { hugs: 'Button.fill' },
+    text: { 'Button.label': ['label', 'strong'], 'Button.reason': ['caption', 'regular'] },
+    corners: { 'Button.fill': 8 },
+    padding: { 'Button.fill': [8, 16] },
+  },
+  {
+    name: 'IconButton',
+    element: <IconButton icon="edit" label="Edit" onPress={press} />,
+    root: 'IconButton.root',
+    target: { part: 'IconButton.fill', square: true },
+    width: { hugs: 'IconButton.fill' },
+    corners: { 'IconButton.fill': 8 },
+    padding: { 'IconButton.fill': [0, 0] },
+  },
+  {
+    name: 'DragHandle',
+    element: <DragHandle label="Move Breakfast" onPress={press} />,
+    root: 'DragHandle.root',
+    target: { part: 'DragHandle.fill', square: true },
+    width: { hugs: 'DragHandle.fill' },
+    corners: { 'DragHandle.fill': 8 },
+    padding: { 'DragHandle.fill': [0, 0] },
+  },
+  {
+    name: 'LinkButton',
+    element: <LinkButton label="Airbnb" href="https://x.example" external />,
+    root: 'LinkButton.root',
+    target: { part: 'LinkButton.fill', square: true },
+    width: { hugs: 'LinkButton.fill' },
+    text: { 'LinkButton.label': ['body', 'regular'] },
+    corners: { 'LinkButton.fill': 8 },
+    padding: { 'LinkButton.fill': [8, 0] },
+    gap: { 'LinkButton.fill': 8 },
+  },
+  {
+    name: 'Card',
+    element: <Card><Text>Breakfast</Text></Card>,
+    root: 'Card',
+    width: { fills: ['Card'] },
+    corners: { Card: 8 },
+    padding: { Card: [16, 16] },
+  },
+];
+
+const drawRow = ({ element }: Row) => draw(<UIProvider appName="App">{element}</UIProvider>);
+const unset = [undefined, 0, 'none', 'auto', 'normal'];
+
+test.each(rows.filter(({ target }) => target))('C18 targets: $name', async (row) => {
+  const drawn = await drawRow(row);
+  const { part, square } = row.target!;
+
+  expect(drawn.style(part, 'minHeight')).toBe(size.target);
+  if (square) expect(drawn.style(part, 'minWidth')).toBe(size.target);
+});
+
+test.each(rows.filter(({ text }) => text))('C18 type sizes: $name', async (row) => {
+  const drawn = await drawRow(row);
+
+  for (const [part, [of, strength]] of Object.entries(row.text!)) {
+    expect([part, ...['fontSize', 'lineHeight', 'fontWeight'].map((name) => drawn.style(part, name))])
+      .toEqual([part, type[of].fontSize, type[of].lineHeight, weight[strength]]);
+  }
+});
+
+test.each(rows)('C18 corners: $name', async (row) => {
+  const drawn = await drawRow(row);
+
+  for (const [part, radius] of Object.entries(row.corners)) {
+    expect([part, drawn.style(part, 'borderRadius') ?? 0]).toEqual([part, radius]);
+  }
+});
+
+test.each(rows)('C18 widths: $name', async (row) => {
+  const drawn = await drawRow(row);
+
+  if ('hugs' in row.width) {
+    const { hugs } = row.width;
+    expect(['alignSelf', 'maxWidth'].map((name) => drawn.style(hugs, name))).toEqual(['flex-start', '100%']);
+    expect(drawn.style(row.root, 'maxWidth')).toBe('100%');
+  } else {
+    for (const part of row.width.fills) {
+      expect([...unset, 'stretch']).toContain(drawn.style(part, 'alignSelf'));
+      expect(unset).toContain(drawn.style(part, 'maxWidth'));
+      expect([...unset, '100%']).toContain(drawn.style(part, 'width'));
+    }
+  }
+  // nothing grows along a Row, or keeps its place across one
+  for (const name of ['alignSelf', 'flex', 'flexGrow', 'width']) {
+    expect([name, unset.includes(drawn.style(row.root, name) as string)]).toEqual([name, true]);
+  }
+});
+
+test.each(rows)('C18 padding: $name', async (row) => {
+  const drawn = await drawRow(row);
+
+  for (const [part, [vertical, horizontal]] of Object.entries(row.padding)) {
+    expect([part, ...['paddingTop', 'paddingBottom', 'paddingLeft', 'paddingRight'].map((name) => drawn.style(part, name) ?? 0)])
+      .toEqual([part, vertical, vertical, horizontal, horizontal]);
+  }
+  for (const [part, gap] of Object.entries(row.gap ?? {})) expect([part, drawn.style(part, 'gap')]).toEqual([part, gap]);
+});
+
+test('C18 padding: the reason stands 4 under its button', async () => {
+  const drawn = await drawRow(rows[0]);
+
+  expect(drawn.style('Button.root', 'gap')).toBe(space[4]);
+});

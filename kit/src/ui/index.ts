@@ -1,7 +1,10 @@
 export { Card, Columns, Row, Stack } from './arrange';
+export { Button } from './Button';
 export { useMotion } from './context';
 export { useDragStyles } from './drag';
 export { createIcon, Icon } from './Icon';
+export { DragHandle, IconButton } from './IconButton';
+export { LinkButton } from './LinkButton';
 export { Heading, Text } from './Text';
 export { useLayout, useTokens } from './theme';
 export { tokens, type Tokens } from './tokens';
