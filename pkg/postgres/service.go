@@ -44,7 +44,9 @@ type service struct {
 }
 
 func (this service) Insert(objects interface{}) error {
-	return this.db.Create(objects).Error
+	return this.run(func(db *gorm.DB) *gorm.DB {
+		return db.Create(objects)
+	})
 }
 
 // Upsert inserts objects, updating all non-key columns on conflict;
@@ -55,15 +57,34 @@ func (this service) Upsert(objects interface{}, conflictColumns ...string) error
 		onConflict.Columns = append(onConflict.Columns, clause.Column{Name: col})
 	}
 
-	return this.db.Clauses(onConflict).Create(objects).Error
+	return this.run(func(db *gorm.DB) *gorm.DB {
+		return db.Clauses(onConflict).Create(objects)
+	})
 }
 
 // Delete requires at least one condition; gorm refuses an unscoped delete.
 func (this service) Delete(model interface{}, conds ...interface{}) error {
-	return this.db.Delete(model, conds...).Error
+	conds, err := this.checkConds(model, conds)
+	if err != nil {
+		return err
+	}
+
+	return this.run(func(db *gorm.DB) *gorm.DB {
+		return db.Delete(model, conds...)
+	})
 }
 
+// GetOrCreate loads the row that matches conditions into result, a pointer to a
+// struct, inserting one when there is none.
 func (this service) GetOrCreate(result, conditions interface{}) error {
+	// Returned before the line below: a refusal is the caller's to see, and is
+	// not logged.
+	if err := this.checkCreate(result, conditions); err != nil {
+		return err
+	}
+
+	// Not through run: the line below carries the kind of every failure, so
+	// run's own would repeat it. A failed statement also has the query log's.
 	err := this.db.FirstOrCreate(result, conditions).Error
 	if err != nil {
 		this.logger.Error(
@@ -71,33 +92,71 @@ func (this service) GetOrCreate(result, conditions interface{}) error {
 			"error", errorKind(err),
 		)
 
-		return err
+		return wrap(err)
 	}
 
 	return nil
 }
 
 func (this service) Find(model interface{}, conds ...interface{}) error {
-	return this.db.Find(model, conds...).Error
+	conds, err := this.checkConds(model, conds)
+	if err != nil {
+		return err
+	}
+
+	return this.run(func(db *gorm.DB) *gorm.DB {
+		return db.Find(model, conds...)
+	})
 }
 
 // First loads the single matching row, returning ErrNotFound when there is none.
 func (this service) First(model interface{}, conds ...interface{}) error {
-	return this.db.First(model, conds...).Error
+	conds, err := this.checkConds(model, conds)
+	if err != nil {
+		return err
+	}
+
+	return this.run(func(db *gorm.DB) *gorm.DB {
+		return db.First(model, conds...)
+	})
 }
 
 // Page loads an ordered, bounded slice. order is interpolated into ORDER BY, so
 // it must be a literal owned by the caller — never a value derived from a request.
 func (this service) Page(models interface{}, order string, limit int, conds ...interface{}) error {
-	return this.db.Order(order).Limit(limit).Find(models, conds...).Error
+	conds, err := this.checkConds(models, conds)
+	if err != nil {
+		return err
+	}
+
+	return this.run(func(db *gorm.DB) *gorm.DB {
+		return db.Order(order).Limit(limit).Find(models, conds...)
+	})
 }
 
 // Transaction runs fn atomically; use fn's tx-bound Service inside the
 // callback. Nested calls run in savepoints (mongo forbids nesting).
 func (this service) Transaction(fn func(tx Service) error) error {
-	return this.db.Transaction(func(txDB *gorm.DB) error {
-		return fn(&service{logger: this.logger, db: txDB})
+	var fnErr error
+	err := this.db.Transaction(func(txDB *gorm.DB) error {
+		fnErr = fn(&service{logger: this.logger, db: txDB})
+
+		return fnErr
 	})
+	if err == nil {
+		return nil
+	}
+	// The callback's error is the caller's own: they compare it with == and
+	// wrote its text, so it is neither wrapped nor logged.
+	if fnErr != nil {
+		return err
+	}
+
+	// What is left is a failed begin or commit, which ran no statement and so
+	// reached no log line.
+	this.logCallFailed(err)
+
+	return wrap(err)
 }
 
 func (this service) RunMigrations(models []interface{}) {
@@ -107,6 +166,28 @@ func (this service) RunMigrations(models []interface{}) {
 			"error", errorKind(err),
 		)
 	}
+}
+
+// run is the one place a method's gorm call ends, so none can return the
+// driver's error unwrapped, or fail with no line in the log.
+func (this service) run(call func(db *gorm.DB) *gorm.DB) error {
+	// A fresh mark per call: one kept on the service or its db would let one
+	// call's failed statement silence the next call's line.
+	ctx, logged := withMark(this.db.Statement.Context)
+	err := call(this.db.WithContext(ctx)).Error
+	// gorm does not say whether it ran a statement, so the mark does
+	if err != nil && err != ErrNotFound && !*logged {
+		this.logCallFailed(err)
+	}
+
+	return wrap(err)
+}
+
+func (this service) logCallFailed(err error) {
+	this.logger.Error(
+		"postgres call failed",
+		"error", errorKind(err),
+	)
 }
 
 // gormConfig also sets two process-wide gorm variables, which gorm reads in
