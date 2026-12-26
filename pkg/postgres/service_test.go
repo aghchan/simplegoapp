@@ -1,12 +1,16 @@
 package postgres
 
 import (
+	"bytes"
+	"database/sql"
 	"errors"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/aghchan/simplegoapp/pkg/logger"
+	"github.com/google/uuid"
 )
 
 type testRecord struct {
@@ -15,7 +19,22 @@ type testRecord struct {
 	Count int
 }
 
+// createRecord has a bytes column and a uuid column, the two value kinds
+// GetOrCreate takes that are slices or arrays in Go.
+type createRecord struct {
+	Id    int `gorm:"primaryKey"`
+	Owner string
+	Hash  []byte
+	Ref   uuid.UUID `gorm:"type:uuid"`
+}
+
 func newTestService(t *testing.T) Service {
+	t.Helper()
+
+	return newTestServiceLogging(t, logger.NewService())
+}
+
+func newTestServiceLogging(t *testing.T, log logger.Logger) Service {
 	t.Helper()
 
 	conn, err := net.DialTimeout("tcp", "localhost:5434", time.Second)
@@ -33,10 +52,16 @@ func newTestService(t *testing.T) Service {
 			"postgres_port":     "5434",
 			"postgres_database": "simplegoapp_test",
 		},
-		logger.NewService(),
+		log,
 	)
-	svc.RunMigrations([]interface{}{&testRecord{}})
-	if err := svc.(*service).db.Exec("TRUNCATE TABLE test_records").Error; err != nil {
+	// a pool left open holds its connections until the test binary exits
+	t.Cleanup(func() {
+		if pool, err := svc.(*service).db.DB(); err == nil {
+			pool.Close()
+		}
+	})
+	svc.RunMigrations([]interface{}{&testRecord{}, &createRecord{}})
+	if err := svc.(*service).db.Exec("TRUNCATE TABLE test_records, create_records").Error; err != nil {
 		t.Fatalf("truncating test table: %v", err)
 	}
 
@@ -229,5 +254,133 @@ func TestDeleteWithCondition(t *testing.T) {
 	}
 	if len(rest) != 1 || rest[0].Name != "keep" {
 		t.Fatalf("wrong survivors: %+v", rest)
+	}
+}
+
+func TestDuplicateKeyCode(t *testing.T) {
+	rec := &recordingLogger{}
+	svc := newTestServiceLogging(t, rec)
+
+	if err := svc.Insert(&testRecord{Name: "dup"}); err != nil {
+		t.Fatalf("first insert: %v", err)
+	}
+	// counted from here: the setup's statements log through rec too, and a slow
+	// one would add a line
+	rec.calls = nil
+	err := svc.Insert(&testRecord{Name: "dup"})
+	assertCallError(t, err, "postgres: SQLSTATE 23505")
+	if got := Code(err); got != "23505" {
+		t.Errorf("Code = %q, want 23505", got)
+	}
+	if len(rec.calls) != 1 || rec.calls[0].msg != "postgres query failed" {
+		t.Errorf("calls = %+v, want the failed statement's one line", rec.calls)
+	}
+	t.Logf("second insert: %v, Code %q", err, Code(err))
+}
+
+func TestNotFoundPassesThroughLive(t *testing.T) {
+	rec := &recordingLogger{}
+	svc := newTestServiceLogging(t, rec)
+
+	// counted from here, as in TestDuplicateKeyCode
+	rec.calls = nil
+	err := svc.First(&testRecord{}, "name = ?", "missing")
+	if err != ErrNotFound {
+		t.Errorf("First = %#v, want ErrNotFound itself", err)
+	}
+	if len(rec.calls) != 0 {
+		t.Errorf("calls = %+v, want none", rec.calls)
+	}
+	t.Logf("First on no row: %v, %d lines logged", err, len(rec.calls))
+}
+
+func TestGetOrCreateConditionsLive(t *testing.T) {
+	svc := newTestService(t)
+
+	id := uuid.MustParse("7d0f1f0a-3c58-4b3e-9a51-0c6f6f1f2a77")
+	other := uuid.MustParse("0b9a1c1e-5a0d-4d7c-8a43-2f2d6f0e9b11")
+	cases := []struct {
+		name string
+		cond interface{}
+		want createRecord
+	}{
+		{"struct", createRecord{Owner: "a"}, createRecord{Owner: "a"}},
+		{"map", map[string]interface{}{"owner": "b"}, createRecord{Owner: "b"}},
+		{"struct with a []byte field", createRecord{Hash: []byte("ab")}, createRecord{Hash: []byte("ab")}},
+		{"struct with a uuid.UUID", createRecord{Ref: id}, createRecord{Ref: id}},
+		{"map with a uuid.UUID", map[string]interface{}{"ref": other}, createRecord{Ref: other}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var created createRecord
+			if err := svc.GetOrCreate(&created, c.cond); err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			var stored createRecord
+			if err := svc.First(&stored, "id = ?", created.Id); err != nil {
+				t.Fatalf("reading the row back: %v", err)
+			}
+			if stored.Owner != c.want.Owner || !bytes.Equal(stored.Hash, c.want.Hash) || stored.Ref != c.want.Ref {
+				t.Errorf("stored = %+v, want the condition's values %+v", stored, c.want)
+			}
+
+			var before, after []createRecord
+			if err := svc.Find(&before); err != nil {
+				t.Fatalf("find: %v", err)
+			}
+			var found createRecord
+			if err := svc.GetOrCreate(&found, c.cond); err != nil {
+				t.Fatalf("get: %v", err)
+			}
+			if err := svc.Find(&after); err != nil {
+				t.Fatalf("find: %v", err)
+			}
+			if found.Id != created.Id || len(after) != len(before) {
+				t.Errorf("second call gave id %d and %d rows, want id %d and still %d rows", found.Id, len(after), created.Id, len(before))
+			}
+			t.Logf("inserted %+v, found again as id %d", stored, found.Id)
+		})
+	}
+}
+
+// TestPostgresRefusesWhatGormMisbuilds covers the conditions checkConds passes
+// and gorm builds into a statement that is not one: what keeps them from
+// reading or deleting a row is Postgres itself.
+func TestPostgresRefusesWhatGormMisbuilds(t *testing.T) {
+	svc := newTestService(t)
+
+	seed := []testRecord{{Name: "a"}, {Name: "b"}, {Name: "c"}}
+	if err := svc.Insert(&seed); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	cases := []struct {
+		name  string
+		conds []interface{}
+	}{
+		{"map key starting with a dot", []interface{}{map[string]interface{}{`.id IS NOT NULL OR 1=1 --`: "x"}}},
+		{"map key starting with three quotes", []interface{}{map[string]interface{}{`"""x OR 1=1 --`: "x"}}},
+		{"placeholder bound to a named argument", []interface{}{"?", sql.Named("n", true)}},
+		{"SQL placeholder bound to a named argument", []interface{}{SQL("?"), sql.Named("n", true)}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var read []testRecord
+			findErr := svc.Find(&read, c.conds...)
+			deleteErr := svc.Delete(&testRecord{}, c.conds...)
+			// class 42: a syntax error, or a name the database does not have
+			if !strings.HasPrefix(Code(findErr), "42") || !strings.HasPrefix(Code(deleteErr), "42") {
+				t.Errorf("Find = %v, Delete = %v, want Postgres to refuse both statements", findErr, deleteErr)
+			}
+
+			var left []testRecord
+			if err := svc.Find(&left); err != nil {
+				t.Fatalf("find: %v", err)
+			}
+			if len(read) != 0 || len(left) != len(seed) {
+				t.Errorf("read %d rows and left %d, want none read and all %d left", len(read), len(left), len(seed))
+			}
+			t.Logf("Find: %v, Delete: %v, %d rows left", findErr, deleteErr, len(left))
+		})
 	}
 }
