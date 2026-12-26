@@ -3,7 +3,6 @@ package auth
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/base64"
 	"errors"
 	"reflect"
 	"sort"
@@ -252,7 +251,7 @@ func TestS13SessionCap(t *testing.T) {
 			ids = append(ids, row.IDHash)
 		}
 		clock.Advance(time.Hour)
-		if _, err := s.lookupSession(base64.RawURLEncoding.EncodeToString(first), kindWeb, nil); err != nil {
+		if _, err := s.lookupSession(s.checkedValue(kindWeb, first), kindWeb, nil); err != nil {
 			t.Fatal(err)
 		}
 

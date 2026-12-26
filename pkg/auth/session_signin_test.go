@@ -180,8 +180,8 @@ func TestS3SignIn(t *testing.T) {
 			rec := bed.finishAt(t, tt.h, bed.startFlow(t, "/trips/1"))
 			wantAnswer(t, rec, "/trips/1")
 			value := sessionValue(rec)
-			if len(value) != 43 {
-				t.Fatalf("session cookie value of %d characters, want 43", len(value))
+			if len(value) != 64 {
+				t.Fatalf("session cookie value of %d characters, want 64", len(value))
 			}
 			want := []string{
 				"__Host-signin=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax",
@@ -195,7 +195,7 @@ func TestS3SignIn(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			hash := sha256.Sum256(id)
+			hash := sha256.Sum256(id[:32])
 			rows := sessionRows(t, bed.db, tt.subject)
 			if len(rows) != 1 || !slices.Equal(rows[0].IDHash, hash[:]) || rows[0].Kind != "web" || rows[0].Email != email {
 				t.Fatalf("rows = %+v, want one of the cookie's id, web, %s", rows, email)
@@ -442,8 +442,8 @@ func TestS20NewID(t *testing.T) {
 	wantAnswer(t, rec, "/trips/1")
 	value := sessionValue(rec)
 	bed.secret(value, "Set-Cookie")
-	if len(value) != 43 || value == sent {
-		t.Fatalf("the new id has %d characters, equal to the one sent: %v", len(value), value == sent)
+	if len(value) != 64 || value == sent {
+		t.Fatalf("the new value has %d characters, equal to the one sent: %v", len(value), value == sent)
 	}
 	wantCalls(t, bed.db, "First", 0)
 	wantOK(t, bed.send(t, guarded(value)), "user_01TEST")

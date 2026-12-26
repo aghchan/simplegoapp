@@ -91,7 +91,7 @@ func exchange(h http.Handler, body string) *httptest.ResponseRecorder {
 
 func wantUser(t *testing.T, w *httptest.ResponseRecorder, id, email string) {
 	t.Helper()
-	want := `{"user":{"id":"` + id + `","email":"` + email + `"}}`
+	want := `{"user":{"id":"` + id + `","email":"` + email + `","email_verified":true}}`
 	if got := strings.TrimSpace(w.Body.String()); w.Code != http.StatusOK || got != want || w.Header().Get("Content-Type") != "application/json" {
 		t.Fatalf("status %d, type %q, body %s, want 200 %s", w.Code, w.Header().Get("Content-Type"), got, want)
 	}

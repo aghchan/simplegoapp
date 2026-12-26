@@ -22,6 +22,9 @@ var ErrInvalidToken = errors.New("auth: invalid token")
 // ErrUnavailable is returned when the key set cannot be had to decide.
 var ErrUnavailable = errors.New("auth: sign-in service unavailable")
 
+// ErrNotAllowed is returned for a valid token whose account is not on the app's list.
+var ErrNotAllowed = errors.New("auth: account not allowed")
+
 // Identity is the verified caller.
 type Identity struct {
 	Subject string // the token's sub
@@ -36,7 +39,7 @@ type ResourceMetadata struct {
 
 type Service interface {
 	// Verify checks a bearer token and returns who it names. It returns
-	// ErrInvalidToken or ErrUnavailable on failure.
+	// ErrInvalidToken, ErrNotAllowed or ErrUnavailable on failure.
 	Verify(ctx context.Context, token string) (Identity, error)
 	// Middleware guards every route except the public ones.
 	Middleware() pkghttp.Middleware
@@ -104,11 +107,18 @@ type service struct {
 	lastSweep time.Time // zero until the first sweep
 }
 
-// NewService reads config and panics on a misconfiguration. It fetches
-// nothing. Only sessions use db: without them it may be nil.
+// NewService reads config, panics on a misconfiguration and logs whether only
+// named people can sign in. It fetches nothing. Only sessions use db: without
+// them it may be nil.
 func NewService(config map[string]interface{}, logger logger.Logger, db postgres.Service) Service {
+	s := readConfig(config)
+	if s.allowed == nil {
+		logger.Warn("auth: anyone can sign in")
+	} else {
+		logger.Info("auth: only named people can sign in", "count", len(s.allowed))
+	}
 	return &service{
-		settings:  readConfig(config),
+		settings:  s,
 		logger:    logger,
 		db:        db,
 		now:       time.Now,
