@@ -542,6 +542,11 @@ integrating a third-party HTTP API:
   (`http.GET(url, params, &resp)`, `http.POST(url, body, &resp)`), which share
   a single `http.Client` with a 10-second timeout and handle query encoding
   (including slices) and JSON decoding.
+- A client that needs a deadline, a size bound, the response status, or no
+  redirects (any client whose URL must stay `https`) calls
+  `http.GetBytes(ctx, url, maxBytes)` instead and decodes the body itself;
+  `http.GET` stays for the rest. [pkg/weather](../pkg/weather/request.go) is
+  the example.
 
 ---
 
