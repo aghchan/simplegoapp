@@ -126,5 +126,15 @@ stdout.
 
 ## Tests
 
-Integration tests self-skip unless Postgres runs on :5434 (the skip message
-contains the docker run command; dedicated `simplegoapp_test` database).
+Integration tests skip when nothing listens on :5434 (the skip message
+contains the docker run command) and fail there under `REQUIRE_POSTGRES=1`,
+which CI sets, so a green `verify` skipped none of them. This package's own use
+the `simplegoapp_test` database, through `newTestService`.
+
+A package outside `pkg/postgres` uses `postgrestest`, which is for tests only:
+
+- `postgrestest.New(t, log)` returns a Service on a database of its own,
+  dropped when the test ends. It is empty: migrate your models first.
+- `postgrestest.Hook(svc)` wraps a Service to fail, stall or count its calls. A
+  method added to `Service` needs its hook in `Hooked`; `TestHooked` fails
+  without one.
