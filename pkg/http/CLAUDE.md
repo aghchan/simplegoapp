@@ -33,7 +33,7 @@ answers `this.Problem` with `apierror.Internal("internal server error")`, so
 `Problem` logs nothing more and no byte of the page is sent. `NewPage` takes
 no func map: a value the template computes is a method on the data.
 
-## Limits (limits.go, sizes.go)
+## Limits (limits.go, sizes.go, listener.go)
 
 `NewLimits(config)` reads the `limit_*` keys into a `Limits`, each `int` in its
 key's own unit; the keys, defaults and ranges are in its body. A key that is
@@ -102,6 +102,29 @@ subject, and is `""` and false where the address limit did not apply.
   that reads in its loop returns when that read fails. One that only sends must
   also read, in a goroutine of its own, and return when that read fails;
   otherwise it keeps its place after its client has gone.
+
+`LimitListener(l, n)` counts connections, a websocket's included, each from its
+accept until it is closed. At the cap `Accept` waits, and a new client gets no
+answer until a slot is free. Nothing is logged.
+
+- A closed connection stays counted while the kernel holds bytes its client has
+  not acknowledged. `Close` returns at once and ends any read or write in
+  progress; a client that has not taken its answer 15 s after the close loses
+  the rest. A client that resets frees the slot within 100 ms.
+- Every TCP connection gets 64 KiB buffers each way, so an answer nobody reads
+  waits in its request's place and not in the kernel. Linux doubles the size.
+- Linux only: the count of closed connections (elsewhere a connection closes at
+  once), and the queue of clients not yet accepted, cut to 128 with an 8 KiB
+  receive buffer each. The files are `listener_linux.go` and
+  `listener_other.go`; CI does not build the second, so run
+  `GOOS=darwin go vet ./pkg/http ./app` after a change here.
+- A socket call that fails is ignored: the kernel's own sizes stay and a
+  connection closes at once.
+- `CloseWrite` must stay reachable on the connection net/http gets, so a
+  listener or connection wrapped around this one passes it on. Without it a
+  `431` ends in a reset, and the client may never read it.
+- `closeWait`, the 15 s, is read once, when the listener is made: a test sets it
+  before that and restores it.
 
 ## Pitfalls
 
