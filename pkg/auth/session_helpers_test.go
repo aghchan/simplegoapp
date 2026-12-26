@@ -123,6 +123,8 @@ func newSessionBed(t *testing.T) *sessionBed {
 	routes := s.EnableWebSessions()
 	mux := http.NewServeMux()
 	mux.Handle("/auth/session", routes.Session)
+	mux.Handle("/auth/signout", routes.SignOut)
+	mux.Handle("/auth/signout-all", routes.SignOutAll)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		subject := "none"
 		if id, ok := FromContext(r.Context()); ok {
