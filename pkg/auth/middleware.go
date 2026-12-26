@@ -55,6 +55,8 @@ func (this *service) serveBearer(w http.ResponseWriter, r *http.Request, next ht
 	switch {
 	case errors.Is(err, ErrUnavailable):
 		apierror.Write(w, r, apierror.Unavailable("sign-in service unavailable"))
+	case errors.Is(err, ErrNotAllowed):
+		apierror.Write(w, r, apierror.Forbidden("this account may not use this app"))
 	case err != nil:
 		this.invalidToken(w, r)
 	default:

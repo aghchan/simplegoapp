@@ -14,8 +14,9 @@ config and panics on a misconfiguration; startup fetches nothing.
 ## Config
 
 None of these is a secret, so they are committed in `config.yml` and
-overridden in `local.yml`. An app declares them in its config struct under
-these `config:` names:
+overridden in `local.yml`. The exception is `auth_allowed_emails`: a real list
+is set on the host, because people's addresses are never committed. An app
+declares them in its config struct under these `config:` names:
 
 ```go
 type Config struct {
@@ -24,6 +25,8 @@ type Config struct {
         Issuer   string `yaml:"issuer"   config:"auth_issuer"`
         Resource string `yaml:"resource" config:"auth_resource"`
         JWKSURL  string `yaml:"jwks_url" config:"auth_jwks_url"`
+
+        AllowedEmails string `yaml:"allowed_emails" config:"auth_allowed_emails" env:"AUTH_ALLOWED_EMAILS"`
     } `yaml:"auth"`
 }
 ```
@@ -34,6 +37,7 @@ type Config struct {
 | `auth_issuer` | yes | none | the authorization server's issuer: an absolute URL, no trailing `/` |
 | `auth_resource` | yes | none | this API's absolute URL: the token audience and the metadata `resource` |
 | `auth_jwks_url` | no | `<auth_issuer>/oauth2/jwks` | where the signing key set is fetched; when set, an absolute URL |
+| `auth_allowed_emails` | no | none: anyone can sign in | the only people the app serves: email addresses separated by commas |
 
 An absolute URL is a lower-case `http://` or `https://`, a host, a port from
 1 to 65535 if any, and no userinfo, `?` or `#`. Construction runs these checks
@@ -45,13 +49,63 @@ unknown; `auth_issuer` empty, not absolute
 absolute (`auth: auth_jwks_url must be an absolute URL`); then, in production
 (`ENV=PRODUCTION`), `auth_issuer`, `auth_resource` and `auth_jwks_url` in that
 order, a value not starting with `https://`
-(`auth: in production <key> must start with https://`).
+(`auth: in production <key> must start with https://`); then
+`auth_allowed_emails` (below); then the web keys ("Web sign-in").
+
+### Only named people
+
+With `auth_allowed_emails` set, everyone not on it is refused at the web app's
+sign-in, a page's sign-in, a bearer token on the API and the connector. It
+applies to an app with only a connector and no `auth_client_id` too.
+
+Only an absent key or a string of no bytes means no list. Any other value is
+split at its commas and the spaces around each entry are dropped, so a value of
+only spaces, or a comma at the end, is a blank entry and panics. An entry is
+1-320 bytes of `0x21`-`0x7e` with one `@` and text on both sides, and a list
+holds at most 100, repeats counted. Case is ignored; dots and `+` tags are not,
+so write each address as WorkOS holds it (`GET /auth/session` on a run with no
+list shows it). The panics, in this order, never quote a value:
+
+- `auth: auth_allowed_emails must be a string`;
+- `auth: auth_allowed_emails holds over 100 addresses`;
+- `auth: auth_allowed_emails entry <n> is not an email address`, from 1.
+
+Every start then logs which state holds: `auth: only named people can sign in`
+at Info with `count`, the number of different addresses, or
+`auth: anyone can sign in` at Warn.
+
+An app that must never be open commits `nobody@example.invalid` as the value in
+`config.yml` and sets the real list in the host's `AUTH_ALLOWED_EMAILS`. That
+variable counts only when it is not empty, so one that is missing or empty lets
+nobody in.
+
+An account is named when its `email` is a string of those bytes, its
+`email_verified` is the JSON value `true` and the address is on the list. Both
+values come from WorkOS: from the token's claims ("The token template" below) or
+from the exchange's answer.
 
 ## WorkOS environment
 
 In the WorkOS dashboard: enable Client ID Metadata Document, add a Resource
 Indicator equal to `auth_resource`, and turn public sign-up on. Setup:
 https://workos.com/docs/authkit/mcp.
+
+**The token template.** Needed only by a deploy that has a list and takes bearer
+tokens, the connector's included. In Authentication, Features, JWT Template, add
+these two keys to whatever the template already holds:
+
+```
+{"email": {{ user.email }}, "email_verified": {{ user.email_verified }}}
+```
+
+The template must hold no other top-level key that differs from these two only
+in case, such as `Email`: the decoder ignores case, so the last one would win.
+
+Save it once per environment, before the connector is connected. Without it
+every token is refused, named people's too, while web sign-in works; the sign is
+`auth: sign-in refused` with `no email` on a connector call: save it and connect
+again. Every token of the environment then carries its person's address, so take
+the two keys out once no deploy of the environment has a list.
 
 ## Contracts
 
@@ -84,6 +138,11 @@ Checks, in order:
    cannot be had to decide, 503 `unavailable`, `sign-in service unavailable`,
    no `WWW-Authenticate`.
 4. Signature and claims verified with that key, same 401 on failure.
+5. With a list, the token's account is on it ("Only named people" above).
+   Otherwise 403 `forbidden`, `this account may not use this app`, no
+   `WWW-Authenticate`: signing in again would give the same account. `Verify`
+   returns `ErrNotAllowed`. A bad token never gets this far, so a forged one
+   does not learn that there is a list.
 
 `FromContext(ctx)` returns the verified `Identity{Subject}` inside a request
 that passed `Middleware`, and `false` on a public path.
@@ -93,7 +152,8 @@ set.
 
 **Ownership rule.** Sign-up is open, so a valid token only says who the caller
 is. Every app checks that each record it reads or writes belongs to
-`Identity.Subject`; `pkg/auth` cannot enforce this.
+`Identity.Subject`; `pkg/auth` cannot enforce this. A list changes nothing here:
+it says who gets in, not whose record it is.
 
 Tests sign tokens with `authtest` (`NewIssuer`, `Token`, `TokenWithKID`,
 `Rotate`) rather than hand-rolling keys.
@@ -164,7 +224,7 @@ page's `GET` calls `BeginWebSignIn(w, r, data)`.
 |---|---|---|---|
 | `auth_client_id` | for web sign-in | absent: off | WorkOS client ID. Not a secret; committed. `WebSignInOn()` reports whether it is set |
 | `auth_api_key` | with `auth_client_id` | none | WorkOS API key, sent as the exchange's `client_secret`. Secret |
-| `auth_web_secret` | with `auth_client_id` | none | at least 32 bytes; seals the flow cookie. Secret |
+| `auth_web_secret` | with `auth_client_id` | none | at least 32 bytes; seals the flow cookie and keys the session cookie's check bytes. Secret |
 | `auth_workos_base_url` | no | `https://api.workos.com` | test seam; empty means the default |
 
 The two secrets come in through `env:` tags, so a variable on the host
@@ -196,7 +256,7 @@ off`).
 | secret | issued or made by | to rotate |
 |---|---|---|
 | `auth_api_key` | WorkOS dashboard, API Keys | make a new key, change the host's variable, restart, then delete the old key |
-| `auth_web_secret` | `openssl rand -base64 48` | change the host's variable and restart; flows started in the last 10 minutes end as `expired` (no grace period) |
+| `auth_web_secret` | `openssl rand -base64 48` | change the host's variable and restart; flows started in the last 10 minutes end as `expired` (no grace period), and every web session ends |
 | the Google OAuth client secret | Google Cloud Console; held in the WorkOS dashboard | add a new secret in Google, enter it in WorkOS, then disable the old one |
 
 **Redirect URI.** `auth_resource`'s origin, scheme, host and port, with its
@@ -244,12 +304,16 @@ has the web app's own. Every outcome is one call to the app's
 6. The exchange: `pkghttp.PostBytes` to
    `<auth_workos_base_url>/user_management/authenticate` with
    `{"client_id","client_secret","grant_type":"authorization_code","code","code_verifier"}`,
-   reading at most 65,536 bytes and decoding only `user.id` and, with web
-   sessions on, `user.email`. The status is read first: a `2xx` with a non-empty `user.id` goes on; any `4xx` is
-   `Failed(expired, data)`; anything else, and every error without a
-   status, is `Failed(unavailable, data)`. The log holds the status and the
-   error's class word (`not sent`, `ended`, `too large`, `failed`).
-7. `SignedIn(ctx, Identity{Subject: user.id}, data)`. An error, a panic or
+   reading at most 65,536 bytes and decoding only `user.id`, `user.email` and
+   `user.email_verified`, the last two raw, so that one of another type does
+   not fail the decode. The status is read first: a `2xx` with a non-empty
+   `user.id` goes on; any `4xx` is `Failed(expired, data)`; anything else, and
+   every error without a status, is `Failed(unavailable, data)`. The log holds
+   the status and the error's class word (`not sent`, `ended`, `too large`,
+   `failed`).
+7. With a list, the account is on it ("Only named people" above). Otherwise
+   `Failed(not_allowed, data)`: no `SignedIn`, no session and no query.
+8. `SignedIn(ctx, Identity{Subject: user.id}, data)`. An error, a panic or
    its context ending by the time it returns is logged as a fixed phrase and
    becomes `Failed(unavailable, data)`. With web sessions on, a session starts
    after it succeeds.
@@ -300,7 +364,11 @@ takes it and a deferred release gives it back when `PostBytes` returns, on
 every path, before `SignedIn` or `Failed` runs. So 4 bounds WorkOS calls,
 and a `SignedIn` or `Failed` that ignores its context holds no slot.
 
-It keeps an instance far under WorkOS's 6,000 requests a minute per key.
+It keeps an instance far under WorkOS's own limit, which is the same in staging
+and production: 500 writes in 10 s on `/user_management/*`. WorkOS also allows 10
+exchanges a minute per email, which nothing here counts
+(https://workos.com/docs/reference/rate-limits, read 2026-12-26).
+
 The accepted exposure: someone returning made-up codes can fill the 60 a
 minute, and real sign-ins in that minute end as `unavailable`. There is no
 per-caller limit. A return refused at steps 1-4 never reaches it.
@@ -332,7 +400,12 @@ failures), `error` (the checked `error` value), `status` and `error_class`
 (exchange failures), or `panic` (a `runtime.Error` only). Never logged:
 codes, cookies, `state`, the verifier, tokens, `error_description`, the
 WorkOS profile, the app's `SignedIn` error text or panic value, `data`,
-session ids, subjects, emails, or keys.
+session ids, subjects, emails, the addresses on the list, or keys.
+
+An account that is not on the list, at a sign-in or in a bearer token, logs
+`auth: sign-in refused` at Info with `request_id` and `reason`, the first that
+holds of `no email`, `not verified` and `not on the list`. The two startup lines
+are in "Only named people".
 
 ### Local development
 
@@ -377,7 +450,7 @@ The lookup (`lookupSession`):
 
 | case | answer |
 |---|---|
-| the value is not 32 bytes in unpadded base64url | `401` `invalid token`, cookie cleared, no query |
+| the value is not 64 characters of unpadded base64url with the right check bytes ("The cookie") | `401` `invalid token`, cookie cleared, no slot and no query |
 | no free slot | `503` `sign-in check busy`, no query |
 | no row with that hash, or another kind | `401` `invalid token`, cookie cleared |
 | `now >= expires_at` | the same `401`; the row is deleted unless another request extended it meanwhile |
@@ -396,11 +469,21 @@ socket must end at sign-out brings a design.
 ### The cookie
 
 `__Host-session`, `Path=/`, `Max-Age=2592000`, `HttpOnly`, `Secure`,
-`SameSite=Strict`. The value is 32 random bytes in unpadded base64url, 43
-characters, of which the row holds only the SHA-256. It is set only on a
-callback's `303`, and cleared by both sign-outs and by the lookup's `401`. A
-cookie a callback arrives with is never read: each sign-in makes a new id, after
-the exchange.
+`SameSite=Strict`. It is set only on a callback's `303`, and cleared by both
+sign-outs and by the lookup's `401`. A cookie a callback arrives with is never
+read: each sign-in makes a new id, after the exchange.
+
+The value is 64 characters of unpadded base64url: the id, 32 random bytes, then
+16 check bytes. The row holds only the SHA-256 of the 32. The check bytes are the
+first 16 of HMAC-SHA256 over the kind (`web`), a zero byte and the id, under
+`hkdf.Key(sha256.New, secret, nil, "simplegoapp auth check v1\n" + list, 32)`,
+where `secret` is `auth_web_secret` and `list` the addresses of
+`auth_allowed_emails`, lower-cased, sorted, without repeats and joined by
+newlines (empty with no list). So a made-up value costs one HMAC, list or not,
+and a change to who is on the list refuses every session made before it.
+
+A test in this package gets a cookie's value from `checkedValue`; an app's own
+test gets one by a real sign-in through `authtest.WorkOS`.
 
 ### Routes
 
@@ -423,20 +506,21 @@ at WorkOS completes afterwards.
 
 `return` is one safe path of at most 512 bytes, else `/`. A start that is not a
 click goes to `/signin?error=restart&return=…`; one that cannot make a flow, to
-`error=unavailable`. The callback runs the steps above through the exchange,
-never calls the app's result, and answers `303` to the return path with the
-session cookie. Failures go to `/signin?error=<reason>&return=…` with the same
-three reasons; a `user.id` over 255 bytes and a session that does not start are
-`unavailable`. A wrong `state` goes to `/signin?error=expired`, keeps the flow
-cookie and makes no exchange.
+`error=unavailable`. The callback runs steps 1 to 7 above, never calls the app's
+result, and answers `303` to the return path with the session cookie. Failures
+go to `/signin?error=<reason>&return=…` with the same four reasons, `expired`,
+`denied`, `unavailable` and `not_allowed`; a `user.id` over 255 bytes and a
+session that does not start are `unavailable`. A wrong `state` goes to
+`/signin?error=expired`, keeps the flow cookie and makes no exchange.
 
 An app with `app.WebApp` and no `app.WebSignIn` gives `WebCallback` a nil
 result. There a flow cookie that does not open, and a page's flow left from an
 earlier release (logged as `no result`), are cleared and go to
 `/signin?error=expired`.
 
-`user.email` is kept when it is a string of 1-320 bytes with no U+0000. Anything
-else is kept as `""` and logged, and never ends the sign-in.
+`user.email` is kept when it is a string of 1-320 bytes with no U+0000. With no
+list, anything else is kept as `""` and logged, and does not end the sign-in;
+with one, step 7 has already refused it as `no email`.
 
 ### Shared sign-in
 
@@ -493,7 +577,8 @@ request never waits for a slot, holds at most one, and gives it back before
 ### Session logs
 
 Fixed messages, with the Postgres error's kind (`postgres: <kind>`) where there
-is one. `pkg/postgres` logs its own line for the same failure.
+is one. `pkg/postgres` logs its own line for the same failure. A session value
+that is refused logs nothing.
 
 | message | when |
 |---|---|
@@ -522,9 +607,28 @@ alone: `start` registers what it makes with the log's own check, `log.leak`.
 - **Restore.** A backup brings back sessions that were ended since it was made:
   run `TRUNCATE auth_sessions` after restoring one. It signs everyone out and
   loses nothing else.
+- **Changing the list.** A list is read at startup. From the restart, every
+  session made under another list is refused, so everyone signs in again; a new
+  order or case changes nothing.
+  - People who all come back at once meet the exchange limit: of 100, at least 40
+    see `unavailable` in the first minute, more when over 4 exchange at once.
+    Trying again a minute later works.
+  - While an old process still runs, it and the new one clear each other's
+    cookies, so a person may have to sign in again once it has stopped.
+  - After taking someone off, confirm the new start's
+    `auth: only named people can sign in` line and its `count`: a start that
+    panics can leave the old process serving the old list.
+  - A release from before the list ignores it and serves anyone. Stop a deploy
+    that relies on a list; do not roll it back that far.
 - **A removed account.** A lookup calls nothing outside, so removing or blocking
   an account at WorkOS leaves its sessions live until sign-out or 30 days. End
   them with `DELETE FROM auth_sessions WHERE subject = '<user id>'`.
+  In an app with a list, taking the person off it refuses their sessions and
+  tokens from the restart, and deletes nothing. A list put back exactly as it was
+  makes the sessions made under it work again when last used under 7 days before,
+  a copied cookie's included. So run the `DELETE` before putting a person back:
+  `POST /auth/signout-all` works only once they are back, and by then the copy
+  works too. A new `auth_web_secret` also ends them, with everyone else's.
 - **Dropping `app.WebApp` for good.** Run `DROP TABLE auth_sessions`: it holds
   subjects and emails, and nothing sweeps it any more. An app that then has
   neither `app.WebApp` nor `app.WebSignIn` also clears `auth_client_id`, or

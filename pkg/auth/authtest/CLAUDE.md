@@ -37,13 +37,16 @@ with `httptest.NewServer` and set `auth_workos_base_url` to its URL.
 
 - `GET /user_management/authorize` signs in at once: `302` to `redirect_uri`
   with a fresh `code` and the given `state`.
-- `POST /user_management/authenticate` answers `{"user":{"id","email"}}`. It
-  checks the client id, that a secret is set, the code and its PKCE verifier.
+- `POST /user_management/authenticate` answers
+  `{"user":{"id","email","email_verified"}}`, the last always `true`. It checks
+  the client id, that a secret is set, the code and its PKCE verifier.
   A code works once, for 10 minutes; a refused verifier spends it too.
 - A failed check on either is `400`, never a `5xx`.
 
 The user is `user_01TEST`, `user_01TEST@example.test` until
-`SetUser(id, email)`; the exchange answers whoever is set when it runs.
+`SetUser(id, email)`; the exchange answers whoever is set when it runs. An
+answer with `email_verified` false, absent or of another type is scripted with
+`fakeWorkOS` in `pkg/auth`'s own tests.
 
 For browser tests, `go run ./pkg/auth/authtest/fakeworkos -addr :9100
 -client-id client_test` serves the same handler (the flags shown are the
