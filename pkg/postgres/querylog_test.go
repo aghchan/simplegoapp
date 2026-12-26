@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
@@ -167,18 +168,27 @@ func TestQueryLogRestoresPostgresPlaceholders(t *testing.T) {
 	}
 }
 
-// failingPool refuses every statement, quoting its arguments as a driver does.
-type failingPool struct{}
+// failingPool refuses every statement, quoting its arguments as a driver does,
+// or with err when one is set.
+type failingPool struct{ err error }
 
 func (failingPool) PrepareContext(context.Context, string) (*sql.Stmt, error) {
 	return nil, errors.New("no pool")
 }
 
-func (failingPool) ExecContext(_ context.Context, _ string, args ...interface{}) (sql.Result, error) {
+func (this failingPool) ExecContext(_ context.Context, _ string, args ...interface{}) (sql.Result, error) {
+	if this.err != nil {
+		return nil, this.err
+	}
+
 	return nil, fmt.Errorf("refused %s %v", marker, args)
 }
 
-func (failingPool) QueryContext(_ context.Context, _ string, args ...interface{}) (*sql.Rows, error) {
+func (this failingPool) QueryContext(_ context.Context, _ string, args ...interface{}) (*sql.Rows, error) {
+	if this.err != nil {
+		return nil, this.err
+	}
+
 	return nil, fmt.Errorf("refused %s %v", marker, args)
 }
 
@@ -225,8 +235,13 @@ func TestQueryLogSlowThreshold(t *testing.T) {
 }
 
 type trip struct {
-	ID   uint
-	Name string
+	ID      uint
+	Name    string
+	OwnerID string
+	Status  string
+	Hash    []byte
+	Ref     uuid.UUID
+	Skipped string `gorm:"-"`
 }
 
 func failingService(t *testing.T, rec *recordingLogger) service {
@@ -304,17 +319,22 @@ func TestGormDefaultLoggerIsQueryLog(t *testing.T) {
 	}
 }
 
-func TestDatabaseDownLogsTheKind(t *testing.T) {
-	rec := &recordingLogger{}
+// downService is a service whose database is a closed port.
+func downService(t *testing.T, rec *recordingLogger) service {
+	t.Helper()
 	config := gormConfig(rec)
 	config.DisableAutomaticPing = true
 	db, err := gorm.Open(postgres.Open("host=127.0.0.1 port=1 user=u password="+marker+" dbname=d sslmode=disable connect_timeout=2"), config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := service{logger: rec, db: db}
 
-	if err := svc.Find(&[]trip{}); err == nil {
+	return service{logger: rec, db: db}
+}
+
+func TestDatabaseDownLogsTheKind(t *testing.T) {
+	rec := &recordingLogger{}
+	if err := downService(t, rec).Find(&[]trip{}); err == nil {
 		t.Fatal("Find on a closed port succeeded")
 	}
 	if len(rec.calls) != 1 || rec.calls[0].msg != "postgres query failed" {
@@ -327,12 +347,274 @@ func TestDatabaseDownLogsTheKind(t *testing.T) {
 	if strings.Contains(fmt.Sprint(kv...), marker) {
 		t.Errorf("log holds the password: %v", kv)
 	}
+}
 
-	rec.calls = nil
-	if err := svc.Insert(&trip{}); err == nil {
-		t.Fatal("Insert on a closed port succeeded")
+func countLines(rec *recordingLogger, msg string) int {
+	n := 0
+	for _, call := range rec.calls {
+		if call.msg == msg {
+			n++
+		}
 	}
-	if len(rec.calls) != 0 {
-		t.Errorf("calls = %+v, want none: the begin failed before any statement", rec.calls)
+
+	return n
+}
+
+// assertCallFailed checks rec holds one `postgres call failed` line, counted
+// by message since gorm's parser logs lines of its own, carrying kind alone.
+func assertCallFailed(t *testing.T, rec *recordingLogger, kind string) {
+	t.Helper()
+	if n := countLines(rec, "postgres call failed"); n != 1 {
+		t.Fatalf("calls = %+v, want one `postgres call failed`", rec.calls)
+	}
+	for _, call := range rec.calls {
+		if call.msg != "postgres call failed" {
+			continue
+		}
+		if call.level != "error" || len(call.kv) != 2 || call.kv[0] != "error" || call.kv[1] != kind {
+			t.Errorf("line = %+v, want an error line with the kind %q alone", call, kind)
+		}
+	}
+	if n := countLines(rec, "postgres query failed"); n != 0 {
+		t.Errorf("calls = %+v, want no `postgres query failed`", rec.calls)
+	}
+}
+
+func TestTransactionBeginAndCommitLog(t *testing.T) {
+	t.Run("a begin that fails", func(t *testing.T) {
+		rec := &recordingLogger{}
+		ran := false
+		err := poolService(t, rec, &beginningPool{beginErr: errors.New("begin " + marker)}).Transaction(func(Service) error {
+			ran = true
+
+			return nil
+		})
+		assertCallError(t, err, "postgres: *errors.errorString")
+		assertCallFailed(t, rec, "*errors.errorString")
+		if ran || len(rec.calls) != 1 {
+			t.Errorf("ran = %v, calls = %+v, want no callback and the one line", ran, rec.calls)
+		}
+	})
+
+	t.Run("a commit that fails", func(t *testing.T) {
+		rec := &recordingLogger{}
+		pool := &beginningPool{tx: &committingPool{commitErr: errors.New("commit " + marker)}}
+		err := poolService(t, rec, pool).Transaction(func(Service) error { return nil })
+		assertCallError(t, err, "postgres: *errors.errorString")
+		assertCallFailed(t, rec, "*errors.errorString")
+		if len(rec.calls) != 1 {
+			t.Errorf("calls = %+v, want the one line", rec.calls)
+		}
+	})
+
+	given := errors.New("callback " + marker)
+	t.Run("a callback error", func(t *testing.T) {
+		rec := &recordingLogger{}
+		err := poolService(t, rec, &beginningPool{tx: &committingPool{}}).Transaction(func(Service) error { return given })
+		if err != given || len(rec.calls) != 0 {
+			t.Errorf("err = %#v, calls = %+v, want the callback's error and no line", err, rec.calls)
+		}
+	})
+
+	// the transaction's pool answers SAVEPOINT and ROLLBACK TO SAVEPOINT; a
+	// refusal of either would log a failed statement of its own
+	t.Run("a callback error in a nested transaction", func(t *testing.T) {
+		rec := &recordingLogger{}
+		pool := &beginningPool{tx: &committingPool{}}
+		err := poolService(t, rec, pool).Transaction(func(tx Service) error {
+			return tx.Transaction(func(Service) error { return given })
+		})
+		if err != given || len(rec.calls) != 0 {
+			t.Errorf("err = %#v, calls = %+v, want the callback's error and no line", err, rec.calls)
+		}
+		if len(pool.tx.seen) != 2 || !strings.HasPrefix(pool.tx.seen[0].sql, "SAVEPOINT ") || !strings.HasPrefix(pool.tx.seen[1].sql, "ROLLBACK TO SAVEPOINT ") {
+			t.Errorf("statements = %+v, want the savepoint and its rollback", pool.tx.seen)
+		}
+	})
+}
+
+func TestCallFailedLine(t *testing.T) {
+	writes := []struct {
+		name string
+		call func(svc service) error
+	}{
+		{"Insert", func(svc service) error { return svc.Insert(&trip{Name: "a"}) }},
+		{"Upsert", func(svc service) error { return svc.Upsert(&trip{Name: "a"}) }},
+		{"Delete", func(svc service) error { return svc.Delete(&trip{}, "id = ?", 1) }},
+	}
+	for _, c := range writes {
+		t.Run(c.name+" on a closed port", func(t *testing.T) {
+			rec := &recordingLogger{}
+			assertCallError(t, c.call(downService(t, rec)), "postgres: *pgconn.ConnectError")
+			assertCallFailed(t, rec, "*pgconn.ConnectError")
+			if len(rec.calls) != 1 {
+				t.Errorf("calls = %+v, want the one line", rec.calls)
+			}
+		})
+	}
+
+	reads := []struct {
+		name string
+		call func(svc service) error
+	}{
+		{"Find", func(svc service) error { return svc.Find(&[]unparsable{}, "id = ?", 1) }},
+		{"First", func(svc service) error { return svc.First(&unparsable{}, "id = ?", 1) }},
+		{"Page", func(svc service) error { return svc.Page(&[]unparsable{}, "id", 10, "id = ?", 1) }},
+	}
+	for _, c := range reads {
+		t.Run(c.name+" on a model gorm cannot parse", func(t *testing.T) {
+			rec := &recordingLogger{}
+			pool := &recordingPool{}
+			assertCallError(t, c.call(poolService(t, rec, pool)), "postgres: *fmt.wrapError")
+			assertCallFailed(t, rec, "*fmt.wrapError")
+			if len(pool.seen) != 0 {
+				t.Errorf("statements = %+v, want none", pool.seen)
+			}
+			// gorm's parser logs its error on every parse and keeps no schema
+			// that failed: once for checkConds' own parse, once for the call's
+			if n := countLines(rec, "postgres"); n != 2 || len(rec.calls) != 3 {
+				t.Errorf("calls = %+v, want the parser's line twice and the one `postgres call failed`", rec.calls)
+			}
+		})
+	}
+
+	// a mark set by one call's failed statement must not silence the next call
+	t.Run("after a failed statement on the same service", func(t *testing.T) {
+		rec := &recordingLogger{}
+		svc := poolService(t, rec, &beginningPool{beginErr: errors.New("begin " + marker)})
+		if err := svc.Find(&[]trip{}, "id = ?", 1); err == nil {
+			t.Fatal("Find on a pool with no rows succeeded")
+		}
+		if len(rec.calls) != 1 || rec.calls[0].msg != "postgres query failed" {
+			t.Fatalf("calls = %+v, want the failed statement's line", rec.calls)
+		}
+
+		rec.calls = nil
+		assertCallError(t, svc.Insert(&trip{Name: "a"}), "postgres: *errors.errorString")
+		assertCallFailed(t, rec, "*errors.errorString")
+	})
+}
+
+func TestBuiltButRefusedLogsOnce(t *testing.T) {
+	cases := []struct {
+		name string
+		call func(svc service) error
+		sql  string
+		// the text names no cause, so the cause must stay behind errors.Is
+		cause error
+	}{
+		{"Delete with no condition", func(svc service) error { return svc.Delete(&trip{}) }, `DELETE FROM "trips"`, gorm.ErrMissingWhereClause},
+		{"Insert of an empty slice", func(svc service) error { return svc.Insert(&[]trip{}) }, `INSERT INTO "trips"`, gorm.ErrEmptySlice},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			rec := &recordingLogger{}
+			pool := &beginningPool{tx: &committingPool{}}
+			err := c.call(poolService(t, rec, pool))
+			assertCallError(t, err, "postgres: *errors.errorString")
+			if !errors.Is(err, c.cause) {
+				t.Errorf("errors.Is(err, %v) = false, want the cause kept", c.cause)
+			}
+			if len(rec.calls) != 1 || rec.calls[0].msg != "postgres query failed" || !strings.Contains(fmt.Sprint(rec.calls[0].kv...), c.sql) {
+				t.Errorf("calls = %+v, want one failed line with %q", rec.calls, c.sql)
+			}
+			if len(pool.seen) != 0 || len(pool.tx.seen) != 0 {
+				t.Errorf("statements = %+v and %+v, want none: gorm refused it", pool.seen, pool.tx.seen)
+			}
+		})
+	}
+}
+
+// assertQueryFailedOnly checks rec holds queryLog's line and no not-run line.
+func assertQueryFailedOnly(t *testing.T, rec *recordingLogger) {
+	t.Helper()
+	if len(rec.calls) != 1 || rec.calls[0].msg != "postgres query failed" {
+		t.Errorf("calls = %+v, want one `postgres query failed` and nothing else", rec.calls)
+	}
+	for _, call := range rec.calls {
+		if line := fmt.Sprint(call.kv...); strings.Contains(line, marker) {
+			t.Errorf("%s holds the value: %q", call.msg, line)
+		}
+	}
+}
+
+func TestStatementFailureLogsOnce(t *testing.T) {
+	statements := []struct {
+		name string
+		call func(svc service) error
+	}{
+		{"Insert", func(svc service) error { return svc.Insert(&trip{Name: marker}) }},
+		{"Upsert", func(svc service) error { return svc.Upsert(&trip{Name: marker}) }},
+		{"Delete", func(svc service) error { return svc.Delete(&trip{}, "name = ?", marker) }},
+		{"Find", func(svc service) error { return svc.Find(&[]trip{}, "name = ?", marker) }},
+		{"First", func(svc service) error { return svc.First(&trip{}, "name = ?", marker) }},
+		{"Page", func(svc service) error { return svc.Page(&[]trip{}, "id", 10, "name = ?", marker) }},
+	}
+	for _, c := range statements {
+		t.Run(c.name+" whose statement fails", func(t *testing.T) {
+			rec := &recordingLogger{}
+			assertCallError(t, c.call(failingService(t, rec)), "postgres: *errors.errorString")
+			assertQueryFailedOnly(t, rec)
+		})
+	}
+
+	t.Run("GetOrCreate on a closed port", func(t *testing.T) {
+		rec := &recordingLogger{}
+		assertCallError(t, downService(t, rec).GetOrCreate(&trip{}, trip{Name: "a"}), "postgres: *pgconn.ConnectError")
+		if len(rec.calls) != 2 || rec.calls[0].msg != "postgres query failed" || rec.calls[1].msg != "GetOrCreate" {
+			t.Fatalf("calls = %+v, want the failed statement and then GetOrCreate's own line", rec.calls)
+		}
+		if kv := rec.calls[1].kv; len(kv) != 2 || kv[0] != "error" || kv[1] != "*pgconn.ConnectError" {
+			t.Errorf("GetOrCreate kv = %v, want the error's kind", kv)
+		}
+	})
+
+	// no statement runs here, and GetOrCreate's own line is still the only one
+	t.Run("GetOrCreate on a model gorm cannot parse", func(t *testing.T) {
+		rec := &recordingLogger{}
+		err := poolService(t, rec, &recordingPool{}).GetOrCreate(&unparsable{}, map[string]interface{}{"c": 1})
+		assertCallError(t, err, "postgres: *fmt.wrapError")
+		if countLines(rec, "GetOrCreate") != 1 || countLines(rec, "postgres call failed") != 0 || countLines(rec, "postgres query failed") != 0 {
+			t.Errorf("calls = %+v, want GetOrCreate's own line and neither failed line", rec.calls)
+		}
+	})
+
+	commits := []struct {
+		name string
+		call func(svc service) error
+	}{
+		{"Insert", func(svc service) error { return svc.Insert(&keyed{Key: "k"}) }},
+		{"Upsert", func(svc service) error { return svc.Upsert(&keyed{Key: "k"}) }},
+		{"Delete", func(svc service) error { return svc.Delete(&keyed{}, "key = ?", "k") }},
+	}
+	for _, c := range commits {
+		t.Run(c.name+" whose commit fails", func(t *testing.T) {
+			rec := &recordingLogger{}
+			pool := &beginningPool{tx: &committingPool{commitErr: errors.New("commit " + marker)}}
+			assertCallError(t, c.call(poolService(t, rec, pool)), "postgres: *errors.errorString")
+			assertQueryFailedOnly(t, rec)
+			if len(pool.tx.seen) != 1 {
+				t.Errorf("statements = %+v, want the one the commit followed", pool.tx.seen)
+			}
+		})
+	}
+}
+
+// hooked is a model whose own hook fails before any statement is built.
+type hooked struct {
+	Key string `gorm:"primaryKey"`
+}
+
+func (this *hooked) BeforeCreate(*gorm.DB) error {
+	return errors.New("hook saw " + marker)
+}
+
+func TestHookErrorIsWrapped(t *testing.T) {
+	rec := &recordingLogger{}
+	pool := &recordingPool{}
+	assertCallError(t, poolService(t, rec, pool).Insert(&hooked{Key: "k"}), "postgres: *errors.errorString")
+	assertCallFailed(t, rec, "*errors.errorString")
+	if len(rec.calls) != 1 || len(pool.seen) != 0 {
+		t.Errorf("calls = %+v, statements = %+v, want the one line and no statement", rec.calls, pool.seen)
 	}
 }
