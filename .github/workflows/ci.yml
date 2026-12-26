@@ -8,6 +8,18 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: simplegoapp_test
+        ports: ['5434:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
@@ -19,6 +31,8 @@ jobs:
       - run: go run honnef.co/go/tools/cmd/staticcheck@2026.1 ./...
       - run: make check-api
       - run: go test ./... -count=1 -race
+        env:
+          REQUIRE_POSTGRES: '1'
   plugin:
     runs-on: ubuntu-latest
     steps:

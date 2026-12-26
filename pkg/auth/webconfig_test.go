@@ -32,7 +32,7 @@ func TestW10WebConfig(t *testing.T) {
 			for k, v := range tt.change {
 				config[k] = v
 			}
-			got := panicMessage(t, func() { NewService(config, logger.NewService()) })
+			got := panicMessage(t, func() { NewService(config, logger.NewService(), nil) })
 			if got != tt.want {
 				t.Fatalf("panic = %v, want %q", got, tt.want)
 			}

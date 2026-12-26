@@ -264,5 +264,5 @@ instance; `limits` holds them under one mutex.
 - Slow bodies and clients that do not read go through a real
   `httptest.NewServer` (`slowPost`, `nonReader`), since only a listener shows
   how net/http ends a read and holds an answer.
-- No `t.Parallel`: `RequestHeap` runs in this package (B2), and while it runs
-  every connector in the process is measured.
+- No `t.Parallel`: `RequestHeap` runs in this package (B2 and M1), and while
+  it runs every connector in the process is measured.

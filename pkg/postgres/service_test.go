@@ -4,12 +4,11 @@ import (
 	"bytes"
 	"database/sql"
 	"errors"
-	"net"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/aghchan/simplegoapp/pkg/logger"
+	"github.com/aghchan/simplegoapp/pkg/postgres/internal/testdb"
 	"github.com/google/uuid"
 )
 
@@ -28,32 +27,17 @@ type createRecord struct {
 	Ref   uuid.UUID `gorm:"type:uuid"`
 }
 
-func newTestService(t *testing.T) Service {
+func newTestService(t testing.TB) Service {
 	t.Helper()
 
 	return newTestServiceLogging(t, logger.NewService())
 }
 
-func newTestServiceLogging(t *testing.T, log logger.Logger) Service {
+func newTestServiceLogging(t testing.TB, log logger.Logger) Service {
 	t.Helper()
+	testdb.Require(t)
 
-	conn, err := net.DialTimeout("tcp", "localhost:5434", time.Second)
-	if err != nil {
-		t.Skip("postgres not running on :5434; start with: " +
-			"docker run -d --rm --name simplegoapp-test-pg -e POSTGRES_PASSWORD=password -e POSTGRES_DB=simplegoapp_test -p 5434:5432 postgres:16-alpine")
-	}
-	conn.Close()
-
-	svc := NewService(
-		map[string]interface{}{
-			"postgres_user":     "postgres",
-			"postgres_password": "password",
-			"postgres_host":     "localhost",
-			"postgres_port":     "5434",
-			"postgres_database": "simplegoapp_test",
-		},
-		log,
-	)
+	svc := NewService(testdb.Config("simplegoapp_test"), log)
 	// a pool left open holds its connections until the test binary exits
 	t.Cleanup(func() {
 		if pool, err := svc.(*service).db.DB(); err == nil {
@@ -66,6 +50,21 @@ func newTestServiceLogging(t *testing.T, log logger.Logger) Service {
 	}
 
 	return svc
+}
+
+func TestQ4NewTestService(t *testing.T) {
+	testdb.ClosePort(t)
+	open := func(t testing.TB) { newTestService(t) }
+
+	t.Setenv("REQUIRE_POSTGRES", "")
+	if skipped, failed, message := testdb.Outcome(open); !skipped || failed {
+		t.Errorf("without REQUIRE_POSTGRES: skipped %v, failed %v: %s", skipped, failed, message)
+	}
+
+	t.Setenv("REQUIRE_POSTGRES", "1")
+	if skipped, failed, message := testdb.Outcome(open); skipped || !failed {
+		t.Errorf("with REQUIRE_POSTGRES=1: skipped %v, failed %v: %s", skipped, failed, message)
+	}
 }
 
 func TestFindWithConditions(t *testing.T) {
