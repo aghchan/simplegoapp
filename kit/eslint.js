@@ -29,8 +29,12 @@ const named = (source, name) =>
 /** @type {(name: string) => string} a member of any object, dotted or in brackets */
 const member = (name) => `MemberExpression:matches([computed=false][property.name=/${name}/], [property.value=/${name}/])`;
 
-/** @type {(object: string) => string} `document`, and `window.document` */
-const on = (object) => `:matches([object.name=/${object}/], [object.property.name=/${object}/])`;
+/**
+ * `document`, and `window.document`, each as it is, under a type assertion or a non-null mark, and under two of them
+ * @type {(object: string) => string}
+ */
+const on = (object) => `:matches(${['object', 'object.expression', 'object.expression.expression']
+  .flatMap((path) => [`[${path}.name=/${object}/]`, `[${path}.property.name=/${object}/]`]).join(', ')})`;
 
 /**
  * The literals written as the value of a property or an attribute: the value itself, a branch of
@@ -110,7 +114,8 @@ const everywhere = [
   { selector: attribute('^dangerouslySetInnerHTML$'), message: 'Drop dangerouslySetInnerHTML: draw the text with Text.' },
   {
     selector: `JSXOpeningElement[name.name='Screen']${['title', 'documentTitle']
-      .map((name) => `:not(:has(> ${literalAttribute(name)}))`).join('')}`,
+      // Screen takes an empty documentTitle for none, and falls back to the title
+      .map((name) => `:not(:has(> ${literalAttribute(name, name === 'title' ? '^' : '\\S')}))`).join('')}`,
     message: 'Give Screen a documentTitle written as a string: a computed title would put its data in the browser\'s history.',
   },
 ];
@@ -155,6 +160,11 @@ const shareMessage = 'Keep sharing out of src/ui/: a component hands no text to 
 /** @type {Restriction[]} */
 const inComponents = [
   { selector: property('^fontFamily$'), message: 'Drop fontFamily: the font is the system font.' },
+  {
+    selector: `JSXOpeningElement[name.name='Screen']:has(> :matches(${['title', 'documentTitle']
+      .map((name) => literalAttribute(name)).join(', ')}) ~ JSXSpreadAttribute)`,
+    message: 'Write the title and the documentTitle of Screen after the spread, which could put its own data in their place.',
+  },
   { selector: attribute('^allowFontScaling$'), message: 'Drop allowFontScaling: text follows the person\'s own text size.' },
   {
     selector: `${member(`^(${outside.join('|')}|sendBeacon|cookie)$`)}, ${named('react-native', '^Settings$')}`,

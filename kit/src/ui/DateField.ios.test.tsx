@@ -230,6 +230,8 @@ test.each([
   expect(drawn.text(`${name}.value`)).toBe(exposed(name));
   expect(drawn.inside(`${name}.fill`)).toEqual([`${name}.value`, `${name}.icon`]);
   expect(drawn.stroke(`${name}.icon`)).toBe(color.muted);
+  // the text takes the rest of the width, so the icon is at the end edge
+  expect(['flexGrow', 'flexShrink'].map((part) => drawn.style(`${name}.value`, part))).toEqual([1, 1]);
 
   await drawn.press(`${name}.fill`);
   await turnPicker(name, turned);

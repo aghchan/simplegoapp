@@ -1,9 +1,13 @@
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
+
 import { act, fireEvent, screen } from '@testing-library/react';
 import { router } from 'expo-router';
 import { useState } from 'react';
 
 import { drawScreen, layout } from '../../test/app';
 import { holdClock, pass } from '../../test/clock';
+import { setDevice } from '../../test/device';
 import { draw } from '../../test/draw';
 import { mockMotion } from '../../test/motion';
 import { drawApp } from '../../test/router';
@@ -243,6 +247,20 @@ test('C14 place: focus goes to the title from a long message whose time is up', 
   expect(document.activeElement).toBe(title());
 });
 
+test.each(['Undo', 'Dismiss'])('C14 narrow with an action: "%s" keeps its focus when the window crosses the breakpoint', async (name) => {
+  await drawScreen(page);
+  await show(deleted());
+  const control = button(name);
+  await act(async () => control.focus());
+
+  for (const width of [900, 320]) {
+    await act(async () => setDevice({ width }));
+
+    expect(button(name)).toBe(control);
+    expect(document.activeElement).toBe(control);
+  }
+});
+
 test('C14 navigation', async () => {
   await drawApp({
     _layout: layout(),
@@ -307,4 +325,26 @@ test("C13 a dialog's end shows a toast", async () => {
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(heard()).toEqual(['Trip deleted', '']);
   expect(panel()).not.toBeNull();
+});
+
+test('a toast that has left is held nowhere, nor what its action closes over', async () => {
+  mockMotion(false);
+  await drawToasts();
+  const held = await (async () => {
+    const onPress = () => {};
+    await show(deleted(onPress));
+
+    return new WeakRef(onPress);
+  })();
+  await dismiss();
+  await pass(motion.exit);
+  jest.useRealTimers();
+  setFlagsFromString('--expose-gc');
+  const collect = runInNewContext('gc') as () => void;
+
+  // a WeakRef holds what it refers to until the turn it was made in is over
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  collect();
+
+  expect(held.deref()).toBeUndefined();
 });

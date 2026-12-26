@@ -82,6 +82,17 @@ test('C1 keyboard room', async () => {
   expect(room()).toBe(0);
 });
 
+test('C1 keyboard room: nothing listens once the screen has gone', async () => {
+  const listening = () => ['keyboardWillShow', 'keyboardWillHide'].map((event) => DeviceEventEmitter.listenerCount(event));
+  const drawn = await drawScreen(<Screen title="Trips" scroll={false}>{copy}</Screen>);
+  // the toast's and the room's
+  expect(listening()).toEqual([2, 2]);
+
+  await drawn.unmount();
+
+  expect(listening()).toEqual([0, 0]);
+});
+
 test.each([0, 900])('C1 keyboard room: a top edge of %i', async (screenY) => {
   place(168, 642);
   const drawn = await drawScreen(<Screen title="Trips" scroll={false}>{copy}</Screen>);

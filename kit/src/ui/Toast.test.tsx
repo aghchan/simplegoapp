@@ -1,5 +1,5 @@
 import { act, type ReactElement, useState } from 'react';
-import { AccessibilityInfo, Platform } from 'react-native';
+import { AccessibilityInfo, Easing, Platform } from 'react-native';
 
 import { drawScreen } from '../../test/app';
 import { holdClock, pass } from '../../test/clock';
@@ -8,7 +8,8 @@ import { draw } from '../../test/draw';
 import type { Drawn } from '../../test/drawn';
 import { lay } from '../../test/lay';
 import { setInsets } from '../../test/mocks';
-import { mockMotion } from '../../test/motion';
+import { mockMotion, recordTimings } from '../../test/motion';
+import { floating, shadowOf } from '../../test/shadow';
 import { dismiss, show, type Shown, ToastCaller } from '../../test/toast';
 import { Button, Screen, Text, tokens, UIProvider, useToast } from '.';
 
@@ -63,6 +64,24 @@ test('C14 a done toast leaves: with motion reduced', async () => {
   expect(message(drawn)).toBeUndefined();
 });
 
+test('C14 motion: it comes into sight and goes out of it', async () => {
+  mockMotion(false);
+  const drawn = await drawToasts();
+  const started = recordTimings();
+
+  await show(failed);
+  expect(started).toEqual([[1, 200, Easing.bezier(0, 0, 0.2, 1)(0.5)]]);
+  await pass(motion.enter);
+  // the web's is at its end already; jest has nothing that moves iOS's, which shows where it starts
+  expect(styles(drawn, 'Toast.panel', ['opacity', 'transform'])).toEqual(Platform.OS === 'web'
+    ? [1, 'translateY(0px)']
+    : [0, [{ translateY: 8 }]]);
+
+  await dismiss();
+  expect(started.slice(1)).toEqual([[0, 150, Easing.bezier(0.4, 0, 1, 1)(0.5)]]);
+  if (Platform.OS === 'web') expect(drawn.style('Toast.panel', 'transform')).toBe('translateY(8px)');
+});
+
 test.each([['a done toast with an action', deleted], ['a failed one', failed]])('C14 what stays: %s', async (_, toast) => {
   const drawn = await drawToasts();
   await show(toast);
@@ -80,7 +99,7 @@ test('C14 what stays: a plain done toast has no "Dismiss"', async () => {
   const drawn = await drawToasts();
   await show(saved);
 
-  expect(['Toast.dismiss', 'Toast.action'].map((part) => drawn.count(part))).toEqual([0, 0]);
+  expect(['Toast.controls', 'Toast.dismiss', 'Toast.action'].map((part) => drawn.count(part))).toEqual([0, 0, 0]);
 });
 
 test('C14 action', async () => {
@@ -243,7 +262,7 @@ test('C14 shown by an action: one that throws', async () => {
 
 test.each(['light', 'dark'] as const)('C14 look: %s', async (scheme) => {
   setDevice({ scheme, width: 1000 });
-  const { color, shadow: { overlay } } = tokens[scheme];
+  const { color } = tokens[scheme];
   const drawn = await drawToasts();
   await show(deleted);
 
@@ -251,12 +270,11 @@ test.each(['light', 'dark'] as const)('C14 look: %s', async (scheme) => {
     .toEqual([color.surface, color.border, line.border, 'solid', radius]);
   expect(styles(drawn, 'Toast.panel', ['paddingTop', 'paddingBottom', 'paddingLeft', 'paddingRight']))
     .toEqual([space[12], space[12], space[16], space[16]]);
-  const alpha = scheme === 'light' ? '2E' : '00';
-  expect(drawn.style('Toast.panel', 'boxShadow')).toBe(`${overlay.x}px ${overlay.y}px ${overlay.blur}px ${overlay.color}${alpha}`);
+  expect(shadowOf(drawn, 'Toast.panel')).toEqual(floating(scheme));
   expect(styles(drawn, 'Toast.message', ['color', 'fontSize', 'lineHeight', 'fontWeight']))
     .toEqual([color.text, type.body.fontSize, type.body.lineHeight, weight.regular]);
   expect(drawn.style('Toast.scroll', 'borderRadius') ?? 0).toBe(0);
-  expect(drawn.style('Toast.row', 'gap')).toBe(space[8]);
+  expect(['Toast.parts', 'Toast.row', 'Toast.controls'].map((part) => drawn.style(part, 'gap'))).toEqual([space[8], space[8], space[8]]);
   expect(drawn.count('Toast.icon')).toBe(0);
 
   await show(failed);
@@ -287,30 +305,34 @@ test('C14 look: 16 from the safe area', async () => {
 test('C14 narrow with an action', async () => {
   const drawn = await drawToasts();
   await show({ ...failed, action: undo });
-  const order = () => drawn.inside('Toast.panel').filter((part) => /message|action|dismiss/.test(part));
+  const order = [
+    'Toast.parts', 'Toast.row', 'Toast.icon', 'Toast.scroll', 'Toast.message', 'Toast.controls', 'Toast.action', 'Toast.dismiss',
+  ];
+  const drawnParts = () => drawn.inside('Toast.panel').filter((part) => part.startsWith('Toast'));
 
-  const parts = drawn.inside('Toast.panel');
+  // the action's row is under the message, which gives way before the row does
+  expect(drawnParts()).toEqual(order);
   expect(drawn.inside('Toast.row')).toEqual(['Toast.icon', 'Toast.scroll', 'Toast.message']);
-  expect(parts.indexOf('Toast.controls')).toBeGreaterThan(parts.indexOf('Toast.message'));
-  expect(drawn.inside('Toast.controls').filter((part) => part.startsWith('Toast'))).toEqual(['Toast.action', 'Toast.dismiss']);
-  expect(styles(drawn, 'Toast.controls', ['flexDirection', 'justifyContent', 'gap'])).toEqual(['row', 'space-between', space[8]]);
-  expect(drawn.style('Toast.panel', 'gap')).toBe(space[8]);
-  expect(order()).toEqual(['Toast.message', 'Toast.action', 'Toast.dismiss']);
+  expect(styles(drawn, 'Toast.parts', ['flexDirection', 'alignItems', 'gap'])).toEqual(['column', 'stretch', space[8]]);
+  expect(styles(drawn, 'Toast.row', ['flexGrow', 'flexShrink'])).toEqual([0, 1]);
+  expect(styles(drawn, 'Toast.controls', ['flexDirection', 'justifyContent', 'gap', 'flexShrink']))
+    .toEqual(['row', 'space-between', space[8], 0]);
 
   await act(async () => setDevice({ width: 1000 }));
-  expect(drawn.count('Toast.controls')).toBe(0);
-  expect(drawn.inside('Toast.row').filter((part) => part.startsWith('Toast')))
-    .toEqual(['Toast.icon', 'Toast.scroll', 'Toast.message', 'Toast.action', 'Toast.dismiss']);
-  expect(drawn.style('Toast.row', 'flexDirection')).toBe('row');
-  expect(order()).toEqual(['Toast.message', 'Toast.action', 'Toast.dismiss']);
+  expect(drawnParts()).toEqual(order);
+  expect(styles(drawn, 'Toast.parts', ['flexDirection', 'alignItems', 'gap'])).toEqual(['row', 'center', space[8]]);
+  // the message takes the width that is left, and is as high as the row
+  expect(styles(drawn, 'Toast.row', ['flexDirection', 'flexGrow', 'flexShrink', 'flexBasis', 'alignSelf']))
+    .toEqual(['row', 1, 1, 0, 'stretch']);
 });
 
 test('C14 narrow with an action: without one "Dismiss" stays beside the message', async () => {
   const drawn = await drawToasts();
   await show(failed);
 
-  expect(drawn.count('Toast.controls')).toBe(0);
-  expect(drawn.inside('Toast.row')).toContain('Toast.dismiss');
+  expect(drawn.style('Toast.parts', 'flexDirection')).toBe('row');
+  expect(drawn.inside('Toast.controls')[0]).toBe('Toast.dismiss');
+  expect(drawn.count('Toast.action')).toBe(0);
 });
 
 test.each([320, 1000])('C14 a long message: at %i', async (width) => {
@@ -322,7 +344,7 @@ test.each([320, 1000])('C14 a long message: at %i', async (width) => {
   expect(drawn.inside('Toast.scroll')).toEqual(['Toast.message']);
   expect(drawn.text('Toast.message')).toHaveLength(1000);
   // what gives way at the greatest height is the row, and in it the message alone, which is as high as the row
-  expect(drawn.style('Toast.row', 'flexShrink')).toBe(1);
+  expect([drawn.style('Toast.parts', 'flexShrink'), drawn.style('Toast.row', 'flexShrink')]).toEqual([1, 1]);
   expect(drawn.style('Toast.scroll', 'alignSelf')).toBe('stretch');
 });
 
@@ -335,6 +357,8 @@ test.each([true, false])('C14 room: scroll %s', async (scroll) => {
   await lay('Toast.panel', 80);
 
   expect(drawn.style('Screen.toastRoom', 'height')).toBe(96);
+  await lay('Toast.panel', 120);
+  expect(drawn.style('Screen.toastRoom', 'height')).toBe(136);
   const content = drawn.inside('Screen.content');
   expect(content.indexOf('Screen.toastRoom')).toBeGreaterThan(content.lastIndexOf('Text'));
   // the group has the gap of 16, and what holds the spacer has none

@@ -12,7 +12,7 @@ test('C11 row as a link', async () => {
   const drawn = await draw(provided(<ListRow title="Day 12" detail="Rome" href="/trips/12" />));
 
   expect(drawn.semantics('ListRow.fill').role).toBe('link');
-  expect(drawn.inside('ListRow.fill')).toEqual(['ListRow.title', 'ListRow.detail', 'ListRow.icon']);
+  expect(drawn.inside('ListRow.fill')).toEqual(['ListRow.words', 'ListRow.title', 'ListRow.detail', 'ListRow.icon']);
   expect(['flexDirection', 'alignItems'].map((name) => drawn.style('ListRow.fill', name))).toEqual(['row', 'center']);
   expect(drawn.stroke('ListRow.icon')).toBe(color.muted);
   // the words beside it say what the row is
@@ -43,7 +43,7 @@ test('C11 row as a button', async () => {
 
   expect(onPress.mock.calls).toEqual([[]]);
   expect(drawn.semantics('ListRow.fill').role).toBe('button');
-  expect(drawn.inside('ListRow.fill')).toEqual(['ListRow.title', 'ListRow.detail']);
+  expect(drawn.inside('ListRow.fill')).toEqual(['ListRow.words', 'ListRow.title', 'ListRow.detail']);
   expect(['ListRow.title', 'ListRow.detail'].map((part) => drawn.text(part))).toEqual(['Day 12', 'Rome']);
   expect(['fontSize', 'lineHeight', 'color'].map((name) => drawn.style('ListRow.detail', name)))
     .toEqual([type.caption.fontSize, type.caption.lineHeight, color.muted]);

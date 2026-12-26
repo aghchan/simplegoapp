@@ -413,7 +413,7 @@ A screen reader is told about text that appears without focus moving. Politely m
 - Hover, the focus ring, the document title, Escape, `aria-` attributes (except `aria-selected`, `aria-disabled` and `aria-busy`, which React Native turns into iOS accessibility state) and the two hidden regions that announce text are the web's; VoiceOver labels, values and order, `announceForAccessibility`, the focus event after a navigation and `Screen`'s keyboard handling are iOS's.
 - A date or a time is chosen in the browser's own picker on the web, and in the system picker inside a kit dialog on iOS.
 - An external link opens a new tab on the web and the system browser on iOS.
-- The shadow is `boxShadow` on the web and the `shadow` props on iOS.
+- The shadow is `boxShadow` on the web and the `shadow` props on iOS, where `shadowRadius` is half of `shadow.overlay.blur`.
 - The iOS status bar, the app icon and the splash screen are not this standard's.
 
 ## Shared screens
@@ -454,12 +454,13 @@ Each of these is an error:
 | Component | The globals `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `localStorage`, `sessionStorage` and `indexedDB`; a member of any object named one of those, `sendBeacon` or `cookie` (`window.fetch`, `globalThis.localStorage`, `navigator.sendBeacon`, `document.cookie`, `window['fetch']`); `navigator.share`; `Image`, `ImageBackground`, `Share` (hands text to another app) or `Settings` (a persistent store on iOS) imported from `react-native`; `Image` or `ImageBackground` as a member of any object (`window.Image`, `<Animated.Image>`), and the global `Image` (`new Image()`); a lower-case JSX element other than `svg`, an icon's seven tags (`path`, `circle`, `rect`, `line`, `polyline`, `polygon` and `ellipse`) and the five of the "app files only" row, which bans `<img>` and `<iframe>` among others |
 | Component | A property named `backgroundImage` or ending in `BackgroundImage`, whatever its value; a string or template that contains `url(`; the globals `open` and `location`, bare or as a member of `window`, `globalThis`, `self` or `document` (`window.open(x)`, `location.assign(x)`) |
 | Component, app files only | `Link`, `Redirect`, `router` or `useRouter` imported from `expo-router` (`usePathname` passes); `TextInput` or `Linking` imported from `react-native`; any import from `expo-linking` or `expo-web-browser`; the elements `<a>`, `<input>`, `<textarea>`, `<select>` and `<form>`; an `href` attribute on `View`, `Text` or `Pressable`; an assignment to `document.title` |
+| Component | A `Screen` with a spread attribute after a string-literal `title` or `documentTitle`, which the spread could replace with data; written before them, the spread passes |
 | Both | Any import from a path under `expo-router/`, `react-native/`, `react-native-web/` or `react-native-svg/` (`expo-router/link`, `expo-router/head`, `expo-router/js-tabs`, `react-native/Libraries/Image/Image`). An `export … from`, a `require()` or an `import()` of one of those four packages or of a path under one: each reaches a name without the import the other rows read |
 | Both | A `TextField`, `TextArea`, `Select`, `DateField` or `TimeField` element anywhere inside a `Row` element in the same file (Widths, rule 3) |
 | Both | A string or template that is a colour: `#` and 3, 4, 6 or 8 hex digits, or one starting `rgb(`, `rgba(`, `hsl(` or `hsla(` |
 | Both | A string, or a template with no `${}`, as the value of a property or attribute named `color`, ending in `Color`, or named `boxShadow`, `background`, `border` or `outline`. This is what fails `color: 'red'` |
 | Both | The attribute `dangerouslySetInnerHTML` |
-| Both | A `Screen` whose `title` is not a string literal and that has no string-literal `documentTitle`. In `src/ui/` this holds a component that wraps `Screen` and passes a title through |
+| Both | A `Screen` whose `title` is not a string literal and that has no string-literal `documentTitle`; an empty one counts as none. In `src/ui/` this holds a component that wraps `Screen` and passes a title through |
 
 The number error, and both blocks' error on a named colour, also match a literal that is a direct branch of a conditional (`wide ? 13 : 16`) or a direct operand of a logical expression (`c ?? 'red'`, `wide && 13`) written as the property's or attribute's value, and one under a type assertion there (`'red' as const`, `13 as number`, `13 satisfies number`). They match the branches and never the test, so `n === 13 ? t.space[12] : 0` passes; 0, `'100%'` and `'auto'` pass as a branch too.
 

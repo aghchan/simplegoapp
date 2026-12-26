@@ -1,5 +1,5 @@
-import { Children, isValidElement, type JSX, type ReactNode } from 'react';
-import { ScrollView, View, type ViewStyle } from 'react-native';
+import { Children, isValidElement, useLayoutEffect, useRef, type ComponentRef, type JSX, type ReactNode } from 'react';
+import { Platform, ScrollView, View, type ViewStyle } from 'react-native';
 
 import { useRegionRing } from './ring';
 import { useLayout, useTokens } from './theme';
@@ -58,6 +58,18 @@ export function Columns({ label, children }: { label: string; children: ReactNod
   const t = useTokens();
   const { wide } = useLayout();
   const ring = useRegionRing();
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  useLayoutEffect(() => {
+    // iOS keeps how far it was scrolled, and one column that does not scroll would stay off to the side
+    if (!wide) scroll.current?.scrollTo({ x: 0, y: 0, animated: false });
+    if (Platform.OS !== 'web') return;
+
+    // on the element itself: given the role as a prop, react-native-web draws a `<section>` in place of the `<div>`
+    const element = scroll.current as unknown as HTMLElement;
+    if (wide) element.setAttribute('role', 'region');
+    else element.removeAttribute('role');
+  }, [wide]);
+
   const { columnMin, columnMax } = t.layout;
   const column: ViewStyle = wide ? { flexGrow: 1, flexBasis: 0, minWidth: columnMin, maxWidth: columnMax } : {};
   const columns = Children.toArray(children).map((child, index) => (
@@ -65,29 +77,34 @@ export function Columns({ label, children }: { label: string; children: ReactNod
     <View key={isValidElement(child) ? child.key : index} testID="Columns.child" style={column}>{child}</View>
   ));
 
-  if (!wide) return <View testID="Columns" style={{ flexDirection: 'column', gap: t.space[24] }}>{columns}</View>;
-
   // the region clips at its edge, so it is wider than its columns by the focus ring of a control that touches it
   const room = t.line.ring + t.line.ringOffset;
   const gap = t.space[16];
 
+  // one scroll view at every width, narrow too, where nothing scrolls: another element in its place would mount every
+  // column again when a phone is turned, and what was typed in it, its open dialog and its focus would go
   return (
     <ScrollView
-      horizontal
+      ref={scroll}
+      horizontal={wide}
+      // the web's would keep a finger on it from scrolling the page, and there `overflow` does it
+      scrollEnabled={wide || Platform.OS === 'web'}
+      // iOS answers a tap on the status bar only while one scroll view alone asks for it, and that is the Screen's
+      scrollsToTop={false}
       testID="Columns"
-      role="region"
-      aria-label={label}
-      tabIndex={0}
+      {...(wide && { 'aria-label': label, tabIndex: 0 })}
       keyboardShouldPersistTaps="handled"
       onFocus={ring.onFocus}
       onBlur={ring.onBlur}
       // as tall as its columns: a scroll view otherwise shrinks with its parent, and clips them
-      style={{ flexGrow: 0, flexShrink: 0, margin: -room, ...ring.style }}
-      contentContainerStyle={{
-        flexDirection: 'row', gap, padding: room, flexGrow: 1, flexBasis: 0,
-        // the columns shrink to this before the row scrolls
-        minWidth: columns.length * columnMin + Math.max(columns.length - 1, 0) * gap + 2 * room,
-      }}
+      style={{ flexGrow: 0, flexShrink: 0, margin: -room, ...(wide ? ring.style : { overflow: 'visible' }) }}
+      contentContainerStyle={wide
+        ? {
+          flexDirection: 'row', gap, padding: room, flexGrow: 1, flexBasis: 0,
+          // the columns shrink to this before the row scrolls
+          minWidth: columns.length * columnMin + Math.max(columns.length - 1, 0) * gap + 2 * room,
+        }
+        : { flexDirection: 'column', gap: t.space[24], padding: room }}
     >
       {columns}
     </ScrollView>

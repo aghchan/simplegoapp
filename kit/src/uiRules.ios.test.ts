@@ -41,6 +41,7 @@ const say = {
   colour: 'Take colours from useTokens() in place of a colour written out.',
   namedColour: 'Take the value of a colour, a border or a shadow from useTokens() in place of a string.',
   html: 'Drop dangerouslySetInnerHTML: draw the text with Text.',
+  titleSpread: 'Write the title and the documentTitle of Screen after the spread, which could put its own data in their place.',
   screenTitle: 'Give Screen a documentTitle written as a string: a computed title would put its data in the browser\'s history.',
 };
 
@@ -97,8 +98,12 @@ const failing: Record<string, [text: string, path: string, message: string][]> =
     ...['<Mark tintColor="blue" />;', "<Mark tintColor={'blue'} />;", "<Mark tintColor={on ? 'red' : c} />;"]
       .flatMap((text) => both(text, say.namedColour)),
     ...both('<Note dangerouslySetInnerHTML={x} />;', say.html),
-    ...['<Screen title={t} />;', '<Screen title={t} documentTitle={d} />;', '<Screen title={`${t}`} />;']
-      .flatMap((text) => both(text, say.screenTitle)),
+    ...['(document as any).title = x;', 'document!.title = x;', '(window as any).document.title = x;', 'window.document!.title = x;',
+    ].flatMap((text) => both(text, say.title)),
+    // an empty documentTitle counts as none, and the browser's title is then the computed one
+    ...['<Screen title={t} />;', '<Screen title={t} documentTitle={d} />;', '<Screen title={`${t}`} />;',
+      '<Screen title={t} documentTitle="" />;', "<Screen title={t} documentTitle={''} />;",
+    ].flatMap((text) => both(text, say.screenTitle)),
     ...['TextField', 'TextArea', 'Select', 'DateField', 'TimeField']
       .flatMap((field) => both(`<Row><${field} label="Name" /></Row>;`, say.fieldInRow)),
     ...['<Row><Stack><TextField label="Name" /></Stack></Row>;', '<Row>{on && <TextField label="Name" />}</Row>;',
@@ -144,9 +149,14 @@ const failing: Record<string, [text: string, path: string, message: string][]> =
     ['navigator.share(x);', C, say.share],
     ["import { Share } from 'react-native';", C, say.share],
     ...rows(C, say.leave, ['open(u);', 'window.open(u);', "window['open'](u);", 'self.open(u);', 'globalThis.open(u);',
-      'location.assign(u);', 'window.location.href = u;', 'document.location = u;',
+      'location.assign(u);', 'window.location.href = u;', 'document.location = u;', '(window as any).open(u);', 'window!.open(u);',
+      '(window as unknown as Opener).open(u);', '(window satisfies Window).open(u);', '(window as Window).location.href = u;',
     ]),
+    ['(navigator as any).share(x);', C, say.share],
   ],
+  'a spread over the title of a Screen': rows(C, say.titleSpread, [
+    '<Screen title="Trips" {...props} />;', '<Screen title={t} documentTitle="Trip" {...props} />;',
+  ]),
   'app files only': [
     ...rows(C, say.appRouter, ['Link', 'Redirect', 'router', 'useRouter'].map((name) => `import { ${name} } from 'expo-router';`)),
     ["import { TextInput } from 'react-native';", C, say.appInput],
@@ -214,6 +224,7 @@ const passing: Record<string, [text: string, path: string][]> = {
     ["import { usePathname } from 'expo-router';", C],
     ['const Panel = ({ open }) => <Modal visible={open} />; <Panel open={x} />; props.open; props.location;', C],
     ['<Screen title={t} documentTitle="Trip" />;', C],
+    ['<Screen {...props} documentTitle="Trip" />;', C],
   ],
   'elsewhere': [
     ["export const nodes = [['rect', { x: '3', width: '18', height: '18' }]];", 'src/ui/icons.ts'],

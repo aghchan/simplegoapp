@@ -1,4 +1,4 @@
-import type { ViewStyle } from 'react-native';
+import { Platform, type ViewStyle } from 'react-native';
 
 import { useTokens } from './theme';
 import type { Tokens } from './tokens';
@@ -6,6 +6,10 @@ import type { Tokens } from './tokens';
 /** the shadow of what floats over the page: a dialog, a toast, an item being dragged */
 export function overlayShadow(t: Tokens): ViewStyle {
   const { color, opacity, x, y, blur } = t.shadow.overlay;
+  if (Platform.OS !== 'web') {
+    // iOS's radius is half of what the web calls the blur; React Native halves it too when it draws a `boxShadow`
+    return { shadowColor: color, shadowOpacity: opacity, shadowOffset: { width: x, height: y }, shadowRadius: blur / 2 };
+  }
   const alpha = Math.round(opacity * 255).toString(16).padStart(2, '0').toUpperCase();
 
   return { boxShadow: `${x}px ${y}px ${blur}px ${color}${alpha}` };

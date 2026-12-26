@@ -1,8 +1,12 @@
+import { act, useState } from 'react';
 import { View } from 'react-native';
 
+import { drawScreen } from '../../test/app';
 import { setDevice } from '../../test/device';
 import { draw } from '../../test/draw';
-import { Card, Columns, Row, Stack, Text, tokens } from '.';
+import { mockMotion } from '../../test/motion';
+import { typeInto } from '../../test/typing';
+import { Card, Columns, Row, Screen, Select, Stack, Text, TextField, tokens } from '.';
 import { controlRing } from './ring';
 
 const { color, layout } = tokens.light;
@@ -77,11 +81,50 @@ test('C12 narrow columns', async () => {
   setDevice({ width: 500 });
   const drawn = await draw(<Columns label="Days">{items(3)}</Columns>);
 
-  expect(['flexDirection', 'gap'].map((name) => drawn.style('Columns', name))).toEqual(['column', 24]);
+  expect(['flexDirection', 'gap'].map((name) => drawn.contentStyle('Columns', name))).toEqual(['column', 24]);
+  // what the region has for the ring of a control at its edge moves nothing: the margin takes the padding back
+  expect([drawn.contentStyle('Columns', 'paddingLeft'), drawn.style('Columns', 'marginLeft')]).toEqual([4, -4]);
   expect(drawn.text('Columns')).toBe('Item 0Item 1Item 2');
   expect(drawn.semantics('Columns')).toMatchObject({ role: undefined, name: undefined });
   for (const name of ['minWidth', 'maxWidth', 'width']) {
     expect([undefined, 0, 'none', 'auto']).toContain(drawn.style('Columns.child', name));
+  }
+});
+
+test('C12 a column that changes place keeps its state', async () => {
+  setDevice({ width: 1000 });
+  const Day = ({ first }: { first: string }) => <Text>{useState(first)[0]}</Text>;
+  const board = (days: string[]) => <Columns label="Days">{days.map((day) => <Day key={day} first={`${days.indexOf(day)}`} />)}</Columns>;
+  const drawn = await draw(board(['a', 'b']));
+
+  await drawn.update(board(['b', 'a']));
+
+  expect(drawn.text('Columns')).toBe('10');
+});
+
+test('C12 crossing the breakpoint: what is typed and an open dialog stay', async () => {
+  mockMotion(true);
+  const Day = () => {
+    const [name, setName] = useState('');
+
+    return (
+      <>
+        <TextField label="Name" value={name} onChange={setName} />
+        <Text>{`Typed: ${name}`}</Text>
+        <Select label="Meal" options={[{ value: 'a', label: 'Lunch' }]} value={null} onChange={() => {}} />
+      </>
+    );
+  };
+  const drawn = await drawScreen(<Screen title="Trip" width="full"><Columns label="Days"><Day /></Columns></Screen>);
+  await typeInto('TextField.fill', 'Rome');
+  await drawn.press('Select.fill');
+
+  for (const width of [900, 320]) {
+    await act(async () => setDevice({ width }));
+
+    expect(drawn.text('Columns')).toContain('Typed: Rome');
+    expect(drawn.count('Dialog.panel')).toBe(1);
+    expect(drawn.contentStyle('Columns', 'flexDirection')).toBe(width === 900 ? 'row' : 'column');
   }
 });
 

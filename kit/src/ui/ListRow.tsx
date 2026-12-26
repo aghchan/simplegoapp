@@ -33,7 +33,7 @@ function RowFace(
         ...(state.focused && rowRing(t)),
       })}
     >
-      <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+      <View testID="ListRow.words" style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
         <Text testID="ListRow.title" style={{ ...t.type.body, fontWeight: t.weight.regular, color: t.color.text }}>{title}</Text>
         {detail ? (
           <Text testID="ListRow.detail" style={{ ...t.type.caption, fontWeight: t.weight.regular, color: t.color.muted }}>

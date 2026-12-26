@@ -5,6 +5,28 @@ import { Text } from 'react-native';
 
 import { renderApp } from '../../test/router.web';
 
+let atTheEnd = () => {};
+
+// after the hook of test/setup.web, which waits
+afterEach(() => {
+  atTheEnd();
+  atTheEnd = () => {};
+});
+
+test('a move through the history is over when the test that made it is', () => {
+  window.history.pushState(null, '', '/first');
+  window.history.pushState(null, '', '/second');
+  const moved = jest.fn();
+  window.addEventListener('popstate', moved, { once: true });
+
+  window.history.go(-1);
+
+  atTheEnd = () => {
+    expect(moved).toHaveBeenCalledTimes(1);
+    expect(window.location.pathname).toBe('/first');
+  };
+});
+
 test('focus effects run on each screen, and dismissTo goes back', async () => {
   const focused: string[] = [];
   const useFocused = (name: string) => useFocusEffect(useCallback(() => {

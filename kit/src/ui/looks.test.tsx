@@ -11,8 +11,8 @@ import { readPairs } from '../../test/standard';
 import { drawnLook, readStates, type Part, type State } from '../../test/states';
 import { subjects } from '../../test/subjects';
 import {
-  Banner, Button, ChoiceDialog, ConfirmDialog, EmptyState, ErrorState, Header, LinkButton, ListRow, LoadingState, Screen, Select, Text,
-  TextField, tokens, type Tokens, UIProvider,
+  Banner, Button, ChoiceDialog, ConfirmDialog, EmptyState, ErrorState, Header, Heading, LinkButton, ListRow, LoadingState, Screen,
+  Select, Text, TextField, tokens, type Tokens, UIProvider,
 } from '.';
 
 const standard = readFileSync(join(__dirname, '../../UI_STANDARD.md'), 'utf8');
@@ -95,25 +95,34 @@ const day = { label: 'Day', options: [{ value: 'a', label: 'Monday' }], value: '
 const choice = (options: typeof day.options) => (
   <ChoiceDialog open title="Day" options={options} value="a" onChoose={() => {}} onClose={() => {}} />
 );
-const iconSides: [name: string, element: ReactElement, control: string, order: string[]][] = [
+const iconSides: [name: string, element: ReactElement, control: string, order: string[], fills: string | undefined][] = [
   [
     'an external link', <LinkButton label="Airbnb" href="https://x.example" external />,
-    'LinkButton.fill', ['LinkButton.label', 'LinkButton.icon'],
+    'LinkButton.fill', ['LinkButton.label', 'LinkButton.icon'], undefined,
   ],
-  ['a Select', <Select {...day} />, 'Select.fill', ['Select.value', 'Select.icon']],
-  ['the chosen option', choice(day.options), 'ChoiceDialog.option', ['ChoiceDialog.label', 'ChoiceDialog.mark']],
+  ['a Select', <Select {...day} />, 'Select.fill', ['Select.value', 'Select.icon'], 'Select.value'],
+  [
+    'the chosen option', choice(day.options), 'ChoiceDialog.option', ['ChoiceDialog.label', 'ChoiceDialog.mark'],
+    'ChoiceDialog.label',
+  ],
   [
     'a ListRow that is a link', <ListRow title="Day 12" detail="Rome" href="/trips/12" />,
-    'ListRow.fill', ['ListRow.title', 'ListRow.detail', 'ListRow.icon'],
+    'ListRow.fill', ['ListRow.words', 'ListRow.title', 'ListRow.detail', 'ListRow.icon'], 'ListRow.words',
   ],
 ];
 
-test.each(iconSides)('C16 icon sides: %s', async (_, element, control, order) => {
-  const drawn = await draw(provided(element));
+// `fills`: the part that takes the rest of the width, which puts the icon at the control's end edge
+test.each(iconSides.flatMap(([name, ...row]) => (['light', 'dark'] as const).map((scheme) => [name, scheme, ...row] as const)))(
+  'C16 icon sides: %s, %s',
+  async (_, scheme, element, control, order, fills) => {
+    setDevice({ scheme });
+    const drawn = await draw(provided(element));
 
-  expect(drawn.inside(control)).toEqual(order);
-  expect(['flexDirection', 'alignItems'].map((name) => drawn.style(control, name))).toEqual(['row', 'center']);
-});
+    expect(drawn.inside(control)).toEqual(order);
+    expect(['flexDirection', 'alignItems'].map((name) => drawn.style(control, name))).toEqual(['row', 'center']);
+    if (fills) expect(['flexGrow', 'flexShrink'].map((name) => drawn.style(fills, name))).toEqual([1, 1]);
+  },
+);
 
 const question = (
   <ConfirmDialog open title="Delete trip?" message="It has 3 days." confirmLabel="Delete" onConfirm={() => {}} onCancel={() => {}} />
@@ -132,6 +141,7 @@ const textColours: [name: string, element: ReactElement, part: string, colour: k
   ['the label of a disabled field', lockedField, 'TextField.label', 'text'],
   ['the reason of a disabled field', lockedField, 'TextField.reason', 'muted'],
   ['a link that is no address', <LinkButton label="Site" href="www.example.com" external />, 'Text', 'text'],
+  ['a Heading', <Heading>Days</Heading>, 'Heading', 'text'],
   ["the app's name", <Header links={[]} />, 'Header.name', 'text'],
   ["a dialog's title", question, 'Dialog.title', 'text'],
   ["a ConfirmDialog's message", question, 'ConfirmDialog.message', 'text'],

@@ -74,6 +74,10 @@ export function Toaster({ ref, height }: { ref: Ref<Pick<UI, 'show' | 'dismiss'>
   // while it leaves it shows what it last showed
   const last = useRef<Shown>(undefined);
   if (toast) last.current = toast;
+  // once it has left the screen its words, which can be a person's, are held no longer
+  useEffect(() => {
+    if (!present) last.current = undefined;
+  }, [present]);
 
   const [{ show, dismiss, remove }] = useState(() => {
     let id = 0;
@@ -168,7 +172,7 @@ function Panel({ ref, toast, remove, progress, keyboard, height }: PanelProps): 
         // first in the document and drawn over the page, but under a dialog
         position: 'absolute', zIndex: 1,
         left: (window.width - panel.width) / 2, bottom: (keyboard || insets.bottom) + t.space[16],
-        maxHeight: window.height / 2, gap: t.space[8], paddingVertical: t.space[12], paddingHorizontal: t.space[16],
+        maxHeight: window.height / 2, paddingVertical: t.space[12], paddingHorizontal: t.space[16],
         backgroundColor: t.color.surface, ...panel,
         opacity: progress,
         transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [t.motion.shift, 0] }) }],
@@ -203,20 +207,22 @@ function Content({ toast, remove, held }: ContentProps & { held: boolean }): JSX
     // removed first, so that what the action shows finds no toast up; and a press while it leaves does nothing
     if (remove(toast)) action?.onPress();
   };
-  const controls = (
-    <>
-      {action && <View testID="Toast.action" style={{ flexShrink: 1 }}><LinkButton label={action.label} onPress={act} /></View>}
-      {stays && (
-        <View testID="Toast.dismiss"><IconButton icon="close" label="Dismiss" onPress={() => void remove(toast)} /></View>
-      )}
-    </>
-  );
   // in a narrow window an action beside the message would leave it a column of a few words
   const under = action !== undefined && !wide;
 
+  // the parts keep their places in the tree at every width, so that a control that has focus keeps it
   return (
-    <>
-      <View testID="Toast.row" style={{ flexDirection: 'row', alignItems: 'center', gap: t.space[8], flexShrink: 1 }}>
+    <View
+      testID="Toast.parts"
+      style={{ flexDirection: under ? 'column' : 'row', alignItems: under ? 'stretch' : 'center', gap: t.space[8], flexShrink: 1 }}
+    >
+      <View
+        testID="Toast.row"
+        style={{
+          flexDirection: 'row', alignItems: 'center', gap: t.space[8], flexShrink: 1,
+          ...(under ? { flexGrow: 0 } : { flexGrow: 1, flexBasis: 0, alignSelf: 'stretch' }),
+        }}
+      >
         {kind === 'failed' && (
           <Drawing testID="Toast.icon" node={icons.error} size={t.size.icon} colour={t.color.danger} label="Error" />
         )}
@@ -232,16 +238,18 @@ function Content({ toast, remove, held }: ContentProps & { held: boolean }): JSX
             {message}
           </Text>
         </ScrollView>
-        {!under && controls}
       </View>
-      {under && (
+      {stays && (
         <View
           testID="Toast.controls"
-          style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: t.space[8] }}
+          style={{
+            flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: t.space[8], flexShrink: under ? 0 : 1,
+          }}
         >
-          {controls}
+          {action && <View testID="Toast.action" style={{ flexShrink: 1 }}><LinkButton label={action.label} onPress={act} /></View>}
+          <View testID="Toast.dismiss"><IconButton icon="close" label="Dismiss" onPress={() => void remove(toast)} /></View>
         </View>
       )}
-    </>
+    </View>
   );
 }

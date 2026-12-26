@@ -51,6 +51,12 @@ test('C13 busy: the scrim is no element of VoiceOver\'s', async () => {
   expect(screen.getByTestId('Dialog.scrim').props.accessible).toBe(false);
 });
 
+test('C13 geometry: a phone held sideways stays so', async () => {
+  await draw(asked());
+
+  expect(screen.root!.queryAll(({ type }) => type === 'Modal')[0].props.supportedOrientations).toEqual(['portrait', 'landscape']);
+});
+
 test('C13 closing: the system asks', async () => {
   const drawn = await draw(asked());
   const ask = () => act(async () => screen.root!.queryAll(({ type }) => type === 'Modal')[0].props.onRequestClose());

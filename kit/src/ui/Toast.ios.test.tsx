@@ -39,6 +39,16 @@ test('C14 keyboard', async () => {
   expect(bottom()).toBe(50);
 });
 
+test('C14 keyboard: nothing listens once the app has gone', async () => {
+  const listening = () => ['keyboardWillShow', 'keyboardWillHide'].map((event) => DeviceEventEmitter.listenerCount(event));
+  const drawn = await drawToasts();
+  expect(listening()).toEqual([1, 1]);
+
+  await drawn.unmount();
+
+  expect(listening()).toEqual([0, 0]);
+});
+
 test('C14 keyboard: open before the toast', async () => {
   setInsets({ bottom: 34 });
   const drawn = await drawToasts();

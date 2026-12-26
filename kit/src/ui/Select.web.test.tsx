@@ -66,6 +66,14 @@ test('C8 opening: ArrowDown scrolls no page, and another key opens nothing', asy
   expect(screen.getByRole('dialog')).toBeTruthy();
 });
 
+test('C8 opening: Alt and ArrowDown is left to the browser', async () => {
+  await draw(day());
+
+  expect(fireEvent.keyDown(field(), { key: 'ArrowDown', altKey: true })).toBe(true);
+
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
 test.each([['Enter'], [' '], ['click']])('C8 choosing: %s', async (how) => {
   await drawScreen(<Screen title="Trip"><Day /></Screen>);
   await act(async () => field().focus());

@@ -1,12 +1,13 @@
 import { act, type ComponentProps } from 'react';
-import { Keyboard, Platform } from 'react-native';
+import { Easing, Keyboard, Platform } from 'react-native';
 
 import { drawScreen } from '../../test/app';
 import { setDevice } from '../../test/device';
 import { draw } from '../../test/draw';
 import type { Drawn } from '../../test/drawn';
 import { setInsets } from '../../test/mocks';
-import { mockMotion } from '../../test/motion';
+import { mockMotion, recordTimings } from '../../test/motion';
+import { floating, shadowOf } from '../../test/shadow';
 import { ConfirmDialog, Screen, Text, tokens, UIProvider } from '.';
 
 type Props = ComponentProps<typeof ConfirmDialog>;
@@ -95,12 +96,11 @@ test('C13 geometry: inside the safe area', async () => {
 test.each(['light', 'dark'] as const)('C13 colours: %s', async (scheme) => {
   setDevice({ scheme });
   const drawn = await draw(asked());
-  const { color: colours, shadow: { overlay } } = tokens[scheme];
+  const { color: colours } = tokens[scheme];
 
   expect(styles(drawn, 'Dialog.panel', ['backgroundColor', 'borderColor', 'borderWidth', 'borderStyle', 'borderRadius']))
     .toEqual([colours.bg, colours.border, line.border, 'solid', radius]);
-  const alpha = scheme === 'light' ? '2E' : '00';
-  expect(drawn.style('Dialog.panel', 'boxShadow')).toBe(`${overlay.x}px ${overlay.y}px ${overlay.blur}px ${overlay.color}${alpha}`);
+  expect(shadowOf(drawn, 'Dialog.panel')).toEqual(floating(scheme));
   expect(drawn.style('Dialog.scrim', 'backgroundColor')).toBe(colours.scrim);
   expect(styles(drawn, 'Dialog.scrim', ['position', 'top', 'right', 'bottom', 'left'])).toEqual(['absolute', 0, 0, 0, 0]);
 });
@@ -208,6 +208,21 @@ test('C13 motion', async () => {
 
   await pass(1);
   expect(drawn.count('Dialog.panel')).toBe(0);
+});
+
+test('C13 motion: it comes into sight and goes out of it', async () => {
+  movingClock();
+  const drawn = await draw(asked({ open: false }));
+  const started = recordTimings();
+
+  await drawn.update(asked());
+  expect(started).toEqual([[1, 200, Easing.bezier(0, 0, 0.2, 1)(0.5)]]);
+  await pass(motion.enter);
+  // iOS's own side moves the opacity, and jest has none
+  if (Platform.OS === 'web') expect(drawn.style('Dialog.root', 'opacity')).toBe(1);
+
+  await drawn.update(asked({ open: false }));
+  expect(started.slice(1)).toEqual([[0, 150, Easing.bezier(0.4, 0, 1, 1)(0.5)]]);
 });
 
 test('C13 motion: reduced', async () => {

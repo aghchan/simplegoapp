@@ -29,6 +29,16 @@ test.each(both)('C7 attributes: %s', async (component, Field) => {
   expect(screen.getByTestId(`${component}.fill`).props.spellCheck).toBe(false);
 });
 
+// what the return key does is the input's: a line of its own, or the end of typing
+test.each([['TextField', TextField, true], ['TextArea', TextArea, false]] as const)(
+  'C7 input: the return key of a %s',
+  async (component, Field, closes) => {
+    await draw(provided(<Field {...name} />));
+
+    expect(screen.getByTestId(`${component}.fill`).props).toMatchObject({ blurOnSubmit: closes, multiline: !closes });
+  },
+);
+
 test.each(both)('C7 announced: %s', async (_, Field) => {
   const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockClear();
   const drawn = await draw(provided(<Field {...name} />));

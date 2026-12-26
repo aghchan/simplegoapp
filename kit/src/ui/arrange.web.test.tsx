@@ -1,9 +1,10 @@
 import { act, screen } from '@testing-library/react';
 import { Pressable } from 'react-native';
 
+import { drawScreen } from '../../test/app';
 import { setDevice } from '../../test/device';
 import { draw } from '../../test/draw';
-import { Columns, Text, tokens } from '.';
+import { Columns, Screen, Text, TextField, tokens } from '.';
 
 const board = <Columns label="Days"><Text>One</Text><Pressable testID="inside" /></Columns>;
 
@@ -53,6 +54,21 @@ test('C12 the region: no ring for the focus of a control inside it', async () =>
   expect(drawn.style('Columns', 'outlineWidth')).toBe(0);
 });
 
+test('C12 crossing the breakpoint: a field keeps its focus', async () => {
+  await drawScreen(
+    <Screen title="Trip" width="full"><Columns label="Days"><TextField label="Name" value="" onChange={() => {}} /></Columns></Screen>,
+  );
+  const input = screen.getByRole('textbox');
+  await act(async () => input.focus());
+
+  for (const width of [900, 320]) {
+    await act(async () => setDevice({ width }));
+
+    expect(screen.getByRole('textbox')).toBe(input);
+    expect(document.activeElement).toBe(input);
+  }
+});
+
 test('C12 narrow columns: no region, no Tab stop and no sideways scroll', async () => {
   setDevice({ width: 500 });
   await draw(board);
@@ -60,5 +76,8 @@ test('C12 narrow columns: no region, no Tab stop and no sideways scroll', async 
 
   expect(screen.queryByRole('region')).toBeNull();
   expect(columns.hasAttribute('tabindex')).toBe(false);
-  expect(getComputedStyle(columns).overflowX).not.toMatch(/auto|scroll/);
+  expect(columns.hasAttribute('aria-label')).toBe(false);
+  expect([getComputedStyle(columns).overflowX, getComputedStyle(columns).overflowY]).toEqual(['visible', 'visible']);
+  // a finger on it scrolls the page; jsdom does not know the property, so this reads the class that sets it
+  expect(columns.className).not.toMatch(/touchAction/);
 });
