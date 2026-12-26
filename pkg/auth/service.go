@@ -56,16 +56,24 @@ type Service interface {
 	PublicPaths() []string
 	// BeginWebSignIn starts a web sign-in from a person's click on the app's
 	// own page: it sets the flow cookie, carrying data (at most 1,024 bytes)
-	// to the callback, and redirects to WorkOS. It returns ErrWebSignInOff,
+	// to the callback, and redirects to WorkOS. With web sessions on, a click
+	// that carries a live session ends here instead: in one call to
+	// WebCallback's result, or two when SignedIn fails, and a 303 to the path
+	// it returns. It returns ErrWebSignInOff (auth_client_id is not set, or web
+	// sessions are on and the app has no app.WebSignIn result),
 	// ErrDataTooLarge or ErrCrossSite, in that order, having written nothing.
 	BeginWebSignIn(w http.ResponseWriter, r *http.Request, data string) error
-	// WebSignInOn reports whether auth_client_id is set.
+	// WebSignInOn reports whether auth_client_id is set. It can be true while
+	// BeginWebSignIn returns ErrWebSignInOff.
 	WebSignInOn() bool
 	// WebCallback is the handler for GET /auth/web/callback: it ends each
 	// flow in one call to result and answers 303 to the path result
 	// returns. budget is the request's TimeoutMW budget; the callback's
 	// deadlines are 5 s, budget - 2 s and budget - 1 s from its start. It
 	// panics, when called, on a budget under 8 s or with web sign-in off.
+	// Call it at startup, before anything is served: with web sessions on,
+	// BeginWebSignIn uses the last call's result and deadlines. result is nil
+	// only for an app with web sessions and no app.WebSignIn.
 	WebCallback(result WebSignInResult, budget time.Duration) http.Handler
 }
 
@@ -88,7 +96,8 @@ type service struct {
 	running   chan struct{} // non-nil while a fetch runs; closed when it ends
 	lastStart time.Time
 
-	webSessions bool // set by EnableWebSessions at startup, read-only once serving
+	webSessions bool      // set by EnableWebSessions at startup, read-only once serving
+	recorded    *callback // the last WebCallback's, as webSessions is; nil until then
 
 	slots     *sessionLimit
 	sweepMu   sync.Mutex

@@ -52,7 +52,8 @@ func (this *service) WebCallback(result WebSignInResult, budget time.Duration) h
 	if this.deadlines != nil {
 		deadlines = *this.deadlines
 	}
-	return &callback{service: this, result: result, deadlines: deadlines}
+	this.recorded = &callback{service: this, result: result, deadlines: deadlines}
+	return this.recorded
 }
 
 type callback struct {
@@ -65,21 +66,20 @@ func (this *callback) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if this.webSessions {
 		w.Header().Set("Cache-Control", "no-store")
 	}
-	// The contexts keep the request's values, the page mark among them, but
-	// not its cancellation: a browser that leaves after WorkOS consumed the
-	// code must not cut SignedIn off.
-	run := callbackRun{
+	run := this.run(r)
+	run.finish(w, run.end(w, r))
+}
+
+// run starts the clock of r's deadlines. Its contexts keep the request's
+// values, the page mark among them, but not its cancellation: a browser that
+// leaves after WorkOS consumed the code must not cut SignedIn off.
+func (this *callback) run(r *http.Request) callbackRun {
+	return callbackRun{
 		callback: this,
 		start:    time.Now(),
 		base:     context.WithoutCancel(r.Context()),
 		id:       r.Context().Value(pkghttp.RequestIDKey),
 	}
-	path := run.end(w, r)
-	if !safeReturnPath(path) {
-		this.logger.Error("auth: web sign-in returned an unsafe path", "request_id", run.id)
-		path = "/"
-	}
-	seeOther(w, path)
 }
 
 // seeOther answers 303 to path, a path on this site.
@@ -90,7 +90,8 @@ func seeOther(w http.ResponseWriter, path string) {
 	w.WriteHeader(http.StatusSeeOther)
 }
 
-// callbackRun is one request to the callback.
+// callbackRun is one request that ends a sign-in: to the callback, or to a page
+// whose visitor has a live session.
 type callbackRun struct {
 	*callback
 	start time.Time
@@ -98,11 +99,24 @@ type callbackRun struct {
 	id    any // the request id, for log lines
 }
 
+// finish writes the 303 to path, or to / when path is unsafe.
+func (this callbackRun) finish(w http.ResponseWriter, path string) {
+	if !safeReturnPath(path) {
+		this.logger.Error("auth: web sign-in returned an unsafe path", "request_id", this.id)
+		path = "/"
+	}
+	seeOther(w, path)
+}
+
 // end runs the callback's steps in the design's order and returns the path
 // the browser goes to next: the app's choice for a page's flow, the start's
 // return path or the sign-in screen for the web app's own.
 func (this callbackRun) end(w http.ResponseWriter, r *http.Request) string {
 	f, reason := this.readFlow(r)
+	if reason == "" && !f.web && this.result == nil {
+		// Begun before a release that dropped app.WebSignIn; nothing can end it.
+		reason = "no result"
+	}
 	if reason != "" {
 		this.logger.Info("auth: web sign-in flow cookie refused", "reason", reason, "request_id", this.id)
 		clearFlowCookie(w)
@@ -151,7 +165,30 @@ func (this callbackRun) end(w http.ResponseWriter, r *http.Request) string {
 	if !ok {
 		return this.failed(FailUnavailable, f.data)
 	}
+	if this.webSessions {
+		// The page's action happened, so a session that does not start
+		// changes nothing for the page.
+		this.startWebSession(w, who)
+	}
 	return path
+}
+
+// share ends a page's sign-in as the caller of r's live web session and returns
+// the path the browser goes to next. ok is false, with nothing called, when r
+// carries none.
+func (this callbackRun) share(r *http.Request, data string) (path string, ok bool) {
+	cookies := r.CookiesNamed(sessionCookieName)
+	if len(cookies) != 1 {
+		return "", false
+	}
+	row, err := this.lookupSession(cookies[0].Value, kindWeb, this.id)
+	if err != nil {
+		return "", false
+	}
+	if path, ok = this.signedIn(Identity{Subject: row.Subject}, data); !ok {
+		path = this.failed(FailUnavailable, data)
+	}
+	return path, true
 }
 
 // fail returns where a flow that ended with reason goes: the sign-in screen

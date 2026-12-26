@@ -195,10 +195,36 @@ func (this *sessionBed) click(t *testing.T, returnQuery string) *httptest.Respon
 	r := httptest.NewRequest(http.MethodGet, "https://a.example/auth/web/start?"+returnQuery, nil)
 	clickHeaders(r)
 	rec := this.send(t, r)
-	if rec.Code != http.StatusFound {
-		return rec
+	if rec.Code == http.StatusFound {
+		this.keepFlow(t, rec, r.URL.Path)
 	}
+	return rec
+}
 
+// begin is a click on the sign-in link of a page, /invite, by a browser whose
+// session cookies are cookies. The page fails the test if BeginWebSignIn
+// refuses it. A flow's secrets join the leak check.
+func (this *sessionBed) begin(t *testing.T, data string, cookies ...string) *httptest.ResponseRecorder {
+	t.Helper()
+	r := beginRequest()
+	for _, cookie := range cookies {
+		r.Header.Add("Cookie", sessionCookieName+"="+cookie)
+	}
+	rec := this.serve(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := this.svc.BeginWebSignIn(w, r, data); err != nil {
+			t.Errorf("BeginWebSignIn: %v", err)
+		}
+	}), r)
+	if rec.Code == http.StatusFound {
+		this.keepFlow(t, rec, r.URL.Path)
+	}
+	return rec
+}
+
+// keepFlow adds the secrets of the flow rec, an answer from path, starts to the
+// leak check, and lets a scripted WorkOS take its verifier.
+func (this *sessionBed) keepFlow(t *testing.T, rec *httptest.ResponseRecorder, path string) {
+	t.Helper()
 	location, err := url.Parse(rec.Header().Get("Location"))
 	if err != nil {
 		t.Fatal(err)
@@ -210,22 +236,32 @@ func (this *sessionBed) click(t *testing.T, returnQuery string) *httptest.Respon
 	}
 	this.secret(cookie, "Set-Cookie")
 	// http.Redirect repeats the Location as a link in the 302's body
-	this.secret(location.Query().Get("state"), "Location", "/auth/web/start")
-	this.secret(location.Query().Get("code_challenge"), "Location", "/auth/web/start")
+	this.secret(location.Query().Get("state"), "Location", path)
+	this.secret(location.Query().Get("code_challenge"), "Location", path)
 	this.secret(base64.RawURLEncoding.EncodeToString(f.verifier[:]), "")
 	if this.scripted != nil {
 		this.scripted.allowChallenge(location.Query().Get("code_challenge"))
 	}
-	return rec
 }
 
-// startedFlow is a web app sign-in the person has come back from WorkOS with.
+// startedFlow is a sign-in the person has come back from WorkOS with.
 type startedFlow struct{ cookie, state, code string }
 
 // startFlow clicks through to WorkOS and signs in there.
 func (this *sessionBed) startFlow(t *testing.T, returnPath string) startedFlow {
 	t.Helper()
-	rec := this.click(t, "return="+url.QueryEscape(returnPath))
+	return this.follow(t, this.click(t, "return="+url.QueryEscape(returnPath)))
+}
+
+// startPageFlow is startFlow from a page's link, with data for its result.
+func (this *sessionBed) startPageFlow(t *testing.T, data string) startedFlow {
+	t.Helper()
+	return this.follow(t, this.begin(t, data))
+}
+
+// follow signs in at WorkOS, where rec sends the browser.
+func (this *sessionBed) follow(t *testing.T, rec *httptest.ResponseRecorder) startedFlow {
+	t.Helper()
 	if rec.Code != http.StatusFound {
 		t.Fatalf("the start answered %d to %q, want 302", rec.Code, rec.Header().Get("Location"))
 	}
