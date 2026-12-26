@@ -1,7 +1,7 @@
 # App sessions and web app serving
 
 - Size: full
-- Status: in review
+- Status: approved 2026-12-26
 - From: the unapproved draft "App standard and Expo starter" (`docs/superpowers/specs/2026-12-03-app-standard-and-expo-starter-design.md` on branch `claude/sleepy-babbage-yagb39-expo-design`, tip ba7f382), its delivery parts 1 and 2, split off on 2026-12-25; session https://claude.ai/code/session_012U8BKMDCPmZpReTXvAzVWm
 
 Paths are this repository at 600ec89 unless another repository is named. "The draft" is the design named above. "The probe" is a throwaway program, not committed, run on 2026-12-25 against PostgreSQL 16.15 with gorm v1.31.2 and its Postgres driver v1.6.0 (go.mod:24-25). "The round-1 probes" are two more throwaway runs of 2026-12-25, not committed: two `psql` sessions against PostgreSQL 16.15, and B2 (pkg/mcp/heap_bench_test.go:22-63) with a block held live in the test process. "The round-4 probe" is one more throwaway run, not committed, of 2026-12-26 (UTC) against PostgreSQL 16.15 with the same gorm and driver versions. "Delegated" marks a decision the coordinator of this work made under the owner's 2026-12-25 authority ("you have authority to make decisions"); the owner may overrule it.
