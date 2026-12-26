@@ -187,7 +187,13 @@ type exchangeAnswer struct {
 // PostBytes returns, on every path, so a SignedIn or Failed that ignores its
 // context holds none.
 func (this *service) exchange(ctx context.Context, code, verifier string) (subject string, reason FailReason) {
-	release, ok := this.exchanges.start(this.now())
+	// An address not read from the named header may be a proxy's, which every
+	// caller has, and one share would then be the whole app's.
+	caller, named := pkghttp.CallerKey(ctx)
+	if !named {
+		caller = ""
+	}
+	release, ok := this.exchanges.start(this.now(), caller)
 	if !ok {
 		this.logger.Warn("auth: web sign-in exchange limit reached", "request_id", ctx.Value(pkghttp.RequestIDKey))
 		return "", FailUnavailable

@@ -283,18 +283,32 @@ data, then base64url without padding.
 ### The exchange limit
 
 `exchangeLimit`, one per instance (`service.exchanges`), under one mutex:
-an exchange may start when fewer than 4 are in flight and fewer than 60
-started in the past 60 s (a sliding window; a start exactly 60 s old no
-longer counts). Checking and recording happen under the lock, and a refused
-return records nothing. The slot covers the `PostBytes` call only: `exchange`
-takes it and a deferred release gives it back when `PostBytes` returns, on
-every path, before `SignedIn` or `Failed` runs. So 4 bounds WorkOS calls,
-and a `SignedIn` or `Failed` that ignores its context holds no slot.
+an exchange may start when fewer than 4 are in flight, fewer than 60 started
+in the past 60 s and fewer than 15 of those by its caller (a sliding window; a
+start exactly 60 s old no longer counts). Checking and recording happen under
+the lock, and a refused return records nothing. The slot covers the `PostBytes`
+call only: `exchange` takes it and a deferred release gives it back when
+`PostBytes` returns, on every path, before `SignedIn` or `Failed` runs. So 4
+bounds WorkOS calls, and a `SignedIn` or `Failed` that ignores its context holds
+no slot.
+
+**The share of 15** holds only where `limit_client_ip_header` names a header
+that tells callers apart. `exchange` passes `start` the key from
+`pkghttp.CallerKey` when it was read from that header, else `""`, which meets
+the 4 and the 60 only: behind an unnamed proxy every caller has one address,
+and 15 made-up codes would stop everyone's sign-in. Each start keeps a hash of
+its caller, seeded once a process, and never the address.
+
+**Every new caller of the exchange passes the address key to `start`** the same
+way. The phone callback, when it is built on this limiter, does so and adds the
+test that a caller past 15 ends `unavailable` with no WorkOS call.
 
 It keeps an instance far under WorkOS's 6,000 requests a minute per key.
-The accepted exposure: someone returning made-up codes can fill the 60 a
-minute, and real sign-ins in that minute end as `unavailable`. There is no
-per-caller limit. A return refused at steps 1-4 never reaches it.
+The accepted exposure, in which real sign-ins end as `unavailable`: four
+addresses returning made-up codes can fill the 60 a minute, or one can in an
+app that names no header. The 4 in flight stay shared by all callers, so while
+WorkOS is slow, one address's 15 can hold all four for part of a minute. A
+return refused at steps 1-4 never reaches it.
 
 ### Deadlines
 
