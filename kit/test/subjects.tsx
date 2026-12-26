@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 
 import {
-  Button, ChoiceDialog, DragHandle, Header, IconButton, LinkButton, SegmentedControl, Select, TextArea, TextField,
+  Button, ChoiceDialog, DateField, DragHandle, Header, IconButton, LinkButton, SegmentedControl, Select, TextArea, TextField, TimeField,
 } from '../src/ui';
 import type { Part, State } from './states';
 
@@ -60,6 +60,25 @@ const select = (part: 'placeholder' | 'value'): Subject => ({
   },
 });
 
+// on the web the browser draws the value, the hint of an empty input and the picker's icon, all of them in the input's colour
+const dateInput = (row: 'DateField' | 'TimeField', part: 'placeholder' | 'value'): Subject => {
+  const box = { fill: `${row}.fill`, border: `${row}.fill` };
+
+  return {
+    row,
+    behind: ['bg', 'surface'],
+    parts: { ios: { ...box, icon: `${row}.icon`, [part]: `${row}.${part}` }, web: { ...box, value: `${row}.fill` } },
+    element: (state) => {
+      const Field = row === 'DateField' ? DateField : TimeField;
+      const value = row === 'DateField' ? '2026-12-25' : '09:30';
+      const props = { label: 'When', value: part === 'value' ? value : '', onChange: press };
+      if (state === 'Disabled') return <Field {...props} disabled disabledReason="Sign in to edit." />;
+
+      return <Field {...props} error={state === 'Error' ? 'Choose another.' : undefined} />;
+    },
+  };
+};
+
 export const subjects: Subject[] = [
   button('primary', false),
   button('secondary', true),
@@ -95,6 +114,10 @@ export const subjects: Subject[] = [
   textInput('TextArea', 'value'),
   select('placeholder'),
   select('value'),
+  dateInput('DateField', 'placeholder'),
+  dateInput('DateField', 'value'),
+  dateInput('TimeField', 'placeholder'),
+  dateInput('TimeField', 'value'),
   {
     row: 'ChoiceDialog option',
     behind: ['bg'],

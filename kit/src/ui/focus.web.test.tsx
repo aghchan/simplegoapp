@@ -5,7 +5,7 @@ import { useState, type ReactElement } from 'react';
 import { drawScreen, layout } from '../../test/app';
 import { drawApp } from '../../test/router';
 import {
-  Button, DragHandle, Header, IconButton, LinkButton, Screen, SegmentedControl, Select, Text, TextArea, TextField,
+  Button, DateField, DragHandle, Header, IconButton, LinkButton, Screen, SegmentedControl, Select, Text, TextArea, TextField, TimeField,
 } from '.';
 import { focusById, focusOpener } from './focus';
 
@@ -42,6 +42,8 @@ async function hold(part: string): Promise<HTMLElement> {
 const name = { label: 'Name', value: 'Rome', onChange: press };
 const locked = { disabled: true, disabledReason: 'Sign in to edit.' } as const;
 const day = { label: 'Day', options: [{ value: 'a', label: 'Monday' }, { value: 'b', label: 'Tuesday' }], value: 'a', onChange: press };
+const date = { label: 'Day', value: '2026-12-25', onChange: press };
+const time = { label: 'Start', value: '09:30', onChange: press };
 const save = <Button label="Save" onPress={press} />;
 
 test.each<[name: string, part: string, before: ReactElement, after: ReactElement | null]>([
@@ -58,6 +60,10 @@ test.each<[name: string, part: string, before: ReactElement, after: ReactElement
   ['TextArea turned disabled', 'TextArea.fill', <TextArea key="1" {...name} />, <TextArea key="1" {...name} {...locked} />],
   ['Select', 'Select.fill', <Select key="1" {...day} />, null],
   ['Select turned disabled', 'Select.fill', <Select key="1" {...day} />, <Select key="1" {...day} {...locked} />],
+  ['DateField', 'DateField.fill', <DateField key="1" {...date} />, null],
+  ['DateField turned disabled', 'DateField.fill', <DateField key="1" {...date} />, <DateField key="1" {...date} {...locked} />],
+  ['TimeField', 'TimeField.fill', <TimeField key="1" {...time} />, null],
+  ['TimeField turned disabled', 'TimeField.fill', <TimeField key="1" {...time} />, <TimeField key="1" {...time} {...locked} />],
   ['a segment', 'SegmentedControl.segment', <SegmentedControl key="1" {...day} />, null],
 ])('C4 focus when a control leaves: %s', async (_, part, before, after) => {
   const swap = await drawSwap(before, after);

@@ -1,9 +1,10 @@
 import type { ReactElement } from 'react';
+import { Platform } from 'react-native';
 
 import { draw } from '../../test/draw';
 import {
-  Button, Card, ChoiceDialog, ConfirmDialog, DragHandle, Header, IconButton, LinkButton, SegmentedControl, Select, Text, TextArea,
-  TextField, tokens, type Tokens, UIProvider,
+  Button, Card, ChoiceDialog, ConfirmDialog, DateField, DragHandle, Header, IconButton, LinkButton, SegmentedControl, Select, Text,
+  TextArea, TextField, TimeField, tokens, type Tokens, UIProvider,
 } from '.';
 
 const { size, space, type, weight } = tokens.light;
@@ -23,6 +24,27 @@ type Row = {
   padding: Record<string, [vertical: number, horizontal: number]>;
   /** the space between a label and the icon beside it */
   gap?: Record<string, number>;
+};
+
+/** a date or a time: the browser's own input on the web, and on iOS a button that holds its value and an icon */
+const dateRow = (name: 'DateField' | 'TimeField'): Row => {
+  const Field = name === 'DateField' ? DateField : TimeField;
+  const web = Platform.OS === 'web';
+
+  return {
+    name,
+    element: <Field label="When" value={name === 'DateField' ? '2026-12-25' : '09:30'} onChange={press} error="Choose another." />,
+    root: `${name}.root`,
+    target: { part: `${name}.fill`, square: false },
+    width: { fills: [`${name}.root`, `${name}.fill`] },
+    text: {
+      [`${name}.label`]: ['label', 'strong'], [`${name}.${web ? 'fill' : 'value'}`]: ['body', 'regular'],
+      [`${name}.errorText`]: ['caption', 'regular'],
+    },
+    corners: { [`${name}.fill`]: 8 },
+    padding: { [`${name}.fill`]: [8, 12] },
+    ...(!web && { gap: { [`${name}.fill`]: 8 } }),
+  };
 };
 
 /** the four rule lists of the document's `## Components`, as values */
@@ -115,6 +137,8 @@ const rows: Row[] = [
     padding: { 'Select.fill': [8, 12] },
     gap: { 'Select.fill': 8 },
   },
+  dateRow('DateField'),
+  dateRow('TimeField'),
   {
     name: 'ChoiceDialog option',
     element: <ChoiceDialog open title="Day" options={days} value="b" onChoose={press} onClose={press} />,

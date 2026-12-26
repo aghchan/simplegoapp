@@ -3,6 +3,7 @@ export { Button } from './Button';
 export { ChoiceDialog } from './ChoiceDialog';
 export { ConfirmDialog } from './ConfirmDialog';
 export { useMotion } from './context';
+export { DateField, TimeField } from './DateField';
 export { useDragStyles } from './drag';
 export { Header } from './Header';
 export { createIcon, Icon } from './Icon';

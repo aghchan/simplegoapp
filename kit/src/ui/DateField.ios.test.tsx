@@ -1,0 +1,258 @@
+import { screen } from '@testing-library/react-native';
+import { useState, type ComponentProps } from 'react';
+import { Keyboard } from 'react-native';
+
+import { holdClock } from '../../test/clock';
+import { setDevice } from '../../test/device';
+import { draw } from '../../test/draw';
+import type { Drawn } from '../../test/drawn';
+import { mockMotion } from '../../test/motion';
+import { pickerProps, turnPicker } from '../../test/picker';
+import { DateField, TimeField, tokens, UIProvider } from '.';
+
+type Props = ComponentProps<typeof DateField>;
+
+const { color, space } = tokens.light;
+const onChange = jest.fn();
+const names = ['DateField', 'TimeField'] as const;
+const Fields = { DateField, TimeField };
+const filled = { DateField: '2026-12-25', TimeField: '09:30' };
+const locked = { disabled: true, disabledReason: 'Sign in to edit.' } as const;
+
+/** a field in a screen that keeps what it is given */
+function Kept({ name, ...props }: { name: (typeof names)[number] } & Partial<Props>) {
+  const [value, setValue] = useState(props.value ?? filled[name]);
+  const Field = Fields[name];
+
+  return (
+    <Field
+      {...{ label: 'When', ...props } as Props}
+      value={value}
+      onChange={(next) => {
+        onChange(next);
+        setValue(next);
+      }}
+    />
+  );
+}
+
+const when = (name: (typeof names)[number], props: Partial<Props> = {}) => (
+  <UIProvider appName="Fixture"><Kept name={name} {...props} /></UIProvider>
+);
+
+async function open(name: (typeof names)[number], props: Partial<Props> = {}): Promise<Drawn> {
+  const drawn = await draw(when(name, props));
+  await drawn.press(`${name}.fill`);
+
+  return drawn;
+}
+
+const buttons = (drawn: Drawn) => Array.from({ length: drawn.count('Button.label') }, (_, index) => drawn.text('Button.label', index));
+const pressButton = (drawn: Drawn, label: string) => drawn.press('Button.fill', buttons(drawn).indexOf(label));
+const exposed = (name: string) => screen.getByTestId(`${name}.fill`).props.accessibilityValue.text;
+const plain = (text: string) => text.replace(/\s/g, ' ');
+
+beforeEach(() => {
+  mockMotion(true);
+  holdClock();
+  jest.setSystemTime(new Date(2027, 2, 10, 21, 30));
+  onChange.mockReset();
+});
+
+afterEach(() => jest.useRealTimers());
+
+test.each(names)('C9 iOS opening: %s', async (name) => {
+  const dismiss = jest.spyOn(Keyboard, 'dismiss').mockClear();
+  const drawn = await draw(when(name));
+  expect([drawn.count('Dialog.panel'), dismiss.mock.calls.length]).toEqual([0, 0]);
+
+  await drawn.press(`${name}.fill`);
+
+  expect(drawn.text('Dialog.title')).toBe('When');
+  expect(dismiss).toHaveBeenCalledTimes(1);
+  const date = name === 'DateField';
+  expect(pickerProps(name)).toMatchObject({
+    mode: date ? 'date' : 'time', displayIOS: date ? 'inline' : 'spinner', themeVariant: 'light', accentColor: color.primary,
+  });
+  expect(pickerProps(name).timeZoneName).toBe(date ? undefined : 'UTC');
+  // the row reaches from border to border
+  expect(['marginLeft', 'marginRight'].map((side) => drawn.style('Dialog.body', side))).toEqual([-space[24], -space[24]]);
+  expect(['paddingLeft', 'paddingRight'].map((side) => drawn.contentStyle('Dialog.body', side) ?? 0)).toEqual([0, 0]);
+});
+
+test.each(names)('C9 iOS opening: in dark, %s', async (name) => {
+  setDevice({ scheme: 'dark' });
+
+  await open(name);
+
+  expect(pickerProps(name)).toMatchObject({ themeVariant: 'dark', accentColor: tokens.dark.color.primary });
+});
+
+test('C9 iOS opening: the bounds', async () => {
+  const day = await open('DateField', { min: '2026-12-01', max: '2027-01-31' });
+  expect([pickerProps('DateField').minimumDate, pickerProps('DateField').maximumDate])
+    .toEqual([new Date(2026, 11, 1, 12).getTime(), new Date(2027, 0, 31, 12).getTime()]);
+  await day.unmount();
+
+  await open('TimeField', { min: '09:00', max: '17:00' });
+  expect([pickerProps('TimeField').minimumDate, pickerProps('TimeField').maximumDate])
+    .toEqual([Date.UTC(1970, 0, 1, 9), Date.UTC(1970, 0, 1, 17)]);
+});
+
+test.each(names)('C9 empty bounds: %s', async (name) => {
+  await open(name, { min: '', max: '' });
+
+  expect([pickerProps(name).minimumDate, pickerProps(name).maximumDate]).toEqual([undefined, undefined]);
+});
+
+test.each(names)('C9 iOS buttons: their order and looks, %s', async (name) => {
+  const drawn = await open(name);
+
+  expect(buttons(drawn)).toEqual(['Cancel', 'Clear', 'Done']);
+  expect([0, 1, 2].map((index) => drawn.style('Button.fill', 'backgroundColor', index)))
+    .toEqual([color.surface, color.surface, color.primary]);
+});
+
+test.each([
+  ['DateField', new Date(2027, 0, 2, 12), '2027-01-02'], ['TimeField', new Date(Date.UTC(1970, 0, 1, 18, 5)), '18:05'],
+] as const)('C9 iOS buttons: Done, %s', async (name, turned, value) => {
+  const drawn = await open(name);
+
+  await turnPicker(name, turned);
+  // the picker is given back what it was turned to
+  expect(pickerProps(name).date).toBe(turned.getTime());
+  expect(onChange).not.toHaveBeenCalled();
+  await pressButton(drawn, 'Done');
+
+  expect(onChange.mock.calls).toEqual([[value]]);
+  expect(drawn.count('Dialog.panel')).toBe(0);
+});
+
+test.each(names.flatMap((name) => ['Cancel', 'the scrim'].map((how) => [how, name] as const)))(
+  'C9 iOS buttons: %s, %s',
+  async (how, name) => {
+    const drawn = await open(name);
+    const before = pickerProps(name).date;
+    await turnPicker(name, before + 60 * 60 * 1000);
+
+    if (how === 'Cancel') await pressButton(drawn, 'Cancel');
+    else await drawn.press('Dialog.scrim');
+
+    expect(onChange).not.toHaveBeenCalled();
+    expect(drawn.count('Dialog.panel')).toBe(0);
+    // what the picker was turned to is forgotten
+    await drawn.press(`${name}.fill`);
+    expect(pickerProps(name).date).toBe(before);
+  },
+);
+
+test.each(names)('C9 iOS buttons: Clear, %s', async (name) => {
+  const drawn = await open(name);
+
+  await pressButton(drawn, 'Clear');
+
+  expect(onChange.mock.calls).toEqual([['']]);
+  expect(drawn.count('Dialog.panel')).toBe(0);
+  expect(drawn.text(`${name}.placeholder`)).toBe('Choose…');
+});
+
+test.each(names.flatMap((name) => [[name, { required: true }], [name, { value: '' }]] as const))(
+  'C9 iOS buttons: no Clear, %s %j',
+  async (name, props) => {
+    expect(buttons(await open(name, props))).toEqual(['Cancel', 'Done']);
+  },
+);
+
+test('C9 iOS buttons: a dialog that is leaving does nothing', async () => {
+  mockMotion(false);
+  const drawn = await open('DateField');
+  await pressButton(drawn, 'Done');
+  expect(drawn.count('Dialog.panel')).toBe(1);
+
+  await turnPicker('DateField', new Date(2027, 0, 2, 12));
+  for (const label of ['Done', 'Clear', 'Cancel']) await pressButton(drawn, label);
+
+  expect(onChange.mock.calls).toEqual([['2026-12-25']]);
+  expect(pickerProps('DateField').date).toBe(new Date(2026, 11, 25, 12).getTime());
+});
+
+test.each<[name: (typeof names)[number], props: Partial<Props>, opensOn: string]>([
+  ['DateField', { value: '' }, '2027-03-10'],
+  ['DateField', { value: '', min: '2027-06-01' }, '2027-06-01'],
+  ['DateField', { value: '', max: '2026-06-01' }, '2026-06-01'],
+  ['DateField', { value: '2026-12-25', min: '2027-01-01' }, '2027-01-01'],
+  ['DateField', { value: '2026-12-25', max: '2026-12-01' }, '2026-12-01'],
+  ['TimeField', { value: '' }, '12:00'],
+  ['TimeField', { value: '', min: '14:00' }, '14:00'],
+  ['TimeField', { value: '', max: '09:00' }, '09:00'],
+  ['TimeField', { value: '09:30', min: '10:00' }, '10:00'],
+  ['TimeField', { value: '09:30', max: '08:00' }, '08:00'],
+])('C9 iOS where it opens: %s %j', async (name, props, opensOn) => {
+  const drawn = await draw(when(name, props));
+  const shown = { DateField: 'Dec 25, 2026', TimeField: '9:30 AM' }[name];
+  // as given, whatever the bounds are
+  expect(plain(exposed(name))).toBe(props.value ? shown : 'Choose…');
+
+  await drawn.press(`${name}.fill`);
+
+  const [year, month, day] = opensOn.split('-').map(Number);
+  const [hour, minute] = opensOn.split(':').map(Number);
+  expect(pickerProps(name).date).toBe(
+    name === 'DateField' ? new Date(year, month - 1, day, 12).getTime() : Date.UTC(1970, 0, 1, hour, minute),
+  );
+  await pressButton(drawn, 'Done');
+  expect(onChange.mock.calls).toEqual([[opensOn]]);
+});
+
+test('C9 iOS year 99', async () => {
+  const drawn = await draw(when('DateField', { value: '0099-12-25' }));
+  expect(drawn.text('DateField.value')).toBe('Dec 25, 99');
+
+  await drawn.press('DateField.fill');
+  expect(new Date(pickerProps('DateField').date).getFullYear()).toBe(99);
+  await pressButton(drawn, 'Done');
+  await drawn.press('DateField.fill');
+  await turnPicker('DateField', pickerProps('DateField').date);
+  await pressButton(drawn, 'Done');
+
+  expect(onChange.mock.calls).toEqual([['0099-12-25'], ['0099-12-25']]);
+});
+
+test.each([
+  ['DateField', 'Dec 25, 2026', new Date(2027, 0, 2, 12), 'Jan 2, 2027'],
+  ['TimeField', '9:30 AM', new Date(Date.UTC(1970, 0, 1, 18, 5)), '6:05 PM'],
+] as const)('C9 iOS exposes: %s', async (name, before, turned, after) => {
+  const drawn = await draw(when(name));
+  const field = screen.getByRole('button', { name: 'When' });
+  expect(field).toBe(screen.getByTestId(`${name}.fill`));
+  expect(field.props.accessibilityLabel).toBe('When');
+  expect(plain(exposed(name))).toBe(before);
+  expect(drawn.text(`${name}.value`)).toBe(exposed(name));
+  expect(drawn.inside(`${name}.fill`)).toEqual([`${name}.value`, `${name}.icon`]);
+  expect(drawn.stroke(`${name}.icon`)).toBe(color.muted);
+
+  await drawn.press(`${name}.fill`);
+  await turnPicker(name, turned);
+  await pressButton(drawn, 'Done');
+
+  expect(plain(exposed(name))).toBe(after);
+  expect(drawn.text(`${name}.value`)).toBe(exposed(name));
+});
+
+test.each(names)('C9 iOS exposes: empty, %s', async (name) => {
+  const drawn = await draw(when(name, { value: '' }));
+
+  expect(screen.getByRole('button', { name: 'When' }).props.accessibilityValue.text).toBe('Choose…');
+  expect([drawn.count(`${name}.value`), drawn.text(`${name}.placeholder`)]).toEqual([0, 'Choose…']);
+});
+
+test.each(names)('C9 disabled: while its dialog is open, %s', async (name) => {
+  const drawn = await open(name);
+
+  await drawn.update(when(name, locked));
+  expect(drawn.count('Dialog.panel')).toBe(0);
+
+  await drawn.update(when(name));
+  expect(drawn.count('Dialog.panel')).toBe(0);
+  expect(onChange).not.toHaveBeenCalled();
+});
