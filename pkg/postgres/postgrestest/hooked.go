@@ -24,13 +24,14 @@ type Hooked struct {
 }
 
 type hookState struct {
-	mutex sync.Mutex
-	hook  func(Call) error
-	calls map[string]int
+	mutex   sync.Mutex
+	hook    func(Call) error
+	calls   map[string]int
+	changed map[string]int64
 }
 
 func Hook(svc postgres.Service) *Hooked {
-	return &Hooked{Service: svc, state: &hookState{calls: map[string]int{}}}
+	return &Hooked{Service: svc, state: &hookState{calls: map[string]int{}, changed: map[string]int64{}}}
 }
 
 // Before sets the hook, which runs before each call; nil clears it. An error it
@@ -61,12 +62,22 @@ func (this *Hooked) Calls(method string) int {
 	return total
 }
 
+// Changed is the sum of the row counts method, "Update" or "DeleteReturning",
+// has returned since the last Reset.
+func (this *Hooked) Changed(method string) int64 {
+	this.state.mutex.Lock()
+	defer this.state.mutex.Unlock()
+
+	return this.state.changed[method]
+}
+
 // Reset zeroes the counts and leaves the hook set.
 func (this *Hooked) Reset() {
 	this.state.mutex.Lock()
 	defer this.state.mutex.Unlock()
 
 	this.state.calls = map[string]int{}
+	this.state.changed = map[string]int64{}
 }
 
 func (this *Hooked) Find(model interface{}, conds ...interface{}) error {
@@ -117,12 +128,34 @@ func (this *Hooked) Upsert(objects interface{}, conflictColumns ...string) error
 	return this.Service.Upsert(objects, conflictColumns...)
 }
 
+func (this *Hooked) Update(model interface{}, values map[string]interface{}, conds ...interface{}) (int64, error) {
+	if err := this.before(Call{Method: "Update", Model: model, Conds: conds}); err != nil {
+		return 0, err
+	}
+
+	count, err := this.Service.Update(model, values, conds...)
+	this.addChanged("Update", count)
+
+	return count, err
+}
+
 func (this *Hooked) Delete(model interface{}, conds ...interface{}) error {
 	if err := this.before(Call{Method: "Delete", Model: model, Conds: conds}); err != nil {
 		return err
 	}
 
 	return this.Service.Delete(model, conds...)
+}
+
+func (this *Hooked) DeleteReturning(rows interface{}, conds ...interface{}) (int64, error) {
+	if err := this.before(Call{Method: "DeleteReturning", Model: rows, Conds: conds}); err != nil {
+		return 0, err
+	}
+
+	count, err := this.Service.DeleteReturning(rows, conds...)
+	this.addChanged("DeleteReturning", count)
+
+	return count, err
 }
 
 func (this *Hooked) Transaction(fn func(tx postgres.Service) error) error {
@@ -147,4 +180,11 @@ func (this *Hooked) before(call Call) error {
 	}
 
 	return hook(call)
+}
+
+func (this *Hooked) addChanged(method string, count int64) {
+	this.state.mutex.Lock()
+	defer this.state.mutex.Unlock()
+
+	this.state.changed[method] += count
 }

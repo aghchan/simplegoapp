@@ -124,6 +124,16 @@ func TestHooked(t *testing.T) {
 			"Insert":      func(svc postgres.Service) error { return svc.Insert(&item{Name: "a"}) },
 			"Upsert":      func(svc postgres.Service) error { return svc.Upsert(&item{Name: "a"}) },
 			"Delete":      func(svc postgres.Service) error { return svc.Delete(&item{}, "name = ?", "a") },
+			"Update": func(svc postgres.Service) error {
+				_, err := svc.Update(&item{}, map[string]interface{}{"name": "b"}, "name = ?", "a")
+
+				return err
+			},
+			"DeleteReturning": func(svc postgres.Service) error {
+				_, err := svc.DeleteReturning(&[]item{}, "name = ?", "a")
+
+				return err
+			},
 			"Transaction": func(svc postgres.Service) error {
 				return svc.Transaction(func(postgres.Service) error { return nil })
 			},
@@ -193,6 +203,44 @@ func TestHooked(t *testing.T) {
 		}
 		if svc.Calls("Insert") != 1 || svc.Calls("") != 2 {
 			t.Errorf("%d inserts, %d calls, want 1 and 2", svc.Calls("Insert"), svc.Calls(""))
+		}
+	})
+
+	t.Run("changed rows are summed", func(t *testing.T) {
+		svc.Reset()
+		if err := svc.Insert(&[]item{{Name: "x"}, {Name: "y"}, {Name: "z"}}); err != nil {
+			t.Fatalf("insert: %v", err)
+		}
+		update := func(svc postgres.Service, from, to string) {
+			if _, err := svc.Update(&item{}, map[string]interface{}{"name": to}, "name = ?", from); err != nil {
+				t.Errorf("update: %v", err)
+			}
+		}
+		update(svc, "x", "w")
+		update(svc, "x", "w")
+		err := svc.Transaction(func(tx postgres.Service) error {
+			update(tx, "w", "x")
+
+			return nil
+		})
+		if err != nil {
+			t.Errorf("transaction: %v", err)
+		}
+		var deleted []item
+		count, err := svc.DeleteReturning(&deleted, "name IN ?", []string{"x", "y", "z"})
+		if count != 3 || len(deleted) != 3 || err != nil {
+			t.Errorf("DeleteReturning = %d, %v with rows %+v, want 3 rows", count, err, deleted)
+		}
+		if svc.Calls("Update") != 3 || svc.Changed("Update") != 2 || svc.Changed("DeleteReturning") != 3 {
+			t.Errorf(
+				"%d updates changed %d rows and %d were deleted, want 3, 2 and 3",
+				svc.Calls("Update"), svc.Changed("Update"), svc.Changed("DeleteReturning"),
+			)
+		}
+
+		svc.Reset()
+		if svc.Changed("Update") != 0 || svc.Changed("DeleteReturning") != 0 {
+			t.Errorf("Reset left %d and %d", svc.Changed("Update"), svc.Changed("DeleteReturning"))
 		}
 	})
 

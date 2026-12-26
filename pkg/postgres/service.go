@@ -21,7 +21,12 @@ type Service interface {
 	GetOrCreate(result, object interface{}) error
 	Insert(objects interface{}) error
 	Upsert(objects interface{}, conflictColumns ...string) error
+	// Update sets columns of the rows conds match and returns how many changed.
+	Update(model interface{}, values map[string]interface{}, conds ...interface{}) (int64, error)
 	Delete(model interface{}, conds ...interface{}) error
+	// DeleteReturning deletes the rows conds match, fills rows, a pointer to an
+	// empty slice, with them, and returns how many there were.
+	DeleteReturning(rows interface{}, conds ...interface{}) (int64, error)
 	Transaction(fn func(tx Service) error) error
 }
 
@@ -62,6 +67,28 @@ func (this service) Upsert(objects interface{}, conflictColumns ...string) error
 	})
 }
 
+// Update requires at least one condition, as Delete does, and never inserts.
+// model is a zero one: gorm adds a key it holds to the conditions.
+func (this service) Update(model interface{}, values map[string]interface{}, conds ...interface{}) (int64, error) {
+	conds, err := this.checkConds(model, conds)
+	if err != nil {
+		return 0, err
+	}
+	// gorm would still set an UpdatedAt column, and count the row as changed
+	if len(values) == 0 {
+		return 0, nil
+	}
+
+	return this.runCount(func(db *gorm.DB) *gorm.DB {
+		db = db.Model(model)
+		if len(conds) > 0 {
+			db = db.Where(conds[0], conds[1:]...)
+		}
+
+		return db.Updates(values)
+	})
+}
+
 // Delete requires at least one condition; gorm refuses an unscoped delete.
 func (this service) Delete(model interface{}, conds ...interface{}) error {
 	conds, err := this.checkConds(model, conds)
@@ -71,6 +98,19 @@ func (this service) Delete(model interface{}, conds ...interface{}) error {
 
 	return this.run(func(db *gorm.DB) *gorm.DB {
 		return db.Delete(model, conds...)
+	})
+}
+
+// DeleteReturning is one statement, so only one of concurrent calls gets a given row.
+// It requires at least one condition, as Delete does.
+func (this service) DeleteReturning(rows interface{}, conds ...interface{}) (int64, error) {
+	conds, err := this.checkConds(rows, conds)
+	if err != nil {
+		return 0, err
+	}
+
+	return this.runCount(func(db *gorm.DB) *gorm.DB {
+		return db.Clauses(clause.Returning{}).Delete(rows, conds...)
 	})
 }
 
@@ -181,6 +221,23 @@ func (this service) run(call func(db *gorm.DB) *gorm.DB) error {
 	}
 
 	return wrap(err)
+}
+
+// runCount is run for a call whose row count the caller gets. A failed one
+// counts 0: gorm keeps the statement's count when the commit after it fails.
+func (this service) runCount(call func(db *gorm.DB) *gorm.DB) (int64, error) {
+	var count int64
+	err := this.run(func(db *gorm.DB) *gorm.DB {
+		result := call(db)
+		count = result.RowsAffected
+
+		return result
+	})
+	if err != nil {
+		return 0, err
+	}
+
+	return count, nil
 }
 
 func (this service) logCallFailed(err error) {
