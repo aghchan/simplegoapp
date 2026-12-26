@@ -2,11 +2,13 @@ import type { ReactElement } from 'react';
 
 import { draw } from '../../test/draw';
 import {
-  Button, Card, ConfirmDialog, DragHandle, Header, IconButton, LinkButton, Text, TextArea, TextField, tokens, type Tokens, UIProvider,
+  Button, Card, ChoiceDialog, ConfirmDialog, DragHandle, Header, IconButton, LinkButton, SegmentedControl, Select, Text, TextArea,
+  TextField, tokens, type Tokens, UIProvider,
 } from '.';
 
 const { size, space, type, weight } = tokens.light;
 const press = () => {};
+const days = [{ value: 'a', label: 'Monday' }, { value: 'b', label: 'Tuesday' }];
 
 type Row = {
   name: string;
@@ -101,6 +103,38 @@ const rows: Row[] = [
     text: { 'TextArea.label': ['label', 'strong'], 'TextArea.fill': ['body', 'regular'], 'TextArea.errorText': ['caption', 'regular'] },
     corners: { 'TextArea.fill': 8 },
     padding: { 'TextArea.fill': [8, 12] },
+  },
+  {
+    name: 'Select',
+    element: <Select label="Day" options={days} value="a" onChange={press} error="Choose a day." />,
+    root: 'Select.root',
+    target: { part: 'Select.fill', square: false },
+    width: { fills: ['Select.root', 'Select.fill'] },
+    text: { 'Select.label': ['label', 'strong'], 'Select.value': ['body', 'regular'], 'Select.errorText': ['caption', 'regular'] },
+    corners: { 'Select.fill': 8 },
+    padding: { 'Select.fill': [8, 12] },
+    gap: { 'Select.fill': 8 },
+  },
+  {
+    name: 'ChoiceDialog option',
+    element: <ChoiceDialog open title="Day" options={days} value="b" onChoose={press} onClose={press} />,
+    root: 'ChoiceDialog.option',
+    target: { part: 'ChoiceDialog.option', square: false },
+    width: { fills: ['ChoiceDialog.list', 'ChoiceDialog.option'] },
+    text: { 'ChoiceDialog.label': ['body', 'regular'] },
+    corners: { 'ChoiceDialog.option': 0 },
+    padding: { 'ChoiceDialog.option': [8, 12] },
+    gap: { 'ChoiceDialog.option': 8 },
+  },
+  {
+    name: 'SegmentedControl segment',
+    element: <SegmentedControl label="Day" options={days} value="b" onChange={press} />,
+    root: 'SegmentedControl.track',
+    target: { part: 'SegmentedControl.segment', square: true },
+    width: { fills: ['SegmentedControl.track'] },
+    text: { 'SegmentedControl.label': ['label', 'regular'] },
+    corners: { 'SegmentedControl.track': 8, 'SegmentedControl.segment': 8 },
+    padding: { 'SegmentedControl.track': [0, 0], 'SegmentedControl.segment': [8, 8] },
   },
 ];
 

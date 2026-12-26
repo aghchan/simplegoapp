@@ -10,7 +10,9 @@ import { compareLook, partsOf } from '../../test/looks';
 import { readPairs } from '../../test/standard';
 import { drawnLook, readStates, type Part, type State } from '../../test/states';
 import { subjects } from '../../test/subjects';
-import { Button, ConfirmDialog, Header, LinkButton, Screen, Text, TextField, tokens, type Tokens, UIProvider } from '.';
+import {
+  Button, ChoiceDialog, ConfirmDialog, Header, LinkButton, Screen, Select, Text, TextField, tokens, type Tokens, UIProvider,
+} from '.';
 
 const standard = readFileSync(join(__dirname, '../../UI_STANDARD.md'), 'utf8');
 const states = readStates(standard);
@@ -88,11 +90,17 @@ test.each(subjects)('C16 pairs: $row', (subject) => {
   expect(used.filter((pair) => !listed.includes(pair))).toEqual([]);
 });
 
+const day = { label: 'Day', options: [{ value: 'a', label: 'Monday' }], value: 'a', onChange: () => {} };
+const choice = (options: typeof day.options) => (
+  <ChoiceDialog open title="Day" options={options} value="a" onChoose={() => {}} onClose={() => {}} />
+);
 const iconSides: [name: string, element: ReactElement, control: string, order: string[]][] = [
   [
     'an external link', <LinkButton label="Airbnb" href="https://x.example" external />,
     'LinkButton.fill', ['LinkButton.label', 'LinkButton.icon'],
   ],
+  ['a Select', <Select {...day} />, 'Select.fill', ['Select.value', 'Select.icon']],
+  ['the chosen option', choice(day.options), 'ChoiceDialog.option', ['ChoiceDialog.label', 'ChoiceDialog.mark']],
 ];
 
 test.each(iconSides)('C16 icon sides: %s', async (_, element, control, order) => {
@@ -122,6 +130,8 @@ const textColours: [name: string, element: ReactElement, part: string, colour: k
   ["the app's name", <Header links={[]} />, 'Header.name', 'text'],
   ["a dialog's title", question, 'Dialog.title', 'text'],
   ["a ConfirmDialog's message", question, 'ConfirmDialog.message', 'text'],
+  ['the label of a disabled Select', <Select {...day} disabled disabledReason="Sign in to edit." />, 'Select.label', 'text'],
+  ['a ChoiceDialog with no options', choice([]), 'ChoiceDialog.empty', 'text'],
 ];
 
 test.each(textColours.flatMap((row) => (['light', 'dark'] as const).map((scheme) => [...row, scheme] as const)))(

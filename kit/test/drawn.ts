@@ -9,7 +9,7 @@ export type Drawn = {
   style(id: string, name: string, index?: number): string | number | undefined;
   /** the style of what a scroll view scrolls, which can have no id of its own */
   contentStyle(id: string, name: string, index?: number): string | number | undefined;
-  /** the colour an icon is drawn in */
+  /** the colour an icon is drawn in: the part's own, or that of the icon it holds */
   stroke(id: string, index?: number): string | undefined;
   /** the colour of a placeholder: a text input's own, or that of the text a button draws in its place */
   placeholder(id: string, index?: number): string | number | undefined;

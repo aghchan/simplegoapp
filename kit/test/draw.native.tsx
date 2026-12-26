@@ -24,7 +24,7 @@ const parts = (host: Host): Host[] =>
 
 /** react-native-svg holds a colour as the number 0xAARRGGBB, on the group inside the svg */
 function strokeOf(host: Host): string | undefined {
-  const payload = parts(host)[0]?.props.stroke?.payload;
+  const payload = parts(host).map(({ props }) => props.stroke?.payload).find((found) => found !== undefined);
 
   return payload === undefined ? undefined : `#${(payload & 0xffffff).toString(16).padStart(6, '0')}`.toUpperCase();
 }

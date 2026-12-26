@@ -1,7 +1,7 @@
-import { useRef, useState, type ComponentRef, type JSX } from 'react';
+import { useRef, type ComponentRef, type JSX } from 'react';
 import { Platform, TextInput, type TextStyle } from 'react-native';
 
-import { fieldBox, FieldFrame, shownOf } from './FieldFrame';
+import { fieldBox, FieldFrame, shownOf, useFieldFocus } from './FieldFrame';
 import { useKeepFocus } from './focus';
 import { useTokens } from './theme';
 import type { Field, Value } from './types';
@@ -29,13 +29,11 @@ type BaseInputProps = {
 function BaseInput({ component, field, multiline = false, onSubmit, style }: BaseInputProps): JSX.Element {
   const t = useTokens();
   const input = useRef<ComponentRef<typeof TextInput>>(null);
-  const [focused, setFocused] = useState(false);
   const { value, onChange, placeholder, maxLength } = field;
   const { label, disabled, error, disabledReason } = shownOf(field);
+  const { focused, ...focus } = useFieldFocus(disabled);
   const web = Platform.OS === 'web';
   useKeepFocus(input, { disabled });
-  // a browser that takes the focus from a disabled input need not say so
-  if (disabled && focused) setFocused(false);
 
   return (
     <FieldFrame component={component} label={label} error={error} disabledReason={disabledReason}>
@@ -60,8 +58,7 @@ function BaseInput({ component, field, multiline = false, onSubmit, style }: Bas
             onSubmitEditing={disabled || !onSubmit ? undefined : () => onSubmit()}
             // on iOS the return key puts the keyboard away; on the web Enter would leave focus on the page's body
             blurOnSubmit={!multiline && !web}
-            onFocus={() => setFocused(web)}
-            onBlur={() => setFocused(false)}
+            {...focus}
             // what one person types is not offered to the next
             autoComplete="off"
             // some browsers send what is typed to a service that checks it

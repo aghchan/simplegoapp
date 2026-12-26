@@ -1,4 +1,4 @@
-import { useId, type JSX, type ReactNode } from 'react';
+import { useId, useState, type JSX, type ReactNode } from 'react';
 import { Platform, Text, View, type ViewStyle } from 'react-native';
 
 import { useAnnounced } from './context';
@@ -15,6 +15,17 @@ export function shownOf(field: Field): Shown {
   if (field.disabled) return { label, disabled: true, disabledReason: field.disabledReason };
 
   return { label, disabled: false, error: field.error || undefined };
+}
+
+type FieldFocus = { focused: boolean; onFocus: () => void; onBlur: () => void };
+
+/** whether the control of a field draws its focus, which the web's alone does, and the handlers that keep it so */
+export function useFieldFocus(disabled: boolean): FieldFocus {
+  const [focused, setFocused] = useState(false);
+  // a browser that takes the focus from a disabled control need not say so
+  if (disabled && focused) setFocused(false);
+
+  return { focused, onFocus: () => setFocused(Platform.OS === 'web'), onBlur: () => setFocused(false) };
 }
 
 /** the box of a field; `focused` is the web's alone */

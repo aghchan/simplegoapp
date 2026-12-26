@@ -1,6 +1,8 @@
 import type { ReactElement } from 'react';
 
-import { Button, DragHandle, Header, IconButton, LinkButton, TextArea, TextField } from '../src/ui';
+import {
+  Button, ChoiceDialog, DragHandle, Header, IconButton, LinkButton, SegmentedControl, Select, TextArea, TextField,
+} from '../src/ui';
 import type { Part, State } from './states';
 
 export type Subject = {
@@ -44,6 +46,20 @@ const textInput = (row: 'TextField' | 'TextArea', part: 'placeholder' | 'value')
   },
 });
 
+const days = [{ value: 'a', label: 'Monday' }, { value: 'b', label: 'Tuesday' }];
+
+const select = (part: 'placeholder' | 'value'): Subject => ({
+  row: 'Select',
+  behind: ['bg', 'surface'],
+  parts: both({ fill: 'Select.fill', border: 'Select.fill', icon: 'Select.icon', [part]: `Select.${part}` }),
+  element: (state) => {
+    const props = { label: 'Day', options: days, value: part === 'value' ? 'a' : null, onChange: press };
+    if (state === 'Disabled') return <Select {...props} disabled disabledReason="Sign in to edit." />;
+
+    return <Select {...props} error={state === 'Error' ? 'Choose a day.' : undefined} />;
+  },
+});
+
 export const subjects: Subject[] = [
   button('primary', false),
   button('secondary', true),
@@ -77,4 +93,21 @@ export const subjects: Subject[] = [
   textInput('TextField', 'value'),
   textInput('TextArea', 'placeholder'),
   textInput('TextArea', 'value'),
+  select('placeholder'),
+  select('value'),
+  {
+    row: 'ChoiceDialog option',
+    behind: ['bg'],
+    parts: both({ fill: 'ChoiceDialog.option', label: 'ChoiceDialog.label', icon: 'ChoiceDialog.mark' }),
+    // the first option is the one that is read; with none chosen it is still where focus starts
+    element: (state) => (
+      <ChoiceDialog open title="Day" options={days} value={state === 'Chosen' ? 'a' : null} onChoose={press} onClose={press} />
+    ),
+  },
+  {
+    row: 'SegmentedControl segment',
+    behind: ['surface'],
+    parts: both({ fill: 'SegmentedControl.segment', label: 'SegmentedControl.label', border: 'SegmentedControl.segment' }),
+    element: (state) => <SegmentedControl label="Day" options={days} value={state === 'Chosen' ? 'a' : 'b'} onChange={press} />,
+  },
 ];

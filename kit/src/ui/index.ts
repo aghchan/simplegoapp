@@ -1,5 +1,6 @@
 export { Card, Columns, Row, Stack } from './arrange';
 export { Button } from './Button';
+export { ChoiceDialog } from './ChoiceDialog';
 export { ConfirmDialog } from './ConfirmDialog';
 export { useMotion } from './context';
 export { useDragStyles } from './drag';
@@ -8,6 +9,8 @@ export { createIcon, Icon } from './Icon';
 export { DragHandle, IconButton } from './IconButton';
 export { LinkButton } from './LinkButton';
 export { Screen } from './Screen';
+export { SegmentedControl } from './SegmentedControl';
+export { Select } from './Select';
 export { Heading, Text } from './Text';
 export { TextArea, TextField } from './TextField';
 export { useLayout, useTokens } from './theme';

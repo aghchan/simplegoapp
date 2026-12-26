@@ -44,7 +44,11 @@ export async function draw(element: ReactElement): Promise<Drawn> {
     text: (id, index = 0) => node(id, index).textContent ?? '',
     style: (id, name, index = 0) => readStyle(node(id, index), name),
     contentStyle: (id, name, index = 0) => readStyle(node(id, index).firstElementChild as HTMLElement, name),
-    stroke: (id, index = 0) => node(id, index).getAttribute('stroke') ?? undefined,
+    stroke: (id, index = 0) => {
+      const drawn = node(id, index);
+
+      return (drawn.matches('svg') ? drawn : drawn.querySelector('svg'))?.getAttribute('stroke') ?? undefined;
+    },
     placeholder: (id, index = 0) => {
       const drawn = node(id, index);
       // react-native-web hands the colour to its `::placeholder` rule in a property of its own

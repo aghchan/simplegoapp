@@ -4,7 +4,9 @@ import { useState, type ReactElement } from 'react';
 
 import { drawScreen, layout } from '../../test/app';
 import { drawApp } from '../../test/router';
-import { Button, DragHandle, Header, IconButton, LinkButton, Screen, Text, TextArea, TextField } from '.';
+import {
+  Button, DragHandle, Header, IconButton, LinkButton, Screen, SegmentedControl, Select, Text, TextArea, TextField,
+} from '.';
 import { focusById, focusOpener } from './focus';
 
 const press = () => {};
@@ -29,7 +31,7 @@ async function drawSwap(before: ReactElement, after: ReactElement | null): Promi
 }
 
 async function hold(part: string): Promise<HTMLElement> {
-  const control = screen.getByTestId(part);
+  const [control] = screen.getAllByTestId(part);
   await act(async () => control.focus());
   expect(document.activeElement).toBe(control);
   focus = jest.spyOn(HTMLElement.prototype, 'focus').mockClear();
@@ -39,6 +41,7 @@ async function hold(part: string): Promise<HTMLElement> {
 
 const name = { label: 'Name', value: 'Rome', onChange: press };
 const locked = { disabled: true, disabledReason: 'Sign in to edit.' } as const;
+const day = { label: 'Day', options: [{ value: 'a', label: 'Monday' }, { value: 'b', label: 'Tuesday' }], value: 'a', onChange: press };
 const save = <Button label="Save" onPress={press} />;
 
 test.each<[name: string, part: string, before: ReactElement, after: ReactElement | null]>([
@@ -53,6 +56,9 @@ test.each<[name: string, part: string, before: ReactElement, after: ReactElement
   ['TextArea', 'TextArea.fill', <TextArea key="1" {...name} />, null],
   ['TextField turned disabled', 'TextField.fill', <TextField key="1" {...name} />, <TextField key="1" {...name} {...locked} />],
   ['TextArea turned disabled', 'TextArea.fill', <TextArea key="1" {...name} />, <TextArea key="1" {...name} {...locked} />],
+  ['Select', 'Select.fill', <Select key="1" {...day} />, null],
+  ['Select turned disabled', 'Select.fill', <Select key="1" {...day} />, <Select key="1" {...day} {...locked} />],
+  ['a segment', 'SegmentedControl.segment', <SegmentedControl key="1" {...day} />, null],
 ])('C4 focus when a control leaves: %s', async (_, part, before, after) => {
   const swap = await drawSwap(before, after);
   await hold(part);
