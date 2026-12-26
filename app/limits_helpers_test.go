@@ -6,6 +6,8 @@ import (
 	nethttp "net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -173,54 +175,127 @@ func from(h nethttp.Handler, address string) nethttp.Handler {
 	})
 }
 
-// apartAddresses returns n addresses, 10.0.0.1 first, that app counts apart. Any
-// two share one of its limiter's buckets in 1 run of 4,096. It spends a few
-// tokens of each, so the app's burst must be the default.
-func apartAddresses(t *testing.T, app *App, n int) []string {
+// apart returns n of the names name(1), name(2) and so on, the first of them
+// included, that a limiter counts apart. Any two share one of its buckets in 1
+// run of 4,096. as runs next as a request the limiter counts under a name, and
+// returns the answer's status. A few tokens of each name are spent, so the
+// limiter's burst must be the default or more.
+func apart(t *testing.T, n, each int, name func(i int) string, as func(name string, next nethttp.HandlerFunc) int) []string {
 	t.Helper()
-	send := func(address string, next nethttp.HandlerFunc) int {
-		h := pkghttp.CallerAddress(addressHeader, nil, nil)(app.address.Middleware(next))
-		return do(from(h, address), "GET", "/", nil).Code
-	}
-	shared := func(full, address string) bool {
+	shared := func(full, other string) bool {
 		status := 0
 		var fill func(places int)
 		fill = func(places int) {
 			if places == 0 {
-				status = send(address, func(nethttp.ResponseWriter, *nethttp.Request) {})
+				status = as(other, func(nethttp.ResponseWriter, *nethttp.Request) {})
 				return
 			}
-			send(full, func(nethttp.ResponseWriter, *nethttp.Request) { fill(places - 1) })
+			as(full, func(nethttp.ResponseWriter, *nethttp.Request) { fill(places - 1) })
 		}
-		fill(app.limits.AddressInFlight)
+		fill(each)
 		if status != 200 && status != 429 {
-			t.Fatalf("probing %s against %s: status %d", address, full, status)
+			t.Fatalf("probing %s against %s: status %d", other, full, status)
 		}
 		return status == 429
 	}
 
-	var addresses []string
+	var names []string
 next:
-	for i := 1; len(addresses) < n; i++ {
-		address := fmt.Sprintf("10.0.0.%d", i)
-		for _, earlier := range addresses {
-			if shared(earlier, address) {
+	for i := 1; len(names) < n; i++ {
+		candidate := name(i)
+		for _, earlier := range names {
+			if shared(earlier, candidate) {
 				continue next
 			}
 		}
-		addresses = append(addresses, address)
+		names = append(names, candidate)
 	}
-	return addresses
+	return names
 }
 
-// wantLimited requires the 429 of a caller over its share or the 503 of a full
-// server, whole.
+// apartAddresses returns n addresses, 10.0.0.1 first, that app counts apart.
+func apartAddresses(t *testing.T, app *App, n int) []string {
+	t.Helper()
+	name := func(i int) string { return fmt.Sprintf("10.0.0.%d", i) }
+	return apart(t, n, app.limits.AddressInFlight, name, func(address string, next nethttp.HandlerFunc) int {
+		h := pkghttp.CallerAddress(addressHeader, nil, nil)(app.address.Middleware(next))
+		return do(from(h, address), "GET", "/", nil).Code
+	})
+}
+
+// apartSubjects returns the Authorization headers of n people that app, with
+// iss as its issuer, counts apart.
+func apartSubjects(t *testing.T, app *App, iss *authtest.Issuer, n int) []map[string]string {
+	t.Helper()
+	as := func(subject string) map[string]string {
+		return bearer(validToken(iss, a16Resource, map[string]any{"sub": subject}))
+	}
+	name := func(i int) string { return fmt.Sprintf("user-%d", i) }
+	subjects := apart(t, n, app.limits.SubjectInFlight, name, func(subject string, next nethttp.HandlerFunc) int {
+		return do(app.signIn.Middleware()(app.subject.Middleware(next)), "GET", "/", as(subject)).Code
+	})
+	var headers []map[string]string
+	for _, subject := range subjects {
+		headers = append(headers, as(subject))
+	}
+	return headers
+}
+
+// postJSON sends body as JSON, with its length declared.
+func postJSON(h nethttp.Handler, target, body string, header map[string]string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("POST", target, strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	for k, v := range header {
+		r.Header.Set(k, v)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+// jsonOf is a JSON string of exactly n bytes, its quotes included.
+func jsonOf(n int) string { return `"` + strings.Repeat("a", n-2) + `"` }
+
+// sizedSpec serves /v1/size, which binds a POST's body, a JSON string, and
+// answers as many bytes as the query's n says.
+func sizedSpec() interface{} {
+	c := pkghttp.Controller{}
+	return specMount(func(r *Router) {
+		r.HandleFunc("/v1/size", func(w nethttp.ResponseWriter, r *nethttp.Request) {
+			if r.Method == "POST" {
+				var body string
+				if err := c.Bind(r, &body); err != nil {
+					c.Problem(w, r, err)
+					return
+				}
+			}
+			n, _ := strconv.Atoi(r.URL.Query().Get("n"))
+			w.Header().Set("X-Sized", "yes")
+			w.Write(make([]byte, n))
+		}).Methods("GET", "POST")
+	})
+}
+
+// wantSized requires an answer of /v1/size whole.
+func wantSized(t *testing.T, w *httptest.ResponseRecorder, n int, what string) {
+	t.Helper()
+	if w.Code != 200 || w.Body.Len() != n || w.Header().Get("X-Sized") != "yes" {
+		t.Errorf("%s: status %d, %d bytes, X-Sized %q; want 200, %d and yes: %.200q",
+			what, w.Code, w.Body.Len(), w.Header().Get("X-Sized"), n, w.Body)
+	}
+}
+
+// wantLimited requires one of the four refusals, whole: the 429 of a caller over
+// its share, the 503 of a full server, the 413 of a body over the limit or the
+// 500 of an answer over it.
 func wantLimited(t *testing.T, w *httptest.ResponseRecorder, status int, what string) {
 	t.Helper()
-	code, detail := "too_many_requests", "too many requests"
-	if status == nethttp.StatusServiceUnavailable {
-		code, detail = "unavailable", "server busy"
-	}
+	want := map[int]struct{ code, detail, retryAfter string }{
+		429: {"too_many_requests", "too many requests", "1"},
+		503: {"unavailable", "server busy", "1"},
+		413: {"payload_too_large", "request body too large", ""},
+		500: {"internal", "internal server error", ""},
+	}[status]
 	expectStatus(t, w, status, what)
 	var got struct {
 		Status       int
@@ -229,14 +304,14 @@ func wantLimited(t *testing.T, w *httptest.ResponseRecorder, status int, what st
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
 		t.Fatalf("%s: body is not a problem: %q: %v", what, w.Body, err)
 	}
-	if got.Status != status || got.Code != code || got.Detail != detail {
-		t.Errorf("%s: problem %+v, want %d %s %q", what, got, status, code, detail)
+	if got.Status != status || got.Code != want.code || got.Detail != want.detail {
+		t.Errorf("%s: problem %+v, want %d %s %q", what, got, status, want.code, want.detail)
 	}
 	if ct := w.Header().Get("Content-Type"); ct != "application/problem+json" {
 		t.Errorf("%s: Content-Type = %q", what, ct)
 	}
-	if after := w.Header().Values("Retry-After"); len(after) != 1 || after[0] != "1" {
-		t.Errorf("%s: Retry-After = %q, want 1", what, after)
+	if after := strings.Join(w.Header().Values("Retry-After"), "|"); after != want.retryAfter {
+		t.Errorf("%s: Retry-After = %q, want %q", what, after, want.retryAfter)
 	}
 }
 

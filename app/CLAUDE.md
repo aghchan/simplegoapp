@@ -24,7 +24,8 @@ Startup: main.go gets host and port from `app.ListenAddr` (reads `HOST` and
    `auth.NewService` registered, the public-path dispatch that answers
    `/health` and the metadata paths itself), `connectorMatch`'s
    `isConnector`, `logged`, `isPublic`, `budget`, `limits` and the one
-   `address` limiter, which every `Handler()` shares, then runs migrations.
+   `address` and one `subject` limiter, which every `Handler()` shares, then
+   runs migrations.
 
 `Handler()` wraps `inner` in the middleware chain, plus the four page
 wrappers when `isPublic` is set, and `Run()` serves it.
@@ -129,9 +130,24 @@ and a route that wins the match before a page is never public.
   at `/files/{n:[0-9]+}`) or the probe fails one of its conditions. Each
   serves the paths it matches in place of the framework's route, the
   connector, the page or the callback, with sign-in still applied to it.
-- Middleware chain order in app.go Handler() is load-bearing (logging outside
-  recovery; CORS outside timeout) — do not reorder without reading the
-  rationale in docs/superpowers/specs/2026-07-14-api-standard-design.md §5.
+- Middleware chain order in app.go Handler() is load-bearing — do not reorder
+  without reading the rationale in
+  docs/superpowers/specs/2026-07-14-api-standard-design.md §5 and "Fit with
+  existing features" in 2026-12-25-server-limits-design.md beside it. Outermost
+  first:
+
+  | Layer | Why there |
+  |---|---|
+  | `logPathMW`, with a page or the callback | every layer reads the logged path from its own request |
+  | `BodyGrace` | outside every layer that wraps the writer: inside `statusWriter`, which does not unwrap, it does nothing |
+  | `RequestID`, `RequestLogger`, `Recover` | logging outside recovery |
+  | `CORS` | outside timeout; it answers a preflight before any limit |
+  | `CallerAddress`, the address limiter | ahead of sign-in, outside the timeout slot |
+  | the timeout slot: `TimeoutMW`, then `LimitSizes` | sizes ahead of sign-in, since a declared length costs nothing to refuse, and inside the slot's wrappers |
+  | the auth slot | |
+  | the subject limiter | it needs the verified caller |
+  | `App.inner` | |
+
   Its auth slot holds the sign-in service's middleware, or `pkghttp.Auth()`
   when none is registered. The budget is the package variable
   `timeoutBudget` (10 s), which `NewApp` reads once, before `mountPages`,
@@ -139,14 +155,17 @@ and a route that wins the match before a page is never public.
   to `auth.WebCallback`, so the two cannot disagree. The callback refuses a
   budget under 8 s and ends `SignedIn`'s context at `budget` − 2 s and
   `Failed`'s at `budget` − 1 s, so both end before the `504`. A test that
-  replaces `timeoutBudget` after `NewApp` changes neither. Its `TimeoutMW`
-  slot holds `pkghttp.TimeoutMW(this.budget)`, or, with an `app.MCP` entry,
-  `skipConnector(this.isConnector, pkghttp.TimeoutMW(this.budget))`: a
+  replaces `timeoutBudget` after `NewApp` changes neither. Its timeout
+  slot holds `pkghttp.TimeoutMW(this.budget)` with `pkghttp.LimitSizes`
+  directly inside it, whose buffer it bounds. With an `app.MCP` entry
+  `skipConnector(this.isConnector, …)` wraps the two together: a
   request the router hands the connector (`connectorMatch`: the connector's
   route matches it and `router.Match` picks that route first) goes straight
   on, since `pkg/mcp` cuts and buffers it itself with `pkghttp.Buffered`
   inside its reader place; every other request, an app route that shadows
-  the connector path under a condition included, keeps `TimeoutMW`. Under
+  the connector path under a condition included, keeps both. So the connector
+  keeps its own 256 KiB each way, and a page or the callback, which
+  `publicTimeout` sends past the slot, its own caps. Under
   `TimeoutMW` a connector answer would leave its place once buffered, so a
   client that does not read would hold memory outside the places.
   Between `CORS` and the timeout slot, in every app, are
@@ -196,7 +215,23 @@ and a route that wins the match before a page is never public.
   - `uncleanNotFound` wraps `App.inner` and answers an unclean path with
     `notFound` (the rule above). It reads only `r.URL.Path`.
 
-## The address limit (app.go)
+## The limits (app.go)
+
+A request meets the refusals in this order:
+
+1. `429` for its address, or `503` with every place held, whatever its body or
+   token.
+2. `413` for a `Content-Length` over `limit_body_bytes`, signed in or not, with
+   no token check and no subject token spent.
+3. `401`.
+4. `429` for its subject.
+
+A chunked body declares no length, so its `413` comes only when the handler
+reads past the limit, after all four. An answer over `limit_response_bytes` is
+replaced with the `500`. An `Upgrade: websocket` header lifts the 10 s cut on an
+app's own route, and none of these.
+
+### The address limit
 
 One address holds at most `limit_address_in_flight` of the app's
 `limit_in_flight` places and spends `limit_address_rate`, with
@@ -225,6 +260,24 @@ pkg/http/CLAUDE.md has the keys, the address rule and the rule for a place.
     allowance`, with `header`, the header's name, once an `App`, on the first
     counted request whose named header gave no address.
 
+### The subject limit
+
+One signed-in person holds at most `limit_subject_in_flight` places and spends
+`limit_subject_rate`, with `limit_subject_burst` at once, from whatever addresses
+they call. Over either they get the `429`.
+
+- It covers a verified caller on the app's own routes and nothing else. The
+  connector's requests pass it by (`skipConnector`); `pkg/mcp` has limits for
+  each person of its own. A page, the callback, a public path, an app without
+  `auth.NewService` and one with a `SetAuthMiddleware` hook have no verified
+  subject, so no subject limit.
+- A place is kept until the answer is written, though the limiter runs inside
+  `TimeoutMW`'s buffer: the address limiter's `Middleware` drops the last hold.
+  So an answer that its client does not read keeps both places.
+- The share is always below `limit_in_flight`, so with that key at 2 one person
+  has one place. A signed-in websocket keeps its place until its handler
+  returns, so an app with sockets raises `limit_subject_in_flight` as well.
+
 ## Tests
 
 End-to-end tests use `NewApp` with a fake `postgres.Service` and a `local.yml`
@@ -241,5 +294,9 @@ that replaces `timeoutBudget` sets it before `NewApp` and restores it in
 the process's memory limit and restores it; no test here uses `t.Parallel`.
 Limit tests (limits_test.go) build with `newLimitsApp`, whose config declares
 every `limit_*` key, and hold requests with `holdRoutes`. A test that needs
-several addresses takes them from `apartAddresses`: two fixed ones share one of
-the limiter's buckets in 1 run of 4,096.
+several addresses takes them from `apartAddresses`, and one that needs several
+signed-in people from `apartSubjects`: two fixed ones share one of the limiter's
+buckets in 1 run of 4,096. Both probe the app's limiters, so call them before
+anything is held. A body or an answer of a given size is `/v1/size`'s
+(`sizedSpec`). `BodyGrace` does nothing in a test recorder, so a test of it needs
+a real server.

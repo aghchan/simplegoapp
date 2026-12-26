@@ -1,9 +1,11 @@
 package app
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net"
 	nethttp "net/http"
@@ -21,6 +23,8 @@ import (
 	"github.com/aghchan/simplegoapp/pkg/auth/authtest"
 	pkghttp "github.com/aghchan/simplegoapp/pkg/http"
 	"github.com/aghchan/simplegoapp/pkg/logger"
+	"github.com/aghchan/simplegoapp/pkg/mcp"
+	"github.com/aghchan/simplegoapp/pkg/postgres"
 	"github.com/gorilla/websocket"
 )
 
@@ -131,13 +135,15 @@ func TestLimitsA3Full(t *testing.T) {
 		services: []interface{}{auth.NewService},
 	})
 	addresses := apartAddresses(t, app, 3)
+	// one person may hold only one of two places
+	people := apartSubjects(t, app, iss, 2)
 	h := app.Handler()
 	token := validToken(iss, a16Resource, nil)
 	third := from(h, addresses[2])
 
 	var answers []<-chan *httptest.ResponseRecorder
-	for _, address := range addresses[:2] {
-		answers = append(answers, held.hold(t, from(h, address), getRequest("/v1/hold", bearer(token))))
+	for i, address := range addresses[:2] {
+		answers = append(answers, held.hold(t, from(h, address), getRequest("/v1/hold", people[i])))
 	}
 	wantLimited(t, do(third, "GET", "/v1/ok", bearer(token)), 503, "a third address")
 	for _, answer := range answers {
@@ -191,18 +197,23 @@ func (this countingAuth) Middleware() pkghttp.Middleware {
 	}
 }
 
+// countedAuth is auth.NewService, wrapped in a countingAuth.
+func countedAuth(seen *atomic.Int32) interface{} {
+	return func(config map[string]interface{}, log logger.Logger) auth.Service {
+		return countingAuth{auth.NewService(config, log), seen}
+	}
+}
+
 func TestLimitsA6Refused(t *testing.T) {
 	held := newHoldRoutes()
 	defer held.release()
 	iss := authtest.NewIssuer(t)
 	seen := &atomic.Int32{}
 	app, _ := newLimitsApp(t, limitsOptions{
-		limits: headerNamed + "  address_in_flight: 1\n",
-		iss:    iss,
-		routes: []interface{}{held.spec()},
-		services: []interface{}{func(config map[string]interface{}, log logger.Logger) auth.Service {
-			return countingAuth{auth.NewService(config, log), seen}
-		}},
+		limits:   headerNamed + "  address_in_flight: 1\n",
+		iss:      iss,
+		routes:   []interface{}{held.spec()},
+		services: []interface{}{countedAuth(seen)},
 	})
 	h := from(app.Handler(), "10.0.0.1")
 	token := bearer(validToken(iss, a16Resource, nil))
@@ -269,6 +280,7 @@ func TestLimitsA7Kinds(t *testing.T) {
 		h     nethttp.Handler
 		held  *holdRoutes
 		token map[string]string
+		iss   *authtest.Issuer
 	}
 	build := func(t *testing.T) kinds {
 		held := newHoldRoutes()
@@ -286,7 +298,7 @@ func TestLimitsA7Kinds(t *testing.T) {
 			},
 			services: []interface{}{auth.NewService, func() *holdRoutes { return held }},
 		})
-		return kinds{app, app.Handler(), held, bearer(validToken(iss, a16Resource, nil))}
+		return kinds{app, app.Handler(), held, bearer(validToken(iss, a16Resource, nil)), iss}
 	}
 
 	for _, row := range []struct {
@@ -309,6 +321,8 @@ func TestLimitsA7Kinds(t *testing.T) {
 		srv := httptest.NewServer(k.h)
 		defer srv.Close()
 		addresses := apartAddresses(t, k.app, 3)
+		// one person may hold only one of two places
+		other := apartSubjects(t, k.app, k.iss, 2)[1]
 
 		first := mustDialFrom(t, srv, "/v1/socket", addresses[0], k.token)
 		wantLimited(t, do(from(k.h, addresses[0]), "GET", "/v1/ok", k.token), 429, "while its socket is open")
@@ -316,7 +330,7 @@ func TestLimitsA7Kinds(t *testing.T) {
 		waitServed(t, from(k.h, addresses[0]), k.token, "after its socket has closed")
 
 		first = mustDialFrom(t, srv, "/v1/socket", addresses[0], k.token)
-		mustDialFrom(t, srv, "/v1/socket", addresses[1], k.token)
+		mustDialFrom(t, srv, "/v1/socket", addresses[1], other)
 		third := from(k.h, addresses[2])
 		wantLimited(t, do(third, "GET", "/v1/ok", k.token), 503, "with both places held by sockets")
 		first.Close()
@@ -617,4 +631,438 @@ func TestLimitsC2Env(t *testing.T) {
 			}
 		})
 	}
+}
+
+// quickRefill keeps the address rate out of tests that ask until they are
+// served: a subject's refusal spends a token of its address's.
+const quickRefill = "  address_rate: 1000000\n"
+
+// holdTools serves the tool hold, which does what /v1/hold does.
+type holdTools struct{ Held *holdRoutes }
+
+func (this *holdTools) Tools() []mcp.Tool {
+	return []mcp.Tool{whoamiTool(), mcp.NewTool(
+		mcp.Spec{Name: "hold", Title: "Hold", Description: "Holds until released", ReadOnly: true},
+		func(context.Context, whoamiIn) (whoamiOut, error) {
+			this.Held.wait()
+			return whoamiOut{}, nil
+		})}
+}
+
+func mcpRequest(body string, token map[string]string) *nethttp.Request {
+	r := httptest.NewRequest("POST", "/mcp", strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Accept", "application/json, text/event-stream")
+	r.Header.Set("Authorization", token["Authorization"])
+	return r
+}
+
+func TestLimitsS1Subject(t *testing.T) {
+	build := func(t *testing.T, limits string) (*App, *holdRoutes, *authtest.Issuer) {
+		held := newHoldRoutes()
+		t.Cleanup(held.release)
+		iss := authtest.NewIssuer(t)
+		app, _ := newLimitsApp(t, limitsOptions{
+			limits:   headerNamed + limits,
+			iss:      iss,
+			routes:   []interface{}{held.spec(), MCP("/mcp", testInfo, &holdTools{})},
+			services: []interface{}{auth.NewService, func() *holdRoutes { return held }},
+		})
+		return app, held, iss
+	}
+	whoami := func(t *testing.T, h nethttp.Handler, token map[string]string, what string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, mcpRequest(whoamiCall, token))
+		expectStatus(t, w, 200, what)
+	}
+
+	t.Run("places", func(t *testing.T) {
+		app, held, iss := build(t, "  subject_in_flight: 2\n")
+		addresses := apartAddresses(t, app, 3)
+		people := apartSubjects(t, app, iss, 2)
+		h := app.Handler()
+
+		var answers []<-chan *httptest.ResponseRecorder
+		for i := 0; i < 2; i++ {
+			answers = append(answers, held.hold(t, h, mcpRequest(callBody("hold", "{}"), people[0])))
+		}
+		// so the two running calls hold neither of the person's places
+		for _, address := range addresses[:2] {
+			answers = append(answers, held.hold(t, from(h, address), getRequest("/v1/hold", people[0])))
+		}
+
+		third := from(h, addresses[2])
+		wantLimited(t, do(third, "GET", "/v1/ok", people[0]), 429, "one person from a third address")
+		expectStatus(t, do(third, "GET", "/v1/ok", people[1]), 200, "another person")
+		whoami(t, third, people[0], "a connector call of the person over the limit")
+		held.release()
+		for _, answer := range answers {
+			expectStatus(t, <-answer, 200, "a held request")
+		}
+		expectStatus(t, do(third, "GET", "/v1/ok", people[0]), 200, "the person once the requests have ended")
+	})
+
+	t.Run("rate", func(t *testing.T) {
+		app, _, iss := build(t, "  subject_burst: 2\n  subject_rate: 1\n")
+		h := from(app.Handler(), "10.0.0.1")
+		token := bearer(validToken(iss, a16Resource, nil))
+		for i := 1; i <= 3; i++ {
+			whoami(t, h, token, fmt.Sprintf("connector call %d", i))
+		}
+		for i := 1; i <= 2; i++ {
+			expectStatus(t, do(h, "GET", "/v1/ok", token), 200, fmt.Sprintf("request %d", i))
+		}
+		wantLimited(t, do(h, "GET", "/v1/ok", token), 429, "request 3, with none held")
+		whoami(t, h, token, "a connector call over the rate")
+	})
+
+	t.Run("no sign-in", func(t *testing.T) {
+		held := newHoldRoutes()
+		defer held.release()
+		app, _ := newLimitsApp(t, limitsOptions{
+			limits: headerNamed + "  subject_in_flight: 1\n  subject_burst: 1\n  subject_rate: 1\n",
+			routes: []interface{}{held.spec()},
+		})
+		h := from(app.Handler(), "10.0.0.1")
+		for i := 0; i < 3; i++ {
+			held.hold(t, h, getRequest("/v1/hold", nil))
+			expectStatus(t, do(h, "GET", "/v1/ok", nil), 200, "a request")
+		}
+	})
+}
+
+func TestLimitsS1Socket(t *testing.T) {
+	iss := authtest.NewIssuer(t)
+	app, _ := newLimitsApp(t, limitsOptions{
+		limits:   headerNamed + quickRefill + "  subject_in_flight: 1\n",
+		iss:      iss,
+		routes:   []interface{}{"/v1/socket", &controller.SocketController{}},
+		services: []interface{}{auth.NewService},
+	})
+	srv := httptest.NewServer(app.Handler())
+	defer srv.Close()
+	token := bearer(validToken(iss, a16Resource, nil))
+
+	conn := mustDialFrom(t, srv, "/v1/socket", "10.0.0.1", token)
+	if other, res, err := dialFrom(srv, "/v1/socket", "10.0.0.2", token); err == nil {
+		other.Close()
+		t.Fatal("a second socket opened beside the first")
+	} else if res == nil || res.StatusCode != 429 {
+		t.Fatalf("a second socket: %v, answer %v; want the 429", err, res)
+	}
+	conn.Close()
+	if !waitFor(time.Second, func() bool {
+		next, _, err := dialFrom(srv, "/v1/socket", "10.0.0.1", token)
+		if err == nil {
+			next.Close()
+		}
+		return err == nil
+	}) {
+		t.Fatal("still refused 1 s after the socket had closed")
+	}
+}
+
+func TestLimitsS1CallerKey(t *testing.T) {
+	iss := authtest.NewIssuer(t)
+	held := newHoldRoutes()
+	app, _ := newLimitsApp(t, limitsOptions{
+		limits:   headerNamed,
+		iss:      iss,
+		routes:   []interface{}{held.spec(), MCP("/mcp", testInfo, &whoamiTools{})},
+		services: []interface{}{auth.NewService},
+	})
+	type seen struct {
+		key     string
+		named   bool
+		subject string
+	}
+	var got seen
+	inner := app.inner
+	app.inner = nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+		got.key, got.named = pkghttp.CallerKey(r.Context())
+		id, _ := auth.FromContext(r.Context())
+		got.subject = id.Subject
+		inner.ServeHTTP(w, r)
+	})
+	h := from(app.Handler(), "10.0.0.1")
+	token := validToken(iss, a16Resource, nil)
+
+	for _, row := range []struct {
+		name string
+		send func() *httptest.ResponseRecorder
+		want seen
+	}{
+		{"a signed-in route", func() *httptest.ResponseRecorder { return do(h, "GET", "/v1/ok", bearer(token)) }, seen{"10.0.0.1", true, "user-1"}},
+		{"GET /health", func() *httptest.ResponseRecorder { return do(h, "GET", "/health", nil) }, seen{}},
+		{"a connector call", func() *httptest.ResponseRecorder { return mcpPost(h, "/mcp", whoamiCall, token) }, seen{subject: "user-1"}},
+	} {
+		got = seen{key: "never reached"}
+		expectStatus(t, row.send(), 200, row.name)
+		if got != row.want {
+			t.Errorf("%s: the inner handler saw %+v, want %+v", row.name, got, row.want)
+		}
+	}
+}
+
+func TestLimitsA2SignedIn(t *testing.T) {
+	setBudget(t, 100*time.Millisecond)
+	held := newHoldRoutes()
+	defer held.release()
+	iss := authtest.NewIssuer(t)
+	app, _ := newLimitsApp(t, limitsOptions{
+		limits: headerNamed + quickRefill + "  address_in_flight: 1\n  subject_in_flight: 1\n",
+		iss:    iss,
+		routes: []interface{}{held.spec(), specMount(func(r *Router) {
+			r.HandleFunc("/v1/panic", func(nethttp.ResponseWriter, *nethttp.Request) { panic("boom") })
+			r.HandleFunc("/v1/abort", func(nethttp.ResponseWriter, *nethttp.Request) { panic(nethttp.ErrAbortHandler) })
+		})},
+		services: []interface{}{auth.NewService},
+	})
+	addresses := apartAddresses(t, app, 2)
+	people := apartSubjects(t, app, iss, 2)
+	h := app.Handler()
+	first, second := from(h, addresses[0]), from(h, addresses[1])
+
+	answer := held.hold(t, first, getRequest("/v1/hold", people[0]))
+	wantProblem(t, <-answer, 504, "request timed out", "the held request")
+	for i := 0; i < 3; i++ {
+		wantLimited(t, do(second, "GET", "/v1/ok", people[0]), 429, "the same person from another address")
+		wantLimited(t, do(first, "GET", "/v1/ok", people[1]), 429, "another person from the same address")
+		expectStatus(t, do(second, "GET", "/v1/ok", people[1]), 200, "another person from another address")
+	}
+	held.release()
+	waitServed(t, first, people[0], "the same person once the handler has returned")
+
+	for i := 1; i <= 3; i++ {
+		expectStatus(t, do(first, "GET", "/v1/panic", people[0]), 500, fmt.Sprintf("panic %d", i))
+	}
+	expectStatus(t, do(first, "GET", "/v1/ok", people[0]), 200, "after three panics")
+	for i := 1; i <= 3; i++ {
+		if got := panicOf(func() { do(first, "GET", "/v1/abort", people[0]) }); got != nethttp.ErrAbortHandler {
+			t.Fatalf("abort %d: panic %v, want http.ErrAbortHandler", i, got)
+		}
+	}
+	expectStatus(t, do(first, "GET", "/v1/ok", people[0]), 200, "after three aborts")
+}
+
+func TestLimitsB1App(t *testing.T) {
+	const limit = 16384
+	t.Run("order", func(t *testing.T) {
+		iss := authtest.NewIssuer(t)
+		seen := &atomic.Int32{}
+		app, _ := newLimitsApp(t, limitsOptions{
+			iss: iss,
+			routes: []interface{}{
+				sizedSpec(),
+				MCP("/mcp", testInfo, &whoamiTools{}),
+				Page("/invite/{code}", &invitePage{}),
+			},
+			services: []interface{}{countedAuth(seen)},
+		})
+		h := app.Handler()
+
+		wantLimited(t, postJSON(h, "/v1/size", jsonOf(limit+1), nil), 413, "a signed-out body over the limit")
+		if n := seen.Load(); n != 0 {
+			t.Errorf("the auth layer saw %d requests, want none", n)
+		}
+		expectStatus(t, postJSON(h, "/v1/size", jsonOf(limit), nil), 401, "a signed-out body at the limit")
+
+		call := mcpPost(h, "/mcp", whoamiCall+strings.Repeat(" ", 200<<10), validToken(iss, a16Resource, nil))
+		expectStatus(t, call, 200, "a 200 KiB connector call")
+		if result := decodeToolResult(t, call); result.IsError || !strings.Contains(result.Text, "user-1") {
+			t.Errorf("the connector call answered %+v", result)
+		}
+		form := "a=" + strings.Repeat("b", 64<<10-2)
+		expectStatus(t, postPage(h, formType, strings.NewReader(form)), 200, "a 64 KiB page form")
+	})
+
+	t.Run("spends no subject token", func(t *testing.T) {
+		iss := authtest.NewIssuer(t)
+		app, _ := newLimitsApp(t, limitsOptions{
+			limits:   "  subject_burst: 1\n  subject_rate: 1\n",
+			iss:      iss,
+			routes:   []interface{}{sizedSpec()},
+			services: []interface{}{auth.NewService},
+		})
+		h, token := app.Handler(), bearer(validToken(iss, a16Resource, nil))
+		wantLimited(t, postJSON(h, "/v1/size", jsonOf(limit+1), token), 413, "a signed-in body over the limit")
+		wantSized(t, postJSON(h, "/v1/size?n=5", jsonOf(limit), token), 5, "the same person's next request")
+		wantLimited(t, postJSON(h, "/v1/size", jsonOf(limit), token), 429, "the one after it")
+	})
+
+	t.Run("address over its rate", func(t *testing.T) {
+		app, _ := newLimitsApp(t, limitsOptions{
+			limits: headerNamed + "  address_burst: 1\n  address_rate: 1\n",
+			routes: []interface{}{sizedSpec()},
+		})
+		h := from(app.Handler(), "10.0.0.1")
+		wantSized(t, do(h, "GET", "/v1/size?n=5", nil), 5, "the first request")
+		wantLimited(t, postJSON(h, "/v1/size", jsonOf(limit+1), nil), 429, "a body over the limit")
+	})
+
+	t.Run("address over its places", func(t *testing.T) {
+		held := newHoldRoutes()
+		defer held.release()
+		app, _ := newLimitsApp(t, limitsOptions{
+			limits: headerNamed + "  address_in_flight: 1\n",
+			routes: []interface{}{held.spec(), sizedSpec()},
+		})
+		h := from(app.Handler(), "10.0.0.1")
+		held.hold(t, h, getRequest("/v1/hold", nil))
+		wantLimited(t, postJSON(h, "/v1/size", jsonOf(limit+1), nil), 429, "a body over the limit")
+	})
+}
+
+func TestLimitsB3App(t *testing.T) {
+	app, _ := newLimitsApp(t, limitsOptions{
+		limits: headerNamed + "  body_bytes: 100\n",
+		routes: []interface{}{"/v1/socket", &controller.SocketController{}},
+	})
+	srv := httptest.NewServer(app.Handler())
+	defer srv.Close()
+	conn := mustDialFrom(t, srv, "/v1/socket", "10.0.0.1", nil)
+	conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+
+	send := func(n int) error {
+		if err := conn.WriteMessage(websocket.TextMessage, []byte(strings.Repeat("a", n))); err != nil {
+			t.Fatalf("sending %d bytes: %v", n, err)
+		}
+		_, _, err := conn.ReadMessage()
+		return err
+	}
+	if err := send(100); err != nil {
+		t.Fatalf("a message of 100 bytes got no answer: %v", err)
+	}
+	if err := send(101); !websocket.IsCloseError(err, websocket.CloseMessageTooBig) {
+		t.Errorf("a message of 101 bytes: %v, want close 1009", err)
+	}
+}
+
+func TestLimitsB5App(t *testing.T) {
+	held := newHoldRoutes()
+	defer held.release()
+	app, log := newLimitsApp(t, limitsOptions{
+		limits: headerNamed + "  address_in_flight: 1\n  body_bytes: 100\n  response_bytes: 1000\n",
+		routes: []interface{}{held.spec(), sizedSpec()},
+	})
+	h := from(app.Handler(), "10.0.0.1")
+	upgrade := map[string]string{"Upgrade": "websocket"}
+
+	wantSized(t, postJSON(h, "/v1/size?n=1000", jsonOf(100), upgrade), 1000, "a body and an answer at their limits")
+	wantLimited(t, postJSON(h, "/v1/size", jsonOf(101), upgrade), 413, "a body over the limit")
+	w := do(h, "GET", "/v1/size?n=1001", upgrade)
+	wantLimited(t, w, 500, "an answer over the limit")
+	if got := w.Header().Get("X-Sized"); got != "" {
+		t.Errorf("the refused answer kept the handler's header: %q", got)
+	}
+	if n := len(log.find("response too large")); n != 1 {
+		t.Errorf("%d response too large lines, want 1:\n%s", n, log.text())
+	}
+	held.hold(t, h, getRequest("/v1/hold", upgrade))
+	wantLimited(t, do(h, "GET", "/v1/size", upgrade), 429, "a request over its address's places")
+}
+
+func TestLimitsN3App(t *testing.T) {
+	app, _ := newLimitsApp(t, limitsOptions{
+		iss:      authtest.NewIssuer(t),
+		routes:   []interface{}{sizedSpec()},
+		services: []interface{}{auth.NewService},
+	})
+	srv := httptest.NewServer(app.Handler())
+	defer srv.Close()
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	conn.SetDeadline(time.Now().Add(time.Second))
+	if _, err := io.WriteString(conn, "POST /v1/size HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(conn)
+	res, err := nethttp.ReadResponse(reader, nil)
+	if err != nil {
+		t.Fatalf("no answer within 1 s: %v", err)
+	}
+	if _, err := io.Copy(io.Discard, res.Body); err != nil || res.StatusCode != 401 {
+		t.Errorf("status %d, body error %v; want a whole 401", res.StatusCode, err)
+	}
+	if b, err := reader.ReadByte(); err != io.EOF {
+		t.Errorf("read %q, error %v; want the connection closed within 1 s", b, err)
+	}
+}
+
+func TestLimitsP1Defaults(t *testing.T) {
+	defaults := pkghttp.Limits{
+		Connections:     128,
+		HeaderBytes:     16384,
+		HeaderSeconds:   5,
+		IdleSeconds:     120,
+		BodyBytes:       16384,
+		ResponseBytes:   1048576,
+		InFlight:        20,
+		AddressInFlight: 8,
+		AddressRate:     20,
+		AddressBurst:    100,
+		SubjectInFlight: 8,
+		SubjectRate:     10,
+		SubjectBurst:    40,
+		ShutdownSeconds: 20,
+	}
+	held := newHoldRoutes()
+	defer held.release()
+	iss := authtest.NewIssuer(t)
+	app, log := newPagesApp(t, iss, nil, []interface{}{held.spec(), sizedSpec()}, auth.NewService)
+	bare := NewApp("localhost", 8080, nil, []interface{}{func() postgres.Service { return fakePostgres{} }}, nil).(*App)
+	for name, got := range map[string]pkghttp.Limits{"no limit key": app.limits, "no config struct": bare.limits} {
+		if got != defaults {
+			t.Errorf("%s: limits %+v, want %+v", name, got, defaults)
+		}
+	}
+
+	people := apartSubjects(t, app, iss, 3)
+	// no header is named, so an address is the connection's
+	remote := func(h nethttp.Handler, address string) nethttp.Handler {
+		return nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+			r.RemoteAddr = address + ":1234"
+			h.ServeHTTP(w, r)
+		})
+	}
+	h := app.Handler()
+	first := remote(h, "10.0.0.1")
+	wantSized(t, postJSON(first, "/v1/size?n=5", jsonOf(16384), people[0]), 5, "a body of 16,384 bytes")
+	wantLimited(t, postJSON(first, "/v1/size", jsonOf(16385), people[0]), 413, "a body of 16,385 bytes")
+	wantSized(t, do(first, "GET", "/v1/size?n=1048576", people[0]), 1048576, "an answer of 1,048,576 bytes")
+	wantLimited(t, do(first, "GET", "/v1/size?n=1048577", people[0]), 500, "an answer of 1,048,577 bytes")
+	if n := len(log.find("response too large")); n != 1 {
+		t.Errorf("%d response too large lines, want 1", n)
+	}
+
+	name := func(i int) string { return fmt.Sprintf("10.0.0.%d", i) }
+	addresses := apart(t, 3, app.limits.AddressInFlight, name, func(address string, next nethttp.HandlerFunc) int {
+		counted := pkghttp.CallerAddress("", nil, nil)(app.address.Middleware(next))
+		return do(remote(counted, address), "GET", "/", nil).Code
+	})
+	hold := func(person, address, n int) {
+		t.Helper()
+		for ; n > 0; n-- {
+			held.hold(t, remote(h, addresses[address]), getRequest("/v1/hold", people[person]))
+		}
+	}
+	ask := func(person, address int) *httptest.ResponseRecorder {
+		return do(remote(h, addresses[address]), "GET", "/v1/ok", people[person])
+	}
+
+	hold(0, 0, 4)
+	hold(0, 1, 4)
+	wantLimited(t, ask(0, 1), 429, "the 9th request of one person over two addresses")
+	expectStatus(t, ask(1, 1), 200, "another person from the same address")
+	hold(1, 0, 4)
+	wantLimited(t, ask(2, 0), 429, "the 9th request of one address")
+	expectStatus(t, ask(2, 2), 200, "the same person from another address")
+	hold(1, 1, 4)
+	hold(2, 2, 4)
+	wantLimited(t, ask(2, 2), 503, "the 21st request over three addresses")
 }

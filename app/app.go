@@ -47,8 +47,10 @@ type App struct {
 	isPublic func(*http.Request) bool
 	budget   time.Duration
 	limits   pkghttp.Limits
-	// address is made once, so every Handler() counts in the same places.
+	// address and subject are made once, so every Handler() counts in the same
+	// places.
 	address *pkghttp.Limiter
+	subject *pkghttp.Limiter
 	// absent lets one line an App say that callers have no address of their own.
 	absent sync.Once
 }
@@ -125,6 +127,7 @@ func NewApp(
 		budget:      budget,
 		limits:      limits,
 		address:     addressLimiter(limits, nil),
+		subject:     subjectLimiter(limits),
 	}
 
 	app.runMigrations(models)
@@ -142,6 +145,13 @@ func (this *App) runMigrations(models []interface{}) {
 // With a connector, the timeout slot lets the connector's requests past
 // TimeoutMW, since pkg/mcp cuts them itself.
 //
+// BodyGrace is outside every layer that wraps the writer. The size limits are
+// part of the timeout slot, so whatever passes the slot by, the connector, a
+// page or the callback, keeps the caps of its own; being ahead of the auth
+// slot, they refuse a declared length with no token check. The subject limit
+// needs the caller the auth slot verified, and the connector's requests pass
+// it by.
+//
 // The address limit is ahead of the auth slot, so a refused request costs no
 // token check, and outside the timeout slot, so a request holds its place while
 // its answer is written.
@@ -157,9 +167,13 @@ func (this *App) Handler() http.Handler {
 	if this.signIn != nil {
 		authMW = this.signIn.Middleware()
 	}
-	timeout := pkghttp.TimeoutMW(this.budget)
+	sizes := pkghttp.LimitSizes(this.limits.BodyBytes, this.limits.ResponseBytes, this.logger)
+	cut := pkghttp.TimeoutMW(this.budget)
+	timeout := func(next http.Handler) http.Handler { return cut(sizes(next)) }
+	subject := this.subject.Middleware
 	if this.isConnector != nil {
 		timeout = skipConnector(this.isConnector, timeout)
+		subject = skipConnector(this.isConnector, subject)
 	}
 	inner := this.inner
 	if this.isPublic != nil {
@@ -170,6 +184,7 @@ func (this *App) Handler() http.Handler {
 
 	chain := pkghttp.Chain(
 		inner,
+		pkghttp.BodyGrace,
 		pkghttp.RequestID,
 		pkghttp.RequestLogger(this.logger),
 		pkghttp.Recover(this.logger),
@@ -178,6 +193,7 @@ func (this *App) Handler() http.Handler {
 		this.address.Middleware,
 		timeout,
 		authMW,
+		subject,
 	)
 	if this.isPublic != nil {
 		chain = logPathMW(this.logged)(chain)
@@ -193,6 +209,17 @@ func addressLimiter(limits pkghttp.Limits, light func(*http.Request) bool) *pkgh
 		return key
 	}
 	return pkghttp.NewLimiter(limits.InFlight, limits.AddressInFlight, limits.AddressRate, limits.AddressBurst, key, light)
+}
+
+// subjectLimiter counts requests by the person the auth slot verified, whatever
+// address they come from. A request with no verified person is not limited. The
+// bound over everyone is the address limiter's.
+func subjectLimiter(limits pkghttp.Limits) *pkghttp.Limiter {
+	key := func(r *http.Request) string {
+		id, _ := auth.FromContext(r.Context())
+		return id.Subject
+	}
+	return pkghttp.NewLimiter(0, limits.SubjectInFlight, limits.SubjectRate, limits.SubjectBurst, key, nil)
 }
 
 // notCounted reports the requests no address answers for: GET /health exactly,
@@ -216,16 +243,16 @@ func (this *App) addressAbsent() {
 }
 
 // skipConnector sends a request for which isConnector is true straight to
-// the next handler, and every other request through timeout.
-func skipConnector(isConnector func(*http.Request) bool, timeout pkghttp.Middleware) pkghttp.Middleware {
+// the next handler, and every other request through layer.
+func skipConnector(isConnector func(*http.Request) bool, layer pkghttp.Middleware) pkghttp.Middleware {
 	return func(next http.Handler) http.Handler {
-		cut := timeout(next)
+		layered := layer(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if isConnector(r) {
 				next.ServeHTTP(w, r)
 				return
 			}
-			cut.ServeHTTP(w, r)
+			layered.ServeHTTP(w, r)
 		})
 	}
 }
