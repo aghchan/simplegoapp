@@ -1,9 +1,13 @@
 package auth
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
+
+	pkghttp "github.com/aghchan/simplegoapp/pkg/http"
 )
 
 const maxAllowed = 100
@@ -51,4 +55,35 @@ func usableAddress(s string) bool {
 		}
 	}
 	return true
+}
+
+// notNamed is why the account WorkOS describes with email and verified, raw
+// JSON values, is not on allowed: "no email", "not verified" or "not on the
+// list"; "" when it is on it.
+func notNamed(allowed []string, email, verified json.RawMessage) (reason string) {
+	var address string
+	if json.Unmarshal(email, &address) != nil || !usableAddress(address) {
+		return "no email"
+	}
+	if string(verified) != "true" {
+		return "not verified"
+	}
+	if _, ok := slices.BinarySearch(allowed, strings.ToLower(address)); !ok {
+		return "not on the list"
+	}
+	return ""
+}
+
+// named reports whether the app serves the account; with no list it serves
+// any. It logs a refusal, with ctx's request id.
+func (this *service) named(ctx context.Context, email, verified json.RawMessage) bool {
+	if this.allowed == nil {
+		return true
+	}
+	reason := notNamed(this.allowed, email, verified)
+	if reason == "" {
+		return true
+	}
+	this.logger.Info("auth: sign-in refused", "reason", reason, "request_id", ctx.Value(pkghttp.RequestIDKey))
+	return false
 }

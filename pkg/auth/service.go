@@ -22,6 +22,9 @@ var ErrInvalidToken = errors.New("auth: invalid token")
 // ErrUnavailable is returned when the key set cannot be had to decide.
 var ErrUnavailable = errors.New("auth: sign-in service unavailable")
 
+// ErrNotAllowed is returned for a valid token whose account is not on the app's list.
+var ErrNotAllowed = errors.New("auth: account not allowed")
+
 // Identity is the verified caller.
 type Identity struct {
 	Subject string // the token's sub
@@ -36,7 +39,7 @@ type ResourceMetadata struct {
 
 type Service interface {
 	// Verify checks a bearer token and returns who it names. It returns
-	// ErrInvalidToken or ErrUnavailable on failure.
+	// ErrInvalidToken, ErrNotAllowed or ErrUnavailable on failure.
 	Verify(ctx context.Context, token string) (Identity, error)
 	// Middleware guards every route except the public ones.
 	Middleware() pkghttp.Middleware
