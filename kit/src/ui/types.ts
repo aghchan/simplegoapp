@@ -6,3 +6,6 @@ export type Value = { value: string; onChange: (value: string) => void };
 export type Busy = { busy?: false } | { busy: true; busyLabel: string };
 export type IconNode = [tag: string, attributes: Record<string, string>][];
 export type IconProps = { size?: 16 | 20 | 24; tone?: 'text' | 'muted' | 'primary' | 'danger'; label?: string };
+export type IconName =
+  | 'add' | 'close' | 'back' | 'chevronDown' | 'chevronRight' | 'more' | 'edit' | 'delete' | 'check'
+  | 'grip' | 'moveUp' | 'moveDown' | 'calendar' | 'clock' | 'error' | 'external';

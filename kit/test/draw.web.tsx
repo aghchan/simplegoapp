@@ -20,6 +20,12 @@ function value(text: string): string | number | undefined {
   return `#${channels.map((c) => c.toString(16).padStart(2, '0')).join('')}`.toUpperCase();
 }
 
+function readStyle(drawn: HTMLElement, name: string): string | number | undefined {
+  const property = names[name] ?? name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+
+  return value(drawn.style.getPropertyValue(property) || getComputedStyle(drawn).getPropertyValue(property));
+}
+
 export async function draw(element: ReactElement): Promise<Drawn> {
   const result = render(element);
   await act(async () => {});
@@ -34,11 +40,18 @@ export async function draw(element: ReactElement): Promise<Drawn> {
   return {
     count: (id) => all(id).length,
     text: (id, index = 0) => node(id, index).textContent ?? '',
-    style: (id, name, index = 0) => {
-      const property = names[name] ?? name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+    style: (id, name, index = 0) => readStyle(node(id, index), name),
+    contentStyle: (id, name, index = 0) => readStyle(node(id, index).firstElementChild as HTMLElement, name),
+    semantics: (id, index = 0) => {
       const drawn = node(id, index);
+      const level = drawn.getAttribute('aria-level');
 
-      return value(drawn.style.getPropertyValue(property) || getComputedStyle(drawn).getPropertyValue(property));
+      return {
+        role: drawn.getAttribute('role') ?? undefined,
+        name: drawn.getAttribute('aria-label') ?? undefined,
+        level: level === null ? undefined : Number(level),
+        hidden: drawn.closest('[aria-hidden="true"]') !== null,
+      };
     },
     press: async (id, index = 0) => {
       await act(async () => {

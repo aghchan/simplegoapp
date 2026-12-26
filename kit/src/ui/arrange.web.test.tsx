@@ -1,0 +1,64 @@
+import { act, screen } from '@testing-library/react';
+import { Pressable } from 'react-native';
+
+import { setDevice } from '../../test/device';
+import { draw } from '../../test/draw';
+import { Columns, Text, tokens } from '.';
+
+const board = <Columns label="Days"><Text>One</Text><Pressable testID="inside" /></Columns>;
+
+/** jsdom does not know how focus came, so a test says it */
+function focus(element: HTMLElement, fromKeyboard: boolean): Promise<void> {
+  jest.spyOn(element, 'matches').mockImplementation((selector) => selector === ':focus-visible' && fromKeyboard);
+
+  return act(async () => element.focus());
+}
+
+test('C12 the region', async () => {
+  setDevice({ width: 1000 });
+  const drawn = await draw(board);
+  const region = screen.getByRole('region', { name: 'Days' });
+  const ring = () => ['outlineWidth', 'outlineStyle', 'outlineColor', 'outlineOffset'].map((name) => drawn.style('Columns', name));
+
+  expect(region).toBe(screen.getByTestId('Columns'));
+  expect(region.tabIndex).toBe(0);
+  expect(getComputedStyle(region).overflowX).toBe('auto');
+  expect(drawn.style('Columns', 'outlineWidth')).toBe(0);
+
+  await focus(region, true);
+  expect(document.activeElement).toBe(region);
+  expect(ring()).toEqual([2, 'solid', tokens.light.color.focus, -2]);
+
+  await act(async () => region.blur());
+  expect(drawn.style('Columns', 'outlineWidth')).toBe(0);
+});
+
+test('C12 the region: no ring when a pointer focused it', async () => {
+  setDevice({ width: 1000 });
+  const drawn = await draw(board);
+
+  await focus(screen.getByRole('region'), false);
+
+  expect(document.activeElement).toBe(screen.getByRole('region'));
+  expect(drawn.style('Columns', 'outlineWidth')).toBe(0);
+});
+
+test('C12 the region: no ring for the focus of a control inside it', async () => {
+  setDevice({ width: 1000 });
+  const drawn = await draw(board);
+
+  await focus(screen.getByTestId('inside'), true);
+
+  expect(document.activeElement).toBe(screen.getByTestId('inside'));
+  expect(drawn.style('Columns', 'outlineWidth')).toBe(0);
+});
+
+test('C12 narrow columns: no region, no Tab stop and no sideways scroll', async () => {
+  setDevice({ width: 500 });
+  await draw(board);
+  const columns = screen.getByTestId('Columns');
+
+  expect(screen.queryByRole('region')).toBeNull();
+  expect(columns.hasAttribute('tabindex')).toBe(false);
+  expect(getComputedStyle(columns).overflowX).not.toMatch(/auto|scroll/);
+});
