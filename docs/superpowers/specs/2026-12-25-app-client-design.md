@@ -4,7 +4,7 @@
 - Status: approved 2026-12-26
 - From: the unapproved draft "App standard and Expo starter" (`docs/superpowers/specs/2026-12-03-app-standard-and-expo-starter-design.md` on branch `claude/sleepy-babbage-yagb39-expo-design`, commit ba7f382), the client half of its delivery parts 3 to 5, split off on 2026-12-25; session https://claude.ai/code/session_012U8BKMDCPmZpReTXvAzVWm
 
-Paths are this repository at 3080fcd unless a line says otherwise. Three documents are cited by short name:
+Paths are this repository at adc1050 unless a line says otherwise. Three documents are cited by short name:
 
 - "The sessions design": docs/superpowers/specs/2026-12-25-app-sessions-design.md, approved.
 - "The UI standard": docs/superpowers/specs/2026-12-25-ui-standard-design.md, approved, on `main` at 284182b.
@@ -74,7 +74,7 @@ Anti-goals:
 
 | Thing | Change, and what its existing users see |
 |---|---|
-| `kit/` (the UI standard, **The package**; not built at 3080fcd) | Gains `src/client/`, `src/screens/`, `metro.js`, `e2e.js` with `e2e.d.ts`, `app-check.ts`, `move-sdk.mjs` and `fixture/`, their `exports` rows, seven peers and two `dependencies` ("Infrastructure and dependencies"), where that design had no `dependencies`. `tsconfig.json` and jest's `testMatch` go on covering the kit's own `src` and `test`; the type-check adds `app-check.ts` and `e2e.js`; `eslint.config.js` ignores `fixture/` and covers the new files beside it. |
+| `kit/` (the UI standard, **The package**; not built at adc1050) | Gains `src/client/`, `src/screens/`, `metro.js`, `e2e.js` with `e2e.d.ts`, `app-check.ts`, `move-sdk.mjs` and `fixture/`, their `exports` rows, seven peers and two `dependencies` ("Infrastructure and dependencies"), where that design had no `dependencies`. `tsconfig.json` and jest's `testMatch` go on covering the kit's own `src` and `test`; the type-check adds `app-check.ts` and `e2e.js`; `eslint.config.js` ignores `fixture/` and covers the new files beside it. |
 | `ConfirmDialog` (the UI standard) | The `ui` part's one change: **`ConfirmDialog`**. A caller whose message never changes sees nothing new. |
 | `kit/CLAUDE.md`; new `kit/src/client/CLAUDE.md` and `kit/fixture/CLAUDE.md` | **The guides**. |
 | `kit/eslint.js` (the UI standard, **`uiRules`**) | **The screen block's imports**: `AppState` may be imported from `react-native`. No screen that passed lint fails it. |
@@ -82,17 +82,17 @@ Anti-goals:
 | UI5 (the UI standard) | **UI5**: the kit may have `dependencies`, and one more peer is outside Expo Go's list. |
 | `check-kit` and the `kit` job (the UI standard) | `check-kit` gains the line of **CI**; the job does not change. |
 | `pnpm-workspace.yaml`, `pnpm-lock.yaml`, `.gitignore` (the first two are the UI standard's) | The workspace gains `kit/fixture` and the peer override of **Client types**; `.gitignore` gains `kit/fixture/dist/`, `kit/fixture/dist-ios/`, `.expo/`, `expo-env.d.ts` and Playwright's report and result directories. The root `package.json` does not change. |
-| .github/workflows/ci.yml:8-30 | Gains the `e2e` job. `verify` and `plugin` are untouched. |
-| main.go:44-86, config.yml, .basetobase/ci/local.yml | **The server's entries**. Today every route here is public, because no sign-in is registered (docs/BEST_PRACTICES.md:296-301). Afterwards `/hello`, `/v1/socket` and the sample orders need a signed-in caller. |
+| .github/workflows/ci.yml:8-44 | Gains the `e2e` job. `verify` and `plugin` are untouched. |
+| main.go:44-86, config.yml, .basetobase/ci/local.yml | **The server's entries**. Today every route here is public, because no sign-in is registered (docs/BEST_PRACTICES.md:314-315). Afterwards `/hello`, `/v1/socket` and the sample orders need a signed-in caller. |
 | README.md:5, .basetobase/patrol/mainline.md:3-5, .basetobase/CLAUDE.md; .github/workflows/basetobase-agent.yml:78 | **The other starters**: who else starts this server, and what each gets. The workflow file does not change. |
-| pkg/auth/websignin.go:99-107 (`isClick`), pkg/auth/CLAUDE.md:209-215, TestW23BeginOrigin (pkg/auth/websignin_test.go:180-232) and the sessions design's S2 | **`isClick`**: a missing `Sec-Fetch-User` no longer refuses a sign-in. Pages' `BeginWebSignIn` gains sign-in in Safari by it. |
+| pkg/auth/websignin.go:116-124 (`isClick`; its callers are :61 there and pkg/auth/sessionroutes.go:42), pkg/auth/CLAUDE.md:212-219, TestW23BeginOrigin (pkg/auth/websignin_test.go:180-232) and the sessions design's S2 | **`isClick`**: a missing `Sec-Fetch-User` no longer refuses a sign-in. Pages' `BeginWebSignIn` gains sign-in in Safari by it. |
 | `FailNotAllowed` (docs/superpowers/specs/2026-12-26-named-people-design.md, "the named-people design", approved, on `main` at 231ed53: **The sign-in check** and **The phone**; not built) | Its ask of this design is taken: `not_allowed` is in `SignInError` and has its message in **Shared screens**. Until that design is built no server sends it. |
-| domain/orders (domain/orders/service.go:31-43) | Unchanged: an in-memory store. Every signed-in caller sees the same sample orders, where today everyone does. That is against the ownership rule (CLAUDE.md:45-47) and is kept on purpose (delegated: no ownership change here); `NewService`'s comment, domain/CLAUDE.md and docs/BEST_PRACTICES.md §10 each gain one line saying that a real app checks `Identity.Subject` on each record and that this store is not a shape to copy. |
+| domain/orders (domain/orders/service.go:31-43) | Unchanged: an in-memory store. Every signed-in caller sees the same sample orders, where today everyone does. That is against the ownership rule (CLAUDE.md:50-52) and is kept on purpose (delegated: no ownership change here); `NewService`'s comment, domain/CLAUDE.md and docs/BEST_PRACTICES.md §10 each gain one line saying that a real app checks `Identity.Subject` on each record and that this store is not a shape to copy. |
 | main_test.go:19-28, :61-72, :111-141 | G1 and G2. |
 | app/memlimit_test.go:15-33 (`startProduction` of TestD6MemoryLimit) | It appends an `auth` section to a copy of config.yml, which YAML refuses once the file has its own. In §1 it first takes the file's own section out of that copy; its `productionAuth` and its rows stay (a throwaway run of 2026-12-26: three rows fail without this, all pass with it). |
 | `api/v1/openapi.yml`, `make api`, `make check-api` | Unchanged. The client types are made by the package script of **Client types**, so `verify` still needs no Node. |
 | plugins/standard/skills/system-design/lenses/: corduroy.md:1-20 (19 non-empty lines), kt-22.md:1-20 (19), summit-six.md:1-18 (17) | **The lens blocks**. `plugin.json` takes the next minor version at merge and `versionFloor` (plugins/standard/standard_test.go:35) rises to the version `main` then holds. |
-| CLAUDE.md:17-29, REVIEW.md:28 | "The three golden flows" becomes "The four golden flows" in both, since REVIEW.md quotes the heading, and gains "New screen". |
+| CLAUDE.md:17-30, REVIEW.md:28 | "The three golden flows" becomes "The four golden flows" in both, since REVIEW.md quotes the heading, and gains "New screen". |
 | pkg/http/middleware.go:320-339 (`CORS`) | None: the browser sees one origin in production and in development, and a phone app is not bound by CORS. |
 | `basetobase/` | None. It has its own TypeScript, tests and look, and stays outside this standard (owner, 2026-12-03). Its e2e harness drives a Worker under `wrangler dev`, not this server (basetobase/e2e/global-setup.ts:14-20, basetobase/e2e/CLAUDE.md:5), so nothing of it is reused. |
 | recruiter | None: it has no client (`git ls-files` at e1bd8d8 lists no `package.json` and no TypeScript file) and registers no new entry (its routes, main.go:30-38 there, hold one `app.Spec`). |
@@ -150,7 +150,7 @@ Anti-goals:
 
 UX-5, UX-6 and QLT-7 are about the order screens and orders ownership, which are out of scope.
 
-**Duplication, named.** The kit's reserved-path patterns repeat `app.ReservedPaths` in a JSON file that G3 holds equal. Two types are written by hand: `Problem` repeats api/v1/openapi.yml:61-70, because the kit is built without an app's generated types, and `SignInError` repeats the server's reasons (pkg/auth/websignin.go:25-31, the sessions design's `restart` and `invalid_request`, and the named-people design's `not_allowed`), where an unknown one reads as `unavailable`. Nothing else here exists elsewhere in the repository: it holds no Expo code (`git ls-files` at 3080fcd).
+**Duplication, named.** The kit's reserved-path patterns repeat `app.ReservedPaths` in a JSON file that G3 holds equal. Two types are written by hand: `Problem` repeats api/v1/openapi.yml:61-70, because the kit is built without an app's generated types, and `SignInError` repeats the server's reasons (pkg/auth/websignin.go:26-32, the sessions design's `restart` and `invalid_request`, and the named-people design's `not_allowed`), where an unknown one reads as `unavailable`. Nothing else here exists elsewhere in the repository: it holds no Expo code (`git ls-files` at 3080fcd).
 
 ## API contract
 
@@ -241,7 +241,7 @@ Is: the Value column. Inputs, Does, Fails, Bounds and Sources: None, because the
 - Fails: it rejects with an `ApiError` and never retries (K2, K6):
   - `timeout`: the request limit passed;
   - `ended`: the session ended first, or the phone has no token, in which case nothing is sent;
-  - `network`: `fetch` failed; or a `200` with a body whose `Content-Type` is not JSON, which is a page from the host and not an answer of this API. An empty `200` is an answer: `/health` sends no body and no `Content-Type` (app/router.go:230).
+  - `network`: `fetch` failed; or a `200` with a body whose `Content-Type` is not JSON, which is a page from the host and not an answer of this API. An empty `200` is an answer: `/health` sends no body and no `Content-Type` (app/router.go:287).
 - Bounds: one `fetch` a call, and the request limit.
 - Applies: every request. The browser's own navigations, to **`GET /auth/web/start`** and for the app's files, are not requests of the kit.
 - Tests: K1, K2, K5, K6.
@@ -407,7 +407,7 @@ Is: the Value column. Inputs, Does, Fails, Bounds and Sources: None, because the
 - Fails:
   - `links` without `/` or without `/account` throws `AppRoot needs links to / and /account` (K15). Expo Go has no Back button of its own, so a missing link home would be a dead end.
   - An error thrown in a screen, but for one **`DataView`** catches, is drawn by `ScreenError`, below the `Header`; going back leaves it behind. One thrown in the root layout is drawn by `RootError`, with a `UIProvider` of its own. Both draw the "Something went wrong" screen of the UI standard's **Shared screens** and never the error's text; its "Try again" calls the boundary's retry (K18, E4).
-  - `/signin` while signed in goes to `/` on the web, and as **Signing in from saved data** says on the iPhone. The address's `return` is never followed by the client: it goes back to the server, which checks it (pkg/auth/webcallback.go:314-334) (E2).
+  - `/signin` while signed in goes to `/` on the web, and as **Signing in from saved data** says on the iPhone. The address's `return` is never followed by the client: it goes back to the server, which checks it (pkg/auth/webcallback.go:413-433) (E2).
 - Bounds: one per app. Nothing below the gate is mounted while it is closed, so no screen fetches before sign-in.
 - Applies: `client/src/app/_layout.tsx`, whose whole text is `AppRoot`, `export { RootError as ErrorBoundary }` and `export const unstable_settings = { screenErrorBoundary: ScreenError }`.
 - Tests: K15, K18, E1, E2, E4, E5.
@@ -601,7 +601,7 @@ Sources: None for a row, because each is new; the reasons are the sessions desig
 - Tests: E9, G6.
 - Sources: .github/workflows/basetobase-agent.yml:78 (it copies the file) and :80-87 (it sets no secret); .basetobase/patrol/mainline.md:4-5; README.md:5; app/config.go:11-17 (outside production local.yml is the whole configuration); the sessions design, **The fake WorkOS**.
 
-**`isClick`** (pkg/auth/websignin.go:99-107, changed)
+**`isClick`** (pkg/auth/websignin.go:116-124, changed)
 - Is: the check that a sign-in start is a navigation a page of this origin made.
 - Inputs: `Sec-Fetch-Site`, `Sec-Fetch-Mode`, `Sec-Fetch-Dest`, `Sec-Fetch-User`.
 - Does: requires `same-origin`, `navigate` and `document` of the first three, as today. `Sec-Fetch-User` may now be absent; when present it must be `?1` (G5).
@@ -741,7 +741,7 @@ What the person does on the iPhone: opens Expo Go, signed in to the same Expo ac
 - Bounds: each new file is at most a screenful.
 - Applies: this repository, and an app through the checklist.
 - Tests: R1.
-- Sources: plugins/standard/review/block.md:7-8 (a broken rule is Important only under an "Architecture rules" heading); CLAUDE.md:50-51 (a guide for each directory with a pattern); the UI standard, **`kit/CLAUDE.md`**.
+- Sources: plugins/standard/review/block.md:7-8 (a broken rule is Important only under an "Architecture rules" heading); CLAUDE.md:55-56 (a guide for each directory with a pattern); the UI standard, **`kit/CLAUDE.md`**.
 
 **The screen block's imports** (in `kit/eslint.js`, the UI standard's **`uiRules`**)
 - Is: one name more, `AppState`, in the list of names the screen block lets a file import from `react-native`, which holds `FlatList`, `SectionList` and `Platform` today.
