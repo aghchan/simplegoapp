@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"testing"
+	"time"
 )
 
 type urlKey struct {
@@ -65,6 +66,14 @@ func TestF8Defaults(t *testing.T) {
 
 	checkURLs(t, nil, nil)
 	checkURLs(t, map[string]interface{}{}, nil)
+
+	// Every other test sets its own clock.
+	s := NewService(nil, &recordingLogger{}).(*service)
+	before := time.Now()
+	now := s.now()
+	if after := time.Now(); now.Before(before) || now.After(after) {
+		t.Errorf("the service's clock read %v, want from %v to %v", now, before, after)
+	}
 
 	for _, k := range urlKeys {
 		for _, zero := range []interface{}{nil, "", 0, 0.0, false} {

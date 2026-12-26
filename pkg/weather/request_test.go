@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -109,7 +110,8 @@ func TestF6SeventeenRequests(t *testing.T) {
 
 func TestF7StatusesFindPlace(t *testing.T) {
 	f := newFake(t)
-	s := f.service(&recordingLogger{})
+	log := &recordingLogger{}
+	s := f.service(log)
 
 	for _, c := range statusCases {
 		t.Run(strconv.Itoa(c.code), func(t *testing.T) {
@@ -123,12 +125,15 @@ func TestF7StatusesFindPlace(t *testing.T) {
 				}
 			})
 
-			before := f.total()
+			before, lines := f.total(), len(log.all())
+			start := time.Now()
 			places, err := s.FindPlace(context.Background(), "Lisbon")
 			wantFailure(t, found{places, err}, c.want)
 			if moved := f.total() - before; moved != 1 {
 				t.Errorf("%d requests, want exactly 1", moved)
 			}
+			line := nextLine(t, log, lines, start, "error", "weather call failed", "call", "duration_ms", "status")
+			wantValue(t, line, "status", c.code)
 		})
 	}
 }
@@ -195,7 +200,7 @@ func TestF7UnavailableFindPlace(t *testing.T) {
 	t.Run("a refused connection", func(t *testing.T) {
 		f := newFake(t)
 		s := f.service(&recordingLogger{})
-		f.server.Close()
+		refuse(s)
 
 		places, err := s.FindPlace(context.Background(), "Lisbon")
 		wantFailure(t, found{places, err}, ErrUnavailable)
@@ -287,6 +292,29 @@ func TestF7CallerContextFindPlace(t *testing.T) {
 			t.Errorf("%d places still taken, want 0", got)
 		}
 	})
+
+	// With a place free and the context ended, select takes either one at
+	// random, so a hundred calls take a place many times. The fake cannot count
+	// this: the client sends nothing on an ended context.
+	t.Run("already ended, with a place free", func(t *testing.T) {
+		f := newFake(t)
+		s := f.service(&recordingLogger{})
+		var fetches atomic.Int64
+		s.fetch = func(ctx context.Context, u string, maxBytes int64) (int, []byte, error) {
+			fetches.Add(1)
+			return 0, nil, ctx.Err()
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		for i := 0; i < 100; i++ {
+			places, err := s.FindPlace(ctx, "Lisbon")
+			wantFailure(t, found{places, err}, context.Canceled)
+		}
+		if got := fetches.Load(); got != 0 {
+			t.Errorf("%d fetches from 100 calls, want 0", got)
+		}
+	})
 }
 
 func TestF7NoMarkersFindPlace(t *testing.T) {
@@ -303,7 +331,7 @@ func TestF7NoMarkersFindPlace(t *testing.T) {
 	t.Run("a refused connection", func(t *testing.T) {
 		f := newFake(t)
 		s := f.service(&recordingLogger{})
-		f.server.Close()
+		refuse(s)
 
 		places, err := s.FindPlace(context.Background(), markerName)
 		wantFailure(t, found{places, err}, ErrUnavailable)

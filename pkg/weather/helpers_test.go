@@ -219,6 +219,14 @@ func (this *fake) service(log logger.Logger) *service {
 	return s
 }
 
+// refuse points s's three URLs, which keep their paths, at port 1. A listener
+// asking the system for a free port is never given that one, so nothing
+// answers, where a closed fake's port could go to another process's server.
+func refuse(s *service) {
+	const base = "http://127.0.0.1:1/v1/"
+	s.forecastURL, s.archiveURL, s.geocodingURL = base+"forecast", base+"archive", base+"search"
+}
+
 // handle replaces the answer for one kind: forecast, archive or search.
 func (this *fake) handle(kind string, h http.HandlerFunc) {
 	this.mu.Lock()

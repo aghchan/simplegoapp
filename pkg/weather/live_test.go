@@ -137,7 +137,7 @@ func liveChecks(t *testing.T, service *service, today time.Time) {
 	}
 
 	words := []string{"clear", "cloudy", "fog", "drizzle", "rain", "snow", "showers", "thunderstorm", "unknown"}
-	for _, day := range days(0, 2) {
+	for _, day := range days(3, 5) {
 		if day.Source != "forecast" {
 			t.Errorf("%s: Source = %q, want forecast", day.Date, day.Source)
 		}

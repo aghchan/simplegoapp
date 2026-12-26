@@ -273,7 +273,8 @@ func TestF7ForecastShapes(t *testing.T) {
 
 func TestF7StatusesDays(t *testing.T) {
 	f := newFake(t)
-	s := f.service(&recordingLogger{})
+	log := &recordingLogger{}
+	s := f.service(log)
 
 	for _, c := range statusCases {
 		t.Run(strconv.Itoa(c.code), func(t *testing.T) {
@@ -287,11 +288,14 @@ func TestF7StatusesDays(t *testing.T) {
 				}
 			})
 
-			before := f.total()
+			before, lines := f.total(), len(log.all())
+			start := time.Now()
 			wantDaysFailure(t, threeDays(context.Background(), s, testLat, testLon), c.want)
 			if moved := f.total() - before; moved != 1 {
 				t.Errorf("%d requests, want exactly 1", moved)
 			}
+			line := nextLine(t, log, lines, start, "error", "weather call failed", "call", "day_count", "duration_ms", "status")
+			wantValue(t, line, "status", c.code)
 		})
 	}
 }
@@ -357,7 +361,7 @@ func TestF7UnavailableDays(t *testing.T) {
 	t.Run("a refused connection", func(t *testing.T) {
 		f := newFake(t)
 		s := f.service(&recordingLogger{})
-		f.server.Close()
+		refuse(s)
 
 		wantDaysFailure(t, threeDays(context.Background(), s, testLat, testLon), ErrUnavailable)
 	})
@@ -464,7 +468,7 @@ func TestF7NoMarkersDays(t *testing.T) {
 	t.Run("a refused connection", func(t *testing.T) {
 		f := newFake(t)
 		s := f.service(&recordingLogger{})
-		f.server.Close()
+		refuse(s)
 
 		got := threeDays(context.Background(), s, markerLat, markerLon)
 		wantDaysFailure(t, got, ErrUnavailable)

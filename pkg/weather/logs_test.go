@@ -62,7 +62,11 @@ func wantValue(t *testing.T, line logLine, key string, want interface{}) {
 func TestF7LogLine(t *testing.T) {
 	t.Run("one line a call", func(t *testing.T) {
 		f := newFake(t)
-		f.search("search/lisbon.json")
+		// Held, so a duration that is not measured shows.
+		f.handle("search", func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(settle)
+			f.file(w, "search/lisbon.json")
+		})
 		f.dir("cross")
 		log := &recordingLogger{}
 		s := f.service(log)
@@ -75,6 +79,10 @@ func TestF7LogLine(t *testing.T) {
 		}
 		line := nextLine(t, log, 0, start, "info", "weather call", "call", "duration_ms")
 		wantValue(t, line, "call", "find_place")
+		held := settle.Milliseconds()
+		if took, _ := line.kv["duration_ms"].(int64); took < held {
+			t.Errorf("duration_ms = %d, want at least the %d the answer was held", took, held)
+		}
 
 		start = time.Now()
 		wantDays(t, await(t, startCross(ctx, s), "the cross call"), crossDays)
@@ -102,7 +110,7 @@ func TestF7LogLine(t *testing.T) {
 		f := newFake(t)
 		log := &recordingLogger{}
 		s := f.service(log)
-		f.server.Close()
+		refuse(s)
 
 		start := time.Now()
 		places, err := s.FindPlace(context.Background(), "Lisbon")
@@ -268,7 +276,7 @@ func TestG1NoMarkers(t *testing.T) {
 			w.Header().Set("Content-Length", "1000")
 			io.WriteString(w, refusal)
 		}), want: ErrUnavailable},
-		{name: "a refused connection", set: func(f *fake, s *service) { f.server.Close() }, want: ErrUnavailable},
+		{name: "a refused connection", set: func(f *fake, s *service) { refuse(s) }, want: ErrUnavailable},
 		{name: "the client's own timeout", set: func(f *fake, s *service) { s.fetch = timedOutFetch }, want: ErrUnavailable},
 		{name: "the caller's cancel", set: answerAll(blockUntilGone), cancel: true, want: context.Canceled},
 		{name: "the caller's cancel, waiting for a place", waiting: true, want: context.Canceled},

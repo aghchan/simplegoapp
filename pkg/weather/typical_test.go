@@ -248,6 +248,23 @@ func TestF7TypicalAllYearsNull(t *testing.T) {
 			wantDaysFailure(t, typical3(s), ErrBadResponse)
 		})
 	}
+
+	// The forecast's days are in hand when the typical ones fail.
+	t.Run("across day 14", func(t *testing.T) {
+		f := newFake(t)
+		f.dir("cross")
+		bodies := map[string][]byte{}
+		for _, year := range []string{"2025", "2024", "2023", "2022", "2021"} {
+			file := "cross/archive_" + year + "-12-12_" + year + "-12-13.json"
+			bodies[year] = edited(t, file, setEntry("precipitation_sum", 1, nil))
+		}
+		f.handle("archive", func(w http.ResponseWriter, r *http.Request) {
+			w.Write(bodies[r.URL.Query().Get("start_date")[:4]])
+		})
+		s := f.service(&recordingLogger{})
+
+		wantDaysFailure(t, await(t, startCross(context.Background(), s), "the cross call"), ErrBadResponse)
+	})
 }
 
 func TestF7RainChance(t *testing.T) {
