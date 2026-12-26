@@ -1,7 +1,7 @@
 # The app client kit
 
 - Size: full
-- Status: in review
+- Status: approved 2026-12-26
 - From: the unapproved draft "App standard and Expo starter" (`docs/superpowers/specs/2026-12-03-app-standard-and-expo-starter-design.md` on branch `claude/sleepy-babbage-yagb39-expo-design`, commit ba7f382), the client half of its delivery parts 3 to 5, split off on 2026-12-25; session https://claude.ai/code/session_012U8BKMDCPmZpReTXvAzVWm
 
 Paths are this repository at 3080fcd unless a line says otherwise. Three documents are cited by short name:
