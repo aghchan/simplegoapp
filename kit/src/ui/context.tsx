@@ -1,0 +1,46 @@
+import { createContext, useContext, useEffect, type ReactNode } from 'react';
+
+import { useTokens } from './theme';
+
+export type UI = {
+  appName: string;
+  hasHeader: boolean;
+  /** called by a mounted Header; the function it returns unregisters it */
+  registerHeader(): () => void;
+  /** reads text to a screen reader; the function it returns withdraws it, unless a later text of its urgency replaced it */
+  announce(text: string, urgent: boolean): () => void;
+};
+
+/** what each platform's announcer gives UIProvider: the function, and what it needs drawn */
+export type Announcer = { announce: UI['announce']; regions: ReactNode };
+
+export const UIContext = createContext<UI | undefined>(undefined);
+
+/** Whether things may move. It is apart from `UI`, so that the device's answer re-renders only what animates. */
+export const MotionContext = createContext<boolean | undefined>(undefined);
+
+function inside<T>(name: string, value: T | undefined): T {
+  if (value === undefined) throw new Error(`${name} must be used inside UIProvider`);
+
+  return value;
+}
+
+/** throws `<name> must be used inside UIProvider` */
+export function useUI(name: string): UI {
+  return inside(name, useContext(UIContext));
+}
+
+/** The durations in ms: all 0 while the device asks for reduced motion, and until it has answered. */
+export function useMotion(): { enter: number; exit: number; move: number } {
+  const moves = inside('useMotion', useContext(MotionContext));
+  const { enter, exit, move } = useTokens().motion;
+
+  return moves ? { enter, exit, move } : { enter: 0, exit: 0, move: 0 };
+}
+
+/** announces text while the caller is mounted, again when it changes, and withdraws it on unmount; undefined is silence */
+export function useAnnounced(text: string | undefined, urgent: boolean): void {
+  const { announce } = useUI('useAnnounced');
+
+  useEffect(() => (text === undefined ? undefined : announce(text, urgent)), [announce, text, urgent]);
+}
