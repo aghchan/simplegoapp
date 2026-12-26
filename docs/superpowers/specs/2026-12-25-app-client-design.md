@@ -1509,7 +1509,7 @@ Test note: K17: assert the "Sign out everywhere?" message separately on the web 
 
 Round 10:
 Pre-check: 2 found, 2 fixed
-- GOAL-30 H2 cannot run the UI standard's D1 "whole": its Safari item needs a web Gallery no phone can reach
+- GOAL-30 H2 cannot run the UI standard's D1 "whole": its Safari item needs a web Gallery no phone can reach: revised API contract, Infrastructure and dependencies, Security, How we'll know it works, Decisions
 - GOAL-31 H2 belongs to no goal, has no owed line, and loses D1's "before first deploy": noted: a fair point, carried to the plan, option (b): H2 is the UI standard's debt, one line on thetraveler's deploy issue, and that standard's "before first deploy" holds as written there
 - GOAL-32 Goal 3 says one offline gap is known; the design itself accepts others: revised Goals, non-goals, anti-goals
 - GOAL-33 "Done" omits the second owner ruling that a deploy in use waits for: noted: a fair point, carried to the plan: the named-people design holds the delegated line and puts the staging question to the owner; "the deploy the owner uses" exists only once that is answered, and the deploy issue lists both questions together
@@ -1521,9 +1521,9 @@ Pre-check: 2 found, 2 fixed
 - SEC-31 The six file kinds `push` may write are named by kind and not by path: noted: the same point as SEC-15 and SEC-21 and carried with them: exact paths, regular files alone, and anything else left out
 - SEC-32 The checks on a move here do not all run with read permission alone: revised Security
 - FUN-20 A saved-copy read that fails at start has no stated outcome: noted: the same point as FUN-15 and carried with it: a read that fails is skipped for that run, nothing is removed and the gate opens, with a case in K14
-- BLD-25 `move-sdk` step 5 leaves React Native's dev pins behind, so the strict install fails on the SDK 59 move
+- BLD-25 `move-sdk` step 5 leaves React Native's dev pins behind, so the strict install fails on the SDK 59 move: revised API contract, How we'll know it works
 - BLD-26 `async-storage` written `~2.2.0` fails UI6, which wants the SDK's exact `2.2.0`: revised Infrastructure and dependencies
-- UX-21 Back from Google on the web shows "Sign-in isn't available right now"
+- UX-21 Back from Google on the web shows "Sign-in isn't available right now": revised API contract, Failure and rollback, How we'll know it works
 - UX-22 A failed "Load more" sends keyboard focus to the title, far from its "Try again": noted: a fair point, carried to the plan with a case for K24: the "Load more" button and the error's "Try again" carry one `id`, so focus passes between them as the UI standard's **Overlays** says
 Test note: P2 or P3: after a real SDK move, open the app once with a network, then in airplane mode, and check that a trip saved before the move is still readable and the person still signed in.: declined: a fair case, carried to the plan with GOAL-29
 Test note: H4 proves Safari on an iPhone at phone width only; thetraveler's client design should add one run in Safari on a Mac, or say that it is not proved.: declined: it is thetraveler's client design's to add or to rule out, and the plan names it there
@@ -1536,3 +1536,21 @@ Test note: E1 runs at two widths against one in-memory order store: assert the 2
 Test note: K22: give the scripted SDK move a new react-native whose jest-preset and metro-config are absent from the bundled list, and expect both pins moved in the kit, the fixture and an app (BLD-25).: added K22
 Test note: The built kit's jest `testMatch` is `src/**` only. A K test or the changed UI5 put under kit/test/ would never run; UI5 is at kit/src/peers.test.ts.: declined: a fair point, carried to the plan: test files stand under `kit/src/`, as the kit is built, and UI5 is changed where it is
 Test note: K4/K17: press sign-in, then fire a restoring pageshow (Back from Google); assert the button is live and no failure banner is drawn.: added K4 and K17
+
+Round 11:
+Pre-check: 3 found, 3 fixed
+- INF-18 Services omits GitHub raw files (expo-go.json) and Base to Base, both needed by an SDK move: noted: a fair point, the first half the same as INF-7, INF-13 and INF-15 and carried with them; the plan's services table in docs/BEST_PRACTICES.md §10 gains Base to Base too, $0 on the owner's Claude plan: without it no move merges here and the branch waits
+- INF-19 Artifact storage allowance of private app repos is not stated: noted: the same point as INF-17 and carried with it; the plan reads the figure, and what an upload past it does under the $0 budget, from `gh-docs`
+- INF-20 The SDK task's cloud environment and its network level are not named: noted: a fair point, carried to the plan: the prompt's section names an environment with limited access that reaches the package registries and raw.githubusercontent.com and holds no variables and no secrets, and P2's run by hand shows that both reads work
+- INF-21 No stated way to switch the SDK automation off; disabling the workflow alone is undone: noted: the same point as INF-16 and carried with it: the `expo-sdk` task is deleted first and the workflow disabled after
+- FUN-21 A phone sign-out whose answer is lost can end as 'expired' and keep the saved copy: noted: accepted, option (a): the person was told "Couldn't sign out. Try again.", and Account then offers "Remove saved data", which needs no network; the plan names the case in the text of docs/BEST_PRACTICES.md §10 on signing out
+- BLD-27 An app's move can write a pin outside the kit's peer range, which its new peers check then fails: noted: a fair point, carried to the plan: with `--app`, a package that is a kit peer takes the kit's pin on `main` and only the others come from the bundled list, with a case in K22; until then the run fails before a branch exists, so nothing wrong is merged
+- DSN-18 AppRoot does not say whether the router gets token colours, so in dark mode its own background stays light: noted: the same point as DSN-12 and carried with it: `AppRoot` wraps the `Stack` in the router's `ThemeProvider` with its colours from `useTokens()`, and H1 watches a push in dark mode
+- DSN-19 A retry from "Couldn't refresh." on a sleeping server never shows the waking line: noted: the same point as DSN-13 and carried with it: once `waking`, that banner's message is "Trying again… The server may be waking up.", with a case in K16
+Test note: E1 runs at 320 and 1280 px against one server whose in-memory order store keeps growing: the '21 orders, the 21st via Load more' check must hold when the earlier run's orders are still there.: declined: a fair case, carried to the plan: E1 asserts on the ids its own run created
+Test note: K22: no case for the fetch of kit/expo-go.json failing (sdk-<n> branch or file absent, or a non-200). Expect the `move` job to fail and no branch to be pushed.: declined: a fair case, carried to the plan with INF-18
+Test note: K8: bring the app to the front with a token; assert one GET /auth/session is sent, and that a 200 with a changed email is shown and stored (Sign-in on the phone, steps 1 and 8).: declined: a fair case, carried to the plan
+Test note: K17: leave /signin after the sheet has closed while the token route is held; assert the same person ends signed in on the screen they moved to, and that a failure shows its banner on the next visit.: declined: a fair case, carried to the plan
+Test note: K4/K17: after a restoring pageshow has ended a press, advance time past the request limit and check that no `unavailable` banner appears, so the press's timer was cleared.: declined: a fair case, carried to the plan with UX-21
+
+Quorum: GOAL, QLT, SCL, INF, SEC, FUN, BLD, UX, DSN clear on revision 11
