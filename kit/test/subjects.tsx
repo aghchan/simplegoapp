@@ -1,7 +1,8 @@
 import type { ReactElement } from 'react';
 
 import {
-  Button, ChoiceDialog, DateField, DragHandle, Header, IconButton, LinkButton, SegmentedControl, Select, TextArea, TextField, TimeField,
+  Button, ChoiceDialog, DateField, DragHandle, Header, IconButton, LinkButton, ListRow, SegmentedControl, Select, TextArea, TextField,
+  TimeField,
 } from '../src/ui';
 import type { Part, State } from './states';
 
@@ -132,5 +133,11 @@ export const subjects: Subject[] = [
     behind: ['surface'],
     parts: both({ fill: 'SegmentedControl.segment', label: 'SegmentedControl.label', border: 'SegmentedControl.segment' }),
     element: (state) => <SegmentedControl label="Day" options={days} value={state === 'Chosen' ? 'a' : 'b'} onChange={press} />,
+  },
+  {
+    row: 'ListRow',
+    behind: ['bg'],
+    parts: both({ fill: 'ListRow.fill', label: 'ListRow.title', icon: 'ListRow.icon' }),
+    element: () => <ListRow title="Day 12" href="/trips/12" />,
   },
 ];

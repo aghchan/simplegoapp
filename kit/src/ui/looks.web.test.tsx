@@ -7,7 +7,7 @@ import { enter } from '../../test/enter';
 import { compareLook, partsOf } from '../../test/looks';
 import { drawnLook, readStates } from '../../test/states';
 import { subjects } from '../../test/subjects';
-import { UIProvider } from '.';
+import { ListRow, UIProvider } from '.';
 
 const states = readStates(readFileSync(join(__dirname, '../../UI_STANDARD.md'), 'utf8'));
 const sets = ['Rest', 'Busy', 'Error', 'Chosen', 'Current'] as const;
@@ -30,4 +30,11 @@ test.each(cases)('C16 $entered: $row, $set, $scheme', async ({ subject, looks, s
   const { expected, found } = compareLook(drawn, subject, drawnLook(looks, set, entered), scheme);
 
   expect(found).toEqual(expected);
+});
+
+test("C16 Focus: a ListRow's ring is inside it", async () => {
+  const drawn = await draw(<UIProvider appName="App"><ListRow title="Day 12" href="/trips/12" /></UIProvider>);
+  await enter('ListRow.fill', 'Focus');
+
+  expect(['outlineWidth', 'outlineOffset'].map((name) => drawn.style('ListRow.fill', name))).toEqual([2, -2]);
 });

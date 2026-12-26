@@ -5,7 +5,8 @@ import { useState, type ReactElement } from 'react';
 import { drawScreen, layout } from '../../test/app';
 import { drawApp } from '../../test/router';
 import {
-  Button, DateField, DragHandle, Header, IconButton, LinkButton, Screen, SegmentedControl, Select, Text, TextArea, TextField, TimeField,
+  Banner, Button, DateField, DragHandle, ErrorState, Header, IconButton, LinkButton, ListRow, LoadingState, Screen, SegmentedControl,
+  Select, Text, TextArea, TextField, TimeField,
 } from '.';
 import { focusById, focusOpener } from './focus';
 
@@ -44,6 +45,7 @@ const locked = { disabled: true, disabledReason: 'Sign in to edit.' } as const;
 const day = { label: 'Day', options: [{ value: 'a', label: 'Monday' }, { value: 'b', label: 'Tuesday' }], value: 'a', onChange: press };
 const date = { label: 'Day', value: '2026-12-25', onChange: press };
 const time = { label: 'Start', value: '09:30', onChange: press };
+const retry = { label: 'Try again', onPress: press };
 const save = <Button label="Save" onPress={press} />;
 
 test.each<[name: string, part: string, before: ReactElement, after: ReactElement | null]>([
@@ -65,6 +67,17 @@ test.each<[name: string, part: string, before: ReactElement, after: ReactElement
   ['TimeField', 'TimeField.fill', <TimeField key="1" {...time} />, null],
   ['TimeField turned disabled', 'TimeField.fill', <TimeField key="1" {...time} />, <TimeField key="1" {...time} {...locked} />],
   ['a segment', 'SegmentedControl.segment', <SegmentedControl key="1" {...day} />, null],
+  ['ListRow', 'ListRow.fill', <ListRow key="1" title="Day 12" href="/trips/12" />, null],
+  ['ListRow, a button', 'ListRow.fill', <ListRow key="1" title="Day 12" onPress={press} />, null],
+  [
+    "an ErrorState's action", 'Button.fill', <ErrorState key="1" message="Couldn't load your trips." action={retry} />,
+    <LoadingState key="2" label="Loading trips…" />,
+  ],
+  ["a Banner's action", 'LinkButton.fill', <Banner key="1" word="Offline." action={retry} />, null],
+  [
+    "a Banner's action, which the Banner drops", 'LinkButton.fill', <Banner key="1" word="Couldn't refresh." action={retry} />,
+    <Banner key="1" word="Couldn't refresh." message="Trying again…" />,
+  ],
 ])('C4 focus when a control leaves: %s', async (_, part, before, after) => {
   const swap = await drawSwap(before, after);
   await hold(part);

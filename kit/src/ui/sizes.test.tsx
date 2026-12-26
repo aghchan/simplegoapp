@@ -3,8 +3,8 @@ import { Platform } from 'react-native';
 
 import { draw } from '../../test/draw';
 import {
-  Button, Card, ChoiceDialog, ConfirmDialog, DateField, DragHandle, Header, IconButton, LinkButton, SegmentedControl, Select, Text,
-  TextArea, TextField, TimeField, tokens, type Tokens, UIProvider,
+  Banner, Button, Card, ChoiceDialog, ConfirmDialog, DateField, DragHandle, EmptyState, ErrorState, Header, IconButton, LinkButton,
+  ListRow, LoadingState, SegmentedControl, Select, Text, TextArea, TextField, TimeField, tokens, type Tokens, UIProvider,
 } from '.';
 
 const { size, space, type, weight } = tokens.light;
@@ -160,6 +160,36 @@ const rows: Row[] = [
     corners: { 'SegmentedControl.track': 8, 'SegmentedControl.segment': 8 },
     padding: { 'SegmentedControl.track': [0, 0], 'SegmentedControl.segment': [8, 8] },
   },
+  {
+    name: 'ListRow',
+    element: <ListRow title="Day 12" detail="Rome" href="/trips/12" />,
+    root: 'ListRow.fill',
+    target: { part: 'ListRow.fill', square: false },
+    width: { fills: ['ListRow.fill'] },
+    text: { 'ListRow.title': ['body', 'regular'], 'ListRow.detail': ['caption', 'regular'] },
+    corners: { 'ListRow.fill': 0 },
+    padding: { 'ListRow.fill': [8, 12] },
+    gap: { 'ListRow.fill': 8 },
+  },
+  {
+    name: 'Banner',
+    element: <Banner word="Offline." message="Showing saved trips." action={{ label: 'Try again', onPress: press }} />,
+    root: 'Banner.root',
+    width: { fills: ['Banner.root'] },
+    text: { 'Banner.text': ['body', 'regular'], 'LinkButton.label': ['body', 'regular'] },
+    corners: { 'Banner.root': 8 },
+    padding: { 'Banner.root': [12, 16] },
+    gap: { 'Banner.root': 8 },
+  },
+  {
+    name: 'LoadingState',
+    element: <LoadingState label="Loading trips…" />,
+    root: 'LoadingState.block',
+    width: { fills: ['LoadingState.block'] },
+    text: { 'LoadingState.label': ['body', 'regular'] },
+    corners: { 'LoadingState.block': 8 },
+    padding: { 'LoadingState.block': [0, 0] },
+  },
 ];
 
 const drawRow = ({ element }: Row) => draw(<UIProvider appName="App">{element}</UIProvider>);
@@ -224,6 +254,16 @@ test('C18 padding: the reason stands 4 under its button', async () => {
   const drawn = await drawRow(rows[0]);
 
   expect(drawn.style('Button.root', 'gap')).toBe(space[4]);
+});
+
+test.each([
+  ['EmptyState', <EmptyState message="No trips yet." />],
+  ['ErrorState', <ErrorState message="Couldn't load your trips." action={{ label: 'Try again', onPress: press }} />],
+])('C18 type sizes: the message of %s', async (name, element) => {
+  const drawn = await draw(<UIProvider appName="App">{element}</UIProvider>);
+
+  expect(['fontSize', 'lineHeight', 'fontWeight'].map((style) => drawn.style(`${name}.message`, style)))
+    .toEqual([type.body.fontSize, type.body.lineHeight, weight.regular]);
 });
 
 test('C18 a dialog', async () => {

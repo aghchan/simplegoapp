@@ -11,7 +11,8 @@ import { readPairs } from '../../test/standard';
 import { drawnLook, readStates, type Part, type State } from '../../test/states';
 import { subjects } from '../../test/subjects';
 import {
-  Button, ChoiceDialog, ConfirmDialog, Header, LinkButton, Screen, Select, Text, TextField, tokens, type Tokens, UIProvider,
+  Banner, Button, ChoiceDialog, ConfirmDialog, EmptyState, ErrorState, Header, LinkButton, ListRow, LoadingState, Screen, Select, Text,
+  TextField, tokens, type Tokens, UIProvider,
 } from '.';
 
 const standard = readFileSync(join(__dirname, '../../UI_STANDARD.md'), 'utf8');
@@ -101,6 +102,10 @@ const iconSides: [name: string, element: ReactElement, control: string, order: s
   ],
   ['a Select', <Select {...day} />, 'Select.fill', ['Select.value', 'Select.icon']],
   ['the chosen option', choice(day.options), 'ChoiceDialog.option', ['ChoiceDialog.label', 'ChoiceDialog.mark']],
+  [
+    'a ListRow that is a link', <ListRow title="Day 12" detail="Rome" href="/trips/12" />,
+    'ListRow.fill', ['ListRow.title', 'ListRow.detail', 'ListRow.icon'],
+  ],
 ];
 
 test.each(iconSides)('C16 icon sides: %s', async (_, element, control, order) => {
@@ -132,6 +137,14 @@ const textColours: [name: string, element: ReactElement, part: string, colour: k
   ["a ConfirmDialog's message", question, 'ConfirmDialog.message', 'text'],
   ['the label of a disabled Select', <Select {...day} disabled disabledReason="Sign in to edit." />, 'Select.label', 'text'],
   ['a ChoiceDialog with no options', choice([]), 'ChoiceDialog.empty', 'text'],
+  ["a ListRow's detail", <ListRow title="Day 12" detail="Rome" onPress={() => {}} />, 'ListRow.detail', 'muted'],
+  ["a Banner's text", <Banner word="Offline." />, 'Banner.text', 'bannerText'],
+  ["an EmptyState's message", <EmptyState message="No trips yet." />, 'EmptyState.message', 'muted'],
+  [
+    "an ErrorState's message", <ErrorState message="Couldn't load your trips." action={{ label: 'Try again', onPress: () => {} }} />,
+    'ErrorState.message', 'text',
+  ],
+  ["a LoadingState's label", <LoadingState label="Loading trips…" />, 'LoadingState.label', 'muted'],
 ];
 
 test.each(textColours.flatMap((row) => (['light', 'dark'] as const).map((scheme) => [...row, scheme] as const)))(
@@ -143,6 +156,22 @@ test.each(textColours.flatMap((row) => (['light', 'dark'] as const).map((scheme)
     expect(drawn.style(part, 'color')).toBe(tokens[scheme].color[colour]);
   },
 );
+
+test.each(['light', 'dark'] as const)('C16 what the states and a Banner fill or stroke, %s', async (scheme) => {
+  setDevice({ scheme });
+  const { color } = tokens[scheme];
+  const drawn = await draw(provided(
+    <>
+      <Banner word="Offline." />
+      <ErrorState message="Couldn't load your trips." action={{ label: 'Try again', onPress: () => {} }} />
+      <LoadingState label="Loading trips…" />
+    </>,
+  ));
+
+  expect(drawn.style('Banner.root', 'backgroundColor')).toBe(color.bannerBg);
+  expect(drawn.stroke('ErrorState.icon')).toBe(color.danger);
+  expect(drawn.style('LoadingState.block', 'backgroundColor')).toBe(color.surfaceHover);
+});
 
 // a Screen needs a router around it, which the elements above do without
 test.each(['light', 'dark'] as const)('C16 text colours: the title of a Screen, %s', async (scheme) => {
