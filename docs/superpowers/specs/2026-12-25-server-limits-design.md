@@ -1,7 +1,7 @@
 # Server-wide limits
 
 - Size: full
-- Status: in review
+- Status: approved 2026-12-26
 - From: owner ruling Q8, recorded in docs/superpowers/specs/2026-11-17-connector-and-sign-in-design.md:190-203; session https://claude.ai/code/session_012U8BKMDCPmZpReTXvAzVWm
 
 Paths are this repository at 284182b. "The connector design" is docs/superpowers/specs/2026-11-17-connector-and-sign-in-design.md. "The app-sessions design" and "the trips design" are docs/superpowers/specs/2026-12-25-app-sessions-design.md here and docs/superpowers/specs/2026-12-25-trips-design.md in thetraveler, both read on 2026-12-26, the first approved and merged at cebcd43, the second approved and merged at thetraveler f98f90f. `server.go` is net/http's at go1.25.0, the version go.mod:3 names (https://raw.githubusercontent.com/golang/go/go1.25.0/src/net/http/server.go, read 2026-12-26). "The probe" is a throwaway build of this design in a copy of the repository, run on 2026-12-26, before the review and after each of its rounds, on Linux 6.18 with go1.25.0 and not committed. The host's pages are outside this session's network, so a fact marked "search summary" was read on 2026-12-26 in a search engine's summary of the page named and is not verified; reading the page verifies it. "Delegated" marks a decision the coordinator made under the owner's 2026-12-25 authority.
@@ -677,3 +677,17 @@ Test note: S1: with 2 places a subject, one subject from two addresses asks for 
 Test note: B1: with limit_subject_burst 1, a signed-in request with an oversize Content-Length gets 413, and the same subject's next ordinary request is still admitted.: declined: a closing sweep; a fair case, carried to the plan
 Test note: A1 or B4: from an address over its rate or places, an oversize Content-Length gets 429, not 413.: declined: a closing sweep; a fair case, carried to the plan
 Test note: D3: also send SIGINT.: declined: a closing sweep; a fair case, carried to the plan
+
+Round 8:
+Pre-check: 3 found, 3 fixed
+- GOAL-17 Goal 3 and the leak anti-goal still say a place ends at the handler's return; the design now holds it longer: noted: the wording lags the rule, and nothing built turns on it: **Limiter**, Does 5, "Decisions", A10 and S1 fix what is built. The fuller wording is carried to the plan, which quotes Does 5 as the rule
+- SCL-19 Refusal answers take server places with no subject place, so three addresses can still fill the 20: noted: no code change is asked; goal 2's sentence covers a person's admitted requests, and a refusal's place is the address's, which "Scaling", What breaks first, already says three addresses can fill. Carried to the plan as a line of docs/BEST_PRACTICES.md §4
+Test note: Exchange share, whichever build merges second: a caller past 15 starts on the phone callback ends unavailable with no WorkOS call, so a phone path that passes start an empty caller fails the test.: declined: a closing sweep; a fair case, carried to the plan
+Test note: A2: a signed-in handler that panics gives back its subject place too. The second hold is dropped when the address Middleware "returns", and TimeoutMW re-raises the panic through it, so a drop that is not deferred leaks the place while A2 as written still passes.: declined: a closing sweep; a fair case, carried to the plan
+Test note: V1: on the deployed instance, also confirm that the socket buffer, queue and TIOCOUTQ calls succeed, for example by logging the read-back values once. Connection limit ignores their failure with no log, and the 34 MiB kernel figure in Scaling rests on them; only Linux 6.18 was probed.: declined: a closing sweep; a fair case, carried to the plan
+Test note: A2 or S1: a signed-in handler that panics, or raises http.ErrAbortHandler, more times than limit_subject_in_flight: the next request is still served. The panic unwinds the address limit's Middleware, so its drop of the subject place's second hold must be deferred, or the person is locked out.: declined: a closing sweep; a fair case, carried to the plan
+Test note: S1 with -race: signed-in handlers that return at the same instant as the 10 s cut, repeated many times: both counts end at zero, whether the subject limit adds its second hold just before or just after the address limit's Middleware returns.: declined: a closing sweep; a fair case, carried to the plan
+Test note: S1: run the unread 1 MiB case with a small client receive buffer set before connect, on a listener with Run's buffers, and confirm it fails with the subject's second hold removed; otherwise the kernel may take the whole answer.: declined: a closing sweep; a fair case, carried to the plan
+Test note: A2: with 1 place a subject, after a signed-in request cut at the budget returns, and after a signed-in handler panics, the same subject's next request is admitted. A second hold never dropped would lock that person out until restart.: declined: a closing sweep; a fair case, carried to the plan
+Test note: S1: a signed-in websocket gives back its subject place when its handler returns (1 place a subject: open, close, open again).: declined: a closing sweep; a fair case, carried to the plan
+Quorum: GOAL, BLD, QLT, SCL, INF, SEC, FUN clear on revision 8
