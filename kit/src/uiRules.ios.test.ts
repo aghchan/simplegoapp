@@ -1,28 +1,8 @@
-import { join } from 'path';
+import type { Linter } from 'eslint';
 
-import { ESLint, type Linter } from 'eslint';
-import tseslint from 'typescript-eslint';
+import { lint } from '../test/lint';
 
-import { uiRules } from '../eslint';
-
-const kit = join(__dirname, '..');
 const kitConfig: Linter.Config[] = require('../eslint.config.js');
-
-const parser: Linter.Config = {
-  files: ['**/*.{ts,tsx}'],
-  languageOptions: { parser: tseslint.parser as Linter.Parser, parserOptions: { ecmaFeatures: { jsx: true } } },
-};
-const appConfig = [parser, ...uiRules];
-const linters = new Map<Linter.Config[], ESLint>();
-
-/** the messages of what lint reports, sorted */
-async function lint(text: string, filePath: string, config: Linter.Config[] = appConfig): Promise<string[]> {
-  const linter = linters.get(config) ?? new ESLint({ cwd: kit, overrideConfigFile: true, overrideConfig: config });
-  linters.set(config, linter);
-  const [{ messages }] = await linter.lintText(text, { filePath: join(kit, filePath) });
-
-  return messages.map(({ message, severity }) => (severity === 2 ? message : `only a warning: ${message}`)).sort();
-}
 
 const S = 'src/Trip.tsx';
 const R = 'app/index.tsx';

@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./eslint": "./eslint.js",
     "./standard-check": "./src/standard-check.ts",
+    "./gallery": "./src/gallery/Gallery.tsx",
     "./UI_STANDARD.md": "./UI_STANDARD.md"
   },
   "scripts": {
