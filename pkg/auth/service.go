@@ -13,6 +13,7 @@ import (
 
 	pkghttp "github.com/aghchan/simplegoapp/pkg/http"
 	"github.com/aghchan/simplegoapp/pkg/logger"
+	"github.com/aghchan/simplegoapp/pkg/postgres"
 )
 
 // ErrInvalidToken is returned for every token that fails verification.
@@ -63,6 +64,7 @@ type Service interface {
 type service struct {
 	settings
 	logger logger.Logger
+	db     postgres.Service
 
 	now       func() time.Time
 	timeout   time.Duration
@@ -77,17 +79,24 @@ type service struct {
 	fetchMu   sync.Mutex
 	running   chan struct{} // non-nil while a fetch runs; closed when it ends
 	lastStart time.Time
+
+	slots     *sessionLimit
+	sweepMu   sync.Mutex
+	lastSweep time.Time // zero until the first sweep
 }
 
-// NewService reads config and panics on a misconfiguration. It fetches nothing.
-func NewService(config map[string]interface{}, logger logger.Logger) Service {
+// NewService reads config and panics on a misconfiguration. It fetches
+// nothing. Only sessions use db: without them it may be nil.
+func NewService(config map[string]interface{}, logger logger.Logger, db postgres.Service) Service {
 	return &service{
 		settings:  readConfig(config),
 		logger:    logger,
+		db:        db,
 		now:       time.Now,
 		timeout:   5 * time.Second,
 		rand:      rand.Reader,
 		exchanges: &exchangeLimit{},
+		slots:     &sessionLimit{},
 	}
 }
 

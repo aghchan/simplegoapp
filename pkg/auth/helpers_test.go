@@ -38,7 +38,7 @@ func (this *recordingLogger) Entries() []string {
 
 func newTestService(t *testing.T, iss *authtest.Issuer) *service {
 	t.Helper()
-	return NewService(iss.Config(testResource), &recordingLogger{}).(*service)
+	return NewService(iss.Config(testResource), &recordingLogger{}, nil).(*service)
 }
 
 // serve runs req through the middleware around a handler that answers 200 and
