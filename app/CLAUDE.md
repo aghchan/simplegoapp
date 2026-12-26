@@ -28,7 +28,7 @@ Startup: main.go gets host and port from `app.ListenAddr` (reads `HOST` and
    runs migrations.
 
 `Handler()` wraps `inner` in the middleware chain, plus the four page
-wrappers when `isPublic` is set, and `Run()` serves it.
+wrappers when `isPublic` is set, and `Run()` serves it ("Run" below).
 
 The router's order is load-bearing: the app's routes, the connector, the
 pages, then the callback. A page never takes a path an earlier route serves,
@@ -278,6 +278,34 @@ they call. Over either they get the `429`.
   has one place. A signed-in websocket keeps its place until its handler
   returns, so an app with sockets raises `limit_subject_in_flight` as well.
 
+## Run (app.go)
+
+`Run()` catches `SIGTERM` and `SIGINT`, listens, and hands the listener to
+`serve`, which answers on it until a signal comes. A test that calls
+`Handler()` meets none of this section.
+
+- `newServer` sets what a connection may take: `limit_header_seconds` for its
+  headers, `limit_header_bytes` for their size (net/http allows 4,096 bytes
+  more, then answers a plain-text `431` itself, since no handler has run),
+  `limit_idle_seconds` between requests, and 15 s each to read a request and to
+  write its answer. A late or idle connection is closed with no answer and no
+  log line.
+- `serve` wraps the listener in `pkghttp.LimitListener`, so at
+  `limit_connections` a new connection waits in the kernel.
+- The stop, in this order: stop catching signals, so that a second one ends the
+  process at once; log Info `stopping server`; `Shutdown`, which refuses new
+  connections, closes idle ones and waits for the requests in flight. `Run`
+  returns when they are answered, so `main` returns and the process exits 0.
+  Past `limit_shutdown_seconds` it logs Warn `requests cut at shutdown` and
+  returns: those callers see the connection drop.
+- A listener that cannot open, or that fails while serving, logs Fatal
+  `server stopped` with `error` and exits 1. Before, the error was dropped and
+  the process exited 0.
+- The stop covers requests and nothing else. A websocket, a handler still
+  running after its `504`, and a goroutine an app started end with the process,
+  with no notice. So background work keeps its state in the database and is
+  resumable; the host may end the process with no signal at all.
+
 ## Tests
 
 End-to-end tests use `NewApp` with a fake `postgres.Service` and a `local.yml`
@@ -300,3 +328,6 @@ buckets in 1 run of 4,096. Both probe the app's limiters, so call them before
 anything is held. A body or an answer of a given size is `/v1/size`'s
 (`sizedSpec`). `BodyGrace` does nothing in a test recorder, so a test of it needs
 a real server.
+Tests of `Run` (run_test.go) serve an app with `startApp`, or with `startServe`
+when the test ends the serving itself. A test that must see the process end runs
+itself again with `child`, and takes its child branch when `LIMITS_CHILD` is set.

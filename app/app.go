@@ -2,13 +2,17 @@ package app
 
 import (
 	"context"
+	"errors"
 	"math"
+	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"reflect"
 	"runtime/debug"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/aghchan/simplegoapp/pkg/auth"
@@ -334,18 +338,60 @@ func uncleanNotFound(next http.Handler) http.Handler {
 	})
 }
 
+// Run serves until SIGTERM or SIGINT, and returns once the requests in flight
+// are answered or limit_shutdown_seconds have passed. A listener that cannot
+// open or fails ends the process with status 1.
 func (this *App) Run() {
-	server := &http.Server{
-		Handler:      this.Handler(),
-		Addr:         this.host + ":" + strconv.Itoa(this.port),
-		WriteTimeout: 15 * time.Second,
-		ReadTimeout:  15 * time.Second,
-	}
+	ctx, uncatch := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer uncatch()
 
+	l, err := net.Listen("tcp", this.host+":"+strconv.Itoa(this.port))
+	if err != nil {
+		this.logger.Fatal("server stopped", "error", err)
+		return
+	}
 	this.logger.Info(
 		"Started server",
 		"host", this.host,
 		"port", strconv.Itoa(this.port),
 	)
-	server.ListenAndServe()
+	if err := this.serve(ctx, uncatch, l); err != nil {
+		this.logger.Fatal("server stopped", "error", err)
+	}
+}
+
+func (this *App) newServer() *http.Server {
+	return &http.Server{
+		Handler:           this.Handler(),
+		ReadHeaderTimeout: time.Duration(this.limits.HeaderSeconds) * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       time.Duration(this.limits.IdleSeconds) * time.Second,
+		MaxHeaderBytes:    this.limits.HeaderBytes,
+	}
+}
+
+// serve answers on l, bounded to limit_connections, until ctx ends. It then
+// calls uncatch, so a second signal ends the process, and waits for the
+// requests in flight. Its error is a failure to serve and never the stop.
+func (this *App) serve(ctx context.Context, uncatch func(), l net.Listener) error {
+	server := this.newServer()
+	failed := make(chan error, 1)
+	go func() { failed <- server.Serve(pkghttp.LimitListener(l, this.limits.Connections)) }()
+
+	select {
+	case err := <-failed:
+		return err
+	case <-ctx.Done():
+	}
+
+	uncatch()
+	this.logger.Info("stopping server")
+	// ctx has ended, so the wait has a context of its own
+	wait, cancel := context.WithTimeout(context.Background(), time.Duration(this.limits.ShutdownSeconds)*time.Second)
+	defer cancel()
+	if err := server.Shutdown(wait); errors.Is(err, context.DeadlineExceeded) {
+		this.logger.Warn("requests cut at shutdown")
+	}
+	return nil
 }
