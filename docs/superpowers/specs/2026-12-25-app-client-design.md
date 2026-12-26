@@ -17,7 +17,8 @@ Outside sources, read 2026-12-26 unless a line gives another date, are cited by 
 - `expo-docs`: files under https://raw.githubusercontent.com/expo/expo/main/docs/pages/, the source of docs.expo.dev, which this session cannot reach.
 - `gh-docs`: files under https://raw.githubusercontent.com/github/docs/main/, the source of GitHub's documentation.
 - `query`: `src/` in https://registry.npmjs.org/@tanstack/query-core/-/query-core-5.108.10.tgz.
-- `probe`: throwaway runs of 2026-12-26, not committed: a pnpm 12.30.1 workspace holding a stand-in kit and a fixture app on Expo 58.1.5 and `expo-router` 58.1.2 (Node 22.23.5, Linux), its web export served by a small stand-in for `app.WebApp` with that design's policy and dot rules and its session routes, in headless Chrome for Testing 158.0.8127.88 at 320 × 640; Metro's development server; the query libraries and `openapi-fetch` under `jest-expo`; and `openapi-typescript` over `api/v1/openapi.yml`.
+- `probe`: throwaway runs of 2026-12-26 for revision 1, not committed: a pnpm 12.30.1 workspace holding a stand-in kit and a fixture app on Expo 58.1.5 and `expo-router` 58.1.2 (Node 22.23.5, Linux), its web export served by a small stand-in for `app.WebApp` with that design's policy and dot rules and its session routes, in headless Chrome for Testing 158.0.8127.88 at 320 × 640; Metro's development server; the query libraries and `openapi-fetch` under `jest-expo`; and `openapi-typescript` over `api/v1/openapi.yml`.
+- `probe2`: throwaway runs of 2026-12-26 for revision 2, not committed: that workspace again, with `expo-router`'s testing library under `jest-expo/ios`; and a kit packed with `npm pack` and installed by pnpm 12.30.1 in strict mode, with `@playwright/test` 1.66.1.
 
 "Delegated" marks a decision the coordinator of this work made under the owner's 2026-12-25 authority ("you have authority to make decisions"); the owner may overrule it.
 
@@ -26,41 +27,45 @@ Outside sources, read 2026-12-26 unless a line gives another date, are cited by 
 What an app on the framework needs to ship a signed-in client for the web and the iPhone from one Expo code base. It is for the people who use such an app (first the owner, on thetraveler), and for Claude, which builds each app's `client/`.
 
 1. **The kit's client half**, added to `@simplegoapp/kit` beside the UI standard's components: a typed API client with a limit on every request, sign-in on each platform, the phone's saved copy, and one root component that wires them.
-2. **The shared screens and one data view**: sign in, account, web only, not found and "Something went wrong"; and `DataView`, which draws the loading, empty, error, offline and signed-out states of every data screen the same way.
+2. **The shared screens and one data view**: sign in, account, web only, not found and "Something went wrong"; `DataView`, which draws the loading, empty, error, offline and signed-out states of every data screen the same way; and `LoadMore`, which ends a paged list.
 3. **What an app's `client/` holds**, as a checklist in docs/BEST_PRACTICES.md, and the smallest fixture app, inside `kit/`, that proves the kit, the web export and the Go server work together in a real browser.
-4. **Shipping**: the web export the Go server serves; a GitHub workflow that publishes the phone app as an EAS Update, which App Store Expo Go opens; and a daily check that opens the pull request moving everything to a new Expo SDK.
+4. **Shipping**: the web export the Go server serves; a GitHub workflow that publishes the phone app as an EAS Update, which App Store Expo Go opens; and a daily check that opens the pull request moving everything to a new Expo SDK, with a scheduled Claude session that merges it.
 5. **The standard for TypeScript**: `## TypeScript` blocks in three lenses, a "New screen" golden flow and a BEST_PRACTICES section.
 
 ## Why
 
 - Problem: the framework is Go only. Its approved session routes and web app serving have no client, and the UI standard's components have no app to run in. Each app would otherwise write its own sign-in, offline rules, retry rules and states.
-- Why now: thetraveler, the first app, needs a web planner and a phone itinerary behind one sign-in (owner, 2026-12-03 and 2026-12-25). Its client design cites this one. App Store Expo Go is also expected to change SDK in early January 2027 (not verified; https://expo.dev/changelog/sdk-59-beta as a search summary read 2026-12-25, which reading the page verifies), so the automation of part 4 is needed within weeks.
-- Success: every CI test under "How we'll know it works" passes; and thetraveler's `client/` can be written from the checklist with no framework change for sign-in, states, saving or shipping. H1 then shows the phone half on a real iPhone.
+- Why now: thetraveler, the first app, needs a web planner and a phone itinerary behind one sign-in (owner, 2026-12-03 and 2026-12-25). Its client design cites this one. App Store Expo Go is also expected to change SDK in early January 2027 (not verified; https://expo.dev/changelog/sdk-59-beta as a search summary read 2026-12-25, which reading the page verifies), and `expo` 59.0.0 has been in the npm registry since 2026-12-09 (`time` in https://registry.npmjs.org/expo, read 2026-12-26), so the automation must be on `main` before the first phone build.
+- Success has two states (delegated; "Decisions"):
+  - **Built**: the last part has merged. If a failed D0 holds §4, §1-§3 count as built and §4 is owed.
+  - **Done**: H1 and H4 have passed as well.
+  - Between the two, goals 1, 2 and 3 are "built, owed". thetraveler's deploy issue holds one line for each: the goal, the check that closes it and its last result. An owed goal is never counted as met and never dropped; only the owner can drop goal 3, because it is their ruling. What each failure leaves owed is in "Failure and rollback", Owed goals.
+- The kit is enough when thetraveler's `client/` is written from the checklist with no framework change that sign-in, states, saving or shipping needed. A1 is the record.
 
 ## Goals, non-goals, anti-goals
 
 Goals:
-1. A person signs in, uses the app and signs out in a browser. Done: E1, E2 and E5 pass.
+1. A person signs in, uses the app and signs out in a browser. Done: E1, E2, E5 and G5 pass, and H4 passes once. So Chrome and Safari are proved. Firefox is not: it sends all four headers the server checks from version 90 (**`isClick`**, Sources), and no run covers it.
 2. A person signs in and signs out on an iPhone. Done: K8-K10 and E7 pass, and H1 (a) passes once.
-3. On the iPhone, what was opened once stays readable with no network, and is cleared only on sign-out or when a different person signs in (owner). Done: K11-K14 pass, and H1 (b) to (f) pass once.
-4. Every screen says what is happening while a sleeping server wakes, and every request ends. Done: K2, K5, K15 and K16 pass.
-5. The kit, the export and the Go server work together in a real browser, at 320 px and at 1280 px. Done: E1-E6 pass, the UI standard's B1 among them (E4).
+3. On the iPhone, what was opened once stays readable with no network, however much was opened and after a new version of the app, and is cleared only on sign-out or when a different person signs in (owner). Done: K11-K14 pass, and H1 (b) to (f) pass once.
+4. Every screen and dialog of the kit says what is happening while a sleeping server wakes, and every request ends. Done: K2, K5, K15, K16 and K17 pass.
+5. The kit, the export and the Go server work together in a real browser, at 320 px and at 1280 px. Done: E1-E6 and E8 pass, the UI standard's B1 among them (E4).
 6. An app takes the kit at the same commit as the Go framework, and a mismatch fails its tests. Done: K19.
-7. The phone app publishes on push, and moves to a new Expo SDK by a pull request nobody has to remember. Done: P1 and P2.
+7. The phone app publishes on push, and moves to a new Expo SDK with no step anyone has to remember. Done: K22, P1, P2 and P3.
 8. The standard covers TypeScript. Done: R1.
 
 Non-goals:
 - Tokens, components and the screen rule (the UI standard); server routes and the session rules (the sessions design); hosting; thetraveler's screens.
-- A sample starter app, sample order screens, and ownership of the sample orders (delegated, 2026-12-25). thetraveler's `client/` is the first app and the shape later ones copy.
+- A sample starter app, sample order screens but for the fixture's one list, which exists to prove a data route and paging, and ownership of the sample orders (delegated, 2026-12-25). thetraveler's `client/` is the first app and the shape later ones copy.
 - Android, push notifications, a theme switch, offline writes, any sign-in but Google, and keeping web data between visits (owner, 2026-12-03).
 - A development build, a native build in CI, TestFlight, the App Store and universal links: each needs the paid Apple programme or a macOS runner.
 - A client for a second framework, server rendering, and starting the web app offline.
 
 Anti-goals:
 - A credential that page script can read, or API data in any browser storage (E3, K4).
-- One person seeing another's data on a shared browser or phone after signing in (K7, K10, K13).
-- Losing the phone's saved copy for any reason but the owner's two: not a `401`, a failed refresh, a sleeping server or a new version of the app (K11, K12, H1 (f)).
-- A control that stays busy with no end (K2).
+- One person seeing another's data on a shared browser or phone after signing in (K7, K10, K13, E5).
+- Losing the phone's saved copy for any reason but the owner's two: not a `401`, a failed refresh, a sleeping server, a failed keychain read, a new version of the app, or how much was opened (K8, K11, K12, K14, H1 (f)).
+- A control that stays busy with no end (K2, K17).
 - A step the owner has to repeat, or any spend ("Infrastructure and dependencies").
 
 ## Fit with existing features
@@ -69,14 +74,19 @@ Anti-goals:
 
 | Thing | Change, and what its existing users see |
 |---|---|
-| `kit/` (the UI standard, **The package**; not built at 3080fcd) | Gains `src/client/`, `src/screens/`, `metro.js`, `e2e.ts`, `app-check.ts`, `move-sdk.mjs` and `fixture/`, their `exports` rows, five native peers, one more Expo peer and four `dependencies` ("Infrastructure and dependencies"), where that design had no `dependencies`. The `ui` part does not change. |
+| `kit/` (the UI standard, **The package**; not built at 3080fcd) | Gains `src/client/`, `src/screens/`, `metro.js`, `e2e.js` with `e2e.d.ts`, `app-check.ts`, `move-sdk.mjs` and `fixture/`, their `exports` rows, seven peers and two `dependencies` ("Infrastructure and dependencies"), where that design had no `dependencies`. `tsconfig.json` and jest's `testMatch` go on covering the kit's own `src` and `test`; the type-check adds `app-check.ts` and `e2e.js`; `eslint.config.js` ignores `fixture/` and covers the new files beside it. |
+| `ConfirmDialog` (the UI standard) | The `ui` part's one change: a `message` that changes while the dialog is open is announced politely, on the web by a live region in the dialog and on iOS by the kit's `announce`. A caller whose message never changes sees nothing new. |
+| `kit/CLAUDE.md`; new `kit/src/client/CLAUDE.md` and `kit/fixture/CLAUDE.md` | **The guides**. |
 | `kit/eslint.js` (the UI standard, **`uiRules`**) | **The screen block's imports**: `AppState` may be imported from `react-native`. No screen that passed lint fails it. |
-| `kit/UI_STANDARD.md` | `## Shared screens` gains the rows of **Shared screens** here that the UI standard lacks, and `DataView`; `## Words` gains the banner word "Refreshing." and the label "Remove saved data"; `## Peer packages` gains the new peers. |
-| UI5 (the UI standard) | "The kit's imports to its peers" becomes its peers and its `dependencies`. |
+| `kit/UI_STANDARD.md` | `## Shared screens` gains rows for "Opening", "Not found", `DataView` and `LoadMore`; its Sign in row gains the "Signed out." banner and, for a phone with saved data, "Back" and the header's links; its Account row gains the signed-out state. `## Words` gains the banner words "Refreshing." and "Still waiting.", the Account line "Signed out" and the label "Remove saved data". `## Announcements` gains the `ConfirmDialog` rule above. `## Peer packages` gains the new peers. |
+| UI5 (the UI standard) | "The kit's imports to its peers" becomes its peers and its `dependencies`; `@playwright/test`, which never runs on a phone, joins the two peers it does not look for in `kit/expo-go.json`. |
 | `check-kit` and the `kit` job (the UI standard) | `check-kit` gains the lines of **CI**; the job does not change. |
+| `pnpm-workspace.yaml`, `pnpm-lock.yaml`, `.gitignore` (the first two are the UI standard's) | The workspace gains `kit/fixture` and the peer override of **Client types**; `.gitignore` gains `kit/fixture/dist/`, `kit/fixture/dist-ios/`, `.expo/`, `expo-env.d.ts` and Playwright's report and result directories. The root `package.json` does not change. |
 | .github/workflows/ci.yml:8-30 | Gains the `e2e` job. `verify` and `plugin` are untouched. |
 | main.go:44-86, config.yml, .basetobase/ci/local.yml | **The server's entries**. Today every route here is public, because no sign-in is registered (docs/BEST_PRACTICES.md:296-301). Afterwards `/hello`, `/v1/socket` and the sample orders need a signed-in caller. |
-| domain/orders (domain/orders/service.go:31-43) | Unchanged: an in-memory store. Every signed-in caller sees the same sample orders, where today everyone does. That is against the ownership rule (CLAUDE.md:45-47) and is kept on purpose (delegated: no ownership change here); `NewService`'s comment gains one line saying a real app checks `Identity.Subject` on each record. |
+| README.md:5, .basetobase/patrol/mainline.md:3-5, .basetobase/CLAUDE.md; .github/workflows/basetobase-agent.yml:78 | **The other starters**: who else starts this server, and what each gets. The workflow file does not change. |
+| pkg/auth/websignin.go:99-107 (`isClick`), pkg/auth/CLAUDE.md:209-215, TestW23BeginOrigin (pkg/auth/websignin_test.go:180-232) and the sessions design's S2 | **`isClick`**: a missing `Sec-Fetch-User` no longer refuses a sign-in. Pages' `BeginWebSignIn` gains sign-in in Safari by it. |
+| domain/orders (domain/orders/service.go:31-43) | Unchanged: an in-memory store. Every signed-in caller sees the same sample orders, where today everyone does. That is against the ownership rule (CLAUDE.md:45-47) and is kept on purpose (delegated: no ownership change here); `NewService`'s comment, domain/CLAUDE.md and docs/BEST_PRACTICES.md §10 each gain one line saying that a real app checks `Identity.Subject` on each record and that this store is not a shape to copy. |
 | main_test.go:19-28, :61-72, :111-141 | G1 and G2. |
 | `api/v1/openapi.yml`, `make api`, `make check-api` | Unchanged. The client types are made by a target of their own, so `verify` still needs no Node. |
 | plugins/standard: corduroy.md (19 non-empty lines), kt-22.md (19), summit-six.md (17) | **The lens blocks**. `plugin.json` takes the next minor version at merge and `versionFloor` (plugins/standard/standard_test.go:35) rises to the version `main` then holds. |
@@ -99,7 +109,7 @@ Anti-goals:
 | (9) names added to the screen block | **The screen block's imports** |
 | (10) the retry rule of the "Couldn't refresh." banner | **`DataView`** |
 | (11) the browser run B1 and the first device run D1, over the `Gallery` and a long list | **The fixture app**; E4; H2 |
-| (14) moving to a new SDK | **`move-sdk`** |
+| (14) moving to a new SDK | **`move-sdk`** and **The SDK session** |
 | (15) the server's entries and placeholder values | **The server's entries** |
 | Its "Platform differences": the status bar, the app icon and the splash screen | **The app checklist**, item 2 |
 
@@ -107,7 +117,7 @@ Anti-goals:
 
 | Ask | Answer |
 |---|---|
-| The sign-in screen at `/signin`, and its `error` and `return` values | **`AppRoot`**; **Shared screens** |
+| The sign-in screen at `/signin`, and its `error` and `return` values | **Sign-in on the web**; **Shared screens** |
 | No dot in a route's last segment | **The app checklist**, item 5 |
 | Whether the export loads without `'unsafe-inline'` styles | It does not, so the policy stays as it is (probe: with style hashes alone Chrome refused `react-native-web`'s own stylesheet, which it makes at run time, and every screen lost its styles). The follow-up that design left open is closed. |
 | The export's files and bytes, and what a page fetches at once | "Scaling" |
@@ -151,9 +161,10 @@ export function createClient<Paths extends {}>(options: { serverUrl: string }): 
 export interface AppClient<Paths extends {}> { api: Client<Paths>; auth: Auth; queries: QueryClient } // Client: openapi-fetch
 export type SignInError = 'expired' | 'denied' | 'unavailable' | 'restart' | 'invalid_request';
 export type AuthState =
-  | { status: 'loading' }                                          // web only: the first check is running
-  | { status: 'unreachable' }                                      // web only: the first check got no usable answer
-  | { status: 'signedOut'; saved: boolean; reason?: SignInError }  // saved: this phone holds the last person's data
+  | { status: 'loading' }       // web only: the first check, or a retry of it, is running
+  | { status: 'unreachable' }   // web only: that check got no usable answer
+  | { status: 'signedOut'; saved: boolean; ended?: true; reason?: SignInError }
+    // saved: this phone shows the last person's data; ended: a 401 ended the session; reason: the last sign-in attempt failed
   | { status: 'signedIn'; subject: string; email: string };
 export interface Auth {
   getState(): AuthState;
@@ -171,8 +182,9 @@ export function unwrap<T>(answer: { data?: T; error?: unknown; response: Respons
 export function AppRoot(props: { client: AppClient<any>; links: { href: string; label: string }[] }): JSX.Element;
 export function ScreenError(props: ErrorBoundaryProps): JSX.Element;   // ErrorBoundaryProps: expo-router
 export function RootError(props: ErrorBoundaryProps): JSX.Element;
-export function DataView<T>(props: { query: UseQueryResult<T, Error>; loading: string; error: string; missing?: string;
+export function DataView<T>(props: { query: UseQueryResult<T, Error> | UseInfiniteQueryResult<T, Error>; loading: string; error: string; missing?: string;
   empty?: { when: (data: T) => boolean; message: string; action?: Action }; children: (data: T) => ReactNode }): JSX.Element;
+export function LoadMore(props: { query: UseInfiniteQueryResult<unknown, Error> }): JSX.Element | null;
 export function SignInRoute(): JSX.Element;
 export function AccountScreen(): JSX.Element;
 export function WebOnlyScreen(props: { title: string; back: { href: string } }): JSX.Element;
@@ -206,11 +218,10 @@ export const RETURN_ADDRESS: string;
 | Constant | Value | Working | Used by | Tests |
 |---|---|---|---|---|
 | Request limit | 75 s | A sleeping free host takes about 60 s to wake (as a search summary of https://render.com/docs/free read 2026-12-25, not verified; H1 records the real time), the server's own budget for a request is 10 s (app/app.go:28), and 5 s are margin. | **`send`** | K2 |
-| Waking after | 5 s | Chosen: past what an awake server takes for the app's own reads, and early enough that a person has not left. | **`send`**, `useConnection` | K5 |
+| Waking after | 5 s | Chosen: past what an awake server takes for the app's own reads, and early enough that a person has not left. | **`send`**, `useConnection`, **The waking line** | K5 |
 | Query retries | 2, after 1 s and 2 s, or after `Retry-After` when the answer carries one of 1 to 30 s | Chosen: the server-limits design's refusals ask for 1 s. Any other `Retry-After` value counts as none. | **Query defaults** | K3 |
 | Fresh for | 60 s | Chosen: going back to a screen within a minute shows it with no request. | **Query defaults** | K3 |
-| Save every | 1 s at most | The persister's own default (`throttleTime = 1000`, `src/index.ts` in https://registry.npmjs.org/@tanstack/query-async-storage-persister/-/query-async-storage-persister-5.108.10.tgz). | **The saved copy** | K11 |
-| Saved copy cap | 5,000,000 characters | 25 of thetraveler's typical itinerary answers at 200,000 bytes, or 5 of its largest at 850,000 (its trips design, "Scaling", Sizes, thetraveler docs/superpowers/specs/2026-12-25-trips-design.md:427-428 on that design's branch, in review). | **The saved copy** | K14 |
+| Save every | 1 s at most, for each query | Chosen: a phone that loses power loses at most the last second of loading. | **The saved copy** | K11 |
 
 Inputs, Fails, Bounds and Sources: None, because they are constants; each row's working has its source. Applies: every app; no app can change one.
 
@@ -222,15 +233,16 @@ Inputs, Fails, Bounds and Sources: None, because they are constants; each row's 
   2. Runs `fetch` under one `AbortController`, which the request limit, the caller's signal and the end of the session each abort (K2, K6).
   3. Counts itself as waiting once it has had no answer for "waking after", until it ends (K5).
   4. Reads the whole body before it resolves, so the limit covers the body too (K2).
-  5. A `401` to a request that carried the current session ends that session with `expired` (**Ending a session**). A `401` to an older token changes nothing (K6).
+  5. A `401` to a request that carried the current session ends that session with `expired` (**Ending a session**), and the request that got it rejects with `ended`, as every other request in flight does. A `401` to a request of an earlier session changes nothing and also rejects with `ended`. So no query, mutation, dialog or toast ever sees a `401` (K6).
+  6. One exception: the two sign-out calls receive their own `401` as an answer (**Sign-in on the web**, step 5), so confirming "Sign out" always clears (K7, K10).
 - Fails: it rejects with an `ApiError` and never retries (K2, K6):
   - `timeout`: the request limit passed;
   - `ended`: the session ended first, or the phone has no token, in which case nothing is sent;
-  - `network`: `fetch` failed; or a `200` whose `Content-Type` is not JSON, which is a page from the host and not an answer of this API.
+  - `network`: `fetch` failed; or a `200` with a body whose `Content-Type` is not JSON, which is a page from the host and not an answer of this API. An empty `200` is an answer: `/health` sends no body and no `Content-Type` (app/router.go:230).
 - Bounds: one `fetch` a call, and the request limit.
 - Applies: every request. The browser's own navigations, to **`GET /auth/web/start`** and for the app's files, are not requests of the kit.
 - Tests: K1, K2, K5, K6.
-- Sources: `openapi-fetch` 0.17.0 calls the `fetch` it is given with a `Request` (`src/index.js` in https://registry.npmjs.org/openapi-fetch/-/openapi-fetch-0.17.0.tgz). On the phone Expo's `fetch` takes a `Request` and an `init` whose `signal` wins (`src/winter/fetch/fetch.ts` in https://registry.npmjs.org/expo/-/expo-58.1.5.tgz). probe: under `jest-expo/ios` a typed `GET` and `POST` with a bearer header, a typed problem and an aborted hang all behaved as written. The web preset has no `Request` or `Response`, so the kit's jest setup gives it Node's.
+- Sources: `openapi-fetch` 0.17.0 calls the `fetch` it is given with a `Request` (`src/index.js` in https://registry.npmjs.org/openapi-fetch/-/openapi-fetch-0.17.0.tgz). On the phone Expo's `fetch` takes a `Request` and an `init` whose `signal` wins (`src/winter/fetch/fetch.ts` in https://registry.npmjs.org/expo/-/expo-58.1.5.tgz). probe: under `jest-expo/ios` a typed `GET` and `POST` with a bearer header, a typed problem and an aborted hang all behaved as written. The web preset has no `Request` or `Response`, so the kit's jest setup gives it Node's. The kit's fake server answers `/health` as the real one does: `200`, empty, no `Content-Type`.
 
 **`ApiError` and `unwrap`** (in `kit/src/client/`)
 - Is: the one error type screens and queries see, and the function that turns an `openapi-fetch` answer into data or that error.
@@ -246,51 +258,80 @@ Inputs, Fails, Bounds and Sources: None, because they are constants; each row's 
 - Is: the options of the app's one `QueryClient`.
 - Inputs: None, because they are fixed.
 - Does (K3):
-  - Queries retry as "Query retries" says, for kind `network` and for an `answer` of `429`, `502`, `503` or `504`; nothing else is retried, a `timeout` included. Mutations are never retried.
+  - Queries retry as "Query retries" says, for kind `network` and for an `answer` of `429`, `502`, `503` or `504`; nothing else is retried, a `timeout` included.
+  - Mutations are never retried, and run with `networkMode: 'always'`: a write started with no network runs at once and `send` rejects it with `network`, so the screen shows its failure. Nothing is queued and nothing is sent when the network returns. No app changes this for one mutation.
+  - Queries keep the library's default: with no network they pause, which **`DataView`** draws, and go on by themselves when it returns.
   - `staleTime` is "Fresh for". `gcTime` is the library's own 5 minutes on the web, and `Infinity` on the phone, where dropping a query would drop its saved copy.
   - The phone follows `expo-network` for whether it is online and `AppState` for focus, as TanStack's React Native guide shows, so opening the app refreshes what is on screen.
 - Fails: None, because it is configuration.
-- Bounds: on the phone, memory holds every query until a sign-out or an exit; what is restored is under the saved copy's cap.
+- Bounds: on the phone, memory holds every query until a sign-out or an exit (**The saved copy**, Bounds).
 - Applies: every query. An app may set `refetchInterval` or `staleTime` on one query and says why in its design.
 - Tests: K3, K12.
-- Sources: https://raw.githubusercontent.com/TanStack/query/main/docs/framework/react/react-native.md:23-88; https://raw.githubusercontent.com/TanStack/query/main/docs/framework/react/plugins/persistQueryClient.md:16-24 (`gcTime` must be at least the saved copy's age, and a finite one stops at about 24 days).
+- Sources: https://raw.githubusercontent.com/TanStack/query/main/docs/framework/react/react-native.md:23-88; `query` retryer.ts:96-99 and :185-188 (the default `online` mode holds a first run until there is a network) and queryClient.ts:112 and :118 (paused mutations are resumed on focus and on reconnect). `probe2`: with no network, a mutation at the default was still pending with no call made; at `always` it called once and rejected.
 
 **Sign-in on the web** (in `kit/src/client/auth.web.ts`)
 - Is: sign-in through the sessions design's cookie. Script never holds a credential.
 - Inputs: the browser's address, and that design's routes.
 - Does:
-  1. `refresh`: `GET /auth/session`. `200` is `signedIn` with its `subject` and `email`; `401` is `signedOut`. It runs when the app starts, each time the tab becomes visible, and on a `pageshow` that restored the page. Calls made while one runs share it (K4).
-  2. A `200` with another `subject` than the one signed in reloads the page, so nothing of the first person stays in memory (K7).
-  3. `signIn(p)`: in the same turn as the press, `window.location.assign('/auth/web/start?return=' + encodeURIComponent(p))`. `p` defaults to the current path and query; on `/signin` it is the address's own `return`, or `/` (K4).
-  4. `signOut` and `signOutEverywhere`: `POST` to the route. A `204`, or a `401` because the session had already ended, ends the session with `signout` (K7).
+  1. `refresh`: `GET /auth/session`. It runs when the app starts, each time the tab becomes visible or its window gets the focus, on a `pageshow` that restored the page, and as **The other tabs** says. Calls made while one runs share it. Called while `unreachable`, by "Try again" or by any of these, it first sets `loading`; from any other state nothing changes until its answer arrives (K4).
+  2. A `200` is `signedIn` with its `subject` and `email`. When the page has already been signed in as another `subject`, that is **Another person's sign-in** (K7).
+  3. A `401` while `signedIn` ends the session with `expired`, as **`send`**, step 5, says. A `401` in any other state sets `signedOut` with neither `ended` nor `reason`: the page cannot know that the person was ever signed in (K4, K6).
+  4. `signIn(p)`: in the same turn as the press, `window.location.assign('/auth/web/start?return=' + encodeURIComponent(p))`. `p` defaults to the current path and query; on `/signin` it is the address's own `return`, or `/` (K4). When the page is still there, the press ends at once on a `pageshow` that restored it, and otherwise after the request limit, as `signedOut` with the reason `unavailable`: a navigation stopped with Escape or the browser's own button leaves no other sign (K4, K17).
+  5. `signOut` and `signOutEverywhere`: `POST` to the route. A `204`, or a `401` because the session had already ended, ends the session with `signout` (K7).
 - Fails:
   - `refresh` with any other outcome: from `loading`, `unreachable`; from another state, no change (K4).
   - A sign-out with any other outcome rejects with the `ApiError`, and nothing changes (K7).
   - A failed sign-in arrives as `/signin?error=<reason>`: the reason is read from the address when it is a `SignInError`, and is `unavailable` for any other value (K4).
-- Bounds: the server requires a real click to start a sign-in (pkg/auth/websignin.go:101-107), so nothing is awaited before the navigation.
+- Bounds: the server requires a navigation of its own page to start a sign-in (**`isClick`**), so nothing is awaited before it.
 - Applies: the web.
-- Tests: K4, K7, E1, E2, E5.
-- Sources: the sessions design, **`GET /auth/web/start`**, **`GET /auth/session`**, **`POST /auth/signout`**. probe: `location.assign` in a `Pressable`'s handler, from a click and from Enter, sent `Sec-Fetch-User: ?1` and the three other headers the server checks. Firefox and Safari were not run; the same press in each verifies them.
+- Tests: K4, K6, K7, E1, E2, E5, H4.
+- Sources: the sessions design, **`GET /auth/web/start`**, **`GET /auth/session`**, **`POST /auth/signout`**. probe: `location.assign` in a `Pressable`'s handler, from a click and from Enter, sent `Sec-Fetch-User: ?1` and the three other headers the server checks, in Chrome. Safari was not run; H4 is that run.
+
+**The other tabs** (in `kit/src/client/`, internal; the web)
+- Is: how the tabs and windows of one browser, which share one cookie, learn at once that its session changed: a `BroadcastChannel` named `sga.session`. It stores nothing.
+- Inputs: a message from another tab of the app: `{ subject }` or `{ ended: 'signout' | 'expired' }`.
+- Does (K7, E5):
+  1. Sends `{ subject }` when a session check makes this tab `signedIn`, and `{ ended }` when a session ends in this tab, but not for an ending it was told of.
+  2. On `{ ended }`, a `signedIn` tab runs **Ending a session** with that cause. It asks the server nothing, so a server that sleeps or fails cannot keep the first person's data on screen.
+  3. On `{ subject }`: a tab signed in as that subject does nothing; one signed in as another runs **Another person's sign-in**; a tab in any other state calls `refresh`.
+- Fails: a message of another shape is ignored. A sign-in on a server-rendered page (`app.Page`) runs no kit code and sends none, so a kit tab learns of it at its next session check ("Security", The web session).
+- Bounds: one message for each change; the browser delivers it to pages of the same origin alone.
+- Applies: the web. A visible window gets it too, where a visibility change would never come.
+- Tests: K7, E5.
+- Sources: https://raw.githubusercontent.com/mdn/content/main/files/en-us/web/api/broadcast_channel_api/index.md ("communication between browsing contexts … on the same origin"); Safari has it from 15.4, Chrome 54 and Firefox 38 (https://raw.githubusercontent.com/mdn/browser-compat-data/main/api/BroadcastChannel.json), each older than the version the session cookie needs ("Failure and rollback"). Both read 2026-12-26.
+
+**Another person's sign-in** (in `kit/src/client/`, internal)
+- Is: what happens when a session belongs to another `subject` than the one whose data this run holds.
+- Inputs: the new `subject`.
+- Does, before anything is shown to the new person:
+  1. Closes the gate: `AppRoot` draws its "Opening" screen in place of the route, which unmounts every screen of the first person, those behind the current one included (K7, K10).
+  2. Aborts the first person's requests, dismisses the toast and empties the cache. On the phone, opening **The saved copy** for the new subject then removes the first person's (K10).
+  3. Goes to `/`, since the address and any half-typed form were the first person's. Web: with `window.location.replace('/')`, so a fresh page starts and nothing of them stays in its memory (K7). Phone: with the router, and the gate opens on `/` with nothing behind it (K10).
+- Fails: None of its own. On the web a server that is down then shows the browser's own error page, and no data.
+- Bounds: None, because each step runs once.
+- Applies: a check's `200` on the web, a `{ subject }` message, and **Sign-in on the phone**, step 6.
+- Tests: K7, K10, E5.
+- Sources: `query` queryCache.ts:254-260 (`clear` removes queries and tells no mounted screen). `probe2`, under the iOS preset with `/`, a trip and `/signin` on the stack: after `clear()` alone the trip's screen still drew the first person's data; with the `Stack` replaced by the opening screen, the cache emptied, `/` asked for and the `Stack` mounted again, only `/` was in the tree and there was nothing to go back to.
 
 **Sign-in on the phone** (in `kit/src/client/auth.native.ts`)
 - Is: sign-in through the system sheet, ending in the sessions design's app session token.
 - Inputs: `serverUrl`; `RETURN_ADDRESS`; one keychain item, `sga.session`, JSON `{token?, subject, email}`, stored with `WHEN_UNLOCKED_THIS_DEVICE_ONLY`.
 - Does:
-  1. At start it reads the item synchronously. With a token it is `signedIn` at once, with no request; with a `subject` and no token, `signedOut` with `saved: true`; with no item, `signedOut` with `saved: false`. `refresh` then runs in the background, and again whenever the app comes to the front (K8).
+  1. At start it reads the item synchronously. With a token it is `signedIn` at once, with no request; with a `subject` and no token, `signedOut` with `saved: true`; with no item, `signedOut` with `saved: false`. With a `subject`, **The saved copy** is opened for it before the gate opens. `refresh` then runs in the background, and again whenever the app comes to the front (K8).
   2. `signIn` first sends `GET /health`, so a sleeping server wakes behind the kit's own screen and not inside an empty sheet (K9).
   3. It makes a 32-byte verifier and its S256 challenge with `expo-crypto`, and opens `openAuthSessionAsync(serverUrl + '/auth/app/start?challenge=<challenge>', RETURN_ADDRESS)` (K9).
   4. It reads `code` or `error` only from the address that call resolved with, and only when that address starts with `RETURN_ADDRESS` (K9).
   5. It sends the code and the verifier to `POST /auth/app/token` (K9).
-  6. On `200`, when the stored `subject` differs or there is none, it clears the saved copy first. Then it stores the item, marks every query stale and sets `signedIn` (K10).
-  7. `signOut` and `signOutEverywhere` with a token: as on the web, step 4 (K10). Signed out with `saved: true`, `signOut` sends nothing and does the same clearing.
+  6. On `200`, in this order: when this run holds another subject's data, **Another person's sign-in**; opens **The saved copy** for the new subject, unless it is open for that subject already; stores the keychain item; marks every query stale; sets `signedIn`, which turns saving on (K10, K11).
+  7. `signOut` and `signOutEverywhere` with a token: as on the web, step 5 (K10). Signed out with `saved: true`, `signOut` sends nothing and does the same clearing.
   8. `refresh` with a token: `200` stores a changed `email`; a `401` ends the session as **`send`**, step 5, says; anything else changes nothing (K8). With no token it does nothing.
 - Fails:
   - The sheet closed by the person: `signedOut` with no reason (K9).
-  - `error=<reason>`: that reason when it is a `SignInError`, else `unavailable`; a `400` from the token route: `expired`; any other failure of steps 2 to 6: `unavailable` (K9).
-  - A keychain read that throws counts as no item for that run: nothing is restored and nothing is cleared, until the next sign-in clears as step 6 says (K8).
+  - `error=<reason>`: that reason when it is a `SignInError`, else `unavailable`; a `400` from the token route: `expired`; any other failure of steps 2 to 6: `unavailable` (K9). A failed attempt leaves `saved` and the saved copy as they were.
+  - A keychain read that throws counts as no item for that run: the app starts signed out and shows no saved data, and nothing is removed. A sign-in then finds the copy by the subject in its own names, so the same person has their trips back and only another person's sign-in removes them (K8).
 - Bounds: one sign-in at a time; a second call while one runs shares it. The token's `expiresAt` is not used: the server's `401` says when it is over.
 - Applies: the iPhone, where the server registers `app.AppSignIn` (the sessions design, **The check deploy**, Does 4, says when a deploy in use may).
-- Tests: K8, K9, K10, E7, H1.
+- Tests: K8, K9, K10, K11, E7, H1.
 - Sources: the sessions design, **`GET /auth/app/start`**, **`POST /auth/app/token`**, **The phone's return address**. `getItem` is synchronous (`build/SecureStore.d.ts`:170 in https://registry.npmjs.org/expo-secure-store/-/expo-secure-store-58.0.4.tgz).
 
 **`RETURN_ADDRESS`** (in `kit/src/client/`)
@@ -304,21 +345,20 @@ Inputs, Fails, Bounds and Sources: None, because they are constants; each row's 
 - Sources: the sessions design, **The phone's return address**, which names what is not verified and D0, the check that settles it. `exp` is a scheme Expo Go registers (`expo-go-src` Exponent/Supporting/Info.plist:55).
 
 **The saved copy** (in `kit/src/client/saved.native.ts`)
-- Is: the phone's copy of the query cache, one string in AsyncStorage under `sga.cache`, marked with the subject it belongs to. The web has none (owner).
-- Inputs: the app's `QueryClient`, and the `subject` in the keychain item.
+- Is: the phone's copy of the query cache in AsyncStorage: one item for each query, named `sga.cache/<subject>/<the query's hash>` and holding `{ key, data, updatedAt }`. The subject in the name marks whose it is. The web has none (owner).
+- Inputs: the app's `QueryClient`, and a `subject`.
 - Does:
-  1. At start, with a `subject`: reads the string and loads it into the cache when its mark is that subject; a copy with another mark is removed (K11, K13). It never expires by age.
-  2. From then on it saves when the cache changes, at most once per "Save every" (K11).
-  3. It saves every query that holds data, as a successful one, whether or not its last refresh failed. The library's own rule keeps only queries whose last fetch succeeded, so one failed refresh would drop a trip from the copy (K12).
-  4. Clearing: it stops saving, waits for a write in progress, removes the string and empties the cache, in that order, and a save already scheduled then writes nothing. Without that a scheduled save puts the data back (K13).
+  1. Opening it for a subject, at a start with a stored one and in a sign-in: removes every item named for another subject, then puts each of this subject's items into the cache with the time it was loaded (K11, K13). Nothing expires by age.
+  2. Saving is on exactly while the state is `signedIn`, and names items with that state's `subject`. It turns on at a start with a stored token once the copy is open, never before, and at a sign-in as the last part of its step 6, whether it is the first on the phone, one after a sign-out, the same person's after an `expired` ending or another person's in the same run. It turns off at a clearing, with nothing written afterwards, and at an `expired` ending once a save already scheduled is written, so the last change before the ending is kept. With `saved: true` at start the copy is opened and shown, and nothing is saved (K11, K13).
+  3. While on, it writes a query's own item, and no other, when that query's data is loaded or changes, at most once per "Save every". A refresh that fails changes no data and so removes nothing (K12). A mutation is never saved (K3).
+  4. Clearing: it stops saving, waits for a write in progress, removes every `sga.cache/` item and empties the cache, in that order, and a save already scheduled then writes nothing. Without that a scheduled save puts the data back (K13).
 - Fails:
-  - A string that does not parse is removed, and the app starts with none (K14).
-  - A write that fails is dropped, and the next change tries again; the cache in memory goes on (K14).
-  - Over the cap: whole queries are left out, the longest-unrefreshed first, until it fits (K14).
-- Bounds: the cap, one string. A 5,008,308-character copy took 13 ms to serialise in the probe, on a server's processor; a phone's time is not measured.
-- Applies: the phone. A change to the shape a query saves changes that query's key, so an old copy is never read as the new shape; an update of the app clears nothing.
-- Tests: K11-K14, H1.
-- Sources: `query` hydration.ts:219-221 (only `success` is kept) and query.ts:1015 (a failed refetch with data sets `error`). probe: with the library's defaults a failed refresh took the saved queries from 1 to 0; two writes landed after a removal; and a 90-day-old copy was restored with its age limit off.
+  - An item that does not parse is removed, and the others open (K14).
+  - A write that fails is dropped and the item before it stays; the next change of that query tries again, and the cache in memory goes on (K14).
+- Bounds: no cap, because leaving a query out would lose what the owner ruled stays. What bounds it is what an app lets one person open, which its design states as a count and a largest size (**The app checklist**, item 6). thetraveler's is 20 trips of at most 850,000 bytes, 17 MB (its trips design, "Scaling", Sizes, and its limits table, thetraveler docs/superpowers/specs/2026-12-25-trips-design.md:333 and :427, on that design's branch, in review). "Scaling" gives what that costs.
+- Applies: the phone. An update of the app clears nothing. **When a query's shape changes** its key stays, and its `select` accepts every shape an earlier version saved, so a trip saved before the update opens after it with no network (K12).
+- Tests: K3, K8, K11-K14, H1.
+- Sources: `ios/RNCAsyncStorage.mm` in https://registry.npmjs.org/@react-native-async-storage/async-storage/-/async-storage-2.2.0.tgz: a value over 1,024 characters is a file of its own, written atomically, and rewriting it leaves the list of names alone (:21, :611-645); it sets no limit on size. `probe2`: with no network, data put back with `setQueryData` was drawn through a `select` that takes an older shape, with its first loading time and no request. probe, of the library's own persister, which this replaces: it keeps one string for everything; a failed refresh took the saved queries from 1 to 0 (`query` hydration.ts:219-221 keeps only `success`); and two writes landed after a removal.
 
 **Ending a session** (in `kit/src/client/`, internal)
 - Is: what happens when a session is over, in this order, whatever ended it.
@@ -328,11 +368,11 @@ Inputs, Fails, Bounds and Sources: None, because they are constants; each row's 
   2. `AppRoot` calls the toast's `dismiss()` (K6).
   3. `signout`: goes to `/`, so the next person does not land on this one's address (E5). Phone: deletes the keychain item and clears **The saved copy** (K10).
   4. `expired`: the phone keeps the saved copy and stores the item again without its `token` (owner: saved data survives a `401`) (K8).
-  5. Web, either way: empties the cache (K7).
-  6. Sets `signedOut`; `saved` is true only in step 4's case (K7, K8, K10).
+  5. Web, either way: empties the cache, and tells **The other tabs** (K7).
+  6. Sets `signedOut`; `saved` is true only in step 4's case, `ended` only after `expired`, and neither cause sets a `reason` (K6, K7, K8, K10).
 - Fails: a keychain delete or write that fails is ignored, and the other steps still run (K8, K10). The old item then still holds its token, so the next start draws `signedIn` until `refresh` gets the `401` the server gives an ended session.
 - Bounds: None, because each step runs once.
-- Applies: a sign-out, and a `401` to the current session.
+- Applies: a sign-out, a `401` to the current session, and a message from another tab.
 - Tests: K6, K7, K8, K10, E5.
 - Sources: the UI standard, **Toast**, Applies (the two duties at a session's end).
 
@@ -342,47 +382,74 @@ Inputs, Fails, Bounds and Sources: None, because they are constants; each row's 
 |---|---|---|---|---|---|---|---|---|
 | `useAuth()` | The current `AuthState` with the three actions. | None, because it reads the client from `AppRoot`. | Re-renders on each change of state. | Outside `AppRoot` it throws `useAuth must be used inside AppRoot`, as the other two do with their names. | None, because it holds nothing. | Screens that branch on sign-in. | K15 | None, because it is new. |
 | `useConnection()` | `online`: the device has a network. `waking`: at least one request has waited past "waking after". | None, as above. | Follows the query library's online state and **`send`**'s count. | As `useAuth`. | None, as above. | `DataView`, the shared screens, and a screen whose action needs a network. | K5, K16 | None, because it is new. |
-| `useFailure()` | `fail(error, message, action?)`, which shows a `failed` toast and returns the function that removes it. | `message`: the app's sentence, under the UI standard's **Words**. | Calls `useToast().show`. | An `ApiError` of kind `ended` shows nothing, so no request of an ended session leaves a message. | One toast. | Every failed action with no place of its own on the screen. | K6 | The UI standard, **Toast**. |
+| `useFailure()` | `fail(error, message, action?)`, which shows a `failed` toast and returns the function that removes it. | `message`: the app's sentence, under the UI standard's **Words**. | Calls `useToast().show`. | An `ApiError` of kind `ended` shows nothing, so no request of an ended session leaves a message. A screen's error handler goes through this hook, or closes its `ConfirmDialog` on `ended` without setting the error line. | One toast. | Every failed action with no place of its own on the screen. | K6 | The UI standard, **Toast**. |
 
 **`AppRoot`** (in `kit/src/screens/`)
 - Is: the content of every app's root layout: the UI standard's `UIProvider`, the query and sign-in providers, the `Header`, the sign-in gate and the router's `Stack` with `headerShown: false`.
-- Inputs: `client`; `links`, the header's, `/account` among them. The app's name is `name` in `app.json`, read through `expo-constants`.
+- Inputs: `client`; `links`, the header's, with `/` and `/account` among them. The app's name is `name` in `app.json`, read through `expo-constants`.
 - Does: draws the `Header`, with `links` only where the table says, and under it the first row that applies (K15):
 
   | State | Web | iPhone |
   |---|---|---|
-  | The saved copy is being read | — | `LoadingState` "Opening…", no links |
-  | `loading` | `LoadingState` "Checking sign-in…", no links; once `waking`, its label is the waking line | — |
-  | `unreachable` | `ErrorState` "Couldn't reach the server." with "Try again", which runs `refresh`; no links | — |
+  | **The saved copy** is being opened, or **Another person's sign-in** runs | the "Opening" screen with "Checking sign-in…", no links | the "Opening" screen: `LoadingState` "Loading saved data…", no links |
+  | `loading` | the "Opening" screen: `LoadingState` "Checking sign-in…", no links; once `waking`, **The waking line** | — |
+  | `unreachable` | the "Opening" screen: `ErrorState` "Couldn't reach the server." with "Try again", which runs `refresh`; no links | — |
   | `signedOut`, `saved` true and the saved copy not empty | — | the route, with links |
   | `signedOut` otherwise | the sign-in screen, in place, at whatever address the person opened; no links | the same |
   | `signedIn` | the route, with links | the route, with links |
 
-  The waking line, wherever this design names it: "Still waiting. The server may be waking up, which can take a minute."
+  "Opening" is one mounted `Screen` with that title, so its rows have the gutter, the insets, one level-1 heading and a document title, and a change between them does not read the title again. "Try again" goes back to the `loading` row, so the press is seen, and a second failure draws a new `ErrorState`, which is announced again.
 - Fails:
-  - An error thrown in a screen is drawn by `ScreenError`, below the `Header`; going back leaves it behind. One thrown in the root layout is drawn by `RootError`, with a `UIProvider` of its own. Both draw the "Something went wrong" screen of the UI standard's **Shared screens** and never the error's text (K18, E4).
-  - `/signin` while signed in goes to `/`. The address's `return` is never followed by the client: it goes back to the server, which checks it (pkg/auth/webcallback.go:314-334) (E2).
+  - `links` without `/` or without `/account` throws `AppRoot needs links to / and /account` (K15). Expo Go has no Back button of its own, so a missing link home would be a dead end.
+  - An error thrown in a screen is drawn by `ScreenError`, below the `Header`; going back leaves it behind. One thrown in the root layout is drawn by `RootError`, with a `UIProvider` of its own. Both draw the "Something went wrong" screen of the UI standard's **Shared screens** and never the error's text; its "Try again" calls the boundary's retry (K18, E4).
+  - `/signin` while signed in goes to `/` on the web, and as **Signing in from saved data** says on the iPhone. The address's `return` is never followed by the client: it goes back to the server, which checks it (pkg/auth/webcallback.go:314-334) (E2).
 - Bounds: one per app. Nothing below the gate is mounted while it is closed, so no screen fetches before sign-in.
 - Applies: `client/src/app/_layout.tsx`, whose whole text is `AppRoot`, `export { RootError as ErrorBoundary }` and `export const unstable_settings = { screenErrorBoundary: ScreenError }`.
 - Tests: K15, K18, E1, E2, E4, E5.
 - Sources: `build/useScreens.js`:186 and :203-215 in https://registry.npmjs.org/expo-router/-/expo-router-58.1.2.tgz (the two boundaries). probe, in a production web export: drawing the sign-in screen in the root layout in place of the `Stack` kept the address and ran its focus effect; the `Stack` mounted after sign-in opened the deep link's own screen; a thrown error drew the screen boundary under the header; an unknown address drew the app's not-found route.
 
+**The waking line** (in `kit/src/screens/`)
+- Is: what every wait on a sleeping server says once it has lasted "Waking after": "Still waiting. The server may be waking up, which can take a minute."
+- Inputs: `waking` from `useConnection`; under a button or in a dialog, that action's own wait.
+- Does (K15, K16, K17), always through a component that announces what it draws:
+  - In place of content (the "Opening" screen, `DataView`): a new `LoadingState` takes the place of the one on screen, with the line as its label. It is a new one because a `LoadingState` is announced only when it appears.
+  - Under a button (sign in, a sign-out with no dialog, `LoadMore`): a `Banner` with the word "Still waiting." and the rest of the line as its message. It leaves when the wait ends.
+  - In an open `ConfirmDialog` that is busy: the dialog's `message` becomes the line, which that component announces ("Fit with existing features").
+- Fails: None, because it draws text.
+- Bounds: one line at a time in one place.
+- Applies: every wait of the kit's screens; an app's own action does the same (**The app checklist**, item 6).
+- Tests: K15, K16, K17.
+- Sources: the UI standard, **Announcements**, Does 3.
+
+**Signing in from saved data** (in `kit/src/screens/`; the iPhone)
+- Is: what every "Sign in" does while signed out with saved data: in `DataView`'s empty state and banner, and on Account.
+- Inputs: the screen it was pressed on.
+- Does:
+  1. The press opens `/signin`, starts nothing, and works with no network. The kit keeps the address of the screen in memory; it never reads one from an address or a link (K16, K17).
+  2. `SignInRoute`, while `signedOut` with `saved: true`, draws the whole sign-in screen with every state **Shared screens** gives it, "Back" to the kept screen, and the header's links (K17). "Back" goes to `/` when nothing is kept, as when the app was opened at `/signin`.
+  3. After the same person's sign-in, the app goes back to the kept screen, still open behind this one; with nothing kept it goes to `/`. After another person's, **Another person's sign-in** ends at `/` (K17).
+- Fails: a failed or closed attempt stays on `/signin`, with its banner when there is a reason (K17).
+- Bounds: one kept address, until the attempt ends or the app exits.
+- Applies: the iPhone. Where the gate draws the sign-in screen in place, which is the web and a phone with no saved data, there is no "Back".
+- Tests: K16, K17.
+- Sources: None, because it is new.
+
 **`DataView`** (in `kit/src/screens/`)
 - Is: the one way a screen draws data it fetched: every state but the data itself.
-- Inputs: `query`, one query's result; `loading`, such as "Loading trips…"; `error`, such as "Couldn't load your trips."; `missing`, for a `404`, default "This doesn't exist any more."; `empty`.
+- Inputs: `query`, the result of one `useQuery` or `useInfiniteQuery`; `loading`, such as "Loading trips…"; `error`, such as "Couldn't load your trips."; `missing`, for a `404`, default "This doesn't exist any more."; `empty`.
 - Does: draws the first row that applies (K16). "Try again" refetches the query. `<time>` is when that query's data was loaded, by `Intl.DateTimeFormat` with `timeStyle: 'short'`, and `dateStyle: 'medium'` before it when the day is not today.
 
   | When | Draws |
   |---|---|
   | The last answer was a `404` | `ErrorState` `missing`, "Try again" |
-  | No data, signed out (iPhone) | `EmptyState` "Sign in to see this." with "Sign in"; with no network, "This isn't saved on this phone." and no action |
-  | No data, fetching | `LoadingState` `loading`; once `waking`, the waking line |
-  | No data, no network | `ErrorState` "You're offline, and this hasn't been loaded yet.", "Try again" |
+  | No data, signed out (iPhone) | `EmptyState` "Sign in to see this." with "Sign in" (**Signing in from saved data**); with no network, "This isn't saved on this phone." and no action |
+  | No data, no network | `EmptyState` "You're offline, and this hasn't been loaded yet. It will load when you're back online.", no action: the query goes on by itself then (**Query defaults**), and a press could do nothing before |
+  | No data, fetching | `LoadingState` `loading`; once `waking`, **The waking line** |
   | No data, any other failure | `ErrorState` `error`, "Try again" |
   | Data, signed out (iPhone) | `Banner` "Signed out." "Showing what was saved at <time>.", with "Sign in" when there is a network; then the data |
   | Data, no network | `Banner` "Offline." "Showing what was loaded at <time>."; then the data |
-  | Data, the last refresh failed | `Banner` "Couldn't refresh." "Showing what was loaded at <time>.", "Try again"; while the retry runs, "Trying again…" and no action; then the data |
-  | Data, refreshing and `waking` | `Banner` "Refreshing." "Showing what was loaded at <time>. The server may be waking up."; then the data |
+  | Data, the last refresh failed (`isRefetchError`, so never a further page that failed) | `Banner` "Couldn't refresh." "Showing what was loaded at <time>.", "Try again"; while the retry runs, "Trying again…" and no action; then the data |
+  | Data, refreshing and `waking`, and not only loading a further page | `Banner` "Refreshing." "Showing what was loaded at <time>. The server may be waking up."; then the data |
   | Data | the data |
 
   "The data" is `EmptyState` with `empty`'s message and action when `empty.when(data)` is true, else `children(data)`.
@@ -390,24 +457,40 @@ Inputs, Fails, Bounds and Sources: None, because they are constants; each row's 
 - Bounds: one query. A screen with two draws two, or gives the main one to `DataView` and says in its design how the other's states show.
 - Applies: every data screen, on both platforms.
 - Tests: K16, E3, E4.
-- Sources: the UI standard, **Layout** (its rules for data screens and for a banner's retry) and **Words**.
+- Sources: the UI standard, **Layout** (its rules for data screens and for a banner's retry) and **Words**. `query` infiniteQueryObserver.ts:225-245 (a failed further page and a failed refresh are told apart).
+
+**`LoadMore`** (in `kit/src/screens/`)
+- Is: the end of a paged list: the UI standard's "Load more", with its states.
+- Inputs: `query`, the result of the list's `useInfiniteQuery`.
+- Does: draws the first that applies (K24):
+  1. No further page, or signed out: nothing.
+  2. No network: the "Load more" `Button` disabled with "Loading more needs a connection."
+  3. A further page is loading: the button busy as "Loading…", with **The waking line** under it once `waking`.
+  4. The last further page failed: `ErrorState` "Couldn't load more." with "Try again", which asks for that page alone; the rows above stay as they are.
+  5. Else: "Load more", which asks for the next page.
+- Fails: None of its own, because it draws what the query reports.
+- Bounds: one page a press. A refresh of the list reads every loaded page again, one after another. That is accepted and bounded by the app (**The app checklist**, item 6), not by the library's `maxPages`, which would drop rows the person is looking at.
+- Applies: every list whose API answers with a cursor, as a `FlatList`'s footer or the last thing under the rows.
+- Tests: K24, E1.
+- Sources: the UI standard, **Layout** ("A list pages with a "Load more" `Button` at its end"); `query` as in **`DataView`**.
 
 **Shared screens** (in `kit/src/screens/`; their look is the UI standard's **Shared screens**)
 
 | Element | Is | Inputs | Does | Fails | Bounds | Applies | Tests |
 |---|---|---|---|---|---|---|---|
-| Sign in (drawn by `AppRoot`; `SignInRoute` is the route file's export) | "Continue with Google", with a `Banner` "Couldn't sign in." when the last attempt failed. | The state's `reason`. | The press calls `signIn`. Busy, "Signing in…", until the page unloads (web; a `pageshow` that restored the page ends it) or `signIn` settles (iPhone). Once busy for "waking after", the waking line shows under the button. The banner leaves when an attempt starts. With no network the button is disabled with "Signing in needs a connection." | The banner's message by reason: `expired` "That sign-in expired. Try again."; `denied` "Google didn't finish the sign-in. Try again."; `unavailable` "Sign-in isn't available right now. Try again in a minute."; `restart` "The sign-in didn't start. Try again."; `invalid_request` "Something went wrong. Try again." | One action. | `/signin`, and any address while signed out. | K17, E1, E2 |
-| `AccountScreen` | Who is signed in, and the ways out. | `useAuth()`. | Signed in: the line and two buttons the UI standard gives. "Sign out" on the iPhone first asks "Sign out?", "What this app saved on this phone will be removed."; on the web it acts at once, since nothing is lost. "Sign out everywhere" always asks "Sign out everywhere?", "Every browser and phone signed in to this account will be signed out." Busy: "Signing out…". Signed out with a saved copy (iPhone): the line "Signed out", then "Sign in" and "Remove saved data", which asks "Remove saved data?", "You'll need a connection to see it again." | A failed sign-out: "Couldn't sign out. Try again.", in the open dialog's error line, or as a `failed` toast when there is no dialog. With no network the two sign-out buttons are disabled with "Signing out needs a connection." | Two actions. | `/account`. | K17, E1 |
+| Sign in (drawn by `AppRoot`; `SignInRoute` is the route file's export) | "Continue with Google", under a `Banner` "Couldn't sign in." when the last attempt failed, or "Signed out." "Sign in again to carry on." when the state's `ended` is true. | The state's `reason` and `ended`. | The press calls `signIn`. Busy, "Signing in…", until the page unloads or **Sign-in on the web**, step 4, ends the press (web), or `signIn` settles (iPhone). Once busy for "waking after", **The waking line**. Either banner leaves when an attempt starts; an attempt that fails brings the first. With no network the button is disabled with "Signing in needs a connection." | The banner's message by reason: `expired` "That sign-in expired. Try again."; `denied` "Google didn't finish the sign-in. Try again."; `unavailable` "Sign-in isn't available right now. Try again in a minute."; `restart` "The sign-in didn't start. Try again."; `invalid_request` "Something went wrong. Try again." | One action. | `/signin`, and any address while signed out. | K17, E1, E2 |
+| `AccountScreen`, signed in | Who is signed in, and the ways out. | `useAuth()`. | The line and two buttons the UI standard gives, unchanged. "Sign out" on the iPhone first asks "Sign out?", "What this app saved on this phone will be removed."; on the web it acts at once, since nothing is lost. "Sign out everywhere" always asks "Sign out everywhere?", "Every browser and phone signed in to this account will be signed out." Busy: "Signing out…", and once busy for "waking after", **The waking line**: under the buttons with no dialog, else as the dialog's message. | "Couldn't sign out. Try again.", in the open dialog's error line, or as a `failed` toast when there is no dialog. With no network the two buttons are disabled with "Signing out needs a connection." | Two actions. | `/account`. | K17, E1 |
+| `AccountScreen`, signed out with saved data (iPhone) | The way back in, and the way to clear the phone. | `useAuth()`. | In order: the line "Signed out" in a `Text` with its defaults; then a `Stack` with "Sign in", `primary` (**Signing in from saved data**), and "Remove saved data", `secondary`. The second opens a `ConfirmDialog` with `danger`: "Remove saved data?", "You'll need a connection to see it again.", confirming button "Remove saved data". Confirming calls `signOut`, which here sends nothing and works with no network, so it has no busy or failed state; it ends on the sign-in screen. | None, because nothing is sent. | Two actions. | `/account`. | K17 |
 | `WebOnlyScreen` | What the iPhone shows for a web-only route. | `title`; `back`. | "This screen is on the web. Open the app in a browser to use it." | None, because it draws text. | No action but `back`. | **Web-only screens**. | K17, E6 |
-| `NotFoundScreen` | What an unknown address shows. | None, because it is fixed. | Title "Not found", "There's nothing at this address.", `back` to `/`. | None, because it draws text. | One screen. | `+not-found.tsx` in every app. | K17, E3 |
+| `NotFoundScreen` | What an unknown address shows. | None, because it is fixed. | A `Screen` titled "Not found" with `back` to `/`, holding "There's nothing at this address." in a `Text` with its defaults. It is no `ErrorState`, because nothing failed and nothing can be retried. | None, because it draws text. | One screen. | `+not-found.tsx` in every app. | K17, E3, E4 |
 
-Sources: None for a row, because each is new; the reasons are the sessions design's, **The web callback with web sessions on** and **`GET /auth/app/callback`**. Keyboard order, focus after a dialog and a navigation, touch targets and the 320 px layout are the components' own (the UI standard, **Accessibility** and **Layout**), and E4 checks them on these screens.
+Sources: None for a row, because each is new; the reasons are the sessions design's, **The web callback with web sessions on** and **`GET /auth/app/callback`**. Keyboard order, focus after a dialog and a navigation, touch targets and the 320 px layout are the components' own (the UI standard, **Accessibility** and **Layout**), and E4 checks them on these screens. While the phone waits on `/health` there is no "Cancel": the wait ends within the request limit, and "Back" stays pressable where there is one ("Decisions").
 
 **Web-only screens** (a rule, in **The app checklist**)
 - Is: how a screen exists on the web alone. The route file has no platform ending and only re-exports a module outside `src/app/`: `src/app/planner.tsx` is `export { default } from '../web/Planner'`, beside `src/web/Planner.web.tsx`, the screen, and `src/web/Planner.tsx`, a `WebOnlyScreen`.
 - Inputs: None, because it is a file rule.
-- Does: Metro resolves the module for each platform, so the iPhone's bundle holds the plain one alone and the address still opens there (E6).
-- Fails: a web-only module in the iPhone's bundle fails E6, in the fixture and in an app that copies the check.
+- Does: Metro resolves the module for each platform, so the iPhone's bundle holds the plain one alone and the address still opens there (E6). A small script in the fixture, `kit/fixture/check-bundles.mjs`, reads the exported files as bytes and holds this; an app with a web-only screen copies it into its `check`.
+- Fails: the script exits non-zero unless the web module's marker, a plain ASCII string, is in the web export and not in the iPhone bundle, and the plain module's own marker is in the iPhone bundle. The third condition shows that a string can be found in a compiled bundle at all (E6).
 - Bounds: None, because it is a rule.
 - Applies: every web-only screen; thetraveler's planner is the first.
 - Tests: E6.
@@ -415,7 +498,7 @@ Sources: None for a row, because each is new; the reasons are the sessions desig
 
 **Client types** (`kit/src/client` reads none; the file is the app's)
 - Is: `client/src/api/schema.d.ts`, made from `api/v1/openapi.yml` and committed.
-- Inputs: the spec.
+- Inputs: the spec: `../api/v1/openapi.yml` from an app's `client/`, `../../api/v1/openapi.yml` from `kit/fixture/`.
 - Does: `pnpm --dir client run types` runs `openapi-typescript ../api/v1/openapi.yml -o src/api/schema.d.ts`; `types:check` runs the same with `--check` (K20).
 - Fails: `types:check` exits non-zero when the file is out of date, and so does the app's client job (K20).
 - Bounds: one file.
@@ -426,12 +509,12 @@ Sources: None for a row, because each is new; the reasons are the sessions desig
 **The kit as a dependency** (in an app's `client/package.json`)
 - Is: `"@simplegoapp/kit": "github:aghchan/simplegoapp#<commit>&path:/kit"`, with the 40-character commit whose first 12 characters end the framework's pseudo-version in the app's go.mod.
 - Inputs: the commit.
-- Does: pnpm installs that directory of that commit and records the archive's hash in the lockfile; the app's Metro compiles the source (K19).
+- Does: pnpm installs that directory of that commit and records the archive's hash in the lockfile; the app's Metro compiles the source (K19, E8). What Node itself loads from the kit is JavaScript (`metro.js`, `e2e.js`, `eslint.js`), because Node strips no types under `node_modules`; `app-check.ts` is read by the app's jest, whose transform includes the kit.
 - Fails: a commit with no `kit/` fails the install. Different commits in the two files: **`checkApp`**.
 - Bounds: one archive per commit.
 - Applies: every app, until a release tag exists; then the same tag stands in both files.
-- Tests: K19.
-- Sources: probe: this form with `path:/basetobase` at 3080fcd installed that directory, and the lockfile held the commit's archive address and a `sha512`. The UI standard's `probe5` bundled a git dependency of TypeScript source with Metro 0.88.2.
+- Tests: K19, E8.
+- Sources: probe: this form with `path:/basetobase` at 3080fcd installed that directory, and the lockfile held the commit's archive address and a `sha512`. The UI standard's `probe5` bundled a git dependency of TypeScript source with Metro 0.88.2. `probe2`: from the packed kit under `node_modules/.pnpm`, a TypeScript `playwright.config.ts` importing a `.ts` file of the kit failed with "Stripping types is currently unsupported for files under node_modules"; importing `e2e.js` beside `e2e.d.ts` it type-checked and ran, and its page-error check failed a page that threw.
 
 **`withKit`** (`kit/metro.js`)
 - Is: `withKit(config, { reservedPaths, target })`, which gives an app's Metro configuration a development proxy, so the browser sees one origin as in production.
@@ -458,21 +541,25 @@ Sources: None for a row, because each is new; the reasons are the sessions desig
 - Sources: the sessions design, **The session cookie**, Sources (a `Secure` cookie on `http://localhost` in Chrome and Firefox; Safari not verified); `expo-docs` troubleshooting/expo-go-sign-in-required.mdx, "Why this happens"; `expo-go-src` Exponent/Supporting/Info.plist:108-111 (Expo Go allows http). The phone path was not run on a device; H3 verifies it.
 
 **The fixture app** (`kit/fixture/`, a package of the root workspace)
-- Is: the smallest app that follows **The app checklist**: `AppRoot`; `/`, this repository's sample orders in a `DataView`; `/account`; `/signin`; `+not-found`; `/gallery`, the UI standard's `Gallery`; `/long-list`, the long-list screen its D1 describes; `/broken`, which gives a `DateField` a malformed value; and `/web-only`, a **Web-only screens** pair.
+- Is: the smallest app that follows **The app checklist**: `AppRoot`; `/`, this repository's sample orders, an infinite query with `limit` 20 in a `DataView` that ends with `LoadMore`; `/account`; `/signin`; `+not-found`; `/gallery`, the UI standard's `Gallery`; `/long-list`, the long-list screen its D1 describes; `/broken`, which gives a `DateField` a malformed value; and `/web-only`, a **Web-only screens** pair.
 - Inputs: `EXPO_PUBLIC_API_URL` for a phone.
-- Does: gives the browser run, the phone build and the checklist one thing to hold (E1-E7, H2). A phone build with that variable empty has no server, so its layout makes no client, skips the gate and links to `/gallery` and `/long-list` alone.
+- Does:
+  1. Gives the browser run, the phone build and the checklist one thing to hold (E1-E9, H2).
+  2. Has its own `tsconfig.json`, `eslint.config.js` (spreading `uiRules`) and jest configuration, each ignoring `dist/`, `dist-ios/` and `e2e/`, but for the type-check, which reads `e2e/`. Playwright's files are `kit/fixture/e2e/*.e2e.ts`, a name jest's default match does not take. The web export goes to `kit/fixture/dist`, the directory the server reads, and the iPhone's to `kit/fixture/dist-ios` (K20).
+  3. On a phone with the variable empty there is no server: the root layout draws no `AppRoot` but `UIProvider`, the `Header` with "Gallery" and "Long list", and the `Stack`. Every other address of the fixture redirects to `/gallery`, so no screen that needs a client is mounted; an unknown address shows `NotFoundScreen`, whose "Back" ends on the gallery too; `RootError` and `ScreenError` are exported as in any app (K25). The web build ignores the variable and is always the whole app.
 - Fails: None, because each failure is a test's.
-- Bounds: no design of its own, no sample feature, never deployed.
+- Bounds: no design of its own, no sample feature, never deployed. Its order list is not a shape to copy: the orders have no owner ("Fit with existing features"). Step 3 is the fixture's alone; the checklist does not offer it.
 - Applies: this repository's CI, and H2.
-- Tests: E1-E7, K19, K20.
-- Sources: the UI standard, "How we'll know it works", "Not proved by this PR".
+- Tests: E1-E9, K19, K20, K25.
+- Sources: the UI standard, "How we'll know it works", "Not proved by this PR"; api/v1/openapi.yml (`limit` and the cursor of `GET /orders`).
 
 **The server's entries** (main.go, config.yml, .basetobase/ci/local.yml)
 - Is: this repository's own server with sign-in, sessions and the web app on.
 - Inputs: the sessions design's §1 and, for the phone, §2.
 - Does:
   1. main.go moves its routes to `func routes() []interface{}`, so G3 can read them, and adds `app.WebApp(func() fs.FS { return os.DirFS("kit/fixture/dist") })` and, in §4, `app.AppSignIn()`; `auth.NewService` to the services; `&auth.Session{}` and, in §4, `&auth.Handoff{}` to the models; and an `Auth` section to the config struct ("Infrastructure and dependencies", Config keys) (G1-G4, E1, E7).
-  2. config.yml holds the placeholders of that table: they pass the format checks and fail at the first sign-in (owner, 2026-12-03). The two secrets are empty there and in CI's file. Each job that starts the server exports `AUTH_WEB_SECRET=$(openssl rand -base64 48)`, so no sealing key is committed (G1, G2).
+  2. config.yml holds the placeholders of that table: they pass the format checks and fail at the first sign-in (owner, 2026-12-03). Both secrets are empty there. CI's file holds the made-up API key `ci-placeholder`, which the fake accepts, and an empty `auth_web_secret`, so whoever starts the server exports `AUTH_WEB_SECRET=$(openssl rand -base64 48)` and no sealing key is committed (G1, G2).
+  3. The `auth` sections of the two files are on `main` one part earlier than the rest (§1): the review of §2's own pull request reads .basetobase/ci/local.yml from `main` (.github/workflows/basetobase-agent.yml:55-58, :78), and until then main.go ignores the extra keys, since it has no field for them (app/config.go:23).
 - Fails:
   - No export built: outside production the API serves, and every web app path answers `503` `web app not built`; in production startup panics (the sessions design, **`app.WebApp`**, Fails) (G4).
   - A secret missing: startup panics naming the key (pkg/auth/config.go:121-128) (G2).
@@ -481,29 +568,58 @@ Sources: None for a row, because each is new; the reasons are the sessions desig
 - Tests: G1-G4, E1.
 - Sources: main.go:44-86; main_test.go:52 (the config tests pass no routes, so they need no export).
 
-**The browser harness** (`kit/e2e.ts`)
-- Is: what an app's Playwright tests start from. `e2eConfig({ server, port })` returns a configuration that starts the fake WorkOS and the server and waits for `/health`; `test` is Playwright's with the page checks below; `signIn(page, { id, email })` sets the fake's user and signs in through the real screens.
+**The other starters** (.basetobase/ci/sign-in.sh, new; .basetobase/patrol/mainline.md; .basetobase/CLAUDE.md; README.md)
+- Is: how the two others who start this server with `go run .`, the Mainline reviewer and a developer, start it with sign-in on and get a signed-in caller.
+- Inputs: a local.yml copied from .basetobase/ci/local.yml.
+- Does:
+  1. `sign-in.sh` walks the real flow with `curl` against `localhost:8080` and the fake WorkOS on `localhost:9100`: the start with its fetch-metadata headers, the fake, the callback. It prints the two headers a signed-in call needs, `Cookie: __Host-session=…` and `Sec-Fetch-Site: same-origin`. The `e2e` job runs it once and expects `200` from `GET /auth/session` with them, so it cannot rot (E9).
+  2. mainline.md: its start line begins `AUTH_WEB_SECRET=$(openssl rand -base64 48)`, which does nothing while main.go lists no sign-in. New lines: when main.go lists `auth.NewService`, first start `go run ./pkg/auth/authtest/fakeworkos -addr :9100 -client-id client_test`; run `sign-in.sh` and send what it prints on every call; a `401` without it is correct; stop the fake at the end with the app.
+  3. .basetobase/CLAUDE.md gains the script's line.
+  4. README.md gains the secret in its start line, the fake's command and the script. It says that a local.yml copied before this change has no `auth` section, so the server stops at start naming the key, and that the fix is to copy the file again.
+- Fails: `sign-in.sh` exits non-zero with the answer of the step that failed.
+- Bounds: test sign-in only. It signs in the fake's user, never a real one.
+- Applies: this repository. Steps 1 to 3 are on `main` before §2's pull request opens, for the reason above; README.md changes with §2.
+- Tests: E9.
+- Sources: .github/workflows/basetobase-agent.yml:78 (it copies the file) and :80-87 (it sets no secret); .basetobase/patrol/mainline.md:4-5; README.md:5; app/config.go:11-17 (outside production local.yml is the whole configuration); the sessions design, **The fake WorkOS**.
+
+**`isClick`** (pkg/auth/websignin.go:99-107, changed)
+- Is: the check that a sign-in start is a navigation a page of this origin made.
+- Inputs: `Sec-Fetch-Site`, `Sec-Fetch-Mode`, `Sec-Fetch-Dest`, `Sec-Fetch-User`.
+- Does: requires `same-origin`, `navigate` and `document` of the first three, as today. `Sec-Fetch-User` may now be absent; when present it must be `?1` (G5).
+- Fails: as today: **`GET /auth/web/start`** answers `303` to `/signin?error=restart`, and `BeginWebSignIn` returns `ErrCrossSite` (G5).
+- Bounds: "Security", Starting a sign-in, says what a missing header gives up.
+- Applies: both callers: the web app's start and a page's. Safari on the Mac and the iPhone sends no `Sec-Fetch-User`, so today every press there would end on "The sign-in didn't start. Try again."
+- Tests: G5, H4; the "no user" case of TestW23BeginOrigin and the sessions design's S2 test change with it.
+- Sources: https://raw.githubusercontent.com/mdn/browser-compat-data/main/http/headers/Sec-Fetch-User.json, read 2026-12-26 (Safari and Safari on iOS: never added; Chrome 76, Firefox 90). WebKit's list of header names has the other three alone (https://raw.githubusercontent.com/WebKit/WebKit/main/Source/WebCore/platform/network/HTTPHeaderNames.in:95-97, read 2026-12-26).
+
+**The browser harness** (`kit/e2e.js`, with its types in `kit/e2e.d.ts`)
+- Is: what an app's Playwright tests start from. `e2eConfig({ server, port })` returns a configuration that starts the fake WorkOS and the server and waits for `/health`; `test` is Playwright's with the page checks below; `signIn(page, { id, email })` sets the fake's user and signs in through the real screens. It is JavaScript (**The kit as a dependency**, Does), and takes `@playwright/test` as a peer, so the app and the kit load one copy.
 - Inputs: `server`: the command that starts the app's built server; `port`, default 8080.
-- Does: every `test` fails on a content security policy violation, an uncaught page error, or an app file answered `400` or above (E3).
+- Does: every `test` fails on (E3):
+  - a content security policy violation;
+  - an uncaught page error;
+  - an app file answered `400` or above;
+  - a first load over 1,875,000 bytes: `index.html` and every file of this origin it names, uncompressed. That is what a page fetches at once before any code of ours runs ("Scaling"), and it grows with an app's shared code.
 - Fails: a server that does not answer `/health` within the start limit fails the run, with the server's output in the log (E3).
-- Bounds: the start limit is 60 s, Playwright's own default for a web server (Sources); it covers the start alone, since the server is built beforehand. Chromium only, one worker, since the fake has one current user.
+- Bounds: the start limit is 60 s, Playwright's own default for a web server (Sources); it covers the start alone, since the server is built beforehand. Chromium only, one worker, since the fake has one current user; H4 is the run in Safari.
 - Applies: the fixture's tests, and an app's own flows.
-- Tests: E1-E5 use it; E3 shows each check can fail.
-- Sources: the sessions design, **The fake WorkOS** (`POST /_fake/user`); `webServer.timeout` "Defaults to 60000", and `stdout` to `"ignore"`, so the configuration sets it to `"pipe"` (https://raw.githubusercontent.com/microsoft/playwright/main/docs/src/test-api/class-testconfig.md, read 2026-12-26).
+- Tests: E1-E5 use it; E3 shows each check can fail; E8 loads it as an app does.
+- Sources: the sessions design, **The fake WorkOS** (`POST /_fake/user`), and "Scaling", "What breaks first" (1,875,000 bytes); `webServer.timeout` "Defaults to 60000", and `stdout` to `"ignore"`, so the configuration sets it to `"pipe"` (https://raw.githubusercontent.com/microsoft/playwright/main/docs/src/test-api/class-testconfig.md, read 2026-12-26).
 
 **`phone-update.yml`** (in `.github/workflows/`, a reusable workflow)
 - Is: a job that publishes an app's iPhone bundle as an EAS Update.
 - Inputs: `client`, the app's directory; the secret `EXPO_TOKEN`, passed by name.
 - Does (P1):
   1. With an empty `EXPO_TOKEN` it writes a notice, "EXPO_TOKEN is not set: nothing published", and succeeds. Nothing else runs.
-  2. Checks out, installs with the frozen lockfile.
-  3. `eas init --force --non-interactive` links the project `@<the token's account>/<slug>`, creating it the first time. It writes the id into the runner's copy of `app.json` alone, so no person copies one.
-  4. `eas update --branch main --platform ios --non-interactive --message <the commit's hash>`, with `eas-cli` at the version in "Infrastructure and dependencies", Packages.
+  2. Checks out the app, and this repository's `main` beside it for `.github/phone-update/`: a `package.json` that names `eas-cli` at the version in "Infrastructure and dependencies", Packages, and `typescript`, a peer that one of its packages asks for, with a `pnpm-workspace.yaml` and a lockfile of its own. Installs both with their frozen lockfiles.
+  3. Exports the iPhone bundle, `npx expo export --platform ios --output-dir dist-ios`, in a step without the token.
+  4. `eas init --force --non-interactive` links the project `@<the token's account>/<slug>`, creating it the first time. It writes the id into the runner's copy of `app.json` alone, so no person copies one.
+  5. `eas update --branch main --platform ios --skip-bundler --input-dir dist-ios --non-interactive --message <the commit's hash>`. Steps 4 and 5 are the only ones that hold the token.
 - Fails: a failing step fails the job; the update before it stays the one the phone opens. A re-run publishes again (P1).
 - Bounds: `timeout-minutes: 15`, five times the 3 minutes "Actions minutes" estimates, so only a stuck run meets it; `permissions: contents: read`; one run at a time per app, the newest winning.
-- Applies: an app calls it on a push to `main` that touches `client/`, by commit: `uses: aghchan/simplegoapp/.github/workflows/phone-update.yml@<the kit's commit>`. The fixture's caller also runs by hand.
+- Applies: an app calls it on a push to `main` that touches `client/`: `uses: aghchan/simplegoapp/.github/workflows/phone-update.yml@main`. It names `main` and not a commit, because no job of GitHub's own token can move a line in a workflow file (**`move-sdk`**, Sources). The fixture's caller does the same for `kit/`, and also runs by hand. The job does not wait for the app's server to be deployed and does not check it (**The app checklist**, item 9).
 - Tests: P1, H1.
-- Sources: `eas` project/projectInitialization.js:142-250 (`init` with `--force` links or creates by account and slug), update/configure.js:255-262 (it installs `expo-updates` when an app lacks it, so the checklist lists that package); `expo-docs` accounts/programmatic-access.mdx:50; `gh-docs` content/actions/reference/workflows-and-actions/reusing-workflow-configurations.md:31 (a private repository may call a public one's workflow). Not run here, because no Expo token exists; the first run with one is P1's second half.
+- Sources: `eas` project/projectInitialization.js:142-250 (`init` with `--force` links or creates by account and slug), update/configure.js:255-262 (it installs `expo-updates` when an app lacks it, so the checklist lists that package), commands/update/index.js:75-83 and :207 (`--input-dir`, and no bundling with `--skip-bundler`), utils/expoCli.js:85-93 (without it the bundler gets the whole environment); `expo-docs` accounts/programmatic-access.mdx:50; `gh-docs` content/actions/reference/workflows-and-actions/reusing-workflow-configurations.md:31 (a private repository may call a public one's workflow). `probe2`: `eas-cli` 28.5.0 alone brought 477 packages, 133 MB, and pnpm's strict mode refused it until `typescript` was named, which is why it has a directory of its own and no app installs it. Not run here, because no Expo token exists; the first run with one is P1's second half.
 
 What the person does on the iPhone: opens Expo Go, signed in to the same Expo account, and taps the app under Projects. With no network they tap it under Recently opened. `expo-go-src` backs both and neither was seen on a device; H1 is that run:
 - A tap opens the newest update of the project's first branch by its own permanent address and remembers it under Recently opened (Client/SwiftUI/Views/ProjectsSection.swift:302-312). The kit publishes one branch, `main`.
@@ -511,19 +627,39 @@ What the person does on the iPhone: opens Expo Go, signed in to the same Expo ac
 - It runs a compiled bundle only from Expo's own update host (:333-343), which is where EAS Update serves it.
 
 **`move-sdk`** (`kit/move-sdk.mjs`, run by `.github/workflows/expo-sdk.yml`)
-- Is: the daily check that keeps the kit, the fixture and each app on the SDK App Store Expo Go runs.
-- Inputs: the package directory, and `--app` for an app's repository; a GitHub token that may write contents and pull requests.
+- Is: the daily check that keeps the kit, the fixture and each app on the SDK App Store Expo Go runs. `expo-sdk.yml` is a reusable workflow of two jobs, so that no new package ever runs beside a token that can write: `move`, which installs and checks, and `open`, which writes and installs nothing.
+- Inputs: one input, `client`, the app's directory, default `client`; `--app` for an app's repository. No secret: each job uses the run's own `GITHUB_TOKEN`. The caller grants `contents: write`, `pull-requests: write` and `issues: write`; `move` takes `contents: read`, `pull-requests: read` and `issues: read` of them, checks out with `persist-credentials: false`, and `open` takes the three writes.
+- Does (K22, P2), steps 1 to 5 in the job `move`, 6 and 7 in the job `open`, which runs only when `move` asked for something:
+  1. Reads `expoGoSdkVersion` from `https://api.expo.dev/v2/versions`, the field Expo's own command line reads as "Compatible with Expo Go on App Store and Play Store". It must match `^\d{1,3}\.0\.0$`; `<n>` is its first number. When `<n>` is not above the package's `expo` major, it stops.
+  2. Looks at the branch `expo-sdk-<n>`, and takes the first that applies:
+     1. A pull request from it is open: stop.
+     2. It exists, and one from it was closed without merging: stop, with a notice in the log. A person decided; SDK n+1 gets a branch of its own.
+     3. The branch exists and has had no pull request: go to step 5 on the branch as it stands. It is never rewritten, rebased or pushed to. If the pull request is then refused, `open` opens the issue naming the branch.
+     4. No branch, or one a person deleted: go on.
+  3. In this repository: sets `expo` to `~<n>.0.0`, runs `npx expo install --fix` in the kit and the fixture, copies the new pins to the kit's peer ranges and to `kit/UI_STANDARD.md`'s peer table, and fetches `kit/expo-go.json` again for that SDK.
+  4. With `--app`: when the kit on this repository's `main` is on that SDK, moves the two places that hold the framework's commit (**`checkApp`**) to that `main`'s commit and runs the same install and `go mod tidy`. When it is not yet, it asks `open` for one issue saying so, and stops.
+  5. Runs the package's own checks: `pnpm run check` in an app, `make check-kit` here. Hands `open` one artifact: the diff, `<n>`, and each check's result.
+  6. Checks out the repository again, takes the script from this repository's `main` and runs no package. It checks `<n>` against the same form, and refuses a diff that touches any file but the `package.json`s, the lockfile, `go.mod` and `go.sum`, `kit/UI_STANDARD.md` and `kit/expo-go.json`.
+  7. Applies the diff, pushes the branch and opens the pull request against the branch the run started on, `main` for the daily one. The description gives each check, passed or failed, as the unreviewed packages' own run reported it; says that the browser flows run in the pull request's own CI; and, in this repository, holds the line `Design: docs/superpowers/specs/2026-12-25-app-client-design.md §3` and the two facts this design read in Expo Go's SDK 58 source, to be read again on the new SDK's branch: the keychain items are kept apart per project ("Security", The token on the phone), and Expo Go accepts the runtime `exposdk:<SDK>.0.0`. If the first no longer holds, the pull request does not merge until the token's storage is ruled on.
+- Fails: the address does not answer, or the field is missing or of another form: the run fails, touches nothing, and the next day's tries again (K22). A failed check still opens the pull request, so the work that is left is seen (K22). A repository that forbids workflows to open one: one issue with the branch's name (K22). Every issue is opened only when no open one has its title, and the title holds `<n>` (K22). To start over, a person deletes the branch.
+- Bounds: one request a day, one open pull request per SDK, `timeout-minutes: 15` for each job, one run at a time. It merges nothing; **The SDK session** does.
+- Applies: this repository, daily and by hand; an app through a caller workflow, `uses: aghchan/simplegoapp/.github/workflows/expo-sdk.yml@main`. As soon as §3 is on `main` it is run by hand there. If Expo Go has moved, the pull request it opens is the first move, and merges before the token's first publish, before H2 and before thetraveler turns on its phone workflow.
+- Tests: K22, P2, P3.
+- Sources: `eas` commandUtils/new/sdkVersion.js:15-39 and :58-60 (the address and the field; api.expo.dev is not reachable from this session, so the live answer was not read, and the first run reads it); `expo-docs` more/expo-cli.mdx:586-615 (`expo install --fix`); `expo-docs` workflow/upgrading-expo-sdk-walkthrough.mdx:13 (Expo Go runs only the latest SDK). `gh-docs` data/reusables/actions/github-token-available-permissions.md (no key of `permissions` covers workflow files, and any key not named is `none`) and content/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app.md:89 (editing `.github/workflows` needs the "Workflows" permission): a push by this token that changed a workflow file would be refused, so the framework's commit stands in none. `expo-go-src` Exponent/Versioned/Core/Modules/ExpoGoSecureStoreModule.swift:9-26 and Exponent/Kernel/AppLoader/EXAppLoaderExpoUpdates.m:597 (the two facts).
+
+**The SDK session** (a Claude Code scheduled task on the owner's account)
+- Is: what merges the pull requests **`move-sdk`** opens, so that no person has to. One task, `expo-sdk`, made once, with this repository and each app's among its repositories; its prompt is a section of docs/BEST_PRACTICES.md §10.
+- Inputs: a daily schedule, an hour after the daily check.
 - Does (P2):
-  1. Reads `expoGoSdkVersion` from `https://api.expo.dev/v2/versions`, the field Expo's own command line reads as "Compatible with Expo Go on App Store and Play Store". When it is not above the package's `expo` major, it stops.
-  2. When a pull request from `expo-sdk-<n>` is open, it stops.
-  3. In this repository: sets `expo` to `~<n>.0.0`, runs `npx expo install --fix`, copies the new pins to the kit's peer ranges and to `kit/UI_STANDARD.md`'s peer table, and fetches `kit/expo-go.json` again for that SDK.
-  4. With `--app`: when the kit on this repository's `main` is on that SDK, moves the three places that hold the framework's commit (**`checkApp`**) and runs the same install. When it is not yet, it opens one issue saying so, unless one is open, and stops.
-  5. Runs the package's own checks, pushes the branch and opens the pull request, whose description gives each check's result, passed or failed, and, in this repository, the line `Design: docs/superpowers/specs/2026-12-25-app-client-design.md §3`.
-- Fails: the address does not answer, or the field is missing: the run fails and the next day's tries again (K22). A failed check still opens the pull request, so the work that is left is seen (K22). A repository that forbids workflows to open one: it opens an issue with the branch's name (K22).
-- Bounds: one request a day, one open pull request per SDK. It merges nothing.
-- Applies: this repository, daily and by hand; an app through a caller workflow, as `phone-update.yml` is called.
-- Tests: P2, K22.
-- Sources: `eas` commandUtils/new/sdkVersion.js:15-39 and :58-60 (the address and the field; api.expo.dev is not reachable from this session, so the live answer was not read, and the first run reads it); `expo-docs` more/expo-cli.mdx:586-615 (`expo install --fix`); `expo-docs` workflow/upgrading-expo-sdk-walkthrough.mdx:13 (Expo Go runs only the latest SDK).
+  1. Lists the open pull requests from `expo-sdk-` branches and the open issues **`move-sdk`** made, in each repository. With none, it ends.
+  2. In this repository, reads the two facts the description names on the new SDK's branch of Expo's source, and writes on the pull request what it found.
+  3. Fixes what a failed check names, or makes an empty commit, and pushes to the branch. A push by a person's account starts the pull request's own runs; the ones GitHub's token started wait for an approval.
+  4. Merges once the pull request's own checks have passed, never on the description's, and once the repository's gate has, which here is Base to Base.
+- Fails: what it cannot fix stays open with a comment that says what is missing, and the next day's run tries again. When the task does not run (the plan's usage limit is reached, or the subscription is paused, after which it must be turned on again), the pull request waits. Meanwhile the web app works in the phone's browser.
+- Bounds: one session a day. From Expo Go's move to an app's own merge takes up to three days: the move here, then the app's pull request the next day, then its merge. It costs nothing beyond the owner's Claude plan.
+- Applies: from §3. The session that merges §3 makes it; "Infrastructure and dependencies", One-time owner steps, says what the owner does if it cannot.
+- Tests: P2, P3.
+- Sources: https://code.claude.com/docs/en/routines.md, read 2026-12-26 (scheduled tasks run as cloud sessions on a schedule, act as the owner's own GitHub user, and count against the plan's usage; the feature is in research preview). `gh-docs` data/reusables/actions/actions-do-not-trigger-workflows.md (a pull request opened with `GITHUB_TOKEN` has its runs in an approval-required state).
 
 Until the pull requests are merged, Expo Go refuses the app with a message naming both SDKs (`expo-go-src` Exponent/Kernel/AppLoader/CachedResource/EXManifestResource.m:300-340), and the web app in the phone's browser works as always. The saved copy stays on the phone and shows again after the move.
 
@@ -531,7 +667,7 @@ Until the pull requests are merged, Expo Go refuses the app with a message namin
 - Is: `checkApp(root)`, which an app's one jest test calls on its repository's root and expects `[]` from.
 - Inputs: the root's path.
 - Does: returns one sentence per problem (K19):
-  1. The kit's dependency, go.mod's `github.com/aghchan/simplegoapp` and each `uses: aghchan/simplegoapp/…@` in `.github/workflows/` do not name one commit, or one tag.
+  1. The kit's dependency and go.mod's `github.com/aghchan/simplegoapp` do not name one commit, or one tag; or a `uses: aghchan/simplegoapp/…@` in `.github/workflows/` names anything but `main`.
   2. `config.yml`'s `auth.app_redirect_uri` is set and is not `RETURN_ADDRESS`.
   3. A file under `client/src/` or a workflow names an `EXPO_PUBLIC_` variable other than `EXPO_PUBLIC_API_URL`.
   4. A route file under `client/src/app/` has a platform ending, or a dot in its name before the ending.
@@ -545,20 +681,49 @@ Until the pull requests are merged, Expo Go refuses the app with a message namin
 - Is: what an app's `client/` holds, and what each screen owes.
 - Inputs: None, because it is text.
 - Does: lists:
-  1. `client/` is a pnpm project of its own: `package.json` with the kit, every kit peer, `expo-updates` and exact versions; `pnpm-workspace.yaml` with the settings this repository's root file has; the lockfile; `tsconfig.json` with the UI standard's two settings; `go.mod`, which keeps `client/` out of the app's Go module; `CLAUDE.md`, with the `## Architecture rules` section of `kit/CLAUDE.md`.
+  1. `client/` is a pnpm project of its own: `package.json` with `"packageManager": "pnpm@12.30.1"`, the kit, every kit peer, `expo-updates`, exact versions and the script `check`; `pnpm-workspace.yaml` with the settings this repository's root file has; the lockfile; `tsconfig.json` with the UI standard's two settings; `go.mod`, which keeps `client/` out of the app's Go module; `CLAUDE.md`, with the `## Architecture rules` section of `kit/CLAUDE.md`. `check` needs no server, database or browser: `types:check`, type-check, lint, jest, both exports, and the bundle check of **Web-only screens** when the app has such a screen.
   2. `app.json`: `name`, `slug`, `platforms: ["ios", "web"]`, `userInterfaceStyle: "automatic"` (the status bar then follows the scheme, as the system draws it), `icon` and `web.favicon` (one square image; Expo Go draws its own splash screen), `web.output: "single"`, `runtimeVersion: { "policy": "sdkVersion" }`, and `["expo-router", { "sitemap": false }]`.
   3. `metro.config.js` with `withKit`, `reserved-paths.json` and its Go test; a jest configuration whose transform includes the kit; `eslint.config.js` spreading `uiRules`; `UI_ADDENDUM.md` with its `checkInventory` test; the `checkApp` test.
-  4. `src/client.ts` (`createClient<paths>({ serverUrl: process.env.EXPO_PUBLIC_API_URL ?? '<the deployed origin>' })`), `src/api/schema.d.ts`, and in `src/app/` the layout, `signin.tsx`, `account.tsx` and `+not-found.tsx`.
+  4. `src/client.ts` (`createClient<paths>({ serverUrl: process.env.EXPO_PUBLIC_API_URL ?? '<the deployed origin>' })`), `src/api/schema.d.ts`, and in `src/app/` the layout, `signin.tsx`, `account.tsx` and `+not-found.tsx`. The layout's `links` hold `/` and `/account`, the first named for what the home screen shows: `[{ href: '/', label: 'Trips' }, { href: '/account', label: 'Account' }]`.
   5. Routes: opaque ids only in an address; no dot in a segment; no platform ending; web-only screens as **Web-only screens** says.
-  6. Every data screen is a `DataView`; every action says what it shows while it runs, when it fails and with no network; a failure goes through `useFailure` or the place it happened; a query whose saved shape changes gets a new key.
+  6. Data screens and actions:
+     - Every data screen is a `DataView`. A paged list passes an explicit `limit` and the API's cursor and ends with `LoadMore`; its design states the page size and the most pages it can hold, which is also how many requests one refresh makes and what the phone saves.
+     - Every action says what it shows while it runs, when it fails and with no network; one that can wait on a sleeping server shows **The waking line**, under its button or as its dialog's message. A failure goes through `useFailure` or the place it happened.
+     - A phone screen's design states how many of each query one person can open and the largest answer, since the phone saves them all and holds them in memory.
+     - A query whose data changes shape keeps its key, and its `select` accepts every shape an earlier version saved; a jest test draws the screen from the older shape.
   7. No image or font is loaded from a package. pnpm keeps packages under `.pnpm`, the export copies that name into the asset's path, and `app.WebApp` serves no path with a dot-named segment.
-  8. CI: one `client` job (types check, type-check, lint, jest, both exports, the app's own Playwright flows on the harness), the `phone-update.yml` caller and the `expo-sdk.yml` caller.
-  9. The deploy image carries the server binary, `config.yml` and `client/dist`, made by `npx expo export --platform web`.
-- Fails: items 3, 4 and 5 fail a test in the app; the others are the lenses' and a reviewer's.
+  8. CI: one `client` job, which runs `pnpm run check` and then the app's own Playwright flows on the harness, only when `client/` or `api/v1/openapi.yml` changed, and which a new push to the pull request cancels; the `phone-update.yml` caller and the `expo-sdk.yml` caller.
+  9. Shipping: the deploy image carries the server binary, `config.yml` and `client/dist`, made by `npx expo export --platform web`. The server goes first: a change that makes the client need something new from the API (a route, a field, an accepted value) ships its server half in an earlier pull request, and the client half merges only once that server is live. The API never removes or renames anything a published phone bundle uses in the release that stops using it, since a phone runs an older bundle until it is next opened with a network.
+  10. Every record a handler reads or writes is checked against `Identity.Subject`; this repository's sample orders are not, and are not a shape to copy.
+- Fails: items 3, 4 and 5 fail a test in the app, and a missing link fails its first run; the others are the lenses' and a reviewer's.
 - Bounds: one section. It points to the kit's files for each rule and repeats none.
 - Applies: every app with a client.
-- Tests: R1 for the section's presence; the fixture follows it.
+- Tests: R1 for the section and its ten items; the fixture follows it.
 - Sources: probe, for item 7: the export wrote `assets/__node_modules/.pnpm/expo-router@…/…png`, the router's own not-found page asked for one and got `404`; with the app's own not-found route and the sitemap off, no file was refused but `/favicon.ico`, which item 2 adds.
+
+**The guides** (`kit/CLAUDE.md`, changed; `kit/src/client/CLAUDE.md` and `kit/fixture/CLAUDE.md`, new)
+- Is: the client's rules where a code review weighs them, and a guide in each new directory with a pattern of its own.
+- Inputs: None, because they are text.
+- Does:
+  1. `kit/CLAUDE.md`'s `## Architecture rules` gains these lines, which the checklist's item 1 carries into an app's `client/CLAUDE.md`:
+
+     ```
+     - Every request of an app goes through the client `createClient` returns; no `fetch` and no other HTTP library.
+     - No API data and no credential in any browser storage. On the phone, only the kit's keychain item and saved copy hold them.
+     - No secret in an `EXPO_PUBLIC_` variable; `EXPO_PUBLIC_API_URL` is the only one.
+     - Query hooks are imported from the kit, never from the query library.
+     - A route file has no platform ending and no dot in its name; web-only code sits in a `.web` module outside `src/app/`.
+     - A route's path and query carry opaque ids only.
+     ```
+
+  2. `kit/CLAUDE.md` also gains one line on adding a shared screen or a `DataView` state: the code, its row in `kit/UI_STANDARD.md`, its K test. `src/screens/` gets no guide of its own, as `src/ui/` has none.
+  3. `kit/src/client/CLAUDE.md`: the order in which a session ends, when saving is on, and that everything leaves through **`send`**.
+  4. `kit/fixture/CLAUDE.md`: what the fixture is for, that it is never deployed, and how to add a route and its test.
+- Fails: with one of the first two lines gone, R1 fails.
+- Bounds: each new file is at most a screenful.
+- Applies: this repository, and an app through the checklist.
+- Tests: R1.
+- Sources: plugins/standard/review/block.md:7-8 (a broken rule is Important only under an "Architecture rules" heading); CLAUDE.md:50-51 (a guide for each directory with a pattern); the UI standard, **`kit/CLAUDE.md`**.
 
 **The screen block's imports** (in `kit/eslint.js`, the UI standard's **`uiRules`**)
 - Is: one name more, `AppState`, in the list of names the screen block lets a file import from `react-native`, which holds `FlatList`, `SectionList` and `Platform` today.
@@ -581,7 +746,7 @@ Until the pull requests are merged, Expo Go refuses the app with a message namin
   corduroy.md
   ## TypeScript
   - Apply to `kit/` and to an app's `client/`, never to `basetobase/`.
-  - A request made outside the kit's `createClient` (`fetch`, another HTTP library) → `flaw`.
+  - A request made in an app's `client/`, or in `kit/src/` outside `src/client/`, by anything but the kit's `createClient` (`fetch`, another HTTP library) → `flaw`.
   - A kit module copied into an app, or a query library imported from anywhere but the kit → `flaw`.
   - `kit/` importing an app's code → `flaw`.
   - A route file with a platform ending, or web-only code outside a `.web` module → `flaw`.
@@ -601,7 +766,7 @@ Until the pull requests are merged, Expo Go refuses the app with a message namin
   - Apply to `kit/` and to an app's `client/`, never to `basetobase/`.
   - A screen whose queries have no stated number, answer size and refetch interval → `unspecified`.
   - A list read without the API's cursor and a page size → `flaw`.
-  - What a phone saves at 10x past the kit's saved copy cap → `flaw`.
+  - A phone screen with no stated count and largest size of what one person can open and so save → `unspecified`.
   - Files one page fetches at once over 1,875,000 bytes, uncompressed, with no host shown to compress or buffer → `flaw`.
   ```
 
@@ -617,8 +782,8 @@ Until the pull requests are merged, Expo Go refuses the app with a message namin
 
 | Element | Is | Inputs | Does | Fails | Bounds | Applies | Tests | Sources |
 |---|---|---|---|---|---|---|---|---|
-| `check-kit` (Makefile, the UI standard) | Five lines more. | None, because the target takes no argument and reads no variable. | For the fixture: `types:check`, type-check, lint, jest; and `expo export` for the web and for the iPhone. | The first failing line ends it. | The `kit` job's 10 minutes. | The `kit` job; a developer. | K20, E6 | None, because it is new. |
-| `e2e` job (ci.yml) | A browser run on `ubuntu-latest`. | A `postgres:16-alpine` service on 5432 with .basetobase/ci/local.yml's values; `AUTH_WEB_SECRET` made in the job. | Installs Node, pnpm, Go and Chromium; exports the fixture; builds the server; copies CI's `local.yml`; runs Playwright; keeps the screenshots as an artifact for 7 days (chosen: a pull request is reviewed within a week, and a re-run makes them again). | A failing test fails the job; no test is retried. | `timeout-minutes: 15`, 2.5 times the 6 minutes "Actions minutes" estimates for an app's `client` job, which does more; `permissions: contents: read`; `EXPO_NO_TELEMETRY=1`. | Every run of ci.yml. | E1-E7 | .basetobase/ci/local.yml:13-19; .github/workflows/ci.yml:2-7. |
+| `check-kit` (Makefile, the UI standard) | One line more: the fixture's `check`. | None, because the target takes no argument and reads no variable. | `types:check`, type-check, lint, jest; `expo export` for the web and for the iPhone; then the bundle check of **Web-only screens**. | The first failing line ends it. | The `kit` job's 10 minutes. | The `kit` job; a developer; **`move-sdk`**, step 5. | K20, E6 | None, because it is new. |
+| `e2e` job (ci.yml) | A browser run on `ubuntu-latest`. | A `postgres:16-alpine` service on 5432 with .basetobase/ci/local.yml's values; `AUTH_WEB_SECRET` made in the job. | Installs the tools ("Infrastructure and dependencies", Tools) and Chromium; exports the fixture for the web; builds the server; copies CI's `local.yml`; runs Playwright, then `sign-in.sh` against the same server and fake (E9), then the kit as an app installs it (E8); keeps the screenshots as an artifact for 7 days (chosen: a pull request is reviewed within a week, and a re-run makes them again). | A failing test fails the job; no test is retried. | `timeout-minutes: 15`, 2.5 times the 6 minutes "Actions minutes" estimates for an app's `client` job, which does more; `permissions: contents: read`; `EXPO_NO_TELEMETRY=1`. | Every run of ci.yml. | E1-E5, E7-E9 | .basetobase/ci/local.yml:13-19; .github/workflows/ci.yml:2-7. |
 
 ## Data model and migrations
 
@@ -626,13 +791,14 @@ None: no table, column or index of this design's own. §2 registers the sessions
 
 ## Scaling
 
-- **Load the kit adds.** The design point is the sessions design's 10 people ("Scaling", Load). Each page load, each return to the tab and each return to the phone app sends one `GET /auth/session`, one primary-key read. At its estimate of 100 page loads a day, and as many returns again (an estimate), that is 200 a day and 2,000 at ten times. A phone sign-in adds one `GET /health`, which no session check meets. What an app's screens fetch is its own design's; "Fresh for" keeps going back and forth within a minute from fetching.
+- **Load the kit adds.** The design point is the sessions design's 10 people ("Scaling", Load). Each page load, each return to the tab or its window and each return to the phone app sends one `GET /auth/session`, one primary-key read. At its estimate of 100 page loads a day, and as many returns again (an estimate), that is 200 a day and 2,000 at ten times. A phone sign-in adds one `GET /health`, which no session check meets. What an app's screens fetch is its own design's; "Fresh for" keeps going back and forth within a minute from fetching.
 - **Hot path.** A signed-in request costs the server what it costs today plus that design's lookup; the client adds one `fetch`, one timer and one `JSON.parse`. A query fails after at most 3 tries, so a server that answers `503` gets at most three times the query load, spread over the retry delays; writes are sent once.
 - **Requests at once from one address.** A first load is 3 files together, then the route's 2 small ones and one session check (probe), under the server-limits design's 8 in flight and burst of 100 (its defaults; docs/superpowers/specs/2026-12-25-server-limits-design.md, on its branch, in review). A `429` is retried after its `Retry-After`.
-- **The web export.** The probe's export, a stand-in kit with every library this design names, no finished components and one drag screen, was 30 files and 2.29 MB, 7% of `app.WebApp`'s 32 MiB and 0.3% of its 10,000 files. A page first fetches 129,577 + 3,829 + 1,144,388 + 1,370 = 1,279,164 bytes at once, 68% of the 1,875,000 the sessions design gives ("What breaks first"), 10.2 s at 1 Mbit/s against its 15 s. That leaves 595,836 bytes for the finished kit and an app's shared code; E3 fails a page that passes the budget. Each route's own code comes after, in a second wave: a screen that uses `react-native-gesture-handler` and `react-native-reanimated` adds 987,868 bytes there, 7.9 s at that rate. thetraveler's client design weighs that for its board.
+- **The web export.** The probe's export, a stand-in kit with every library this design names, no finished components and one drag screen, was 30 files and 2.29 MB, 7% of `app.WebApp`'s 32 MiB and 0.3% of its 10,000 files. A page first fetches 129,577 + 3,829 + 1,144,388 + 1,370 = 1,279,164 bytes at once, 68% of the 1,875,000 the sessions design gives ("What breaks first"), 10.2 s at 1 Mbit/s against its 15 s. That leaves 595,836 bytes for the finished kit and an app's shared code; **The browser harness** fails a page that passes the budget, in this repository and in every app. Each route's own code comes after, in a second wave: a screen that uses `react-native-gesture-handler` and `react-native-reanimated` adds 987,868 bytes there, 7.9 s at that rate. thetraveler's client design weighs that for its board.
 - **The phone.** The probe's iPhone bundle was 2.7 MB. Expo Go fetches it once per published update: 30 pushes a month (an assumption) are 81 MB a month a phone.
-- **The saved copy.** Bounded by its cap. Every change to the cache writes the whole string, at most once a second, so an app that polls one trip every 5 s writes at that pace while the answer changes and also when only a fetch time does: at 200,000 bytes, 40,000 bytes a second. At the cap it is 5 MB each write, which is what gives first on a phone: 25 typical trips, one of them polled.
-- **What breaks first.** On the web, the first-wave budget above. On the phone, the write above. On the server, the sessions design's 32 lookups, which this design loads as the first line says.
+- **The saved copy.** A change writes only the query that changed, at most once a second. An app that polls one trip every 5 s writes 200,000 / 5 = 40,000 bytes a second for a typical trip and 850,000 / 5 = 170,000 for the largest, however many trips are saved. What grows with the count is the start: every item is read and parsed before the first screen, and stays in memory. At thetraveler's own limit that is 20 × 850,000 = 17 MB; parsing 20 items of 833,941 characters took 17 ms in `probe2`, on a server's processor. A phone's time is not measured; H1 (b) notes it.
+- **Paged lists.** A refresh sends one request for each page loaded, one after another: the fixture's list at 5 pages sends 5. An app's design states its own number (**The app checklist**, item 6).
+- **What breaks first.** On the web, the first-load budget above. On the phone, memory and the time to start: at ten times thetraveler's limit, 170 MB, an app would have to open an item when its screen does, which is a change inside **The saved copy** alone. On the server, the sessions design's 32 lookups, which this design loads as the first line says.
 
 ## Infrastructure and dependencies
 
@@ -643,24 +809,39 @@ None: no table, column or index of this design's own. §2 registers the sessions
 | `expo-secure-store`, `expo-web-browser`, `expo-crypto`, `expo-network` | kit peers, and dev dependencies at the pin | ~58.0.4, ~58.1.0, ~58.0.9, ~58.0.6 | `bundledNativeModules.json` in https://registry.npmjs.org/expo/-/expo-58.1.5.tgz |
 | `@react-native-async-storage/async-storage` | the same | ~2.2.0 | the same |
 | `expo-constants` | the UI standard's dev row becomes a peer | ~58.0.16 | the same |
-| `@tanstack/react-query`, `@tanstack/react-query-persist-client`, `@tanstack/query-async-storage-persister` | kit `dependencies` | 5.108.10 | the registry's latest, read 2026-12-26 |
+| `@tanstack/react-query` | kit `dependencies` | 5.108.10 | the registry's latest, read 2026-12-26 |
 | `openapi-fetch` | kit `dependencies` | 0.17.0 | the same |
+| `@playwright/test` | a kit peer (`~`), and a dev dependency of the kit, the fixture and each app | 1.66.1 | the same |
 | `expo-updates` | the fixture and each app | ~58.0.25 | as the first row |
-| `openapi-typescript`, `@playwright/test` | dev dependencies of the fixture and each app | 7.13.0, 1.66.1 | the registry's latest, read 2026-12-26 |
-| `eas-cli` | run by `phone-update.yml` | 28.5.0 | the same |
+| `openapi-typescript` | dev dependency of the fixture and each app | 7.13.0 | the registry's latest, read 2026-12-26 |
+| `eas-cli`, with `typescript` for its peer | `.github/phone-update/package.json` alone | 28.5.0, ~6.0.3 | the same |
 
-The lockfile fixes every version. App Store Expo Go holds each native one for SDK 58: https://raw.githubusercontent.com/expo/expo/sdk-58/apps/expo-go/package.json lists all of them. With these rows added to the UI standard's workspace, its strict-peers install passed (probe).
+Each directory's lockfile fixes every version. App Store Expo Go holds each native one for SDK 58: https://raw.githubusercontent.com/expo/expo/sdk-58/apps/expo-go/package.json lists all of them. With these rows added to the UI standard's workspace, its strict-peers install passed (probe).
+
+**Tools**, one rule for every job this design adds, here and in apps (`e2e`, `phone-update.yml`, `expo-sdk.yml`, an app's `client` job):
+
+| Tool | Version | Where it is named |
+|---|---|---|
+| Node | 24, by `actions/setup-node` | each workflow file, as the UI standard's `kit` job has it; it moves in a pull request when an SDK needs it |
+| pnpm | 12.30.1 | the `packageManager` field of the package being installed: here the root `package.json`, in an app `client/package.json`. `npm install --global pnpm@12.30.1` starts it, and pnpm then runs the version the field names (the UI standard, **The `kit` job**, Sources). A missing field only means that the starting version runs, so **`checkApp`** does not look for it. |
+| Go | the repository's go.mod | `e2e`, and `expo-sdk.yml` in an app, where moving the commit changes go.sum |
+| Postgres | `postgres:16-alpine` | the `e2e` job. Its patch floats on purpose, as in .github/workflows/basetobase-agent.yml:43 and the sessions design's CI Postgres: it is a database for one job, and a pinned patch would need moving by hand. |
 
 **Services**
 
 | Service | For | Limits and cost |
 |---|---|---|
-| Expo account, EAS Update | the phone app | $0: "Free plan accounts cannot incur overage charges" (`expo-docs` billing/plans.mdx, "Plans"). The free plan's 1,000 monthly users is a search summary of https://expo.dev/pricing read 2026-12-25, not verified; reading that page verifies it and the bandwidth it includes. Use here: one or a few phones, and the bytes in "Scaling". Turned off by deleting the token. |
+| Expo account, EAS Update | the phone app | $0: "Free plan accounts cannot incur overage charges" (`expo-docs` billing/plans.mdx:33), and the free limits reset each month (:11). Use here: "What stops at a limit" below. The plan's users, bandwidth and storage are not verified: expo.dev is not reachable from this session. P1's first run with a token records them with the reading date, from https://expo.dev/pricing and the account's usage page, in a table of these services in docs/BEST_PRACTICES.md §10, by a pull request of its own, since no code pull request may edit this file (plugins/standard/rules.md:21). Turned off by deleting the token. |
 | `api.expo.dev` | the daily SDK check | One request a day a repository; no published limit was found. |
 | GitHub Actions | below | $0 budget (owner): a private repository's runs stop at the allowance and never bill. |
+| Claude Code scheduled tasks | **The SDK session** | Part of the owner's Claude plan, at $0 more; one short session a day against its usage. |
+| WorkOS, staging | sign-in in development, H1, H3 and H4 | The sessions design's ("Infrastructure and dependencies", Cost, and **The check deploy**): $0, no card, for development and testing only. CI calls none: it uses the fake. |
+| Postgres | the `e2e` job's service container | $0, gone with the job. A deploy's database is the hosting design's. |
+| Playwright's browser download host | one Chromium download for each run of `e2e` and of an app's `client` job | $0, no account; no published limit was found. A refused download fails the job, and a re-run is the remedy. |
+| The check deploy's host | H1 and H4 | The hosting design's, under the rule in the sessions design's **The check deploy**: $0, no card (owner). |
 | npm registry, GitHub archives | installs | As the UI standard says; one archive more per install, the kit's. |
 
-**Actions minutes.** This repository is public, where standard runners are free (`gh-docs` content/billing/concepts/product-billing/github-actions.md:127-129). A private app's account has $12 a month of compute, at $0.006 a minute on Linux (the same directory's reference pages, product-usage-included.md and actions-runner-pricing.md), which is 2,000 minutes, each job rounded up to the minute. For a private app at 30 merged pull requests a month with three pushes each (an assumption):
+**Actions minutes.** This repository is public, where standard runners are free (`gh-docs` content/billing/concepts/product-billing/github-actions.md:127-129). A private repository's runs draw on its owner's account: $12 a month of compute, at $0.006 a minute on Linux (the same directory's reference pages, product-usage-included.md and actions-runner-pricing.md), which is 2,000 minutes for all of the owner's private repositories together, each job rounded up to the minute. For a private app at 30 merged pull requests a month with three pushes each (an assumption):
 
 | Job | Minutes a run | Runs a month | Minutes a month |
 |---|---|---|---|
@@ -669,7 +850,11 @@ The lockfile fixes every version. App Store Expo Go holds each native one for SD
 | `expo-sdk.yml`, a day with nothing to do | 1 | 31 | 31 |
 | Sum | | | 841 of 2,000 |
 
-The 6 and 3 are estimates: on this session's machine the install took 4 s from a warm store, the web export 17 s, the iPhone export 12 s and the type-check 5 s; a runner is taken as three times slower, with a cold install and a Chromium download added. The first pull request of an app records the real figures. The 1,159 left are for the app's Go job. The one artifact here is the `e2e` job's screenshots (**CI**).
+The 6 and 3 are estimates: on this session's machine the install took 4 s from a warm store, the web export 17 s, the iPhone export 12 s and the type-check 5 s; a runner is taken as three times slower, with a cold install and a Chromium download added. The first pull request of an app records the real figures. The 1,159 left are for the app's Go job and for the owner's other private repositories. recruiter is one: its `verify` job runs on every pull request push and every merge and took from 1 to 6 minutes in its last five runs (its Actions runs of 2026-08-17 to 2026-08-31), so at the same pace it would draw 120 × 6 = 720 at most, and 439 would be left. The one artifact kept here is the `e2e` job's screenshots (**CI**); the one `expo-sdk.yml` hands between its jobs is kept a day.
+
+**What stops at a limit**, and what clears it. Nothing here bills, and nothing needs a hand once the month turns:
+- Actions. Each merged pull request of an app costs 3 × 6 + 6 + 3 = 27 minutes, so with no Go job and no other repository the 2,000 hold about (2,000 - 31) / 27 = 72 a month, 2.4 times the assumed 30. Past the allowance GitHub starts no job in any private repository of the account until the month resets: pull requests show no finished checks, so nothing merges; the phone is not published to; and the SDK check does not run. The running app, the last phone update and the data already saved are unaffected. After the reset the daily check runs again, and the next push that touches `client/` publishes. **The app checklist**, item 8, is what keeps an app under it.
+- EAS Update. Ten phones at "Scaling"'s 81 MB are 810 MB a month, and 30 updates a month are stored and never removed. At a limit there is no bill: a publish fails its job, or a phone gets no new update and keeps the one it has, and the web app works as always. That a phone at the limit behaves so is not verified. If the figures P1 records are under 810 MB of bandwidth, or under a year of updates in storage (30 × 12 × 2.7 MB, about 1 GB), the same pull request adds a step to `phone-update.yml` that deletes all but the newest 10 updates. The figures are recorded before thetraveler's first phone publish.
 
 **Config keys** (main.go's new `Auth` section, YAML `auth.*`; the sessions and connector designs own what each key means)
 
@@ -696,32 +881,41 @@ The 6 and 3 are estimates: on this session's machine the install took 4 s from a
 - Sources: `expo-docs` guides/environment-variables.mdx:39-54 (the value replaces `process.env.EXPO_PUBLIC_…` in the app's own code, and only in that written form).
 
 **One-time owner steps**, each done once and named here only:
-1. Create a free Expo account, and in its settings an access token limited to that account, with a role that may create projects. (With one that may not, the publishing job's first run fails and says so.)
-2. Save the token as the repository secret `EXPO_TOKEN`, in the app's repository, and in this one for H2.
+1. Create a free Expo account, and in its settings an access token with **Limit access** on, for that account alone, with the role Developer, which creates projects and publishes updates and administers nothing (`expo-docs` accounts/account-types.mdx:149).
+2. Save the token as the repository secret `EXPO_TOKEN`, in the app's repository; and in this one, only until P1 and H2 are recorded, when the secret is deleted here ("Security", The Expo token).
 3. In both repositories, Settings, Actions, General: allow GitHub Actions to create and approve pull requests. It is off by default for a personal account's repositories (`gh-docs` content/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository.md:112-117).
 4. On the iPhone, install Expo Go and sign in to that account.
+5. Only if the session that merges §3 cannot make **The SDK session**: run `/schedule` once in Claude Code with the prompt docs/BEST_PRACTICES.md §10 holds.
 
-Nothing recurs. An SDK pull request is merged as any other is; its checks have run in the job that opened it, and GitHub starts the pull request's own runs once someone with write access approves them (`gh-docs` data/reusables/actions/actions-do-not-trigger-workflows.md).
+Nothing recurs. SDK moves are **`move-sdk`**'s and **The SDK session**'s; the Expo token has no expiry to renew that Expo's documentation names (`expo-docs` accounts/programmatic-access.mdx), and is replaced only after a leak ("Security").
 
 ## Security
 
-- **Callers.** No route is added. `phone-update.yml` and `expo-sdk.yml` run on pushes to `main`, a schedule and by hand, never on a pull request, so a contributor's code never sees `EXPO_TOKEN`. The Expo token reaches the environment of the two EAS steps only.
-- **The web session** is a cookie script cannot read; the kit adds no header and stores nothing (E3 checks that `localStorage`, `sessionStorage`, IndexedDB and `document.cookie` are empty after a signed-in session).
+- **Callers.** No route is added. `phone-update.yml` and `expo-sdk.yml` run on pushes to `main`, a schedule and by hand, never on a pull request, so a contributor's code never sees `EXPO_TOKEN`.
+- **The Expo token** can publish the code the phone runs, and that code can read the session token and the saved copy. So:
+  - It is in the environment of the two `eas` steps alone. The app is bundled in a step before them, so Metro, Babel and the app's own packages never run beside it; Expo's command line, at the app's locked version, does run there, to read `app.json` (`eas` project/expoConfig.js:33).
+  - `eas-cli` and everything under it come from a lockfile in this repository (**`phone-update.yml`**, Does 2). The token is used by whatever that directory, that workflow and `expo-sdk.yml` hold on this repository's `main`, which only the owner's reviewed merges change.
+  - This public repository holds it only until P1 and H2 are recorded. Afterwards the fixture is not published, and the job succeeds with its notice.
+  - It has the Developer role on the one account ("Infrastructure and dependencies", One-time owner steps). One account means one token reaches every app published from it; a second account for the fixture would need the phone to switch accounts for H2, and the line above ends that exposure sooner.
+  - After a leak the owner deletes it at Expo, which stops it at once, makes another and saves it in the app's repository. An update a stranger published is replaced by the next publish.
+- **The SDK job** runs packages nobody has reviewed, minutes after they were resolved. It holds a token that can only read; the job that can write runs no package, takes the script from `main`, and applies a diff of six named kinds of file (**`move-sdk`**). What a hostile package could still do is put a wrong result or a wrong pin in the pull request, so **The SDK session** merges on the pull request's own checks alone, which run with read permission.
+- **The web session** is a cookie script cannot read; the kit adds no header and stores nothing (E3 checks that `localStorage`, `sessionStorage`, IndexedDB and `document.cookie` are empty after a signed-in session). The tabs of one browser share the cookie, so a tab left on one person's screen would otherwise write as the next. **The other tabs** closes it at the moment the session ends or changes, whether or not the server answers. One path is left open: a sign-in on a server-rendered page (`app.Page`) tells no tab, so a kit tab open beside it keeps the first person's data until its next session check, which runs when its window gets the focus, and past that only while the check itself fails. This repository's app has no such page.
+- **Starting a sign-in.** With `Sec-Fetch-User` allowed to be absent (**`isClick`**), a script on our own page could start a sign-in with no press in a browser that does not send the header, which is Safari. Another site still cannot, since `Sec-Fetch-Site: same-origin`, the navigation mode and the document destination stay required, and script can set none of them.
 - **The token on the phone** is in the keychain, readable only while the phone is unlocked and never moved to another device (**Sign-in on the phone**, Inputs). Under Expo Go the keychain is Expo Go's own, and it keeps each project's items apart: every keychain service name is prefixed with the project's scope key in Base64 (`expo-go-src` Exponent/Versioned/Core/Modules/ExpoGoSecureStoreModule.swift:9-26), and a project whose manifest Expo has not verified gets a salted, hashed scope key in place of the one it claims (Exponent/Kernel/AppLoader/EXAppLoaderExpoUpdates.m:750-768). So another project does not read this one's token through that module. This answers what the sessions design left to this one; it was read, not tried on a device.
 - **Another project in Expo Go starting a sign-in of its own** is the sessions design's named risk, with its bounds and the ruling a deploy in use waits for. The kit's part is **Sign-in on the phone**, step 4, and a verifier that never leaves the app's memory.
-- **The saved copy** holds what the person's screens loaded, unencrypted, in the app's own directory on the phone, which Expo Go also keeps per project (Exponent/Kernel/ReactAppManager/EXReactAppManager.mm:632-638). Whoever can unlock the phone and open the app reads it, after a `401` too (owner). Sign out everywhere stops a lost phone loading more and cannot erase it. The storage library excludes its own directory from iCloud backup by default (`ios/RNCAsyncStorage.mm`:519-528 in https://registry.npmjs.org/@react-native-async-storage/async-storage/-/async-storage-2.2.0.tgz); that the exclusion covers the directory Expo Go gives it is not verified, and looking for the file in a backup of the phone verifies it.
+- **The saved copy** holds what the person's screens loaded, unencrypted, in the app's own directory on the phone, which Expo Go also keeps per project (Exponent/Kernel/ReactAppManager/EXReactAppManager.mm:632-638). Whoever can unlock the phone and open the app reads it, after a `401` too (owner). Sign out everywhere stops a lost phone loading more and cannot erase it. Expo Go keeps this storage under its Documents directory, which iOS backs up, and the library's own exclusion names another directory (`ios/RNCAsyncStorage.mm`:519-528 in its package; `expo-go-src` Exponent/Versioned/Core/EXVersionManagerObjC.mm:411-420), so the copy is taken to be in the person's own iCloud or computer backup. The bounds: the session token is not usable from a backup, since the keychain item never moves to another device; another phone restored from it has no keychain item, so the app starts signed out and shows none of the copy, and the next sign-in there opens it only for the same person and removes it for anyone else (**Sign-in on the phone**, step 6); and thetraveler's design says in one line that saved trips may sit in the owner's backup. If a later app saves something that must not be in a backup, the remedy is to encrypt the copy with a key kept in the keychain, in a design of its own.
 - **Addresses.** A route carries opaque record ids and nothing else: no name, email or typed text, since a browser keeps an address after sign-out. A document title carries no data (the UI standard).
 - **Inputs.** `/signin`'s `error` is matched against the five reasons, and its `return` only goes back to the server. The sheet's address must start with `RETURN_ADDRESS`. A server answer that is not JSON is a failure. A problem's `detail` is never drawn.
 - **What ships in a bundle** is public. **`EXPO_PUBLIC_API_URL`** says which variable an app has, and **`checkApp`**, item 3, fails on another.
 - **The development proxy** listens where Metro does, on the developer's network, and reaches the local server. The fake WorkOS signs anyone in, so it is never pointed at a server with real data.
-- **Supply chain.** The kit comes by commit with its hash in the lockfile; the reusable workflows are called by the same commit; pnpm runs no install script that the workspace file does not allow (the UI standard).
+- **Supply chain.** The kit comes by commit with its hash in the lockfile; the reusable workflows are called at this repository's `main`; pnpm runs no install script that the workspace file does not allow (the UI standard).
 
 Personal data:
 
 | Data | Where the client keeps it | Sent | Logged | Until |
 |---|---|---|---|---|
-| Subject, email | web: memory; phone: the keychain item | to this app's server only | no | web: the tab's end or the session's; phone: sign-out, or another person's sign-in |
-| What the screens loaded | web: memory; phone: **The saved copy** | no | no | the same |
+| Subject, email | web: memory; phone: the keychain item, and the subject in the names of the saved items | to this app's server only | no | web: the tab's end or the session's; phone: sign-out, or another person's sign-in |
+| What the screens loaded | web: memory; phone: **The saved copy** | to no one by the app; iOS may copy it into the person's own backup | no | the same; a backup made earlier keeps it until iOS replaces that backup |
 | Session token (phone) | the keychain item | in one header, to `serverUrl` | no | the session's end |
 
 ## Failure and rollback
@@ -729,80 +923,104 @@ Personal data:
 | Failure | What the person sees | Test |
 |---|---|---|
 | The server sleeps | Web: the host answers the page itself first, so the wait is the browser's; in an open tab, and on the phone, the waking line or the "Refreshing." banner once `waking`, and then the answer. | K5, K15, K16 |
-| The server is down | Web: "Couldn't reach the server." on a fresh load; a "Couldn't refresh." banner over data already loaded. Phone: the saved copy under the same banner. | K15, K16, E2 |
+| The server is down | Web: "Couldn't reach the server." on a fresh load, and "Try again" shows "Checking sign-in…" while it runs; a "Couldn't refresh." banner over data already loaded. Phone: the saved copy under the same banner. | K15, K16, E2 |
 | Postgres down, or the session check busy | The same, through its `503`: the session is kept, since only a `401` ends one. | K4, K8 |
-| No network | "Offline." over what is loaded or saved; sign-in and sign-out disabled with the reason. | K16, K17 |
-| The session ended elsewhere, or by age | Web: the sign-in screen at the same address, and after sign-in the same screen. What was typed in an open form is lost; a web session lasts up to 30 days, so this is at most about once a month. Phone: the saved copy under "Signed out.". | K6, K8, E5 |
-| Someone else signs in, in another tab | The first tab reloads as the new person when it is next looked at. | K7, E5 |
+| No network | "Offline." over what is loaded or saved; sign-in and sign-out disabled with the reason; any other write fails at once and nothing is sent later. | K3, K16, K17 |
+| The session ended elsewhere, or by age | Web: the sign-in screen at the same address, under "Signed out." "Sign in again to carry on.", and after sign-in the same screen. What was typed in an open form is lost; a web session lasts up to 30 days, so this is at most about once a month. Phone: the saved copy under "Signed out.". | K6, K8, E5 |
+| Someone signs out, or someone else signs in, in another tab or window | Every other one drops the first person's data at once, visible or not and whether or not the server answers. It then shows the sign-in screen, or starts again at `/` as the new person; with the server down, that is the browser's own error page. | K7, E5 |
+| The person stops the browser while it waits for the sign-in | The button comes back within 75 s, under "Couldn't sign in." | K4, K17 |
+| The keychain cannot be read at a start | The sign-in screen; after the same person signs in, their saved trips are back. | K8 |
+| The server is older than the phone's bundle (a deploy still running or failed, or the previous image restored) | Saved data stays on screen under "Couldn't refresh.". A route the old server lacks answers `404`, so its screen says "This doesn't exist any more." until the server catches up, and "Try again" then works. A screen that throws on a missing field shows "Something went wrong". Nothing saved is lost. | K12, K16, K18 |
 | The sheet never comes back, because Expo Go cannot receive the address | The person closes it and is on the sign-in screen. The sessions design's **The phone's return address**, Fails, says what follows: the phone uses the web app in its browser. | K9 |
-| A browser too old to send `Sec-Fetch-Site` (Safari before 16.4, Chrome before 76, Firefox before 90: https://raw.githubusercontent.com/mdn/browser-compat-data/main/http/headers/Sec-Fetch-Site.json, read 2026-12-26) | "Couldn't reach the server.", since the server refuses its cookie with `403`. Accepted: it cannot be signed in. | K4 |
-| Expo Go moved to a new SDK | **`move-sdk`**, after its Sources. | P2 |
-| The daily check itself stops | GitHub disables a public repository's schedule after 60 days with no activity (`gh-docs` content/actions/reference/workflows-and-actions/events-that-trigger-workflows.md:1025). A private app's is not, and its own run opens an issue when the kit has not moved. | K22 |
+| A browser too old to send `Sec-Fetch-Site` (Safari before 16.4, Chrome before 76, Firefox before 90: https://raw.githubusercontent.com/mdn/browser-compat-data/main/http/headers/Sec-Fetch-Site.json, read 2026-12-26) | The sign-in screen, and each press ends on "The sign-in didn't start. Try again.", since the server starts no sign-in without the header (**`isClick`**). Accepted: it cannot be signed in. | E2, G5 |
+| Expo Go moved to a new SDK | The two paragraphs after **The SDK session**. | P2 |
+| The daily check itself stops | GitHub disables a public repository's schedule after 60 days with no activity (`gh-docs` content/actions/reference/workflows-and-actions/events-that-trigger-workflows.md:1025). A private app's is not, and its own run opens an issue when the kit has not moved, which **The SDK session** reads. | K22 |
 | `EXPO_TOKEN` missing, or a publish that fails | The phone keeps the last update. | P1 |
 | A screen throws | "Something went wrong", below the header. | K18, E4 |
 
 Rollback:
-- A bad web release: the host serves the previous image. The export and the binary are one image, so they never disagree. A tab left open keeps the old code; a route it had not fetched is then a missing file with a `404`, which draws "Something went wrong", and a reload fixes it.
-- A bad phone release: reverting the commit on `main` publishes the old code as the newest update.
-- A bad kit commit: the app goes back to the earlier commit in the three places **`checkApp`** compares.
-- Nothing stored needs undoing: the saved copy is read by query key, so older code ignores a key it does not know (K12).
+- A bad web release: the host serves the previous image. The export and the binary are one image, so they never disagree. A tab left open keeps the old code; a route it had not fetched is then a missing file with a `404`, which draws "Something went wrong", and a reload fixes it (E3).
+- A bad phone release on the same SDK: reverting the commit on `main` publishes the old code as the newest update.
+- A bad SDK move is only fixed forward. A revert would publish for the old SDK, which Expo Go no longer opens (**`phone-update.yml`**, What the person does), so the phone would keep the bad update. The fix is a pull request on the new SDK. Until it is published the phone uses the web app in its browser, and the saved copy is untouched.
+- When the host goes back to an image older than something the phone's bundle needs, the client commit that needs it is reverted on `main` too, which publishes the older bundle. The web needs neither.
+- A bad kit commit: the app goes back to the earlier commit in the two places **`checkApp`** compares. A bad change to a shared workflow is reverted on this repository's `main`; until then an app's publish fails visibly and its phone keeps the last update.
+- Nothing stored needs undoing: older code ignores a saved query it does not know, and reads one a newer version saved with more fields (K12). One whose newer shape lacks a field the older code needs draws "Something went wrong" until its next refresh.
 - Reverting §2 leaves the sessions tables, as that design says.
+
+**Owed goals**: what each failed check leaves, on thetraveler's deploy issue. None of these holds back the web app's deploy but H4.
+- D0 or D1 fails: goals 2 and 3 both stay owed, since a phone that cannot sign in cannot save anything. They close when the sessions design's revision has a working return address, §4 has merged and H1 passes. Until then the phone uses the web app in its browser, and the issue says that this gives no offline reading.
+- H1 (a) fails for another reason: goal 2 is owed; a `Fixes:` pull request here, and (a) is run again.
+- H1 (b) fails because Expo Go will not open a stored update with no network: goal 3 is "not met under Expo Go", still owed, and goes to the owner as one question: pay for the Apple programme, or accept reading only while the app is already open. Goal 2 is unaffected. H0 asks this first, so the question can come before anything is built.
+- H1 (c) to (f) fail: a defect of the kit; a `Fixes:` pull request, that line run again, and goal 3 owed until it passes.
+- H4 fails: goal 1 is owed; a `Fixes:` pull request, and H4 is run again before the first deploy anyone uses.
 
 ## How we'll know it works
 
-K tests are jest, in the `kit` job, under both presets unless a line names one; the network, the keychain, the sheet and storage are fakes, and time is the test's. G tests are Go, in `verify`. E tests are Playwright in the `e2e` job, over the fixture's export, the real server, Postgres and the fake WorkOS, at 320 × 640 and 1280 × 800. Texts are checked exactly.
+K tests are jest, in the `kit` job, under both presets unless a line names one; the network, the keychain, the sheet and storage are fakes, and time is the test's. The fake server answers `/health` as the real one does: `200`, empty, no `Content-Type`. G tests are Go, in `verify`. E tests are Playwright in the `e2e` job but for E6, which runs in the `kit` job, over the fixture's export, the real server, Postgres and the fake WorkOS, at 320 × 640 and 1280 × 800. Texts are checked exactly.
 
 **The client**
-- K1: a call goes to `/v1/orders` with `credentials: 'same-origin'` and no `Authorization` (web), and to `<serverUrl>/v1/orders` with the bearer token (phone), except `/health` and the token route; an `http` origin in a release bundle, and one with a path, throw.
+- K1: a call goes to `/v1/orders` with `credentials: 'same-origin'` and no `Authorization` (web), and to `<serverUrl>/v1/orders` with the bearer token (phone), except `/health` and the token route; an empty `200` with no `Content-Type` resolves; an `http` origin in a release bundle, and one with a path, throw.
 - K2: a request whose answer never comes, and one whose body stalls, each reject with `timeout` at 75 s and not at 74; a caller's abort rejects at once.
-- K3: `unwrap` returns the data, `undefined` for a `204`, and throws `answer` with status, code and `retryAfter`, with no `detail` in its message; a query gets 3 tries on `503`, `429` and a network failure, waiting 1 s then 2 s or the `Retry-After`, and one try on `404`, `400` and `timeout`; a mutation gets one; an HTML `200` is `network`.
-- K4 (web): `200`, `401`, `403`, `503`, a timeout and a network failure on the first check give `signedIn`, `signedOut` and four times `unreachable`, and the last four change nothing later; three calls at once send one request; `signIn` navigates before its handler returns, with the current path and query, and from `/signin` with that address's `return`; `?error=nonsense` reads as `unavailable`; nothing is written to any browser storage.
+- K3: `unwrap` returns the data, `undefined` for a `204`, and throws `answer` with status, code and `retryAfter`, with no `detail` in its message; a query gets 3 tries on `503`, `429` and a network failure, waiting 1 s then 2 s or the `Retry-After`, and one try on `404`, `400` and `timeout`; a mutation gets one; an HTML `200` is `network`. With the library told there is no network and `fetch` failing, a mutation rejects at once with `network`, is not pending afterwards and sends nothing when the network returns, and what the phone saves holds no mutation. On the phone, `expo-network` reporting a network again, and the app coming to the front, each refresh what is on screen and is older than 60 s.
+- K4 (web): `200`, `401`, `403`, `503`, a timeout and a network failure on the first check give `signedIn`, `signedOut` with neither `ended` nor `reason`, and four times `unreachable`, and the last four change nothing later; from `unreachable` a retry gives `loading` at once, then `unreachable` on a second failure and `signedIn` on a `200`; three calls at once send one request; a check runs on a visibility change, on the window's focus and on a restoring `pageshow`; `signIn` navigates before its handler returns, with the current path and query, and from `/signin` with that address's `return`; a navigation that never leaves the page ends as `unavailable` at 75 s, and at once on a restoring `pageshow`; `?error=nonsense` reads as `unavailable`; nothing is written to any browser storage.
 - K5: `waking` turns true at 5 s with a request in flight and false when it ends.
-- K6: a `401` to the current token signs out once, rejects the other requests in flight with `ended`, removes a showing `failed` toast and empties both announcer regions; a request that fails afterwards shows none; a `401` to the token before a new sign-in changes nothing.
-- K7 (web): a sign-out's `204` and `401` empty the cache and end at `/`; its `503` changes nothing and rejects; a session check that returns another subject reloads the page.
-- K8 (phone): with a stored token the first render is the route, with no request answered; a later `401` keeps the saved copy and the stored subject and drops the token, ending `signedOut` with `saved` true, and does so for that run when the keychain write fails; a `503` and a network failure change nothing; a keychain that throws gives `signedOut` and removes nothing.
-- K9 (phone): `/health` is sent before the sheet opens; the sheet gets the start address with a 43-character challenge, whose verifier goes to the token route with the code; closing the sheet, each `error` value, an unknown one, an address that does not start with `RETURN_ADDRESS`, a failed `/health`, and a `400` and a `503` from the token route each end as the element says; two presses open one sheet.
-- K10 (phone): a different person's sign-in clears the saved copy before anything is stored or drawn for them; the same person's keeps it; a sign-out clears the keychain item and the copy, ending `signedOut` with `saved` false; when the keychain delete fails the copy is cleared all the same, and the next start's `401` signs out; a refused sign-out clears neither; signed out with a saved copy, the same clearing sends no request.
-- K11 (phone): data loaded in one run is on screen in the next with no network, 90 days later, and in a run of a different version of the app.
-- K12 (phone): a query whose refresh failed is still in the copy; a key the running code does not use is ignored.
-- K13 (phone): a sign-out while a save is scheduled, and while one is being written, leaves nothing in storage 5 s later; a copy marked with another subject is removed, not shown.
-- K14 (phone): a copy over the cap is saved without the longest-unrefreshed queries; a copy that does not parse is removed and the app starts; a full disk leaves the data on screen.
+- K6: a `401` to the current token signs out once, with `ended` and no `reason`; the request that got it and the others in flight all reject with `ended`; a showing `failed` toast goes and both announcer regions are empty; a mutation whose request got the `401` leaves no toast and no error line, and neither does a request that fails afterwards; a `401` to the token before a new sign-in changes nothing.
+- K7 (web), with two clients on one channel, both visible: a sign-out's `204` and its `401` each empty the cache, end at `/` and set neither `ended` nor `reason`, and the second client does the same with the server never answering it; the sign-out's `503` changes nothing and rejects; a sign-in as another person in the first makes the second draw none of the first person's text, an open form's included, at once and go to `/`, with `/auth/session` answering `503`; a session check that returns another subject does the same; the same person's sign-in in the first signs in a signed-out second; a message of another shape changes nothing.
+- K8 (phone): with a stored token the first render is the route, with no request answered; a later `401` keeps the saved copy and the stored subject and drops the token, ending `signedOut` with `saved` and `ended` true and no `reason`, and does so for that run when the keychain write fails; a `503` and a network failure change nothing; with a keychain that throws at the start, the app is `signedOut` with `saved` false and nothing is removed, the same person's sign-in then shows their saved trip with no network, and another person's removes it.
+- K9 (phone): `/health`, answering empty, is sent before the sheet opens; the sheet gets the start address with a 43-character challenge, whose verifier goes to the token route with the code; closing the sheet, each `error` value, an unknown one, an address that does not start with `RETURN_ADDRESS`, a failed `/health`, and a `400` and a `503` from the token route each end as the element says; two presses open one sheet.
+- K10 (phone): with a trip of the first person on a mounted screen, signed out with a saved copy, another person's sign-in clears the copy before anything is stored or drawn for them, and leaves none of the first person's text in the tree, the address `/` and nothing to go back to; the same person's keeps the copy; a sign-out answered `204`, and one answered `401`, each clear the keychain item and the copy, ending `signedOut` with `saved` false, no `ended` and no `reason`; when the keychain delete fails the copy is cleared all the same, and the next start's `401` signs out; a sign-out answered `503` clears neither; signed out with a saved copy, the same clearing sends no request.
+- K11 (phone): data loaded in one run is on screen in the next with no network, 90 days later, and in a run of a different version of the app. Each of these ends with a restart with no network: no keychain item at the start, a sign-in and a load, and the data is there; the same after a sign-out and a new sign-in in one run; after another person's sign-in in one run, the second person's data is there and none of the first's; after an `expired` ending and the same person's sign-in, a query loaded afterwards is there too; a change made within a second before the `401` is there.
+- K12 (phone): a query whose refresh failed is still in the copy; a query saved in an older shape is drawn through its `select` in a newer version with no network; a saved query the running code does not use is ignored, and an extra field in one it does use changes nothing.
+- K13 (phone): a sign-out while a save is scheduled, and while one is being written, leaves nothing in storage 5 s later; items named for another subject are removed, not shown.
+- K14 (phone): 200 saved queries, and one of 6,000,000 characters, are all there after a restart with no network, and a change to one writes that one alone; an item that does not parse is removed and the others are shown; a full disk leaves the data on screen and the item before it in storage.
 
 **The screens**
-- K15: `AppRoot` draws each row of its table, for each platform's rows, and mounts no route while the gate is closed.
-- K16: `DataView` draws each row of its table and the first one that applies when two do; "Try again" refetches; a retry that fails again brings the banner's message and action back; `<time>` has a date only on another day.
-- K17: Sign in with each reason, busy, waking and with no network; Account with an email, with none, signed out with a saved copy, busy, failed and with no network; each dialog's text, and "Cancel" sending nothing; Web only; Not found.
-- K18: a screen that throws draws "Something went wrong" under the header with the error's text nowhere in the document, and going back leaves it; a root layout that throws draws it too.
-- K19: `checkApp` returns `[]` for a right fixture tree and the one sentence for each: commits that differ between the kit and go.mod, and between either and a workflow; another return address; another `EXPO_PUBLIC_` name; a route file with a platform ending, and one with a dot; a missing file.
-- K20: the fixture's `types:check`, type-check and lint pass, and `types:check` fails on a copy with one line added, which `types` then puts right.
+- K15: `AppRoot` draws each row of its table, for each platform's rows, and mounts no route while the gate is closed; its first three rows have one level-1 heading, "Opening", and "Opening — <app name>" as the document title; "Try again" replaces the error with "Checking sign-in…" at once, then **The waking line** at 5 s, and a second failure is announced a second time; `links` without `/`, and without `/account`, each throw.
+- K16: `DataView` draws each row of its table and the first one that applies when two do; "Try again" refetches; a retry that fails again brings the banner's message and action back; with no data and no network the query loads by itself when the network returns; "Sign in" in the empty state and in the banner opens `/signin` and sends nothing; `<time>` has a date only on another day.
+- K17: Sign in with each reason, with `ended`, busy, waking and with no network, each banner leaving when an attempt starts, and the button live again after a navigation that never left the page. On the iPhone with a saved copy: "Sign in" on Account opens `/signin` and sends nothing, there each reason, busy, waking and no network are drawn, with a trip open the same person's sign-in returns to it and another person's ends at `/`, "Back" returns to the trip, and a failed `/health` leaves the banner on `/signin`. Account with an email, with none, busy, waking with no dialog and in its dialog, failed and with no network; signed out with a saved copy, its line, the order and variants of its buttons, and the `danger` dialog that sends nothing; each dialog's text, and "Cancel" sending nothing. Web only. Not found, with its title and "Back" to `/`.
+- In K15, K16 and K17 each appearance of **The waking line** puts it in the web's status region and makes the iOS announcement call: in the gate, in `DataView`, on the sign-in screen, on Account with no dialog and in its dialog.
+- K18: a screen that throws draws "Something went wrong" under the header with the error's text nowhere in the document, "Try again" draws the screen once it no longer throws, and going back leaves it; a root layout that throws draws it too.
+- K19: `checkApp` returns `[]` for a right fixture tree and the one sentence for each: commits that differ between the kit and go.mod; a workflow that names anything but `main`; another return address; another `EXPO_PUBLIC_` name; a route file with a platform ending, and one with a dot; a missing file.
+- K20: the fixture's `check` passes, and `types:check` fails on a copy with one line added, which `types` then puts right.
 - K21: through `withKit`'s proxy, a `GET`, a `POST` with a body, a `Set-Cookie`, a `303` and `Sec-Fetch-Site` pass unchanged; another path reaches Metro's handler; a closed port gives `502` with a problem body.
-- K22: `move-sdk` with a scripted answer and a fake `git` and `gh`: nothing on the same SDK, on an open pull request, on no answer and on an answer without the field, and the last two also fail the run; one pull request on a newer SDK, with a failed check named in it; one issue with the branch's name when `gh` is refused the pull request; with `--app`, one issue while the kit has not moved.
+- K22: `move-sdk` with a scripted answer, a scripted `expo install` and a fake `git` and `gh`:
+  - What it writes. On SDK n+1, over a copy of the kit and the fixture: the exact new content of every file step 3 names. With `--app`, over an app's tree: both commit places moved to the same commit, `checkApp` then `[]`, and no file under `.github/` in the diff. The branch's name, the pull request's base, and in its description each check, a failed one named, the `Design:` line and the two facts.
+  - When it stops. The same SDK, an open pull request, and one closed without merging: nothing. No answer, no field, and a value that is not a number, holds shell characters or has 40 digits: the run fails, with no branch.
+  - A second day. After a refused pull request, no second issue and no push; after a push whose pull request call failed, the pull request opens from the existing branch, with the commits added to it kept; after an `--app` issue, no second one.
+  - The two jobs. The one that installs is given no token that can write; the one that writes runs no install, and refuses a diff that touches any other file.
 - K23 (iOS preset only, as the UI standard's UI2): with `uiRules`, a fixture file outside `src/ui/` that imports `AppState` passes; one that imports `Alert`, and one with a namespace import of `react-native`, each fail with that row's error.
+- K24: `LoadMore` draws each of its five states, the third with **The waking line** at 5 s; a further page that fails leaves `DataView` with no banner and the rows on screen, and "Try again" asks for that page alone.
+- K25 (iOS preset, the fixture's own jest, with `EXPO_PUBLIC_API_URL` empty): `/` and `/account` end on the gallery, the header has its two links, and no request is sent.
 
 **The server and the browser**
 - G1: `config.yml`'s secrets are empty and its issuer, resource and client id are the placeholders; `.basetobase/ci/local.yml` has the same keys and an empty `auth.web_secret`; the environment names of the Config keys table are the struct's. These extend main_test.go:61-72, :111-121 and :123-141.
-- G2: in a temporary directory holding `config.yml` and an export of one `index.html`, with a fake Postgres (main_test.go:30-34) and `ENV=PRODUCTION`, the app built from `routes()` starts with the two secrets set, and with either one empty panics naming its key.
+- G2: in a temporary directory holding `config.yml` and an export of one `index.html`, with a fake Postgres (main_test.go:30-34) and `ENV=PRODUCTION`, the app built from `routes()` starts with the two secrets set, and with either one empty panics naming its key. With .basetobase/ci/local.yml copied to `local.yml`, outside production and with nothing exported, it panics naming `auth_web_secret`.
 - G3: `kit/fixture/reserved-paths.json` equals `app.ReservedPaths(routes())`.
 - G4: the same app outside production, in a directory with a `local.yml` and no export, answers `GET /` with `503` and `GET /health` with `200`.
-- E1: opening `/account` signed out shows the sign-in screen; "Continue with Google" ends on `/account` with the fake's email; `/` lists an order that a `fetch` from the page created; "Sign out" ends at `/` on the sign-in screen, and the old cookie then gets `401`.
-- E2: `/signin?error=<reason>` shows each reason's banner; a made-up return, `/auth/web/callback?code=x&state=y`, ends on the sign-in screen with the `expired` banner, and the next press signs in; signed in, `/signin?return=//evil.example` ends at `/`; with `/auth/session` made to fail in the browser, the page says it couldn't reach the server, and "Try again" recovers once it answers.
-- E3: over every fixture route: no policy violation, page error or app file answered `400` or above; no request to another origin; the four browser stores are empty; the bytes a page fetches at once are at most 1,875,000, printed with the export's file count and size; a deliberate violation, a thrown error and a missing file each fail the harness, and so does a server command that prints a line and never answers `/health`, with that line in the log (the test lowers the start limit in its copy of the configuration).
-- E4: the UI standard's B1, whole, over `/gallery`, `/long-list`, the sign-in and account screens and `/broken`, in light and dark, with its screenshots kept.
-- E5: after a sign-out, Back shows the sign-in screen and no order; a second tab made visible after a sign-out in the first shows it too, and after another person's sign-in shows that person's email; a sign-out everywhere from another browser brings the sign-in screen at the same address, and signing in returns there with its query.
-- E6: the iPhone bundle does not hold the marker string of `/web-only`'s web module, and the web export does.
+- G5: for `GET /auth/web/start` and for `BeginWebSignIn`, the first three headers of **`isClick`** without `Sec-Fetch-User` start a flow; with `Sec-Fetch-User: ?0`, or with any one of the three missing or wrong, none starts.
+- E1: opening `/account` signed out shows the sign-in screen; "Continue with Google" ends on `/account` with the fake's email; `/` lists orders that a `fetch` from the page created, 21 of them, the 21st reached with "Load more"; "Sign out" ends at `/` on the sign-in screen, and the old cookie then gets `401`.
+- E2: `/signin?error=<reason>` shows each reason's banner; a made-up return, `/auth/web/callback?code=x&state=y`, ends on the sign-in screen with the `expired` banner, and the next press signs in; signed in, `/signin?return=//evil.example` ends at `/`; with `/auth/session` made to fail in the browser, the page says it couldn't reach the server, "Try again" shows "Checking sign-in…" while the answer is held back, a second failure shows the error again, and it recovers once the server answers.
+- E3: over every fixture route: no policy violation, page error or app file answered `400` or above; no request to another origin; the four browser stores are empty; the first load is at most 1,875,000 bytes, printed with the export's file count and size. A deliberate violation, a thrown error, a missing file and a first load over the budget each fail the harness, and so does a server command that prints a line and never answers `/health`, with that line in the log (the test lowers the start limit in its copy of the configuration). A route whose own script is answered `404` draws "Something went wrong", and a reload opens it.
+- E4: the UI standard's B1, whole, over `/gallery`, `/long-list`, the sign-in and account screens and `/broken`, in light and dark, with its screenshots kept; the unreachable state and Not found each have one level-1 heading and no sideways scroll at 320 px.
+- E5: two pages of one browser, both visible. After a sign-out in the first, Back there shows the sign-in screen and no order, and the second shows it too, while its `/auth/session` is made to fail. After another person's sign-in in the first, the second, which was showing the first person's orders, shows none of them, is at `/`, and has that person's email on `/account`. In another run, one browser sits signed in on an address with a query; a second browser context signs in as the same person and presses "Sign out everywhere"; nothing changes in the first until the test dispatches `visibilitychange` with the document visible; then the sign-in screen shows at the same address with "Signed out." "Sign in again to carry on.", and signing in returns there with its query.
+- E6 (`kit` job, the last line of the fixture's `check`): **Web-only screens**' script passes over the two exports, and fails with each of its three conditions broken in turn.
 - E7 (§4): the kit's phone sign-in, under the iOS preset with a sheet that follows redirects by `fetch`, against the real server and the fake: a token comes back, reads `/v1/orders`, and gets `401` after `signOut`.
-- R1: `go test ./plugins/...`: the three lenses have a `## TypeScript` block whose first line names `kit/`, `client/` and `basetobase/`; every lens stays within the cap; docs/BEST_PRACTICES.md has §10 and CLAUDE.md the "New screen" flow; REVIEW.md quotes CLAUDE.md's heading as it stands.
+- E8: the kit is packed and installed under `node_modules` of a scratch project, as an app gets it and not as the workspace's link; there a TypeScript Playwright configuration and one test load `/e2e`, Node loads `/metro` and `/eslint`, and jest loads `/app-check`.
+- E9: `sign-in.sh` against the running server prints two headers with which `GET /auth/session` answers `200` with the fake's email; against a server with no fake behind it, it exits non-zero.
+- R1: `go test ./plugins/...`: the three lenses have a `## TypeScript` block whose first line names `kit/`, `client/` and `basetobase/`, with 7, 7 and 6 lines; every lens stays within the cap; docs/BEST_PRACTICES.md has §10 with its ten checklist items and CLAUDE.md the "New screen" flow; REVIEW.md quotes CLAUDE.md's heading as it stands; `kit/CLAUDE.md`'s `## Architecture rules` holds the first two lines of **The guides**.
 
 **Run by hand or by a workflow, and recorded**
-- P1: `phone-update.yml` run by hand on §3's branch with no `EXPO_TOKEN` succeeds with the notice and publishes nothing, linked in the pull request; its first run with the token publishes the fixture, linked on the same pull request afterwards, with two more: a re-run, which publishes a second update, and a run on a branch whose fixture does not bundle, which fails and leaves that second update the newest on `main`.
-- P2: `expo-sdk.yml` run by hand reads the live `expoGoSdkVersion` and stops or opens a pull request accordingly, linked in §3's pull request.
-- H1, on the owner's iPhone with thetraveler's phone build on the sessions design's check deploy, together with that design's D1 and D2, recorded on thetraveler's deploy issue: (a) the app opens from Projects, and a sign-in after the server has slept shows the waking line, then the sheet, then the app; the wait is noted. (b) A trip opened once is readable after airplane mode is on, Expo Go is closed and the app is opened from Recently opened, under "Offline.". (c) With the network back the banner goes. (d) After "Sign out everywhere" in a browser, the phone shows the trip under "Signed out." and signs in again. (e) After "Sign out" on the phone, nothing is readable in airplane mode. (f) After a new update is published and opened, the trip is still readable in airplane mode. The status bar is legible in light and dark.
+- P1: right after §3 merges, since a workflow can be run by hand only once its file is on the default branch (`gh-docs` content/actions/how-tos/manage-workflow-runs/manually-run-a-workflow.md), and linked on §3's pull request. With no `EXPO_TOKEN`, `phone-update.yml` run by hand succeeds with the notice and publishes nothing. With the token, its first run publishes the fixture and the plan's figures are recorded ("Infrastructure and dependencies", Services); a re-run publishes a second update; and a run on a branch whose fixture does not bundle fails and leaves that second update the newest on `main`. The push trigger is shown by thetraveler's first merge that touches `client/`, linked on its deploy issue.
+- P2: right after §3 merges, linked the same way: `expo-sdk.yml` run by hand reads the live `expoGoSdkVersion`, which the log shows, and stops or opens a pull request accordingly; then a run on a scratch branch whose fixture is put back one SDK opens a real pull request against that branch, which is closed and its branch deleted. **The SDK session** is made, and run once by hand on that pull request before it is closed: its push starts the pull request's own runs.
+- P3: in thetraveler, before its client's pull request merges and linked there: the `expo-sdk.yml` caller, run on a scratch branch whose client is one SDK and one framework commit behind, opens a real pull request with the repository's own token, with the two commit places moved.
+- A1, in the thetraveler pull request that completes its client: the output of `git log --oneline <§2's merge>..<the kit commit it pins> -- kit .github/workflows/phone-update.yml .github/workflows/expo-sdk.yml`, each commit marked as §3 or §4, an SDK move, or a change that sign-in, states, saving or shipping needed. With none of the last kind, the second success clause holds. Each one of that kind is recorded as a miss of this design, has its own `Fixes:` pull request, and corrects the checklist in the same one; the clause then holds from that commit.
+- H0, by whoever has the phone, at any time once an Expo account exists, and holding no part: a blank Expo app on Expo Go's SDK, not committed, published with `eas update`, opened once in Expo Go, then opened from Recently opened with airplane mode on and Expo Go closed in between. It needs no kit and no server, and answers H1 (b)'s largest unknown early. Recorded on thetraveler's deploy issue.
+- H1, on the owner's iPhone with thetraveler's phone build on the sessions design's check deploy, together with that design's D1 and D2, recorded on thetraveler's deploy issue: (a) the app opens from Projects, and a sign-in after the server has slept shows the waking line, then the sheet, then the app; the wait is noted. (b) A trip opened once is readable after airplane mode is on, Expo Go is closed and the app is opened from Recently opened, under "Offline."; the time from the tap to the trip, with everything opened so far saved, is noted. (c) With the network back the banner goes. (d) After "Sign out everywhere" in a browser, the phone shows the trip under "Signed out." and signs in again. (e) After "Sign out" on the phone, nothing is readable in airplane mode. (f) After a new update is published and opened, the trip is still readable in airplane mode. The status bar is legible in light and dark.
 - H2: the UI standard's D1, whole, on the fixture's phone build, which needs no server.
 - H3, the first time an app is developed against a phone, recorded on that app's pull request: with Expo Go signed out of the Expo account the project is refused; signed in to it, the QR code opens the app, its sign-in with the fake ends signed in, and a screen loads the local server's data through the proxy.
+- H4, in Safari on the iPhone against the check deploy, whatever D0 and D1 gave, run beside the sessions design's L1, recorded on thetraveler's deploy issue before the first deploy anyone uses: "Continue with Google" ends signed in at the address first opened; a reload stays signed in; a screen loads its data at phone width; "Sign out" ends on the sign-in screen.
 
-If H1 (b) fails because Expo Go will not open a stored update with no network, the owner's offline ruling is not met by Expo Go; it is recorded there, and the remedy is a build of its own, which needs the paid Apple programme and so the owner. Nothing in the kit changes.
-
-Evidence a reviewer sees: the `kit` job's list of passed tests per preset; the `e2e` job's log with E3's sizes and its screenshots; the links of P1 and P2; and the notes of H1, H2 and H3 where each says.
+Evidence a reviewer sees: the `kit` job's list of passed tests per preset; the `e2e` job's log with E3's sizes and its screenshots; the links of P1, P2 and P3; A1's list; and the notes of H0 to H4 where each says.
 
 ## Approaches
 
@@ -810,20 +1028,23 @@ Evidence a reviewer sees: the `kit` job's list of passed tests per preset; the `
 2. **The draft's parts: `createApi`, `createAuth`, `createCache` and `AppProviders`, wired by each app.** More flexible, and each app then repeats the gate, the banners and the clearing order, which are the parts the probe showed to be easy to get wrong (**The saved copy**, Sources).
 3. **An app-specific client in thetraveler, extracted later.** The fastest first screen, against the owner's ruling that shared pieces are built in the framework.
 
-For the phone's saved data: the query library's saved cache (picked), against a table of trips in SQLite, which reads one trip without loading all, and needs a schema, migrations and a second copy of the API's shapes for a view-only screen.
+For the phone's saved data, three ways:
+- One stored item for each query, written by a small module of the kit (picked). It has no size at which it must drop something, and a change writes one query. Its cost is that the kit owns the code, and reads every item at the start.
+- The query library's own persister, which keeps one string for the whole cache. Every change rewrites all of it, so it needs a cap, and a cap drops trips the owner ruled stay (**The saved copy**, Sources). Its per-query form is marked experimental, and saves only what its own fetch wrapper loaded (`src/createPersister.ts` in https://registry.npmjs.org/@tanstack/query-persist-client-core/-/query-persist-client-core-5.108.10.tgz).
+- A table of trips in SQLite, which reads one trip without loading all, and needs a schema, migrations and a second copy of the API's shapes for a view-only screen.
 
-For moving SDKs: a pull request opened by a daily job (picked), against Dependabot, which decides by a package's version number alone and edits the manifest (`gh-docs` content/code-security/concepts/supply-chain-security/dependabot-version-updates.md, "Updates for packages"). So it would not run `expo install --fix` or look at which SDK Expo Go runs, and could open the pull request before the phone can use it.
+For moving SDKs: a pull request opened by a daily job (picked). Against a daily check that only opens an issue, with a Claude session doing the edits: that is less code, and each move is then written afresh by whoever takes the issue, in the kit and again in every app, where a script makes the same edits each time and K22 holds them. Against Dependabot, which decides by a package's version number alone and edits the manifest (`gh-docs` content/code-security/concepts/supply-chain-security/dependabot-version-updates.md, "Updates for packages"). So it would not run `expo install --fix` or look at which SDK Expo Go runs, and could open the pull request before the phone can use it.
 
 ## Delivery
 
 Each part is one code PR that leaves `main` green. An app takes any of them by commit.
 
-- §1, the client: **Package surface** but `withKit`, the harness and `checkApp`; the packages; the document and lint changes in `kit/`; K1-K18 and K23. Needs the UI standard's §1 merged. The sessions routes are faked, so it needs none of that build.
-- §2, the fixture, the server's entries and the standard: **The fixture app**, **The server's entries** without `app.AppSignIn`, `withKit`, the harness, `checkApp`, the `e2e` job and the `check-kit` lines; docs/BEST_PRACTICES.md §10 but its phone lines, the golden flow, the lens blocks and the plugin version; K19-K21, G1-G4, E1-E6, R1. Needs §1 and the sessions design's §1. thetraveler's web app can be built on its merge commit.
-- §3, shipping the phone app: `phone-update.yml`, `move-sdk` and `expo-sdk.yml`, the phone lines of §10; K22, P1, P2 and H2. Needs §2. Every SDK pull request that `move-sdk` opens here is a delivery of this part.
+- §1, the client: **Package surface** but `withKit`, the harness and `checkApp`; the packages; the document, guide and lint changes in `kit/` and the `ConfirmDialog` change; K1-K18, K23 and K24. Also, so that they are on `main` before §2's pull request is reviewed: the `auth` sections of config.yml and .basetobase/ci/local.yml, without `auth_app_redirect_uri`, and **The other starters**, steps 1 to 3. Needs the UI standard's §1 merged. The sessions routes are faked, so it needs none of that build. It is built on the SDK 58 pins even if Expo Go has moved, as §2 is, since nothing before §3 opens on a phone.
+- §2, the fixture, the server's entries and the standard: **The fixture app**, **The server's entries** without `app.AppSignIn`, **`isClick`**, README.md's lines, `withKit`, the harness, `checkApp`, the `e2e` job and the `check-kit` lines; docs/BEST_PRACTICES.md §10 but its phone lines, the golden flow, the lens blocks and the plugin version; K19-K21, K25, G1-G5, E1-E6, E8, E9, R1. Needs §1 and the sessions design's §1. thetraveler's web app can be built on its merge commit.
+- §3, shipping the phone app: `phone-update.yml` with its directory, `move-sdk` and `expo-sdk.yml`, the phone lines of §10; K22, and, once it has merged, the first run of `expo-sdk.yml`, **The SDK session**, P1, P2 and H2. Needs §2. Every SDK pull request that `move-sdk` opens here is a delivery of this part.
 - §4, phone sign-in on this server: `app.AppSignIn()`, `&auth.Handoff{}` and `auth_app_redirect_uri` in main.go and the config files; E7. Needs §3 and the sessions design's §2. If that part waits because its D0 failed, only this part waits with it.
 
-H1 follows thetraveler's client and its check deploy. H3 follows the first development run on a phone. No part waits for either.
+H0 can be run at any time. H1 and H4 follow thetraveler's client and its check deploy, and H4 comes before the first deploy anyone uses. H3 follows the first development run on a phone. P3 and A1 are in thetraveler. No part waits for any of them.
 
 ## Decisions
 
@@ -840,7 +1061,7 @@ Owner rulings:
 Made by the coordinator under the owner's 2026-12-25 delegation, not the owner's own:
 - The iPhone runs the app in App Store Expo Go from an EAS Update published on push **(designer's call)**. Why: the owner has no paid Apple account and wants the phone app now. Over: a build of its own, which needs that account or a rebuild every 7 days (https://developer.apple.com/support/compare-memberships/, "Enable a personal team in Xcode", read 2026-12-26). Accepts: the app must follow Expo Go's SDK within days, and Expo Go can refuse it until it has.
 - The starter app is deferred, and the sample orders keep no owner **(designer's call)**. Why: thetraveler's `client/` is the first app and shows the shape on real records. Over: sample screens with owned orders, which only a second app would read. Accepts: with sign-in on, this repository's sample data is shared by everyone signed in ("Fit with existing features").
-- An app pins the kit by commit until a tag exists **(designer's call)**. Why: a session cannot push tags. Over: publishing to npm, which needs an account and a token. Accepts: the same commit stands in up to three places, which **`checkApp`** compares.
+- An app pins the kit by commit until a tag exists **(designer's call)**. Why: a session cannot push tags. Over: publishing to npm, which needs an account and a token. Accepts: the same commit stands in two places, which **`checkApp`** compares.
 
 This design's:
 - One `createClient` and one `AppRoot`, where the draft had four parts to wire **(designer's call)**. Why: Approaches 1. Over: the draft's parts (Approaches 2). Accepts: an app cannot change the gate or the order of a session's end.
@@ -848,8 +1069,11 @@ This design's:
 - The sign-in screen is drawn in place, at the address the person opened **(designer's call)**. Why: the address survives sign-in without the client ever following one it was given, and the probe showed the deep link opening afterwards. Over: redirecting to `/signin?return=…`, which adds a redirect built from data. Accepts: the address bar shows `/account` above a sign-in screen; `/signin` still exists for the server's own redirects.
 - A signed-out visitor presses one button, and is not sent to Google at once **(designer's call)**. Why: the server refuses a start no person clicked, and a failure needs a screen to land on. Over: an automatic redirect. Accepts: one more press each time a session ends.
 - The phone trusts its keychain at start and checks with the server afterwards **(designer's call)**. Why: a server that takes a minute to wake would otherwise hold back data already on the phone. Over: the draft's wait for the session check, 10 s at best. Accepts: a session ended elsewhere shows its saved data as signed in until the check answers.
-- One limit of 75 s for every request, writes included **(designer's call)**. Why: any request can be the one that wakes the server, and one number is one rule. Over: 10 s with retries, which reports a failure during every wake. Accepts: with a server that hangs, a dialog can stay busy for 75 s, under the waking line's explanation only where a screen draws one.
-- The saved copy never expires by age, is never cleared by an update, and keeps a query whose refresh failed **(designer's call)**. Why: the owner's two clearing cases are the only ones, and the libraries' defaults break that in three ways: a 24-hour age limit, a version mark, and dropping failed queries (**The saved copy**, Sources). Over: the draft's 90 days and build mark. Accepts: a phone nobody signs out of keeps the data until someone does.
+- One limit of 75 s for every request, writes included **(designer's call)**. Why: any request can be the one that wakes the server, and one number is one rule. Over: 10 s with retries, which reports a failure during every wake. Accepts: with a server that hangs, a dialog stays busy for up to 75 s, and so does the phone's sign-in while it waits on `/health`, with no "Cancel"; **The waking line** says why from 5 s on.
+- The saved copy never expires by age, is never cleared by an update, keeps a query whose refresh failed, and has no cap **(designer's call)**. Why: the owner's two clearing cases are the only ones, and the library's persister breaks that in four ways: a 24-hour age limit, a version mark, dropping failed queries, and one string that needs a cap (**The saved copy**, Sources). Over: a cap that drops the longest-unrefreshed trips, which loses saved data and tells the person only when they are offline. Accepts: a module of our own; every saved query is read at the start; and a phone nobody signs out of keeps the data until someone does.
+- A query keeps its key when its shape changes, and its `select` reads the older one **(designer's call)**. Why: a new key hides the saved trip until the phone next has a network. Over: an upgrade step run over the saved copy, which is more machinery for the same result. Accepts: a screen carries the older shape until no phone can still hold it, which for thetraveler's one phone is its next opening with a network.
+- Tabs of one browser tell each other when the session ends or changes, over a `BroadcastChannel` **(designer's call)**. Why: a second visible window gets no other sign, and a check with the server can fail. Over: a session check on a timer, which costs requests, wakes a sleeping server and still leaves a gap. Accepts: a sign-in on a server-rendered page tells no tab ("Security", The web session).
+- Signing out needs the server's answer **(designer's call)**. Why: clearing the phone alone would leave a live session, for up to 30 days, that the person believes is over, and the answer is one press away once there is a network. Over: an offer to clear the phone anyway, which adds a third button to the signed-in Account screen whose look is settled (the ruling on DSN-3 below). Accepts: with no network, or with the server down, a signed-in person cannot clear the phone from inside the app; someone handing the phone over erases it.
 - On the iPhone, "Sign out" asks first; on the web it does not **(designer's call)**. Why: only on the phone does it remove something the person may want with no network. Over: the same on both. Accepts: a difference between the platforms.
 - A web session that ends sends an open form to the sign-in screen, and what was typed is lost **(designer's call)**. Why: signing in leaves the page for Google, and web data may live in memory only (owner). Over: a pop-up window for signing in, which phone browsers block and the server's click check does not cover. Accepts: the loss, about once a month at worst.
 - Web-only code sits behind a route file with no platform ending **(designer's call)**. Why: the draft's form put both files in both bundles (**Web-only screens**, Sources). Over: that form with a lint rule. Accepts: one more file per web-only route.
@@ -859,8 +1083,37 @@ This design's:
 - Development proxies through Metro **(designer's call)**. Why: one origin, as in production, so cookies and the click check work unchanged. Over: CORS with a second origin, which the sessions cookie refuses. Accepts: an option Metro calls deprecated, which Expo's own server still uses (**`withKit`**, Sources).
 - The kit sends `/health` before opening the phone's sheet **(designer's call)**. Why: a sleeping server would show an empty sheet for a minute, with no word of ours on it. Over: opening it at once. Accepts: one more request per sign-in.
 - The project id is looked up in the publishing job, and never committed **(designer's call)**. Why: it saves the owner a command and a paste (**`phone-update.yml`**, Sources). Over: `eas init` run once by hand. Accepts: one more call to Expo per publish.
-- An SDK move arrives as a pull request that a person or a Claude session merges **(designer's call)**. Why: a new React Native can break a screen that no test covers, and every change here passes the same gate. Over: merging on green, which needs no one. Accepts: the phone app stays refused by Expo Go until the merge, and until the app's own pull request the next day.
+- An SDK move arrives as a pull request, and a scheduled Claude session merges it **(designer's call)**. Why: nothing may need maintenance by hand (owner), and a new React Native can break a screen, which someone has to fix. Over: merging on green, which no one watches and which stops at the first failed check; and an approval and a merge by the owner, about four times a year in each repository. Accepts: the phone app stays refused by Expo Go for up to three days a move, and the session is a preview feature of the owner's Claude plan.
+- The browser harness is JavaScript with a type file **(designer's call)**. Why: Node loads no TypeScript from `node_modules` (**The kit as a dependency**, Sources). Over: a copy of the harness in each app, which would drift. Accepts: its types are written by hand.
 - `make api` does not write the client types **(designer's call)**. Why: `verify` and a Go-only change then need no Node. Over: one command for both. Accepts: two commands after a spec edit, the second held by `types:check`.
+
+Rulings of round 1, made by the coordinator under the same delegation:
+- delegated 2026-12-25: two states are named, built and done **(owner)** (GOAL-8). The design is built when its last part has merged, with §4 owed if a failed D0 holds it, and done only when H1 and H4 have passed too. In between, goals 1, 2 and 3 are "built, owed" on thetraveler's deploy issue; an owed goal is never counted as met and never dropped, and only the owner can drop goal 3. What each failure leaves is "Failure and rollback", Owed goals; the record for the second success clause is A1. Why: a merge alone cannot be success when the acceptance is using both apps. Accepts: the design stays open until someone runs the phone and Safari checks.
+- delegated 2026-12-25: the parts keep their order, and §1 and §2 are built on the SDK 58 pins even if Expo Go moves first **(owner)** (GOAL-10). `expo-sdk.yml` is run by hand as soon as §3 is on `main`; if Expo Go has moved, its pull request is the first move and merges before the token's first publish, H2 and thetraveler's phone workflow. That pull request's own CI and the two facts its description names re-verify what was read on SDK 58. Why: nothing opens on a phone before §3. Accepts: the first phone run may wait for one more pull request.
+- delegated 2026-12-25: Safari is a required target **(owner)** (GOAL-15). **`isClick`** accepts a missing `Sec-Fetch-User`; G5 and H4 are added; goal 1's Done names them; Firefox is stated as not proved, and the harness stays Chromium only. Why: Safari sends no such header, so the phone's approved fallback could not sign in. Accepts: a narrower proof of a real press in Safari, and one more short check on the phone.
+- delegated 2026-12-25: sign-in stays on in this repository's one main.go, with no second composition root and no switch, and the other starters are brought along **(owner)** (QLT-1): **The other starters** and **The server's entries**, Does 3. Why: the owner's 2026-12-03 ruling has config.yml hold placeholders and CI point at a fake WorkOS. Accepts: the Mainline reviewer runs one more process.
+- delegated 2026-12-25: the fixture is a workspace package with its own configurations, which the kit's scripts never read **(owner)** (QLT-4): **The fixture app**, Does 2, and the first and workspace rows of "What exists, and what changes". Why: a fixture failure is then never reported as the kit's.
+- delegated 2026-12-25: the client's rules stand under "Architecture rules" in `kit/CLAUDE.md`, and the two new directories with a pattern of their own get a guide **(owner)** (QLT-5): **The guides**, and corduroy's line in **The lens blocks**. Why: elsewhere a leaked secret would count as a Nit at most in code review.
+- delegated 2026-12-25: the kit covers paged lists **(owner)** (SCL-3, BLD-9, UX-5): **`LoadMore`**, `DataView`'s rows for a failed or slow refresh, checklist item 6 and the fixture's order list. A refresh re-reads every loaded page, bounded by the app and not by `maxPages`. Why: the fixture is the shape apps copy, and without this the first real list would show the wrong banner. Accepts: one more export.
+- delegated 2026-12-25: both ceilings are stated, with what stops and what clears it **(owner)** (SCL-5, INF-5): "Infrastructure and dependencies", What stops at a limit. P1 records the EAS plan's figures before thetraveler's first phone publish, and a step that deletes old updates is added if they are too small. Why: under $0 and no recurring step, what matters is that a limit stops things without a bill and clears by itself. Accepts: in a very busy month merges wait for the reset.
+- delegated 2026-12-25: one rule for the tools of every job, and Postgres keeps its floating patch **(owner)** (INF-3): "Infrastructure and dependencies", Tools. Accepts: Node's major stands in each workflow file.
+- delegated 2026-12-25: the Services table names WorkOS, Postgres, Playwright's download host and the check deploy's host, each with its owner **(owner)** (INF-4). Why: each is already chosen and free, so the gap was in the listing.
+- delegated 2026-12-25: the saved copy is treated as included in the phone's iCloud or computer backup, and no hand check is added **(owner)** (SEC-5): "Security", The saved copy, and the personal data table. Why: the backup is the person's own account, and the data is what their phone already shows. Over: encrypting it, which costs on every save and adds a key to manage for a view-only itinerary. Accepts: a sign-out does not erase a backup made before it.
+- delegated 2026-12-25: saving is on exactly while the state is `signedIn`, and marks the copy with that state's `subject` **(owner)** (FUN-3): **The saved copy**, Does 2, and K11 and K13. Why: one rule leaves no start or restart to guess.
+- delegated 2026-12-25: the server goes first **(owner)** (FUN-7): a server half merges and is live before the client half that needs it, and the API removes nothing a published bundle uses in the release that stops using it. `phone-update.yml` neither waits for the deploy nor checks it. Checklist item 9; "Failure and rollback". Accepts: a screen that needs a new route takes two pull requests, and an app that breaks the rule shows a misleading "doesn't exist" for a few minutes.
+- delegated 2026-12-25: E5's trigger is the tab coming back into view, and E6 is a script at the end of the fixture's `check`, in the `kit` job, which also proves that a string can be found in a compiled bundle **(owner)** (FUN-10). Why: that is how a sign-out elsewhere is noticed, and no job held both exports but that one. Where the other tab is in the same browser it is told at once (**The other tabs**), so those cases of E5 need no trigger.
+- delegated 2026-12-25: `move-sdk` is safe to repeat **(owner)** (FUN-11): the four cases of its step 2, one issue per title, and the second-day cases of K22. It never rewrites a branch and never argues with a closed pull request. Accepts: one closed by mistake waits until someone reopens it or deletes the branch.
+- delegated 2026-12-25: the request that got a `401` rejects with `ended`, as every other in flight does, but for the two sign-out calls **(owner)** (BLD-2): **`send`**, steps 5 and 6. Why: one rule where every request leaves, not a second case in every error handler.
+- delegated 2026-12-25: `reason` is set only by a sign-in attempt that failed, and `ended` says that a session ended under the person **(owner)** (BLD-3, UX-4, DSN-5): `AuthState`, **Ending a session**, step 6, and the sign-in screen's "Signed out." banner. Why: a sign-in failure would be untrue, and losing the page with no word of why is a poor finish.
+- delegated 2026-12-25: mutations run with `networkMode: 'always'`, nothing is queued, and no mutation is saved **(owner)** (BLD-4): **Query defaults**. Why: a paused write that goes out later is an offline write, which the owner ruled out.
+- delegated 2026-12-25: on the iPhone with saved data every "Sign in" opens `/signin` and never signs in in place **(owner)** (BLD-5, UX-1): **Signing in from saved data**. Why: one screen holds every sign-in state. Accepts: one more press.
+- delegated 2026-12-25: every package has one script, `check`; `expo-sdk.yml` has one input and no secret; and callers name the reusable workflows at `main`, so the framework's commit stands in two places **(owner)** (BLD-8): checklist items 1 and 8, **`move-sdk`**, **`checkApp`**. Why: GitHub's own token cannot change a workflow file. Over: a personal token, which expires. Accepts: a bad merge to those two files here reaches every app's next publish, where it fails visibly and the phone keeps its last update.
+- delegated 2026-12-25: "Try again" on "Couldn't reach the server." goes back to `loading` **(owner)** (UX-2): **Sign-in on the web**, step 1. Why: that state already has a waking line.
+- delegated 2026-12-25: the fixture's phone build with no server opens on the gallery **(owner)** (UX-7, DSN-7): **The fixture app**, Does 3.
+- delegated 2026-12-25: `AppRoot` throws when `links` lacks `/` or `/account` **(owner)** (UX-8). Why: Expo Go has no Back button of its own.
+- delegated 2026-12-25: the gate's states sit in one `Screen` titled "Opening", and "Not found" is a `Screen` with its sentence in a `Text` **(owner)** (UX-9, DSN-4): **`AppRoot`**, **Shared screens**. The phone's label while saved data is read is "Loading saved data…".
+- delegated 2026-12-25: Account signed out with saved data has "Sign in" as its one `primary` and "Remove saved data" as `secondary` with a `danger` dialog; signed in, its look is the UI standard's, unchanged **(owner)** (DSN-3): **Shared screens**.
+- delegated 2026-12-25: the waking line is announced everywhere by components that already announce, with one change to `ConfirmDialog`, whose changed `message` is announced **(owner)** (DSN-6): **The waking line**. Signing out shows it too. Accepts: one line of behaviour in a component the UI standard had closed.
 
 ## Left to the builder
 
@@ -869,8 +1122,115 @@ This design's:
 - The jest fakes, the fixture's data and its icon.
 - The wording of notices, issue texts and pull request bodies, and the hour of the daily check, off the full hour.
 - Whether E7 runs in the `e2e` job as a jest run or as a small script around the kit's module.
-- How docs/BEST_PRACTICES.md §10 is laid out, as long as it holds **The app checklist** and **Developing**.
+- How docs/BEST_PRACTICES.md §10 is laid out, as long as it holds **The app checklist**, **Developing** and the prompt of **The SDK session**.
 
 ## Design review
 
 Panel: GOAL, QLT, SCL, INF, SEC, FUN, BLD, UX, DSN. Why: a full design that adds and changes screens (sign in, account, web only, not found, and every data screen's states), so every lens sits, Magic Carpet and Bluebird included.
+
+Round 1:
+Pre-check: 20 found, 20 fixed
+- GOAL-1 A failed keychain read makes the same person's sign-in erase their saved copy
+- GOAL-2 The saved copy's cap drops opened trips, against goal 3 and the owner's ruling
+- GOAL-3 A new app version that changes a query's shape loses the saved trip offline
+- GOAL-4 A second visible window keeps showing the first person's data after another signs in
+- GOAL-5 A cancelled web sign-in leaves the button on "Signing in…" with no end
+- GOAL-6 Goal 4 says every screen explains a server wake; dialogs do not, and the design says so
+- GOAL-7 Every SDK move needs repeated manual steps, against the anti-goal and the owner's ruling
+- GOAL-8 Half the success line has no check, and no part closes goals 2 and 3: owner: built and done are two states; done needs H1 and H4, and goals 1-3 stay owed until then
+- GOAL-9 Offline opening in Expo Go is the base of goal 3 and is checked last: revised How we'll know it works
+- GOAL-10 The SDK change is expected within weeks, but its automation ships in the third part: owner: the parts keep their order, §1 and §2 on SDK 58, and the first move is the job's own pull request after §3
+- GOAL-11 Goal 7 can be marked done without a push publish or an SDK pull request: revised Goals, non-goals, anti-goals
+- GOAL-12 The fixture builds the sample order screen the non-goals exclude: revised Goals, non-goals, anti-goals
+- GOAL-13 Goal 8's only measure is that the headings exist: revised How we'll know it works
+- GOAL-14 `move-sdk` is compared only with Dependabot, not with a smaller change: revised Approaches
+- GOAL-15 Goal 1 is proved in Chromium only; no test runs the Safari and Firefox check the design names: owner: Safari is a required target; the server accepts a missing `Sec-Fetch-User`, and H4 is the run
+- QLT-1 Sign-in here breaks the other starters of this server, the Mainline review among them: owner: sign-in stays on in the one main.go, and the other starters are brought along
+- QLT-2 move-sdk --app cannot push edits to .github/workflows with the Actions token
+- QLT-3 The harness is TypeScript in node_modules, which Playwright cannot load in an app
+- QLT-4 The fixture sits inside the kit package, and the kit's own scripts would sweep it: owner: the fixture is a workspace package with its own configurations
+- QLT-5 The client rules reach no CLAUDE.md, and the new directories get no guide: owner: the rules stand under "Architecture rules" in `kit/CLAUDE.md`, with two new guides
+- SCL-1 The 5,000,000-character cap silently drops saved trips, which Goal 3 and the anti-goals forbid
+- SCL-2 Every change rewrites the whole saved copy; the stated rate only holds for a one-trip cache: revised API contract
+- SCL-3 No rule for paged lists: page size, further pages, or how many a refetch re-reads: owner: the kit covers paged lists with `LoadMore`, and the app states its page size and count
+- SCL-4 The page byte budget is checked on the fixture only, not on the apps whose pages grow: revised API contract
+- SCL-5 What stops first above the assumed Actions and EAS load is not stated: owner: both ceilings are stated, with what stops and what clears it
+- INF-1 An app's SDK pull request edits workflow files, which GITHUB_TOKEN cannot push
+- INF-2 move-sdk opens issues with a token that has no issues permission
+- INF-3 Node and pnpm versions are not stated for the new and app-side jobs: owner: one rule for the tools of every job, and Postgres keeps its floating patch
+- INF-4 The Services table omits services the design needs to run: owner: four rows are added, each naming its owner
+- INF-5 EAS Update's bandwidth and storage limits are not stated: owner: both ceilings are stated, with what stops and what clears it
+- INF-6 The Actions allowance is per account, but the sum counts one app alone: revised Infrastructure and dependencies
+- SEC-1 A different person's phone sign-in leaves the first person's data on the mounted screen
+- SEC-2 Another browser tab keeps A's data, and writes as B, until a session check succeeds
+- SEC-3 The daily SDK job runs unreviewed new packages beside a contents-write token
+- SEC-4 EXPO_TOKEN reaches bundling code and unlocked packages, is shared by two repositories, and has no rotation: revised Security
+- SEC-5 The saved copy is probably in the phone's iCloud backup, and no test is assigned to find out: owner: the copy is treated as included in the phone's backup, and the design says so
+- SEC-6 A signed-in person cannot remove their data from the phone while the server or network is down: noted: sign-out needs the server's answer, since clearing the phone alone leaves a live session the person believes is over; "Decisions" now gives the reason and the cost
+- SEC-7 The design contradicts itself on whether CI's auth_api_key is empty: revised API contract
+- SEC-8 The reference app turns sign-in on over records with no owner check: revised Fit with existing features
+- FUN-1 Phone sign-in fails at GET /health: the empty 200 is classed as a network error
+- FUN-2 A sign-out answered 401 ends the session two ways; one keeps the phone's saved data
+- FUN-3 Nothing says saving starts after a first sign-in, or restarts after a clearing: owner: saving is on exactly while the state is `signedIn`, marked with its subject
+- FUN-4 An app's SDK move cannot be pushed: GITHUB_TOKEN cannot change workflow files
+- FUN-5 What move-sdk changes has no committed test, and P2 cannot fail
+- FUN-6 Reverting on main does not roll back a bad SDK move on the phone
+- FUN-7 A server older than the phone's bundle is not stated: owner: the server half ships first, and the API removes nothing a published bundle uses
+- FUN-8 The old-browser row describes a screen such a browser does not reach: revised Failure and rollback
+- FUN-9 Several stated behaviours have no committed test: revised How we'll know it works
+- FUN-10 E5's trigger and E6's assertion are not said: owner: the tab coming back into view, and a script over both bundles in the `kit` job
+- FUN-11 move-sdk on a second day after a partial run is not stated: owner: four cases for the branch, one issue per title, and never a push over someone's work
+- BLD-1 A sign-out answered 401 is both `expired` (keeps the phone's copy) and `signout` (deletes it)
+- BLD-2 What the request that got the ending 401 returns is not stated, so its failure can still toast: owner: it rejects with `ended`, but for the two sign-out calls
+- BLD-3 Does a session that ended by 401 set `reason: 'expired'`, showing "Couldn't sign in."?: owner: no; `reason` is a failed attempt's alone, and `ended` draws "Signed out."
+- BLD-4 Offline mutations: the library default queues and replays them, an offline write: owner: `networkMode: 'always'`; nothing is queued or saved
+- BLD-5 Phone "Sign in" from DataView or Account has no stated busy, waking or failure display: owner: every such "Sign in" opens `/signin`, which holds every state
+- BLD-6 `@simplegoapp/kit/e2e` is TypeScript in node_modules, which Playwright cannot load
+- BLD-7 `move-sdk --app` cannot push its workflow edits with a GitHub token
+- BLD-8 move-sdk "runs the package's own checks" names no commands for an app: owner: one script, `check`, in every package; the workflows are called at `main`
+- BLD-9 A paged list under DataView: a failed "Load more" is not covered: owner: the kit covers paged lists with `LoadMore`, and the app states its page size and count
+- BLD-10 E6 is placed in two jobs, and the fixture's `types` path differs from the app's: revised API contract
+- UX-1 Signed out with saved data, "Sign in" has no destination, progress or error display: owner: every such "Sign in" opens `/signin`, which holds every state
+- UX-2 "Try again" on "Couldn't reach the server." shows nothing while it runs: owner: the state goes back to `loading`
+- UX-3 Offline, "Try again" on a screen with no data does nothing: revised API contract
+- UX-4 What a person sees when a session expires is not settled: owner: no; `reason` is a failed attempt's alone, and `ended` draws "Signed out."
+- UX-5 DataView states no states for a list's next page: owner: the kit covers paged lists with `LoadMore`, and the app states its page size and count
+- UX-6 Sign-out and phone sign-in can wait 75 s with no explanation or cancel: revised API contract
+- UX-7 The fixture's server-less phone build has no stated first screen: owner: it opens on the gallery, and every other address redirects there
+- UX-8 Nothing requires a link home in the header: owner: `links` must hold `/` and `/account`, or `AppRoot` throws
+- UX-9 The gate's loading and unreachable states have no title or page layout: owner: one `Screen` titled "Opening", and "Not found" is a `Screen`
+- DSN-1 "Sign in" from the banner, empty state or Account shows no progress and no failure
+- DSN-2 "Try again" on "Couldn't reach the server." shows nothing for up to 75 s
+- DSN-3 Account's signed-out state and "Remove saved data" have no stated look: owner: "Sign in" `primary`, "Remove saved data" `secondary` with a `danger` dialog
+- DSN-4 Gate states and Not found do not say what page container and components draw them: owner: one `Screen` titled "Opening", and "Not found" is a `Screen`
+- DSN-5 What the sign-in screen says after a session expires or is ended elsewhere: owner: no; `reason` is a failed attempt's alone, and `ended` draws "Signed out."
+- DSN-6 The waking line is not announced, and is missing while signing out: owner: components that already announce draw it, and a changed dialog message is announced
+- DSN-7 The fixture's server-less phone build has no defined first screen or root: owner: it opens on the gallery, and every other address redirects there
+Test note: Phone: keychain read throws at start, then the same person signs in; the saved copy must survive.: added K8
+Test note: Web: two windows visible side by side, another person signs in in one; the other must stop showing the first person's data without a visibility change.: added K7
+Test note: Web: a tab becomes visible after another person's sign-in while `/auth/session` answers 503; assert what is on screen.: added K7
+Test note: Web: the sign-in navigation is cancelled with Stop or Escape; the button must become usable again.: added K17
+Test note: Account: a sign-out from an open dialog against a server that takes over 5 s shows why it is waiting.: added K17
+Test note: Phone: an update that changes one query's key, opened offline; assert what the person sees for a trip saved under the old key.: added K12
+Test note: Load @simplegoapp/kit/e2e, /metro and /app-check from a kit installed under node_modules, not the workspace link.: added E8
+Test note: Start the server the way basetobase-agent.yml and README.md do (CI local.yml, no extra environment) and check the stated outcome.: added G2 and E9
+Test note: move-sdk --app: assert which files it commits, and that none needs the workflows permission.: added K22
+Test note: K14 should cover a single query larger than the saved copy cap, and what its screen says in the next run offline.: added K14
+Test note: H1 could record the time of one save with the copy at its cap on the owner's iPhone.: declined: there is no cap now, and a save writes one query; H1 (b) records the time to open with everything saved, which is what grows
+Test note: K22/P2: nothing runs move-sdk --app against real GitHub; a fake git and gh accept a workflow-file push and an issue call that GitHub would refuse. Run it once in an app repository with the real token.: added P3
+Test note: K10: begin with A's data on a mounted screen, signed out with a saved copy; sign in as B; assert none of A's text is in the tree and the address is `/`.: added K10
+Test note: E5: keep two pages visible at once; sign out and sign in as another person in one, and assert the other drops the first person's data and cannot submit its open form.: added K7 and E5
+Test note: E5: after a sign-out in the first tab, make `/auth/session` fail in the second and assert the first person's data is not drawn.: added E5
+Test note: K22: a malformed `expoGoSdkVersion` (a non-numeric value, one with shell characters, an overlong one) fails the run and creates no branch.: added K22
+Test note: H1: check a backup of the phone for the saved copy's file, or record the owner's acceptance.: declined: the ruling on SEC-5 accepts it and adds no hand check
+Test note: K9/K1: the fake's /health should answer as app/router.go:230 does (200, empty body, no Content-Type).: added K1
+Test note: K10: phone sign-out whose POST answers 401 leaves no keychain item and no saved copy.: added K10
+Test note: K11: start with no keychain item, sign in, load, restart offline; repeat after sign-out then sign-in.: added K11
+Test note: K10: add a phone sign-out answered 401; the keychain item and saved copy are gone and `saved` is false.: added K10
+Test note: K6: assert what the request that received the 401 rejects with, and that its failure shows no toast.: added K6
+Test note: Add: a mutation with no network fails at once and sends nothing on reconnect.: added K3
+Test note: Add: the harness loads from a copied (not linked) kit under node_modules.: added E8
+Test note: K15: with `unreachable`, pressing "Try again" shows progress at once, the waking line after 5 s, and announces the error again on a second failure.: added K15
+Test note: K17: on the phone, signed out with a saved copy, "Sign in" from DataView and from Account shows busy, each failure reason and the offline state.: added K17
+Test note: iPhone, signed out with a saved copy: press "Sign in" from the banner, the empty state and Account with a slow and a failing /health; check the stated progress and failure text.: added K17
+Test note: Web, unreachable: press "Try again" with a hanging session check; the screen shows progress, then the error again.: added E2
