@@ -1,8 +1,10 @@
-# pkg/auth — sign-in token verification
+# pkg/auth — sign-in tokens and web sessions
 
 Verifies bearer tokens from an external authorization server (WorkOS) and
 serves the protected-resource metadata document that tells clients where to
-sign in. Vendor and JWT types never leak: callers see `Service`.
+sign in. Signs people in on the web through WorkOS and, in an app that lists
+`app.WebApp`, keeps one row per session. Vendor and JWT types never leak:
+callers see `Service`.
 
 ## Expected flow
 
@@ -148,7 +150,8 @@ on-demand wait; K5 and K10 set it to 200 ms. No K test waits for seconds.
 
 A person signs in with Google through WorkOS from a link on one of the app's
 own pages (`app.Page`); the app learns who it was once, through its
-`WebSignInResult`. `pkg/auth` keeps no session: everything the callback
+`WebSignInResult`. Without `app.WebApp`, `pkg/auth` keeps no session; with it,
+one row per session ("Web sessions" below). Either way everything the callback
 needs travels in one sealed cookie. Wiring: `auth.NewService` in the service
 slice and `app.WebSignIn(&signin.Result{})` in the routes; `mountPages`
 (app/router.go) mounts `GET /auth/web/callback` with `WebCallback(value,
@@ -206,19 +209,22 @@ all come from the same WorkOS environment.
 
 ### The flow
 
-`BeginWebSignIn(w, r, data)` returns, having written nothing,
-`ErrWebSignInOff` with web sign-in off, `ErrDataTooLarge` for `data` over
-1,024 bytes, `ErrCrossSite` unless `Sec-Fetch-Site: same-origin`,
-`Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document` and
-`Sec-Fetch-User: ?1` (a person's click on the app's own page; a missing
-header is refused). Otherwise it makes a 32-byte `state` and a 32-byte PKCE
-verifier, sets the flow cookie and answers `302` to
-`<auth_workos_base_url>/user_management/authorize` (`response_type=code`,
-`client_id`, `redirect_uri`, `state`, `code_challenge`,
+`BeginWebSignIn(w, r, data)` returns, having written nothing, `ErrWebSignInOff`
+when `auth_client_id` is not set, or web sessions are on and the app has no
+`app.WebSignIn` result (`WebSignInOn()` is then still true), `ErrDataTooLarge`
+for `data` over 1,024 bytes, `ErrCrossSite` unless
+`Sec-Fetch-Site: same-origin`, `Sec-Fetch-Mode: navigate`,
+`Sec-Fetch-Dest: document` and `Sec-Fetch-User: ?1` (a person's click on the
+app's own page; a missing header is refused). With web sessions on, a live
+session then ends the sign-in here ("Shared sign-in" below). Otherwise it makes
+a 32-byte `state` and a 32-byte PKCE verifier, sets the flow cookie and answers
+`302` to `<auth_workos_base_url>/user_management/authorize`
+(`response_type=code`, `client_id`, `redirect_uri`, `state`, `code_challenge`,
 `code_challenge_method=S256`, `provider=GoogleOAuth`) with
 `Referrer-Policy: no-referrer`.
 
-The callback, in this order; every outcome is one call to the app's
+The callback, in this order, for a page's flow; "The web app's sign-in" below
+has the web app's own. Every outcome is one call to the app's
 `WebSignInResult` and a `303` to the path it returns, with
 `Referrer-Policy: no-referrer`:
 
@@ -238,14 +244,15 @@ The callback, in this order; every outcome is one call to the app's
 6. The exchange: `pkghttp.PostBytes` to
    `<auth_workos_base_url>/user_management/authenticate` with
    `{"client_id","client_secret","grant_type":"authorization_code","code","code_verifier"}`,
-   reading at most 65,536 bytes and decoding only `user.id`. The status is
-   read first: a `2xx` with a non-empty `user.id` goes on; any `4xx` is
+   reading at most 65,536 bytes and decoding only `user.id` and, with web
+   sessions on, `user.email`. The status is read first: a `2xx` with a non-empty `user.id` goes on; any `4xx` is
    `Failed(expired, data)`; anything else, and every error without a
    status, is `Failed(unavailable, data)`. The log holds the status and the
    error's class word (`not sent`, `ended`, `too large`, `failed`).
 7. `SignedIn(ctx, Identity{Subject: user.id}, data)`. An error, a panic or
    its context ending by the time it returns is logged as a fixed phrase and
-   becomes `Failed(unavailable, data)`.
+   becomes `Failed(unavailable, data)`. With web sessions on, a session starts
+   after it succeeds.
 
 The return path must parse to no scheme and no host, hold only bytes
 `0x21`-`0x7e`, percent-decode to no control byte, and in both forms start
@@ -272,7 +279,9 @@ logged as `auth: web sign-in returned an unsafe path` and becomes `/`.
 `__Host-signin`, `Path=/`, `HttpOnly`, `Secure`, `SameSite=Lax` (sent on the
 top-level redirect back from WorkOS), `Max-Age=600`; cleared with the same
 attributes and `Max-Age=0`. A second `Begin` in the same browser replaces
-it, so only the newest flow can finish. Layout: version byte `1`; 8 bytes of
+it, so only the newest flow can finish. Layout: a version byte, `1` for a
+page's flow and `2` for the web app's own, which opens only with web sessions
+on and is `old version` without them; 8 bytes of
 expiry, Unix seconds, big-endian; 32 bytes `state`; 32 bytes verifier; 2
 bytes of `data`'s length, big-endian; `data`. At most 1,099 bytes, so 1,503
 written; at most 4,096 read. Sealed with AES-256-GCM under
@@ -322,8 +331,8 @@ Each failure logs a fixed message with `request_id`, plus `reason` (cookie
 failures), `error` (the checked `error` value), `status` and `error_class`
 (exchange failures), or `panic` (a `runtime.Error` only). Never logged:
 codes, cookies, `state`, the verifier, tokens, `error_description`, the
-WorkOS profile, the app's `SignedIn` error text or panic value, `data`, or
-keys.
+WorkOS profile, the app's `SignedIn` error text or panic value, `data`,
+session ids, subjects, emails, or keys.
 
 ### Local development
 
@@ -333,8 +342,190 @@ needs https. A failed local flow logs why the cookie failed: `missing`,
 
 ### Switching off
 
+"Operations" below has web sessions.
+
 | resource | to switch off | who | what stays |
 |---|---|---|---|
-| web sign-in | remove `auth_client_id` and the `app.WebSignIn` entry, then deploy | the developer | the redirect URI in WorkOS and the Google OAuth client, both inert |
+| web sign-in | remove `auth_client_id` and the `app.WebSignIn` entry, then deploy; an app that keeps `app.WebApp` removes only the entry and keeps the key, or startup stops | the developer | the redirect URI in WorkOS and the Google OAuth client, both inert |
 | Google OAuth client | delete it in Google Cloud Console when the app is retired | the owner | nothing |
 | WorkOS environment | delete it from the WorkOS dashboard when the app is retired | the owner | nothing |
+
+## Web sessions
+
+An app that lists `app.WebApp` signs people in to its web app with a session: a
+row of `auth_sessions` (`auth.Session`, which `main.go` registers in its models)
+behind a first-party cookie. `EnableWebSessions()` turns them on at startup and
+returns the routes' handlers; it panics with `auth: sessions need postgres` when
+`NewService` got a nil `db`. Without it everything above behaves as written and
+nothing reads the cookie.
+
+### The caller
+
+`SessionMiddleware()` takes `Middleware()`'s place on every path but the
+connector's, which accepts only a bearer token. The same `PublicPaths()` pass
+untouched. Every other answer starts with `Cache-Control: no-store`, which a
+handler may replace. Then:
+
+1. Any `Authorization` header, an empty one included: the cookie is ignored and
+   the answers are `Middleware()`'s.
+2. Exactly one `__Host-session` cookie: `Sec-Fetch-Site` must be `same-origin`,
+   whatever the method, or `403` `cross-site request refused` with no query and
+   the cookie kept. Then the lookup.
+3. Otherwise `401` `authentication required`.
+
+The lookup (`lookupSession`):
+
+| case | answer |
+|---|---|
+| the value is not 32 bytes in unpadded base64url | `401` `invalid token`, cookie cleared, no query |
+| no free slot | `503` `sign-in check busy`, no query |
+| no row with that hash, or another kind | `401` `invalid token`, cookie cleared |
+| `now >= expires_at` | the same `401`; the row is deleted unless another request extended it meanwhile |
+| Postgres fails | `503` `sign-in check unavailable`, cookie kept |
+| live | the handler runs with `Identity{Subject}` in `FromContext` |
+
+A live row last touched an hour ago or more is extended, once however many
+requests see it; a touch that fails is logged and the request goes on. The
+ownership rule above holds for a session's caller too.
+
+**Websockets.** A session is checked at the handshake only. A handler that
+upgrades a session caller's request closes the socket within one hour of the
+handshake, so that the client's reconnect meets the lookup again. An app whose
+socket must end at sign-out brings a design.
+
+### The cookie
+
+`__Host-session`, `Path=/`, `Max-Age=2592000`, `HttpOnly`, `Secure`,
+`SameSite=Strict`. The value is 32 random bytes in unpadded base64url, 43
+characters, of which the row holds only the SHA-256. It is set only on a
+callback's `303`, and cleared by both sign-outs and by the lookup's `401`. A
+cookie a callback arrives with is never read: each sign-in makes a new id, after
+the exchange.
+
+### Routes
+
+Each sets `Cache-Control: no-store`, and so does the callback with web sessions
+on.
+
+| route | caller | answer |
+|---|---|---|
+| `GET /auth/web/start?return=<path>` | anyone, by a click on the app's own page | `302` to WorkOS |
+| `GET /auth/session` | anyone signed in | `200` `{"subject","email"}`; `email` is empty for a connector's token |
+| `POST /auth/signout` | a session | `204`; ends that session |
+| `POST /auth/signout-all` | a session | `204`; ends every session of the subject |
+
+A sign-out answers `403` `sign-out needs a session` to a connector's token, and
+`503` `sign-out unavailable`, with the cookie kept, when Postgres fails or no
+slot is free. Sign-out everywhere ends the sessions that exist; a sign-in still
+at WorkOS completes afterwards.
+
+### The web app's sign-in
+
+`return` is one safe path of at most 512 bytes, else `/`. A start that is not a
+click goes to `/signin?error=restart&return=…`; one that cannot make a flow, to
+`error=unavailable`. The callback runs the steps above through the exchange,
+never calls the app's result, and answers `303` to the return path with the
+session cookie. Failures go to `/signin?error=<reason>&return=…` with the same
+three reasons; a `user.id` over 255 bytes and a session that does not start are
+`unavailable`. A wrong `state` goes to `/signin?error=expired`, keeps the flow
+cookie and makes no exchange.
+
+An app with `app.WebApp` and no `app.WebSignIn` gives `WebCallback` a nil
+result. There a flow cookie that does not open, and a page's flow left from an
+earlier release (logged as `no result`), are cleared and go to
+`/signin?error=expired`.
+
+`user.email` is kept when it is a string of 1-320 bytes with no U+0000. Anything
+else is kept as `""` and logged, and never ends the sign-in.
+
+### Shared sign-in
+
+One sign-in serves the pages and the web app, both ways:
+
+- A page's sign-in starts a session after `SignedIn` succeeds. A session that
+  does not start is logged, and the browser still goes to `SignedIn`'s path.
+  The wait for it has no bound of its own: a stalled Postgres can end the
+  request in the `504`, with `SignedIn`'s action done.
+- A page's `BeginWebSignIn` that carries exactly one live session cookie ends
+  inside the page's own request: `SignedIn(subject, data)`, then
+  `Failed(unavailable, data)` if it fails, and a `303` to the path, with no flow
+  cookie and no call to WorkOS. The result and deadlines are those of the last
+  `WebCallback` call, `budget` − 2 s and `budget` − 1 s from the start of
+  `BeginWebSignIn`, not of the request, whose own budget is already running:
+  call it first in the handler, since time spent before it lets the `504` land
+  while `SignedIn` still runs. Any other cookie, Postgres down and a full session
+  limit go to WorkOS as before.
+
+### Lifetimes
+
+Constants in `session.go`, not config.
+
+| what | value |
+|---|---|
+| idle expiry, from the last touch | 7 days |
+| absolute expiry, from the start | 30 days |
+| touch interval | 1 hour |
+| sweep interval | 1 hour |
+| sessions per subject | 20 |
+
+`expires_at` is the earlier of the two expiries.
+
+**Trim.** Each start inserts its row, then deletes all but the subject's 20
+newest by `last_seen_at`. It runs after the insert, so concurrent starts
+converge on 20.
+
+**Sweep.** A start deletes every expired row when the instance's last sweep is an
+hour old or more; the first start always does. It runs inside a sign-in and never
+on a timer, because a host may stop an idle process. An expired row is refused at
+use, swept or not.
+
+A trim or sweep that fails is logged and the sign-in succeeds.
+
+### The session limit
+
+`sessionLimit` (`service.slots`) lets 32 requests of an instance be in Postgres
+for a session at once. No `postgres.Service` method takes a context, so without
+it a stalled database would hold every signed-in request and its connection. A
+request never waits for a slot, holds at most one, and gives it back before
+`SignedIn`, `Failed` or the route's handler runs. It is apart from
+`exchangeLimit`, which has a rate window that a signed-in request must not meet.
+
+### Session logs
+
+Fixed messages, with the Postgres error's kind (`postgres: <kind>`) where there
+is one. `pkg/postgres` logs its own line for the same failure.
+
+| message | when |
+|---|---|
+| `auth: session limit full` | a request found no slot |
+| `auth: session lookup failed` | the lookup's `503` |
+| `auth: expired session not deleted`, `auth: session touch failed` | the request was answered all the same |
+| `auth: session not started` | a callback whose sign-in got no session |
+| `auth: session trim failed`, `auth: sweep failed` | the sign-in succeeded |
+| `auth: sign-in answer has no usable email` | the session has an empty `email` |
+| `auth: web sign-in not started` | `GET /auth/web/start` could not make a flow |
+
+### Session test seams
+
+`newSessionBed` (session_helpers_test.go) is a service with web sessions on, a
+database of its own and `authtest.NewWorkOS`; `newScriptedBed` scripts the
+exchange with `fakeWorkOS` instead. `bed.db` is a `postgrestest.Hooked`: its
+`Before` fails or stalls a call, which is how a test stops Postgres, and `Calls`
+counts them, which is how one shows that no query ran. When a test ends the bed
+fails it if a slot is held, or if a value given to `bed.secret` is in a log line
+or in an answer outside its carriers; its helpers register what they make, and a
+test registers any other id, code or email. `newSessionService` is the service
+alone: `start` registers what it makes with the log's own check, `log.leak`.
+
+### Operations
+
+- **Restore.** A backup brings back sessions that were ended since it was made:
+  run `TRUNCATE auth_sessions` after restoring one. It signs everyone out and
+  loses nothing else.
+- **A removed account.** A lookup calls nothing outside, so removing or blocking
+  an account at WorkOS leaves its sessions live until sign-out or 30 days. End
+  them with `DELETE FROM auth_sessions WHERE subject = '<user id>'`.
+- **Dropping `app.WebApp` for good.** Run `DROP TABLE auth_sessions`: it holds
+  subjects and emails, and nothing sweeps it any more. An app that then has
+  neither `app.WebApp` nor `app.WebSignIn` also clears `auth_client_id`, or
+  startup stops.

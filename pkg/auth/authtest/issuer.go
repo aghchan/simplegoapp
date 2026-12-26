@@ -1,6 +1,7 @@
-// Package authtest is a loopback token issuer for tests: it serves a key set
-// over HTTP, signs tokens with those keys, and can fail, stall or delay the
-// key-set endpoint on demand.
+// Package authtest fakes sign-in for tests. Issuer is a loopback token issuer:
+// it serves a key set over HTTP, signs tokens with those keys, and can fail,
+// stall or delay the key-set endpoint on demand. WorkOS is a fake of the calls
+// a web sign-in makes.
 package authtest
 
 import (

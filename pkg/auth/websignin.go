@@ -11,7 +11,8 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// ErrWebSignInOff is BeginWebSignIn's answer when auth_client_id is not set.
+// ErrWebSignInOff is BeginWebSignIn's answer when auth_client_id is not set, or
+// web sessions are on and the app has no app.WebSignIn result.
 var ErrWebSignInOff = errors.New("auth: web sign-in is off")
 
 // ErrDataTooLarge is BeginWebSignIn's answer to data over 1,024 bytes.
@@ -42,10 +43,14 @@ func (this *service) WebSignInOn() bool {
 }
 
 // BeginWebSignIn writes nothing when it returns an error, so the page can
-// still answer the request itself.
+// still answer the request itself. With web sessions on, a live session ends
+// the sign-in here, without WorkOS.
 func (this *service) BeginWebSignIn(w http.ResponseWriter, r *http.Request, data string) error {
 	// Checked before anything touches webKey, which is nil when off.
 	if !this.WebSignInOn() {
+		return ErrWebSignInOff
+	}
+	if this.webSessions && (this.recorded == nil || this.recorded.result == nil) {
 		return ErrWebSignInOff
 	}
 	// sealFlow's 2-byte length would silently truncate long data, so the
@@ -56,8 +61,20 @@ func (this *service) BeginWebSignIn(w http.ResponseWriter, r *http.Request, data
 	if !isClick(r) {
 		return ErrCrossSite
 	}
+	if this.webSessions {
+		run := this.recorded.run(r)
+		if path, ok := run.share(r, data); ok {
+			run.finish(w, path)
+			return nil
+		}
+	}
+	return this.beginFlow(w, r, data, false)
+}
 
-	f := flow{expiry: this.now().Add(flowCookieTTL), data: data}
+// beginFlow sets the flow cookie, carrying data, and redirects to WorkOS. web
+// makes the flow the web app's own. It writes nothing when it returns an error.
+func (this *service) beginFlow(w http.ResponseWriter, r *http.Request, data string, web bool) error {
+	f := flow{expiry: this.now().Add(flowCookieTTL), data: data, web: web}
 	if _, err := io.ReadFull(this.rand, f.state[:]); err != nil {
 		return fmt.Errorf("auth: reading state: %w", err)
 	}

@@ -136,7 +136,7 @@ func (this *session) serve(log logger.Logger, info mcp.Info, tools []mcp.Tool) {
 	h := mcp.NewHandler(log, info, tools)
 	this.scope = &scoped{TB: this.t}
 	this.iss = authtest.NewIssuer(this.scope)
-	signIn := auth.NewService(this.iss.Config(resource), log)
+	signIn := auth.NewService(this.iss.Config(resource), log, nil)
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

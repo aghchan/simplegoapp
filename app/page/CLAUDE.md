@@ -41,6 +41,11 @@ docs/superpowers/specs/2026-11-27-web-sign-in-and-pages-design.md §2.
   `form-action 'self'` blocks the redirect to WorkOS.
 - On `auth.ErrCrossSite` (another site, a typed address, no click, an old
   browser) the page shows its link again.
+- With `app.WebApp`, a page's `BeginWebSignIn` from a person who already has a
+  session ends inside the page's own request: it calls `SignedIn`, or
+  `Failed` after a `SignedIn` that fails, and answers `303` to the path
+  returned, without WorkOS. In an app with `app.WebApp` and no `app.WebSignIn`
+  it returns `auth.ErrWebSignInOff`, although `WebSignInOn()` is true.
 - `SignedIn` must be safe to run twice for the same `Subject`: two returns of
   one code can both reach WorkOS.
 - `SignedIn` and `Failed` honour their context's deadline; one that ignores
@@ -133,6 +138,10 @@ needs https. A failed local flow logs why the cookie failed: `missing`,
 Message 1 prints the value's `%T` (`*invite.Page`, or `<nil>`); messages 7
 and 8 print the controller's struct type (`invite.Page`).
 
+`takeWebApp`, which runs first, raises `app.WebApp is registered twice` and,
+for a nil `dist`, `app.WebApp needs a dist function that returns a file
+system`.
+
 For the `app.WebSignIn` entry: `app.WebSignIn registered twice`;
 `app.WebSignIn value <%T> must be a non-nil pointer to a struct implementing
 auth.WebSignInResult`; then message 9 for its fields.
@@ -141,15 +150,26 @@ auth.WebSignInResult`; then message 9 for its fields.
 
 1. `app.WebSignIn requires auth.NewService in the service list`
 2. `app.WebSignIn requires auth_client_id: web sign-in is off`
-3. `auth_client_id is set but the routes have no app.WebSignIn entry`
-4. With a page or the callback: `StrictSlash is refused in an app with a page
+3. `app.WebApp requires auth.NewService in the service list`
+4. `app.WebApp requires auth_client_id: web sign-in is off`
+5. `auth_client_id is set but the routes have no app.WebSignIn entry`, with
+   neither `app.WebSignIn` nor `app.WebApp`
+6. `app.WebApp requires &auth.Session{} in the models`
+7. `app.WebApp needs a fixed app.MCP path: <path> holds a variable`
+8. With a page or the callback: `StrictSlash is refused in an app with a page
    or the callback: route <path regexp>`, for the router's flag or any
    route's, subrouters included: its `301` copies the path and the query into
    `Location`.
-5. Per page, each checked, injected and mounted before the next: `app.Page
+9. Per page, each checked, injected and mounted before the next: `app.Page
    path <path> is a public path`; `app.Page path <path> matches the
    connector path <connector path>`; `app.Page path <path> is already served
    by an earlier route for <METHOD>`; then `injectFields`' messages.
-6. `/auth/web/callback is already answered by a route on the router`; then
-   `injectFields`' messages for the `app.WebSignIn` value; then
-   `auth.WebCallback`'s own (`auth: WebCallback budget must be at least 8s`).
+10. `/auth/web/callback is already answered by a route on the router`; then
+    `injectFields`' messages for the `app.WebSignIn` value; then
+    `auth.WebCallback`'s own (`auth: WebCallback budget must be at least 8s`).
+11. With `app.WebApp`, `<path> is already answered by a route on the router`
+    for `/auth/web/start`, `/auth/session`, `/auth/signout` and
+    `/auth/signout-all`, in that order; then `/signin is the web app's sign-in
+    screen and is already answered by a route`; then `app.WebApp needs a dist
+    function that returns a file system`, for a `dist` that returned nil; then
+    `webapp.New`'s own.

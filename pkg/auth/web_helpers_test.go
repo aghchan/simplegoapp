@@ -35,7 +35,7 @@ func webConfig(iss *authtest.Issuer, base string) map[string]interface{} {
 func newWebService(t *testing.T, base string) (*service, *recordingLogger, *testClock) {
 	t.Helper()
 	log := &recordingLogger{}
-	s := NewService(webConfig(authtest.NewIssuer(t), base), log).(*service)
+	s := NewService(webConfig(authtest.NewIssuer(t), base), log, nil).(*service)
 	clock := &testClock{now: time.Now()}
 	s.now = clock.Now
 	return s, log, clock

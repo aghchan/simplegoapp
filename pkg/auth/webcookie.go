@@ -18,8 +18,9 @@ const (
 )
 
 const (
-	flowVersion = 1
-	nonceSize   = 12
+	flowVersion    = 1 // a page's flow
+	flowVersionWeb = 2 // the web app's own flow
+	nonceSize      = 12
 	// flowHeader is the layout before data: version, expiry, state, verifier
 	// and data's length.
 	flowHeader = 1 + 8 + 32 + 32 + 2
@@ -30,12 +31,17 @@ type flow struct {
 	expiry          time.Time // whole seconds once sealed
 	state, verifier [32]byte
 	data            string
+	web             bool // layout version 2: the web app's own flow
 }
 
 // encode lays f out as the cookie's plaintext.
 func (f flow) encode() []byte {
 	b := make([]byte, 0, flowHeader+len(f.data))
-	b = append(b, flowVersion)
+	version := byte(flowVersion)
+	if f.web {
+		version = flowVersionWeb
+	}
+	b = append(b, version)
 	b = binary.BigEndian.AppendUint64(b, uint64(f.expiry.Unix()))
 	b = append(b, f.state[:]...)
 	b = append(b, f.verifier[:]...)
@@ -61,7 +67,8 @@ func (this *service) sealBytes(plain []byte, name string) (string, error) {
 
 // openFlow opens a flow cookie's value. The reason is "" on success, else the
 // word the callback logs: too large, tampered, old version or expired. A flow
-// opens until the second after its expiry.
+// opens until the second after its expiry. Version 2 is an old version unless
+// web sessions are on.
 func (this *service) openFlow(value string) (flow, string) {
 	if len(value) > maxFlowCookie {
 		return flow{}, "too large"
@@ -74,7 +81,8 @@ func (this *service) openFlow(value string) (flow, string) {
 	if err != nil || len(plain) == 0 {
 		return flow{}, "tampered"
 	}
-	if plain[0] != flowVersion {
+	web := plain[0] == flowVersionWeb && this.webSessions
+	if plain[0] != flowVersion && !web {
 		return flow{}, "old version"
 	}
 	if len(plain) < flowHeader || len(plain) != flowHeader+int(binary.BigEndian.Uint16(plain[flowHeader-2:])) {
@@ -85,7 +93,7 @@ func (this *service) openFlow(value string) (flow, string) {
 	if this.now().Unix() > expiry {
 		return flow{}, "expired"
 	}
-	f := flow{expiry: time.Unix(expiry, 0), data: string(plain[flowHeader:])}
+	f := flow{expiry: time.Unix(expiry, 0), data: string(plain[flowHeader:]), web: web}
 	copy(f.state[:], plain[9:41])
 	copy(f.verifier[:], plain[41:73])
 	return f, ""

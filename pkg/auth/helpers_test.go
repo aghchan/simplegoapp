@@ -17,6 +17,7 @@ const testMetadataURL = "https://a.example/.well-known/oauth-protected-resource/
 type recordingLogger struct {
 	mu      sync.Mutex
 	entries []string
+	leak    leakCheck // the secrets no line may hold, for a log of newSessionServiceFor
 }
 
 func (this *recordingLogger) record(msg string, kvs ...interface{}) {
@@ -38,7 +39,7 @@ func (this *recordingLogger) Entries() []string {
 
 func newTestService(t *testing.T, iss *authtest.Issuer) *service {
 	t.Helper()
-	return NewService(iss.Config(testResource), &recordingLogger{}).(*service)
+	return NewService(iss.Config(testResource), &recordingLogger{}, nil).(*service)
 }
 
 // serve runs req through the middleware around a handler that answers 200 and

@@ -37,10 +37,14 @@ type App struct {
 	// isConnector reports the requests the router hands the connector; nil
 	// without an app.MCP entry.
 	isConnector func(*http.Request) bool
-	// logged and isPublic are mountPages' results, both nil in an app with no
-	// page and no app.WebSignIn entry.
+	// mcpPath is the app.MCP entry's path; "" without one.
+	mcpPath string
+	// logged, isPublic and isWebApp are mountPages' results: all nil in an app
+	// with no page, no app.WebSignIn and no app.WebApp entry, and isWebApp nil
+	// without the last.
 	logged   []loggedRoute
 	isPublic func(*http.Request) bool
+	isWebApp func(*http.Request) bool
 	budget   time.Duration
 }
 
@@ -55,6 +59,7 @@ func NewApp(
 	config ...interface{},
 ) app {
 	entry, routes := takeMCP(routes)
+	web, routes := takeWebApp(routes)
 	pages, webSignIn, routes := takePages(routes)
 	log := newLogger()
 
@@ -91,7 +96,7 @@ func NewApp(
 	router := newRouter(log, singletons, routes)
 	connector := mountConnector(router, entry, signIn, log, singletons)
 	budget := timeoutBudget
-	logged, isPublic := mountPages(router, pages, webSignIn, entry, signIn, budget, log, singletons)
+	logged, isPublic, isWebApp := mountPages(router, pages, webSignIn, entry, web, signIn, models, budget, log, singletons)
 
 	app := &App{
 		logger:      log,
@@ -103,7 +108,11 @@ func NewApp(
 		isConnector: connectorMatch(router, connector),
 		logged:      logged,
 		isPublic:    isPublic,
+		isWebApp:    isWebApp,
 		budget:      budget,
+	}
+	if entry != nil {
+		app.mcpPath = entry.path
 	}
 
 	app.runMigrations(models)
@@ -121,6 +130,10 @@ func (this *App) runMigrations(models []interface{}) {
 // With a connector, the timeout slot lets the connector's requests past
 // TimeoutMW, since pkg/mcp cuts them itself.
 //
+// With app.WebApp, the auth slot holds SessionMiddleware for every request
+// off the connector's path, and the web app's own requests go past the auth and
+// timeout slots.
+//
 // An app with a page or the sign-in callback gets four wrappers more, and
 // any other app none: logPathMW outside the whole chain, so every layer,
 // Recover included, reads the logged path from its own request;
@@ -132,6 +145,9 @@ func (this *App) Handler() http.Handler {
 	if this.signIn != nil {
 		authMW = this.signIn.Middleware()
 	}
+	if this.isWebApp != nil {
+		authMW = sessionAuth(this.mcpPath, authMW, this.signIn.SessionMiddleware())
+	}
 	timeout := pkghttp.TimeoutMW(this.budget)
 	if this.isConnector != nil {
 		timeout = skipConnector(this.isConnector, timeout)
@@ -141,6 +157,9 @@ func (this *App) Handler() http.Handler {
 		timeout = publicTimeout(this.isPublic, this.budget, timeout)
 		authMW = publicSkip(this.isPublic, authMW)
 		inner = uncleanNotFound(inner)
+	}
+	if this.isWebApp != nil {
+		timeout = webAppSkip(this.isWebApp, timeout)
 	}
 
 	chain := pkghttp.Chain(
@@ -173,9 +192,45 @@ func skipConnector(isConnector func(*http.Request) bool, timeout pkghttp.Middlew
 	}
 }
 
-// publicKey is the context key under which publicTimeout stores the
-// request's public check for publicSkip.
+// sessionAuth is the auth layer of an app with sessions: connector's for a
+// request on mcpPath, whatever its method, so a session is never read there, and
+// session's for every other. mcpPath is "" without a connector, and with one a
+// clean path with no variable, which mux matches exactly.
+func sessionAuth(mcpPath string, connector, session pkghttp.Middleware) pkghttp.Middleware {
+	if mcpPath == "" {
+		return session
+	}
+	return func(next http.Handler) http.Handler {
+		withToken, withSession := connector(next), session(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == mcpPath {
+				withToken.ServeHTTP(w, r)
+				return
+			}
+			withSession.ServeHTTP(w, r)
+		})
+	}
+}
+
+// publicKey is the context key under which webAppSkip and publicTimeout store
+// the request's public check for publicSkip.
 type publicKey struct{}
+
+// webAppSkip sends a request for which isWebApp is true straight to the next
+// handler, stored as public, and every other request through timeout. Buffered
+// would copy each file, and an answer from memory needs no cut.
+func webAppSkip(isWebApp func(*http.Request) bool, timeout pkghttp.Middleware) pkghttp.Middleware {
+	return func(next http.Handler) http.Handler {
+		cut := timeout(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if isWebApp(r) {
+				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), publicKey{}, true)))
+				return
+			}
+			cut.ServeHTTP(w, r)
+		})
+	}
+}
 
 // publicTimeout runs the request's one public check and stores the answer
 // under publicKey. It sends a request for which isPublic is true, a page's or
@@ -218,8 +273,9 @@ func logPathMW(routes []loggedRoute) pkghttp.Middleware {
 
 // publicSkip sends a request for which isPublic is true, a page's or the
 // callback's own, straight to the next handler, and every other request
-// through auth. It reads the answer publicTimeout stored, and runs isPublic
-// itself only when none is stored, so a missing answer never counts as public.
+// through auth. It reads the answer webAppSkip or publicTimeout stored, and
+// runs isPublic itself only when none is stored, so a missing answer never
+// counts as public.
 func publicSkip(isPublic func(*http.Request) bool, auth pkghttp.Middleware) pkghttp.Middleware {
 	return func(next http.Handler) http.Handler {
 		guarded := auth(next)

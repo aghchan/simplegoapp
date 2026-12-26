@@ -13,8 +13,8 @@ Owns: "Fit with existing features", "Approaches".
 - `domain/` never imports `api/`, `pkg/http` or `apierror`. It returns sentinel errors; controllers map them to problems.
 - `pkg/` never imports `domain/` or `app/`.
 - Two services that depend on each other: the resolver cannot order them → `flaw`.
-- `main.go` is the only composition root. Routes, service constructors, config struct or DB models declared elsewhere → `flaw`.
+- `main.go` is the only composition root. Routes, service constructors, config struct or DB models declared elsewhere → `flaw`. The exception: a library's gorm model types live in its package; `main.go` registers them.
 - `app/controller/` and `app/page/` hold HTTP handlers only. Business logic there → `flaw`.
 - Errors to API clients are RFC 9457 problem+json via `apierror`; a page renders its own HTML screens with `RenderPage`. A hand-rolled error body or `http.Error` → `flaw`.
-- A public API endpoint outside `api/v1/openapi.yml` and `app.Spec` → `flaw`. Pages registered with `app.Page` are the exception.
+- A public API endpoint outside `api/v1/openapi.yml` and `app.Spec` → `flaw`. The exceptions: pages registered with `app.Page`, the framework's own routes under `/auth/` and the web app (`app.WebApp`).
 - A new service without a `Service` interface, an unexported `service` struct and a `NewService` constructor added to main.go's service slice → `flaw`.
