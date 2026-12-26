@@ -58,17 +58,17 @@ func (this *service) Days(ctx context.Context, latitude, longitude float64, from
 		this.sendArchive(c, &requests, latitude, longitude, past)
 	}
 	requests.Wait()
-	if c.err != nil {
-		return nil, c.err
-	}
 
-	if past != nil {
+	if c.err == nil && past != nil {
 		typical, ok := past.days()
 		if !ok {
 			c.fail(ErrBadResponse, http.StatusOK)
-			return nil, c.err
 		}
 		days = append(days, typical...)
+	}
+	this.log(c, "days", daysBetween(first, last)+1)
+	if c.err != nil {
+		return nil, c.err
 	}
 
 	return days, nil

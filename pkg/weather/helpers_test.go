@@ -36,6 +36,9 @@ const (
 	settle = 50 * time.Millisecond
 	// markerName is a place name no log line or error may hold.
 	markerName = "Zzyzx-MARKER-7f3a"
+	// markerEcho is text only the fake's responses hold, which no log line or
+	// error may repeat.
+	markerEcho = "Qwghlm-MARKER-91c2"
 )
 
 // statusCases is every non-200 status a test answers with, and the sentinel
@@ -111,6 +114,28 @@ func (this *recordingLogger) Error(msg string, keysAndValues ...interface{}) {
 
 func (this *recordingLogger) Fatal(msg string, keysAndValues ...interface{}) {
 	this.record("fatal", msg, keysAndValues)
+}
+
+// all is every line kept so far, in order.
+func (this *recordingLogger) all() []logLine {
+	this.mu.Lock()
+	defer this.mu.Unlock()
+
+	return slices.Clone(this.lines)
+}
+
+// text is every line kept so far, its keys and values included.
+func (this *recordingLogger) text() string {
+	var text strings.Builder
+	for _, line := range this.all() {
+		fmt.Fprintf(&text, "%s %s", line.level, line.msg)
+		for key, value := range line.kv {
+			fmt.Fprintf(&text, " %s=%v", key, value)
+		}
+		text.WriteString("\n")
+	}
+
+	return text.String()
 }
 
 // request is one request the fake received: its kind (forecast, archive or

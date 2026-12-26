@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"sync"
+	"time"
 )
 
 // maxBodyBytes is the most of one response that is read: 256 KiB.
@@ -14,8 +15,9 @@ const maxBodyBytes = 262144
 // the first failure cancels, and that failure. err and status are read only
 // after every request of the call has returned.
 type call struct {
-	ctx    context.Context
-	cancel context.CancelFunc
+	ctx     context.Context
+	cancel  context.CancelFunc
+	started time.Time
 
 	once   sync.Once
 	err    error
@@ -27,7 +29,7 @@ type call struct {
 func newCall(ctx context.Context) *call {
 	child, cancel := context.WithCancel(ctx)
 
-	return &call{ctx: child, cancel: cancel}
+	return &call{ctx: child, cancel: cancel, started: time.Now()}
 }
 
 // fail records the call's first failure, with the HTTP status that came with
@@ -39,6 +41,24 @@ func (this *call) fail(err error, status int) {
 		this.status = status
 		this.cancel()
 	})
+}
+
+// log writes the one line of a call whose requests have all returned: its kind
+// (find_place or days), the number of dates asked for when there are any, how
+// long it took and, for a failed call, the HTTP status. It never writes a
+// place name, a coordinate, a URL, an error's text or any of a body.
+func (this *service) log(c *call, kind string, days int) {
+	fields := []interface{}{"call", kind}
+	if days > 0 {
+		fields = append(fields, "day_count", days)
+	}
+	fields = append(fields, "duration_ms", time.Since(c.started).Milliseconds())
+
+	if c.err != nil {
+		this.logger.Error("weather call failed", append(fields, "status", c.status)...)
+		return
+	}
+	this.logger.Info("weather call", fields...)
 }
 
 // send takes a place, fetches base?query on c's context and hands a 200's

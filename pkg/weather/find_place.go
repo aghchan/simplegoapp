@@ -42,6 +42,7 @@ func (this *service) FindPlace(ctx context.Context, name string) ([]Place, error
 		places, err = parsePlaces(body)
 		return err
 	})
+	this.log(c, "find_place", 0)
 	if c.err != nil {
 		return nil, c.err
 	}
