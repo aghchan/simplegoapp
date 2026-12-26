@@ -346,7 +346,7 @@ needs https. A failed local flow logs why the cookie failed: `missing`,
 
 | resource | to switch off | who | what stays |
 |---|---|---|---|
-| web sign-in | remove `auth_client_id` and the `app.WebSignIn` entry, then deploy | the developer | the redirect URI in WorkOS and the Google OAuth client, both inert |
+| web sign-in | remove `auth_client_id` and the `app.WebSignIn` entry, then deploy; an app that keeps `app.WebApp` removes only the entry and keeps the key, or startup stops | the developer | the redirect URI in WorkOS and the Google OAuth client, both inert |
 | Google OAuth client | delete it in Google Cloud Console when the app is retired | the owner | nothing |
 | WorkOS environment | delete it from the WorkOS dashboard when the app is retired | the owner | nothing |
 
@@ -361,7 +361,7 @@ nothing reads the cookie.
 
 ### The caller
 
-`SessionMiddleware()` takes `Middleware()`'s place on every route but the
+`SessionMiddleware()` takes `Middleware()`'s place on every path but the
 connector's, which accepts only a bearer token. The same `PublicPaths()` pass
 untouched. Every other answer starts with `Cache-Control: no-store`, which a
 handler may replace. Then:
@@ -510,7 +510,8 @@ exchange with `fakeWorkOS` instead. `bed.db` is a `postgrestest.Hooked`: its
 counts them, which is how one shows that no query ran. When a test ends the bed
 fails it if a slot is held, or if a value given to `bed.secret` is in a log line
 or in an answer outside its carriers; its helpers register what they make, and a
-test registers any other id, code or email.
+test registers any other id, code or email. `newSessionService` is the service
+alone: `start` registers what it makes with the log's own check, `log.leak`.
 
 ### Operations
 

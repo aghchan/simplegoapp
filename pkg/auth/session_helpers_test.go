@@ -29,10 +29,16 @@ func newSessionService(t *testing.T, workos string) (*service, *recordingLogger,
 	return newSessionServiceFor(t, authtest.NewIssuer(t), workos)
 }
 
-// newSessionServiceFor is newSessionService with iss as its token issuer.
+// newSessionServiceFor is newSessionService with iss as its token issuer. When
+// its test ends it fails the test for each secret of log.leak in a log line (G1).
 func newSessionServiceFor(t *testing.T, iss *authtest.Issuer, workos string) (*service, *recordingLogger, *testClock, *postgrestest.Hooked) {
 	t.Helper()
 	log := &recordingLogger{}
+	t.Cleanup(func() {
+		for _, leak := range log.leak.found(log.Entries()) {
+			t.Error(leak)
+		}
+	})
 	db := postgrestest.Hook(postgrestest.New(t, log))
 	db.RunMigrations([]interface{}{&Session{}})
 
@@ -53,13 +59,19 @@ func sessionRows(t *testing.T, db postgres.Service, subject string) []Session {
 	return rows
 }
 
-// start starts a web session for subject on the service's own database.
+// start starts a web session for subject on the service's own database. What
+// identifies it joins the log's leak check.
 func start(t *testing.T, s *service, subject string) ([]byte, Session) {
 	t.Helper()
-	id, row, err := s.startSession(s.db, subject, subject+"@example.test", kindWeb)
+	email := subject + "@example.test"
+	id, row, err := s.startSession(s.db, subject, email, kindWeb)
 	if err != nil {
 		t.Fatal(err)
 	}
+	leak := &s.logger.(*recordingLogger).leak
+	leak.session(id, row)
+	leak.secret(subject)
+	leak.secret(email)
 	return id, row
 }
 
@@ -363,13 +375,10 @@ func (this *sessionBed) signIn(t *testing.T, subject, email string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	value := base64.RawURLEncoding.EncodeToString(id)
-	this.secret(value, "Set-Cookie")
-	this.secret(string(id), "")
-	this.secret(hex.EncodeToString(row.IDHash), "")
+	this.leak.session(id, row)
 	this.secret(subject, "/auth/session", "/guarded")
 	this.secret(email, "/auth/session", "/guarded")
-	return value
+	return base64.RawURLEncoding.EncodeToString(id)
 }
 
 // connectorToken is a valid connector token for subject.
@@ -444,6 +453,13 @@ func (this *leakCheck) secret(value string, carriers ...string) {
 		this.secrets = map[string][]string{}
 	}
 	this.secrets[value] = append(this.secrets[value], carriers...)
+}
+
+// session names id, which only its cookie may carry, and row's hash.
+func (this *leakCheck) session(id []byte, row Session) {
+	this.secret(base64.RawURLEncoding.EncodeToString(id), "Set-Cookie")
+	this.secret(string(id))
+	this.secret(hex.EncodeToString(row.IDHash))
 }
 
 func (this *leakCheck) add(path string, rec *httptest.ResponseRecorder) {

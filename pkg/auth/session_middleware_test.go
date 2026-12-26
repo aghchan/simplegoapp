@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -499,6 +500,54 @@ func TestS17Lookups(t *testing.T) {
 
 		wantOK(t, bed.send(t, request("/guarded", "Bearer "+token)), "user_01CONNECTOR")
 	})
+}
+
+// Each statement of a start and of a lookup runs inside the request's one slot.
+func TestS17SlotHeld(t *testing.T) {
+	bed := newSessionBed(t)
+	var cookie string
+	for _, tt := range []struct {
+		name string
+		run  func(t *testing.T)
+		want []string
+	}{
+		{"a start that sweeps", func(t *testing.T) {
+			cookie = bed.signIn(t, testSubject, testEmail)
+		}, []string{"Insert", "Delete", "Delete"}},
+		{"a lookup that touches", func(t *testing.T) {
+			bed.clock.Advance(touchInterval)
+			wantOK(t, bed.send(t, guarded(cookie)), testSubject)
+		}, []string{"First", "Update"}},
+		{"a lookup of an expired session", func(t *testing.T) {
+			bed.clock.Advance(webIdle)
+			wantInvalid(t, bed.send(t, guarded(cookie)))
+		}, []string{"First", "Delete"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			for i := 0; i < 31; i++ {
+				release, ok := bed.svc.slots.take()
+				if !ok {
+					t.Fatalf("%d slots free, want 32", i)
+				}
+				defer release()
+			}
+			var calls []string
+			bed.db.Before(func(call postgrestest.Call) error {
+				calls = append(calls, call.Method)
+				if release, ok := bed.svc.slots.take(); ok {
+					release()
+					t.Errorf("call %d, %s, ran without a slot", len(calls), call.Method)
+				}
+				return nil
+			})
+			defer bed.db.Before(nil)
+
+			tt.run(t)
+			if !slices.Equal(calls, tt.want) {
+				t.Fatalf("calls = %q, want %q", calls, tt.want)
+			}
+		})
+	}
 }
 
 func TestS19EnableWithoutPostgres(t *testing.T) {

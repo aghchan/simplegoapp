@@ -3,6 +3,7 @@ package auth
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"reflect"
 	"sort"
@@ -161,6 +162,7 @@ func TestStartSession(t *testing.T) {
 
 func TestStartSessionFails(t *testing.T) {
 	s, log, _, db := newSessionService(t, "")
+	log.leak.secret("user_01")
 
 	t.Run("the insert", func(t *testing.T) {
 		db.Before(func(call postgrestest.Call) error {
@@ -238,6 +240,25 @@ func TestS13SessionCap(t *testing.T) {
 		clock.Advance(time.Second)
 		_, row := start(t, s, "user_01")
 		wantHashes(t, sessionRows(t, db, "user_01"), append(ids[1:], row.IDHash))
+	})
+
+	t.Run("the 21st drops the least recently seen", func(t *testing.T) {
+		var ids [][]byte
+		first, row := start(t, s, "user_02")
+		ids = append(ids, row.IDHash)
+		for i := 0; i < 19; i++ {
+			clock.Advance(time.Second)
+			_, row := start(t, s, "user_02")
+			ids = append(ids, row.IDHash)
+		}
+		clock.Advance(time.Hour)
+		if _, err := s.lookupSession(base64.RawURLEncoding.EncodeToString(first), kindWeb, nil); err != nil {
+			t.Fatal(err)
+		}
+
+		clock.Advance(time.Second)
+		_, row = start(t, s, "user_02")
+		wantHashes(t, sessionRows(t, db, "user_02"), append(ids[2:], ids[0], row.IDHash))
 	})
 
 	t.Run("16 at once", func(t *testing.T) {

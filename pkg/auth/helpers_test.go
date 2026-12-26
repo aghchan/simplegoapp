@@ -17,6 +17,7 @@ const testMetadataURL = "https://a.example/.well-known/oauth-protected-resource/
 type recordingLogger struct {
 	mu      sync.Mutex
 	entries []string
+	leak    leakCheck // the secrets no line may hold, for a log of newSessionServiceFor
 }
 
 func (this *recordingLogger) record(msg string, kvs ...interface{}) {

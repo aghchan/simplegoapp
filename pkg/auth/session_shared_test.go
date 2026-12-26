@@ -166,6 +166,46 @@ func TestS15Shared(t *testing.T) {
 	})
 }
 
+// A live session changes nothing for a request BeginWebSignIn refuses: SignedIn
+// is not run for it, so another site cannot set it off.
+func TestS15Refused(t *testing.T) {
+	bed := newSessionBed(t)
+	cookie := bed.signIn(t, "user_01TEST", testEmail)
+
+	refused := func(t *testing.T, r *http.Request, data string, want error) {
+		t.Helper()
+		r.Header.Add("Cookie", sessionCookieName+"="+cookie)
+		bed.db.Reset()
+		rec := httptest.NewRecorder()
+		if err := bed.svc.BeginWebSignIn(rec, r, data); !errors.Is(err, want) {
+			t.Fatalf("err = %v, want %v", err, want)
+		}
+		wroteNothing(t, rec)
+		wantCalls(t, bed.db, "", 0)
+		bed.result.wantCalls(t)
+	}
+	for name, wrong := range map[string]string{
+		"Sec-Fetch-Site": "cross-site",
+		"Sec-Fetch-Mode": "no-cors",
+		"Sec-Fetch-Dest": "iframe",
+		"Sec-Fetch-User": "?0",
+	} {
+		t.Run("no "+name, func(t *testing.T) {
+			r := beginRequest()
+			r.Header.Del(name)
+			refused(t, r, testData, ErrCrossSite)
+		})
+		t.Run(name+" "+wrong, func(t *testing.T) {
+			r := beginRequest()
+			r.Header.Set(name, wrong)
+			refused(t, r, testData, ErrCrossSite)
+		})
+	}
+	t.Run("too much data", func(t *testing.T) {
+		refused(t, beginRequest(), strings.Repeat("a", 1025), ErrDataTooLarge)
+	})
+}
+
 func TestS15Failures(t *testing.T) {
 	for _, tt := range []struct {
 		name, want string
