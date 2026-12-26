@@ -20,23 +20,33 @@ export function claimScreen(screen: { root: HostView; title: ComponentRef<typeof
   };
 }
 
+/** Focus on an element of the page. An open dialog keeps the focus it has: when it closes, it sends it on itself. */
+function focusOnPage(element: HTMLElement, ...options: [FocusOptions?]): void {
+  // Modal's focus trap would take it back, and put it on whichever end of the dialog it picks
+  if (!document.activeElement?.closest('[aria-modal="true"]')) element.focus(...options);
+}
+
+/** a browser ignores a call that would focus a disabled control, and leaves focus on the page's body */
+const takesFocus = (element: Element): boolean => !element.matches(':disabled');
+
 /** Focus on the focused screen's title. The page stays where the person had scrolled it. */
 export function focusTitle(): void {
   // a dialog that closes in the step of a navigation asks for it after the new screen has
-  if (focused && document.activeElement !== focused.title) focused.title.focus({ preventScroll: true });
+  if (focused && document.activeElement !== focused.title) focusOnPage(focused.title, { preventScroll: true });
 }
 
 /** the element with this id inside the focused screen, else its title */
 export function focusById(id: string | undefined): void {
   // compared as text, because an app's id need not be a valid selector
-  const found = id && [...focused?.root.querySelectorAll<HTMLElement>('[id]') ?? []].find((element) => element.id === id);
-  if (found) found.focus();
+  const found = id && [...focused?.root.querySelectorAll<HTMLElement>('[id]') ?? []]
+    .find((element) => element.id === id && takesFocus(element));
+  if (found) focusOnPage(found);
   else focusTitle();
 }
 
-/** the opener if it is in the document and in the focused screen, else its id, else the title */
+/** the opener if it is in the document and in the focused screen, and not disabled, else its id, else the title */
 export function focusOpener(opener: Element | null): void {
-  if (opener?.isConnected && focused?.root.contains(opener)) (opener as HTMLElement).focus();
+  if (opener?.isConnected && focused?.root.contains(opener) && takesFocus(opener)) focusOnPage(opener as HTMLElement);
   else focusById(opener?.id);
 }
 

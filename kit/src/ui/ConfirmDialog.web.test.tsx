@@ -32,15 +32,21 @@ const click = (element: HTMLElement) => act(async () => {
   fireEvent.click(element);
 });
 
-/** a screen with a button that opens the dialog; `confirmed` runs in the same step that closes it */
-function Trips({ confirmed, removes = false }: { confirmed?: () => void; removes?: boolean }) {
-  const [open, setOpen] = useState(false);
-  const [there, setThere] = useState(true);
+type TripsProps = { confirmed?: () => void; opener?: 'removed' | 'disabled'; shown?: boolean };
+
+/**
+ * a screen with a button that opens the dialog; `confirmed` runs in the same step that closes it, and `opener` says what
+ * that step does to the button; `shown` has the dialog open from the start
+ */
+function Trips({ confirmed, opener, shown = false }: TripsProps) {
+  const [open, setOpen] = useState(shown);
+  const [after, setAfter] = useState<TripsProps['opener']>();
 
   return (
     <Screen title="Trips">
       <Button label="Save" onPress={() => {}} />
-      {there && <Button label="Remove" onPress={() => setOpen(true)} />}
+      {after === undefined && <Button key="opener" label="Remove" onPress={() => setOpen(true)} />}
+      {after === 'disabled' && <Button key="opener" label="Remove" onPress={() => {}} disabled disabledReason="Nothing to remove." />}
       <ConfirmDialog
         open={open}
         title="Delete trip?"
@@ -49,7 +55,7 @@ function Trips({ confirmed, removes = false }: { confirmed?: () => void; removes
         onConfirm={() => {
           confirmed?.();
           setOpen(false);
-          if (removes) setThere(false);
+          setAfter(opener);
         }}
       />
     </Screen>
@@ -187,7 +193,7 @@ test.each(['Delete', 'Cancel'])('C13 focus: the opener, once, after %s', async (
 });
 
 test('C13 focus: the opener has gone', async () => {
-  await drawScreen(<Trips removes />);
+  await drawScreen(<Trips opener="removed" />);
   await click(button('Remove'));
   const callsOn = listen();
 
@@ -195,6 +201,51 @@ test('C13 focus: the opener has gone', async () => {
 
   expect(document.activeElement).toBe(title('Trips'));
   expect(callsOn(title('Trips'))).toEqual([[{ preventScroll: true }]]);
+});
+
+// jsdom would focus a disabled button, which a browser does not, so what counts is that nothing asks for it
+test('C13 focus: the opener has turned disabled', async () => {
+  await drawScreen(<Trips opener="disabled" />);
+  const opener = button('Remove');
+  await click(opener);
+  const callsOn = listen();
+
+  await click(button('Delete'));
+
+  expect([opener.isConnected, opener.disabled]).toEqual([true, true]);
+  expect(callsOn(opener)).toEqual([]);
+  expect(document.activeElement).toBe(title('Trips'));
+});
+
+test('C13 focus: a dialog that is open when its screen is first drawn', async () => {
+  await drawScreen(<Trips shown />);
+  expect(document.activeElement).toBe(button('Cancel'));
+
+  await escape();
+
+  expect(document.activeElement).toBe(title('Trips'));
+});
+
+test('C13 focus: a dialog that opens in the step that closes another', async () => {
+  const Page = () => {
+    const [asks, setAsks] = useState<'trip' | 'days'>();
+    const shared = { confirmLabel: 'Delete', onCancel: () => setAsks(undefined) };
+
+    return (
+      <Screen title="Trips">
+        <Button label="Remove" onPress={() => setAsks('trip')} />
+        <ConfirmDialog {...shared} open={asks === 'trip'} title="Delete trip?" onConfirm={() => setAsks('days')} />
+        <ConfirmDialog {...shared} open={asks === 'days'} title="Delete its days?" onConfirm={onConfirm} />
+      </Screen>
+    );
+  };
+  await drawScreen(<Page />);
+  await click(button('Remove'));
+
+  await click(button('Delete'));
+
+  expect(screen.getByRole('dialog', { name: 'Delete its days?' })).toBeTruthy();
+  expect(document.activeElement).toBe(button('Cancel'));
 });
 
 test('C13 focus: a dialog that is taken away while open', async () => {
