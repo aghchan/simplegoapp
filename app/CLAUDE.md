@@ -5,30 +5,36 @@
 Startup: main.go gets host and port from `app.ListenAddr` (reads `HOST` and
 `PORT`), then passes routes and constructors to `NewApp`:
 
-1. `takeMCP` takes the `app.MCP` entry, if any, out of the routes slice, and
-   `takePages` the `app.Page` entries and the `app.WebSignIn` entry, raising
-   the mistakes the slice alone shows.
+1. `takeMCP` takes the `app.MCP` entry, if any, out of the routes slice,
+   `takeWebApp` the `app.WebApp` entry, and `takePages` the `app.Page` entries
+   and the `app.WebSignIn` entry, raising the mistakes the slice alone shows.
 2. resolver.go topo-sorts (Kahn) and calls each constructor once.
 3. `newRouter` injects singletons into controller fields by type and mounts
    the app's routes, then `/health`.
 4. `mountConnector` checks the `app.MCP` entry, injects its tool sets and adds
    `POST <path>` serving `mcp.NewHandler`, returning that route.
 5. `NewApp` copies `timeoutBudget` into `budget`, and `mountPages` checks
-   that web sign-in and the `app.WebSignIn` entry go together, then mounts
-   each page in slice order and, last, `GET /auth/web/callback` (built with
-   `budget`), returning the logged-route list and `isPublic`; both nil, with
-   the router untouched, when there is no page and no entry.
+   that web sign-in and an `app.WebSignIn` or `app.WebApp` entry go together,
+   then mounts each page in slice order, `GET /auth/web/callback` (built with
+   `budget`) and, with `app.WebApp`, the four sign-in routes; last,
+   `mountWebApp` calls `dist`, loads the export and makes the web app the
+   router's not-found handler. It returns the logged-route list, `isPublic`
+   and `isWebApp`; all nil, with the router untouched, when there is no page
+   and no entry, and `isWebApp` nil without `app.WebApp`.
 6. `App` keeps `mount`'s result as `inner` (the router, or, with
    `auth.NewService` registered, the public-path dispatch that answers
    `/health` and the metadata paths itself), `connectorMatch`'s
-   `isConnector`, `logged`, `isPublic` and `budget`, then runs migrations.
+   `isConnector`, `logged`, `isPublic`, `isWebApp` and `budget`, then runs
+   migrations.
 
 `Handler()` wraps `inner` in the middleware chain, plus the four page
-wrappers when `isPublic` is set, and `Run()` serves it.
+wrappers when `isPublic` is set and `webAppSkip` when `isWebApp` is, and
+`Run()` serves it.
 
 The router's order is load-bearing: the app's routes, the connector, the
-pages, then the callback. A page never takes a path an earlier route serves,
-and a route that wins the match before a page is never public.
+pages, the callback, then `app.WebApp`'s sign-in routes. A page never takes a
+path an earlier route serves, and a route that wins the match before a page is
+never public.
 
 ## Resolver rules (resolver.go)
 
@@ -47,12 +53,43 @@ and a route that wins the match before a page is never public.
 
 ## Router rules (router.go)
 
-- Five entry kinds in the routes slice: `app.Spec(ctrl, mount)` for
+- Six entry kinds in the routes slice: `app.Spec(ctrl, mount)` for
   generated APIs (exempt from the verb-method rule), `"path", &Ctrl{}`
   pairs whose exported fields are injected and verb-named methods
   (GET/POST/PUT/DELETE/SOCKET) become routes, `app.MCP(path, info,
   toolSets...)`, the connector, `app.Page(path, &Ctrl{})`, a server-rendered
-  page, and `app.WebSignIn(&result)`, the web sign-in result.
+  page, `app.WebSignIn(&result)`, the web sign-in result, and
+  `app.WebApp(dist)`, the web export with web sessions.
+- `app.WebApp(func() fs.FS)`: at most one entry. It needs `auth.NewService`,
+  `auth_client_id` and `&auth.Session{}` in the models, and works with or
+  without `app.WebSignIn`. `dist` is called once, at mount, after the config
+  is loaded, so it can read the app's config struct. `mountPages` calls
+  `EnableWebSessions` and mounts `GET /auth/web/start` (public, under the page
+  mark), `GET /auth/session`, `POST /auth/signout` and
+  `POST /auth/signout-all` (guarded). Startup refuses an earlier route on any
+  of them, or on `/signin`, the web app's own sign-in screen, under any
+  method; app/page/CLAUDE.md lists the messages in order. pkg/webapp/CLAUDE.md
+  says what the export's answers hold.
+- A web app request (`isWebApp`) is a `GET` or `HEAD` outside
+  `app.ReservedPaths` on a path no route serves under any method. It needs no
+  caller, reads no cookie and gets the web app. Every other miss is today's:
+  the auth slot's `401`, then the `404` or `405` problem. Three rules keep it
+  narrow:
+  - It reads `RouteMatch.MatchErr`, never `Match`'s boolean, which is true for
+    a miss and for a method mismatch alike.
+  - A miss that names a route is a subrouter's, answered by that subrouter's
+    own `NotFoundHandler`, so it stays guarded.
+  - `mux` forgets a method mismatch when a later route or subrouter matches
+    the path and then fails (the case the connector clash check describes
+    below), so a `GET` on that `POST`-only path is a miss: it gets
+    `index.html` where it got the `404`. No route's own answer is ever served
+    this way.
+  A `NotFoundHandler` a mount sets on the root router is replaced.
+- `app.ReservedPaths(routes)` returns, as regular expressions, what the web
+  app never answers: `/v<n>`, `/auth/`, `/.well-known/`, `/health` and the
+  connector's path, the last quoted. It reads the slice alone and works
+  without `app.WebApp`, for a development proxy to share. A new framework
+  route outside these goes on the list.
 - `app.Page`: the controller is a pointer to a struct whose exported fields
   are injected and whose value-receiver `GET` and `POST` serve the page
   without a token (a pointer-receiver `GET` is not found, as for a path
@@ -130,7 +167,10 @@ and a route that wins the match before a page is never public.
   recovery; CORS outside timeout) — do not reorder without reading the
   rationale in docs/superpowers/specs/2026-07-14-api-standard-design.md §5.
   Its auth slot holds the sign-in service's middleware, or `pkghttp.Auth()`
-  when none is registered. The budget is the package variable
+  when none is registered. With `app.WebApp` the slot is chosen per request
+  (`sessionAuth`): the connector's requests get `Middleware()`, so a session
+  cookie never reaches a tool, and every other request `SessionMiddleware()`,
+  which takes a bearer token or the session cookie. The budget is the package variable
   `timeoutBudget` (10 s), which `NewApp` reads once, before `mountPages`,
   into `App.budget`; `Handler()` gives that to `TimeoutMW` and `mountPages`
   to `auth.WebCallback`, so the two cannot disagree. The callback refuses a
@@ -182,6 +222,14 @@ and a route that wins the match before a page is never public.
     mount, an earlier route that wins the match.
   - `uncleanNotFound` wraps `App.inner` and answers an unclean path with
     `notFound` (the rule above). It reads only `r.URL.Path`.
+- With `app.WebApp` (`App.isWebApp != nil`), `webAppSkip` wraps the timeout
+  slot outside `publicTimeout`: a web app request goes past `TimeoutMW` and
+  `Buffered`, which would copy each file, with `true` stored under
+  `publicKey`, so `publicSkip` sends it past the auth slot. It still passes
+  `uncleanNotFound`: an unclean path no route serves, outside the reserved
+  ones, is a web app request, so it gets the `404` with or without a caller.
+  The not-found handler asks `isWebApp` too, since a miss that is not a web
+  app request, a reserved path's among them, also ends there.
 
 ## Tests
 
@@ -193,7 +241,10 @@ build with `buildConnectorApp`, which records key/value log lines in a
 `buildPagesApp` (pages_helpers_test.go), which also declares the web sign-in
 keys, with a nil `webSettings` for web sign-in off and a nil issuer for an
 app with no `auth.Service`; `newPagesBed` (pages_routing_test.go) adds a
-token and returns each answer with the log lines its request wrote. A test
+token and returns each answer with the log lines its request wrote. Web app
+tests build with `newWebApp` (webapp_helpers_test.go), over a
+`countingPostgres` or, for a live session, `newSessionDB` and
+`newSessionCookie` (real Postgres, pkg/postgres/postgrestest). A test
 that replaces `timeoutBudget` sets it before `NewApp` and restores it in
 `t.Cleanup`. `TestD6MemoryLimit` sets
 the process's memory limit and restores it; no test here uses `t.Parallel`.
