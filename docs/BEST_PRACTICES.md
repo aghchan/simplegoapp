@@ -213,20 +213,26 @@ type config struct {
 `local.yml` (git-ignored) holds the development value, and the host's
 environment holds production's.
 
-**Every host sets `ENV=PRODUCTION`.** Without it the app reads `local.yml`,
-which is never deployed, and panics with `loading config file`.
+**Every host sets two variables**, whether or not the app serves a connector:
 
-**A host that serves a connector** (`app.MCP`) has at least 512 MiB of memory
-and sets `GOMEMLIMIT=400MiB` in its environment, beside `ENV=PRODUCTION`. Go's
-runtime reads the variable at startup, so there is no config key; with it the
-collector works harder as the heap nears 400 MiB instead of letting it grow
-toward the host's limit, and the rest of the 512 MiB is for what Go does not
-count, such as the binary. With `ENV=PRODUCTION`, an app with an `app.MCP`
-entry and no memory limit panics at startup with `app.MCP in production
-requires a memory limit: set GOMEMLIMIT=400MiB`. A limit above what the host
-has cannot be seen from inside the process, so the host's size is checked
-where the host is chosen. Before such an app deploys, it measures its own
-tools with `mcptest.RequestHeap` (§5, "Connector tools").
+- `ENV=PRODUCTION`. Without it the app reads `local.yml`, which is never
+  deployed, and panics with `loading config file`.
+- `GOMEMLIMIT`: `400MiB` on a 512 MiB host. On a larger host at the default
+  limits (below) it is the host's memory less 112 MiB. Go's runtime reads the
+  variable at startup, so there is no config key. With it the collector works
+  harder as the heap nears the limit instead of letting it grow toward the
+  host's; the rest is for the kernel's buffers, the binary, and what the
+  collector lets past the limit.
+
+With `ENV=PRODUCTION` and no memory limit, an app with an `app.MCP` entry
+panics at startup with `app.MCP in production requires a memory limit: set
+GOMEMLIMIT=400MiB`, and any other app logs the Warn `limits: no memory limit,
+set GOMEMLIMIT` and starts. A limit above what the host has cannot be seen from
+inside the process, so the host's size is checked where the host is chosen.
+
+**A host that serves a connector** (`app.MCP`) has at least 512 MiB of memory.
+Before such an app deploys, it measures its own tools with
+`mcptest.RequestHeap` (§5, "Connector tools").
 
 **Listen address**: `main.go` calls `app.ListenAddr("localhost", 8080)`, which
 reads `HOST` and `PORT` (a set, non-empty variable replaces its default; `PORT`
@@ -250,9 +256,123 @@ func NewService(config map[string]interface{}) Service {
 - Prefix `config:` keys with the service name (`postgres_user`,
   `ticketmaster_api_key`) so keys stay unique in the flat map.
 - Config keys are two-level: a top-level section per service, leaf string
-  fields inside. Values are treated as strings.
+  fields inside. Values are treated as strings; only the number keys of
+  "Limits" below may also be `int` fields.
 - Document required config keys in a comment above `NewService` (see
   [pkg/twilio/service.go](../pkg/twilio/service.go)).
+
+### Limits
+
+Every app is limited, with no code, in what one connection, request, answer and
+caller may cost it. The layers and their order are in
+[app/CLAUDE.md](../app/CLAUDE.md), the pieces in
+[pkg/http/CLAUDE.md](../pkg/http/CLAUDE.md).
+
+| Key | Default | Range | Meaning |
+|---|---|---|---|
+| `limit_client_ip_header` | none | text | The header the host's proxy sets with the caller's address |
+| `limit_connections` | 128 | 1 to 65536 | Open connections, a websocket's included; past it a new one waits |
+| `limit_header_bytes` | 16384 | 1024 to 1048576 | Size of a request's headers |
+| `limit_header_seconds` | 5 | 1 to 15 | Time for the headers to arrive |
+| `limit_idle_seconds` | 120 | 1 to 3600 | How long a connection may sit between requests; keep it above the proxy's own idle time |
+| `limit_body_bytes` | 16384 | 1 to 67108864 | Size of a request body, and of one websocket message |
+| `limit_response_bytes` | 1048576 | 1 to 67108864 | Size of an answer |
+| `limit_in_flight` | 20 | 2 to 65536 | Places: requests running at once, over all callers |
+| `limit_address_in_flight` | 8, or two fifths of `limit_in_flight` (rounded down, at least 1) when that is less | 1 to 65535 | Places one address may hold |
+| `limit_address_rate` | 20 | 1 to 1000000 | Requests a second from one address |
+| `limit_address_burst` | 100 | 1 to 1000000 | Requests one address may send at once before its rate applies |
+| `limit_subject_in_flight` | as `limit_address_in_flight`'s default | 1 to 65535 | Places one signed-in person may hold |
+| `limit_subject_rate` | 10 | 1 to 1000000 | Requests a second from one signed-in person |
+| `limit_subject_burst` | 40 | 1 to 1000000 | Requests one signed-in person may send at once before their rate applies |
+| `limit_shutdown_seconds` | 20 | 1 to 300 | How long requests in flight may take to finish after `SIGTERM` |
+
+Pages keep caps of their own on a form (64 KiB) and an answer (1 MiB), and the
+connector has its own caps and places (§5, "Connector tools").
+
+**Changing one.** An app declares only the keys it changes. A key the host sets
+has an `env:` tag, the key in upper case, and is then a string:
+
+```go
+Limits struct {
+    ClientIPHeader string `yaml:"client_ip_header" config:"limit_client_ip_header" env:"LIMIT_CLIENT_IP_HEADER"`
+    InFlight       string `yaml:"in_flight" config:"limit_in_flight" env:"LIMIT_IN_FLIGHT"`
+    BodyBytes      int    `yaml:"body_bytes" config:"limit_body_bytes"`
+} `yaml:"limits"`
+```
+
+- A value in the file for a key the struct does not declare is ignored with no
+  message.
+- Absent, empty or, in an `int` field, 0 means the default. No limit is turned
+  off with 0; a rate of 1000000 turns that rate off.
+- A value outside its range panics at startup, `0` in a string field included,
+  and so does an address or subject share that is not below `limit_in_flight`.
+
+**Behind a proxy**, name the header it sets in `limit_client_ip_header`, for
+example `CF-Connecting-IP`, and only one the proxy overwrites: a header it
+passes on lets a caller claim any address. Until the key is set, all callers
+share one address's allowance.
+
+**What a caller sees**, each as problem+json:
+
+| When | Status | `code` | `Retry-After` |
+|---|---|---|---|
+| An address or a person is over their rate or places | 429 | `too_many_requests` | `1` |
+| Every place is held | 503 | `unavailable` | `1` |
+| The body is over the limit | 413 | `payload_too_large` | none |
+| The answer is over the limit | 500 | `internal` | none |
+
+This 429 or 503 may be retried for any method, because the handler did not run.
+A request its address's limit admits and a later check refuses (the 413, the
+401, a person's 429) holds a place of its address while that answer is written,
+so three addresses can fill the 20 places with refusals alone.
+
+**Sizing `limit_in_flight`.** On a 512 MiB host, with `limit_connections` and
+`limit_header_bytes` at their defaults, it is at most
+
+```
+(335 − 12.8 − 35.3 − web export − connector) / m
+```
+
+all in MiB of live heap: 335 is what the host can carry, 12.8 the process and
+35.3 the connections.
+
+- `m` is what one place holds at its worst: the larger of an accepted body with
+  its rows, their encoding and the buffer, and a rejected body alone. The rows
+  are the app's own, and they count. The default of 20 is worked for an `m` of
+  4.46: a 16 KiB body decoded into structs of 128 bytes, and a 1 MiB answer.
+- A page's place is its 64 KiB form, about 1.9 MiB, both of its buffers and its
+  data. Without the data that measured 3.9 MiB. The default of 20 counts no
+  data, so an app adds what its pages load.
+- A place whose handler outlives its cut also keeps up to 0.28 MiB of headers.
+- `web export` is what a web app served from memory takes, and 0 without one.
+- `connector` is 0 without an `app.MCP` entry. With one it is what the
+  connector's own 40 places hold, 152.8 for the framework's test tools, and 32
+  times what one tool handler loads. The PR that gives an app its first
+  connector tool measures 32 calls holding their real rows and checks the whole
+  sum against the 335.
+
+Each place may also use one database connection when handlers make their calls
+one after another. An app whose handlers run calls in parallel lowers
+`limit_in_flight`.
+
+**Larger bodies.** `limit_body_bytes` is for every route, and a decoded body is
+larger than its bytes, so an app that raises it works `m` again. If it serves
+clients directly, with no proxy, a large body may also arrive slowly: on some
+kernels a connection keeps the 8 KiB receive window it had in the queue.
+
+**Websockets.** Each holds a place until its handler returns. An app with them:
+
+- sets `limit_in_flight` to its open sockets plus its ordinary requests, raises
+  `limit_address_in_flight` and, with sign-in, `limit_subject_in_flight`, and
+  keeps the total under `limit_connections`;
+- works its own memory and database sums, since the defaults' are for 20 places;
+- calls `conn.SetReadLimit(n)` before its first read in a handler that receives
+  messages over `limit_body_bytes`;
+- also reads in a handler that only sends, in a goroutine of its own, and
+  returns when that read fails. `SendMessage` does not report a client that has
+  gone, so without the read the handler keeps its place;
+- limits messages itself where its handler does costly work for each: the rates
+  are spent once, at the handshake.
 
 ---
 
@@ -483,6 +603,9 @@ func (this SocketController) SOCKET(w http.ResponseWriter, req *http.Request) {
 
 Writes always go through the `out` channel (never write to the conn directly) —
 a dedicated goroutine owns the write side.
+
+An open socket holds one of the app's places, and its messages are limited in
+size but not in rate: §4, "Limits", says what an app with websockets sets.
 
 ---
 
