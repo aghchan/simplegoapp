@@ -101,6 +101,7 @@ type service struct {
 
 	webSessions bool      // set by EnableWebSessions at startup, read-only once serving
 	recorded    *callback // the last WebCallback's, as webSessions is; nil until then
+	appSignIn   bool      // set by EnableAppSignIn at startup, read-only once serving
 
 	slots     *sessionLimit
 	sweepMu   sync.Mutex

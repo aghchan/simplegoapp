@@ -137,8 +137,9 @@ func (this *service) lookupSession(value, kind string, requestID any) (Session, 
 // on whatever happens: no row changed means another request touched it first or
 // the session just ended.
 func (this *service) touch(row Session, now time.Time, requestID any) {
-	expiresAt := now.Add(webIdle)
-	if end := row.CreatedAt.Add(webAbsolute); end.Before(expiresAt) {
+	idle, absolute := lifetimes(row.Kind)
+	expiresAt := now.Add(idle)
+	if end := row.CreatedAt.Add(absolute); end.Before(expiresAt) {
 		expiresAt = end
 	}
 	_, err := this.db.Update(

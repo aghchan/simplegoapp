@@ -73,14 +73,20 @@ func sessionRows(t *testing.T, db postgres.Service, subject string) []Session {
 // identifies it joins the log's leak check.
 func start(t *testing.T, s *service, subject string) ([]byte, Session) {
 	t.Helper()
+	return startKind(t, s, subject, kindWeb)
+}
+
+// startKind is start for a session of kind.
+func startKind(t *testing.T, s *service, subject, kind string) ([]byte, Session) {
+	t.Helper()
 	email := subject + "@example.test"
-	id, row, err := s.startSession(s.db, subject, email, kindWeb)
+	id, row, err := s.startSession(s.db, subject, email, kind)
 	if err != nil {
 		t.Fatal(err)
 	}
 	leak := &s.logger.(*recordingLogger).leak
 	leak.session(id, row)
-	leak.secret(s.checkedValue(kindWeb, id), "Set-Cookie")
+	leak.secret(s.checkedValue(kind, id), "Set-Cookie")
 	leak.secret(subject)
 	leak.secret(email)
 	return id, row
