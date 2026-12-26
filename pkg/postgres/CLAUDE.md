@@ -53,11 +53,12 @@ stdout.
   the two errors with the cause flattened to text. The kind is then the last
   `(SQLSTATE <code>)` in that text, logged as `SQLSTATE <code>, joined`. A connection cut with no server
   message has no code, and logs `*fmt.wrapError`.
-- A begin that fails (the default transaction of `Insert`, `Upsert`
-  and `Delete`, or `Transaction`) and `Transaction`'s own commit ran no
-  statement; they log `postgres call failed` with the kind. A `Delete`
-  with no condition, and an `Insert` of an empty slice, are logged as
-  failed statements. A failed commit of a default transaction is logged
+- A begin that fails (the default transaction of `Insert`, `Upsert`,
+  `Update`, `Delete` and `DeleteReturning`, or `Transaction`) and
+  `Transaction`'s own commit ran no statement; they log `postgres call
+  failed` with the kind. An `Update`, `Delete` or `DeleteReturning` with no
+  condition, and an `Insert` of an empty slice, are logged as failed
+  statements. A failed commit of a default transaction is logged
   with its statement.
 - `rows` is gorm's count as given. -1 means gorm did not count: a `Rows`
   query, or a `Scan` whose query failed. On a failed line 0 can also mean
@@ -117,14 +118,35 @@ stdout.
   maps); default conflict target is the primary key; UpdateAll clobbers
   zero-value fields. Upsert bumps `updated_at` in the database without
   refreshing the passed struct — re-read if you return it to a client.
+- `Update(model, values, conds...)` — sets columns (a map of column to value)
+  of the rows the conditions match and returns how many changed. Pass a zero
+  model, new for each call: gorm adds a key it holds to the conditions, and
+  writes the values into it. It never inserts, where `Upsert` would, so it
+  cannot bring back a row deleted meanwhile. An empty map runs no statement
+  and returns 0. With no condition it is refused, as `Delete` is.
 - `Delete(model, conds...)` — gorm refuses an unscoped delete, so pass a
   condition. Without one the error reads `postgres: *errors.errorString`:
   gorm's refusal carries no code to show. The failed line's SQL, a `DELETE`
   with no `WHERE`, says what happened.
+- `DeleteReturning(rows, conds...)` — deletes the rows the conditions match,
+  fills `rows`, a pointer to an empty slice, with them and returns how many
+  there were. Pass the slice empty: gorm adds the keys of rows it holds to the
+  conditions. It is one statement, so only one of concurrent calls gets a given row.
+  With no condition it is refused, as `Delete` is.
 - `Transaction(fn)` — use fn's tx-bound Service for every call inside; nested
   calls become savepoints (mongo forbids nesting — asymmetry is documented).
 
 ## Tests
 
-Integration tests self-skip unless Postgres runs on :5434 (the skip message
-contains the docker run command; dedicated `simplegoapp_test` database).
+Integration tests skip when nothing listens on :5434 (the skip message
+contains the docker run command) and fail there under `REQUIRE_POSTGRES=1`,
+which CI sets, so a green `verify` skipped none of them. This package's own use
+the `simplegoapp_test` database, through `newTestService`.
+
+A package outside `pkg/postgres` uses `postgrestest`, which is for tests only:
+
+- `postgrestest.New(t, log)` returns a Service on a database of its own,
+  dropped when the test ends. It is empty: migrate your models first.
+- `postgrestest.Hook(svc)` wraps a Service to fail, stall or count its calls. A
+  method added to `Service` needs its hook in `Hooked`; `TestHooked` fails
+  without one.

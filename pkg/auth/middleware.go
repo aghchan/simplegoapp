@@ -22,10 +22,7 @@ func FromContext(ctx context.Context) (Identity, bool) {
 
 // Middleware leaves exactly PublicPaths() public.
 func (this *service) Middleware() pkghttp.Middleware {
-	public := map[string]bool{}
-	for _, p := range this.publicPaths {
-		public[p] = true
-	}
+	public := this.publicSet()
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -33,24 +30,44 @@ func (this *service) Middleware() pkghttp.Middleware {
 				next.ServeHTTP(w, r)
 				return
 			}
-
-			token, ok := bearerToken(r)
-			if !ok {
-				this.unauthorized(w, r, "authentication required", `Bearer resource_metadata="`+this.metadataURL+`"`)
-				return
-			}
-
-			id, err := this.Verify(r.Context(), token)
-			switch {
-			case errors.Is(err, ErrUnavailable):
-				apierror.Write(w, r, apierror.Unavailable("sign-in service unavailable"))
-			case err != nil:
-				this.unauthorized(w, r, "invalid token", `Bearer error="invalid_token", resource_metadata="`+this.metadataURL+`"`)
-			default:
-				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), identityKey{}, id)))
-			}
+			this.serveBearer(w, r, next)
 		})
 	}
+}
+
+func (this *service) publicSet() map[string]bool {
+	public := map[string]bool{}
+	for _, p := range this.publicPaths {
+		public[p] = true
+	}
+	return public
+}
+
+// serveBearer answers a request whose caller is its bearer token's.
+func (this *service) serveBearer(w http.ResponseWriter, r *http.Request, next http.Handler) {
+	token, ok := bearerToken(r)
+	if !ok {
+		this.authenticationRequired(w, r)
+		return
+	}
+
+	id, err := this.Verify(r.Context(), token)
+	switch {
+	case errors.Is(err, ErrUnavailable):
+		apierror.Write(w, r, apierror.Unavailable("sign-in service unavailable"))
+	case err != nil:
+		this.invalidToken(w, r)
+	default:
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), identityKey{}, id)))
+	}
+}
+
+func (this *service) authenticationRequired(w http.ResponseWriter, r *http.Request) {
+	this.unauthorized(w, r, "authentication required", `Bearer resource_metadata="`+this.metadataURL+`"`)
+}
+
+func (this *service) invalidToken(w http.ResponseWriter, r *http.Request) {
+	this.unauthorized(w, r, "invalid token", `Bearer error="invalid_token", resource_metadata="`+this.metadataURL+`"`)
 }
 
 func (this *service) unauthorized(w http.ResponseWriter, r *http.Request, detail, challenge string) {

@@ -26,7 +26,7 @@ can wire everything automatically.
 │   └── tool/<name>/           # Connector tool sets (app.MCP), one package per set
 ├── domain/<name>/             # Business-logic services (application-specific)
 └── pkg/<name>/                # Infrastructure & integration services (reusable)
-    ├── auth/                  # Sign-in: bearer-token verification
+    ├── auth/                  # Sign-in: bearer tokens and web sessions
     ├── mcp/                   # Connector: serves tool sets as an MCP endpoint
     ├── logger/                # zap-backed structured logger
     ├── http/                  # Controller base type, outbound HTTP helpers, websockets
@@ -48,7 +48,9 @@ can wire everything automatically.
 - `app/tool/` holds connector tool sets, which call domain services as
   controllers do.
 - `main.go` is the single composition root — the only place where the full
-  dependency graph, routes, config shape, and DB models are declared.
+  dependency graph, routes, config shape, and DB models are declared. The
+  exception: a library's gorm model types live in its package; `main.go`
+  registers them.
 
 ---
 
@@ -226,7 +228,9 @@ entry and no memory limit panics at startup with `app.MCP in production
 requires a memory limit: set GOMEMLIMIT=400MiB`. A limit above what the host
 has cannot be seen from inside the process, so the host's size is checked
 where the host is chosen. Before such an app deploys, it measures its own
-tools with `mcptest.RequestHeap` (§5, "Connector tools").
+tools with `mcptest.RequestHeap` (§5, "Connector tools"). With `app.WebApp`
+too, `Heap.Bound()` plus twice the export's bytes (the `app.WebApp: web export
+loaded` line) is at most 400 MiB.
 
 **Listen address**: `main.go` calls `app.ListenAddr("localhost", 8080)`, which
 reads `HOST` and `PORT` (a set, non-empty variable replaces its default; `PORT`
@@ -265,9 +269,11 @@ everything else.
 
 ### Spec-first APIs (the standard for public endpoints)
 
-Public API endpoints are contract-first. Pages are the one exception: a page
-is a server-rendered HTML screen registered with `app.Page`, served without
-a token and outside the contract, that renders its own screens with
+Public API endpoints are contract-first. The exceptions are pages, the
+framework's own routes under `/auth/` and the web app (`app.WebApp`, see
+[pkg/webapp/CLAUDE.md](../pkg/webapp/CLAUDE.md)). A page is a
+server-rendered HTML screen registered with `app.Page`, served without a
+token and outside the contract, that renders its own screens with
 `this.RenderPage` (see [app/page/CLAUDE.md](../app/page/CLAUDE.md)); errors
 from around a page stay problem+json. For an API endpoint, author
 `api/v1/openapi.yml`, run `make api`, and implement the generated
@@ -287,17 +293,26 @@ validate, so controllers enforce the contract's constraints (see the limit
 clamp and sku/quantity checks in the reference); domain services own only
 invariants that must hold for every caller. `make check-api` (run by CI)
 fails if `api/` drifts from the spec. The verb-method convention below
-remains for websockets and out-of-contract endpoints (`/health` is
+remains for websockets and out-of-contract endpoints (`/health`, the
+framework's own routes under `/auth/` and the web app (`app.WebApp`) are
 framework-registered). See `app/controller/orders/` for the reference
 implementation.
 
 ### Sign-in (pkg/auth)
 
-Register `auth.NewService` in the service slice in main.go and every route
-except `/health`, the protected-resource metadata paths, the pages
-(`app.Page`) and the web sign-in callback `/auth/web/callback` then needs a
-bearer token. Without it, the app logs `auth: not registered, every route is
-public` and nothing changes.
+Register `auth.NewService` in the service slice in main.go. Two rules then
+hold:
+
+- Public are `/health`, the protected-resource metadata paths, the pages
+  (`app.Page`), the web sign-in callback `/auth/web/callback` and, with
+  `app.WebApp`, `GET /auth/web/start` and `GET`/`HEAD` on a path no route
+  serves outside `app.ReservedPaths`.
+- Every other route needs a caller: it accepts a connector's bearer token and,
+  with `app.WebApp`, a session cookie. The connector's own path accepts the
+  token only.
+
+Without it, the app logs `auth: not registered, every route is public` and
+nothing changes.
 
 Four config keys, none a secret, so they are committed in `config.yml` and
 set in `local.yml`: `auth_provider` (`workos`), `auth_issuer`,
@@ -550,7 +565,8 @@ integrating a third-party HTTP API:
 ### Postgres (primary store)
 
 - Models are plain structs with `gorm:` tags, declared in `main.go` and passed
-  to `NewApp`:
+  to `NewApp` (the exception: a library's gorm model types live in its
+  package; `main.go` registers them, as `&auth.Session{}` for `app.WebApp`):
 
   ```go
   type SampleModel struct {

@@ -142,7 +142,7 @@ func newConnectorLog(t testing.TB, log logger.Logger, tools ...Tool) *connector 
 	iss := authtest.NewIssuer(t)
 	inner := NewHandler(log, Info{Name: "test", Version: "1.0.0"}, tools).(*handler)
 	return &connector{
-		h:     auth.NewService(iss.Config(testResource), logger.NewService()).Middleware()(inner),
+		h:     auth.NewService(iss.Config(testResource), logger.NewService(), nil).Middleware()(inner),
 		inner: inner,
 		iss:   iss,
 	}

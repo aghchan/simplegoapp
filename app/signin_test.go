@@ -207,7 +207,7 @@ func TestA11PublicPaths(t *testing.T) {
 func TestA11PublicPathsCopy(t *testing.T) {
 	resource := "https://a.example/v1/mcp"
 	iss := authtest.NewIssuer(t)
-	svc := auth.NewService(iss.Config(resource), logger.NewService())
+	svc := auth.NewService(iss.Config(resource), logger.NewService(), nil)
 
 	p := svc.PublicPaths()
 	p[0] = "/x"
