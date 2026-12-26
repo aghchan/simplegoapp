@@ -2,9 +2,13 @@ package app
 
 import (
 	"context"
+	"math"
 	"net/http"
+	"os"
 	"reflect"
+	"runtime/debug"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/aghchan/simplegoapp/pkg/auth"
@@ -42,6 +46,11 @@ type App struct {
 	logged   []loggedRoute
 	isPublic func(*http.Request) bool
 	budget   time.Duration
+	limits   pkghttp.Limits
+	// address is made once, so every Handler() counts in the same places.
+	address *pkghttp.Limiter
+	// absent lets one line an App say that callers have no address of their own.
+	absent sync.Once
 }
 
 // creates instance of app with singletons of services and initializes router
@@ -61,6 +70,16 @@ func NewApp(
 	configs := make(map[string]interface{})
 	if len(config) > 0 {
 		configs = loadConfig(config[0])
+	}
+	limits := pkghttp.NewLimits(configs)
+	if os.Getenv("ENV") == "PRODUCTION" {
+		if limits.ClientIPHeader == "" {
+			log.Warn("limits: no client address header, callers behind a proxy share one allowance")
+		}
+		// mountConnector stops an app with a connector instead
+		if entry == nil && debug.SetMemoryLimit(-1) == math.MaxInt64 {
+			log.Warn("limits: no memory limit, set GOMEMLIMIT")
+		}
 	}
 
 	builtins := map[reflect.Type]reflect.Value{
@@ -104,6 +123,8 @@ func NewApp(
 		logged:      logged,
 		isPublic:    isPublic,
 		budget:      budget,
+		limits:      limits,
+		address:     addressLimiter(limits, nil),
 	}
 
 	app.runMigrations(models)
@@ -120,6 +141,10 @@ func (this *App) runMigrations(models []interface{}) {
 // service's middleware when one is registered, else the SetAuthMiddleware hook.
 // With a connector, the timeout slot lets the connector's requests past
 // TimeoutMW, since pkg/mcp cuts them itself.
+//
+// The address limit is ahead of the auth slot, so a refused request costs no
+// token check, and outside the timeout slot, so a request holds its place while
+// its answer is written.
 //
 // An app with a page or the sign-in callback gets four wrappers more, and
 // any other app none: logPathMW outside the whole chain, so every layer,
@@ -149,6 +174,8 @@ func (this *App) Handler() http.Handler {
 		pkghttp.RequestLogger(this.logger),
 		pkghttp.Recover(this.logger),
 		pkghttp.CORS,
+		pkghttp.CallerAddress(this.limits.ClientIPHeader, this.notCounted, this.addressAbsent),
+		this.address.Middleware,
 		timeout,
 		authMW,
 	)
@@ -156,6 +183,36 @@ func (this *App) Handler() http.Handler {
 		chain = logPathMW(this.logged)(chain)
 	}
 	return chain
+}
+
+// addressLimiter counts requests by the key CallerAddress stored. A request
+// that light reports spends from its address's rate and takes no place.
+func addressLimiter(limits pkghttp.Limits, light func(*http.Request) bool) *pkghttp.Limiter {
+	key := func(r *http.Request) string {
+		key, _ := pkghttp.CallerKey(r.Context())
+		return key
+	}
+	return pkghttp.NewLimiter(limits.InFlight, limits.AddressInFlight, limits.AddressRate, limits.AddressBurst, key, light)
+}
+
+// notCounted reports the requests no address answers for: GET /health exactly,
+// which the host sends and a full server must still answer, and the
+// connector's, whose callers share the addresses of Claude's servers and which
+// has places of its own.
+func (this *App) notCounted(r *http.Request) bool {
+	return r.Method == http.MethodGet && r.URL.Path == "/health" ||
+		this.isConnector != nil && this.isConnector(r)
+}
+
+// addressAbsent logs the first counted request the named header gave no
+// address, with the header's name and never its value.
+func (this *App) addressAbsent() {
+	this.absent.Do(func() {
+		this.logger.Warn(
+			"limits: client address header missing or not an address, callers share one allowance",
+			"header", this.limits.ClientIPHeader,
+		)
+	})
 }
 
 // skipConnector sends a request for which isConnector is true straight to

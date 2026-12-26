@@ -7,7 +7,9 @@ Startup: main.go gets host and port from `app.ListenAddr` (reads `HOST` and
 
 1. `takeMCP` takes the `app.MCP` entry, if any, out of the routes slice, and
    `takePages` the `app.Page` entries and the `app.WebSignIn` entry, raising
-   the mistakes the slice alone shows.
+   the mistakes the slice alone shows. The config is loaded and
+   `pkghttp.NewLimits` reads its `limit_*` keys before any constructor runs,
+   so a bad limit stops startup first.
 2. resolver.go topo-sorts (Kahn) and calls each constructor once.
 3. `newRouter` injects singletons into controller fields by type and mounts
    the app's routes, then `/health`.
@@ -21,7 +23,8 @@ Startup: main.go gets host and port from `app.ListenAddr` (reads `HOST` and
 6. `App` keeps `mount`'s result as `inner` (the router, or, with
    `auth.NewService` registered, the public-path dispatch that answers
    `/health` and the metadata paths itself), `connectorMatch`'s
-   `isConnector`, `logged`, `isPublic` and `budget`, then runs migrations.
+   `isConnector`, `logged`, `isPublic`, `budget`, `limits` and the one
+   `address` limiter, which every `Handler()` shares, then runs migrations.
 
 `Handler()` wraps `inner` in the middleware chain, plus the four page
 wrappers when `isPublic` is set, and `Run()` serves it.
@@ -146,6 +149,16 @@ and a route that wins the match before a page is never public.
   the connector path under a condition included, keeps `TimeoutMW`. Under
   `TimeoutMW` a connector answer would leave its place once buffered, so a
   client that does not read would hold memory outside the places.
+  Between `CORS` and the timeout slot, in every app, are
+  `pkghttp.CallerAddress` and then the address limiter's `Middleware`: ahead
+  of sign-in, so a refused request costs no token check and no lookup, and
+  outside the timeout slot, so a request keeps its place while its answer is
+  written and after its `504` until its handler returns. The limiter's `light`
+  is nil: the build that adds `app.WebApp` passes it a function that is true
+  for a web app request (`isWebApp`), so that a file spends from its address's
+  rate and takes no place, and adds the test: 100 files at once from one
+  address, and two people behind one address with 50 each, meet no `429`, and
+  a file larger than `limit_response_bytes` is served whole.
 - With a page or the callback (`App.isPublic != nil`), `Handler()` adds four
   wrappers, and with neither it adds none, so the chain is the one above:
   - `publicTimeout(this.isPublic, this.budget, timeout)` wraps the whole
@@ -183,6 +196,35 @@ and a route that wins the match before a page is never public.
   - `uncleanNotFound` wraps `App.inner` and answers an unclean path with
     `notFound` (the rule above). It reads only `r.URL.Path`.
 
+## The address limit (app.go)
+
+One address holds at most `limit_address_in_flight` of the app's
+`limit_in_flight` places and spends `limit_address_rate`, with
+`limit_address_burst` at once. Over its own share it gets the `429`, and with
+every place held anyone gets the `503`, whatever the request's body or token.
+pkg/http/CLAUDE.md has the keys, the address rule and the rule for a place.
+
+- Not counted (`notCounted`): `GET /health` exactly, another method or a longer
+  path being counted; and a request the router hands the connector
+  (`isConnector`), whose callers share the addresses of Claude's servers and
+  which has its own places in `pkg/mcp`. `CORS` answers a preflight before the
+  limit. Everything else is counted: API routes, pages, the callback, websockets
+  and paths no route serves.
+- A websocket holds its place until its handler returns, so an app with sockets
+  sets `limit_in_flight` to the sockets it expects open plus its ordinary
+  requests. An app whose handler hands the socket on and returns counts it
+  itself.
+- Three Warn lines, none with an address or a header's value:
+  - `limits: no client address header, callers behind a proxy share one
+    allowance`, at startup with `ENV=PRODUCTION` and no
+    `limit_client_ip_header`.
+  - `limits: no memory limit, set GOMEMLIMIT`, at startup with
+    `ENV=PRODUCTION`, no `app.MCP` entry and no memory limit. With an entry the
+    connector's panic says it instead.
+  - `limits: client address header missing or not an address, callers share one
+    allowance`, with `header`, the header's name, once an `App`, on the first
+    counted request whose named header gave no address.
+
 ## Tests
 
 End-to-end tests use `NewApp` with a fake `postgres.Service` and a `local.yml`
@@ -197,3 +239,7 @@ token and returns each answer with the log lines its request wrote. A test
 that replaces `timeoutBudget` sets it before `NewApp` and restores it in
 `t.Cleanup`. `TestD6MemoryLimit` sets
 the process's memory limit and restores it; no test here uses `t.Parallel`.
+Limit tests (limits_test.go) build with `newLimitsApp`, whose config declares
+every `limit_*` key, and hold requests with `holdRoutes`. A test that needs
+several addresses takes them from `apartAddresses`: two fixed ones share one of
+the limiter's buckets in 1 run of 4,096.
