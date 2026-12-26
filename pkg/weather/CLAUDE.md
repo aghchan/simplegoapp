@@ -67,11 +67,26 @@ keys are also the test seam.
 
 ## Tests
 
-Tests run against a local fake through the three URL keys, on a fixed clock.
-`testdata/README.md` has the rules for its files. `TestF9Live` is the only
-test that calls Open-Meteo, and it skips unless `WEATHER_LIVE=1`; run it before
-each release of this package. Adding `WEATHER_RECORD=1` rewrites
-`testdata/recorded/`, which nothing else may write.
+Tests run against a local `httptest` fake through the three URL keys.
+`testdata/README.md` has the rules for its files. `service` has two unexported
+seams, which a test sets after `NewService`:
+
+- **`now`** is the clock that "today (UTC)" comes from. The fake's service
+  reads `testNow`, 2026-11-27 12:00 UTC, which the dates in `testdata/` are
+  built around.
+- **`fetch`** is `GetBytes` in production. Replace or wrap it only for what an
+  HTTP fake cannot put in order: `GetBytes`'s own timeout while the caller's
+  context is alive, a caller's cancel between a failure and the return, and a
+  count of fetch calls. Every other test goes through the fake.
+
+`TestF9Live` is the only test that calls Open-Meteo, and it skips unless
+`WEATHER_LIVE=1`. Run it before a PR that changes this package and before each
+release of it, and paste its output in the PR description:
+
+    WEATHER_LIVE=1 go test ./pkg/weather -run '^TestF9Live$' -count=1 -v
+
+Adding `WEATHER_RECORD=1` rewrites `testdata/recorded/`, which nothing else may
+write.
 
 ## Switching it off
 
