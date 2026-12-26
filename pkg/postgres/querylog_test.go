@@ -500,15 +500,21 @@ func TestBuiltButRefusedLogsOnce(t *testing.T) {
 		name string
 		call func(svc service) error
 		sql  string
+		// the text names no cause, so the cause must stay behind errors.Is
+		cause error
 	}{
-		{"Delete with no condition", func(svc service) error { return svc.Delete(&trip{}) }, `DELETE FROM "trips"`},
-		{"Insert of an empty slice", func(svc service) error { return svc.Insert(&[]trip{}) }, `INSERT INTO "trips"`},
+		{"Delete with no condition", func(svc service) error { return svc.Delete(&trip{}) }, `DELETE FROM "trips"`, gorm.ErrMissingWhereClause},
+		{"Insert of an empty slice", func(svc service) error { return svc.Insert(&[]trip{}) }, `INSERT INTO "trips"`, gorm.ErrEmptySlice},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			rec := &recordingLogger{}
 			pool := &beginningPool{tx: &committingPool{}}
-			assertCallError(t, c.call(poolService(t, rec, pool)), "postgres: *errors.errorString")
+			err := c.call(poolService(t, rec, pool))
+			assertCallError(t, err, "postgres: *errors.errorString")
+			if !errors.Is(err, c.cause) {
+				t.Errorf("errors.Is(err, %v) = false, want the cause kept", c.cause)
+			}
 			if len(rec.calls) != 1 || rec.calls[0].msg != "postgres query failed" || !strings.Contains(fmt.Sprint(rec.calls[0].kv...), c.sql) {
 				t.Errorf("calls = %+v, want one failed line with %q", rec.calls, c.sql)
 			}

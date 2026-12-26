@@ -118,7 +118,9 @@ stdout.
   zero-value fields. Upsert bumps `updated_at` in the database without
   refreshing the passed struct — re-read if you return it to a client.
 - `Delete(model, conds...)` — gorm refuses an unscoped delete, so pass a
-  condition.
+  condition. Without one the error reads `postgres: *errors.errorString`:
+  gorm's refusal carries no code to show. The failed line's SQL, a `DELETE`
+  with no `WHERE`, says what happened.
 - `Transaction(fn)` — use fn's tx-bound Service for every call inside; nested
   calls become savepoints (mongo forbids nesting — asymmetry is documented).
 
