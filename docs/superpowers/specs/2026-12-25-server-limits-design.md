@@ -50,7 +50,7 @@ The middleware chain (app/app.go:146-154) becomes, outermost first, with the new
 - Fails: over the size, net/http itself answers a plain-text `431` and closes. It cannot be problem+json: no handler has run. Late or idle, the connection closes with no answer. None is logged by the framework. A client may retry with smaller headers.
 - Bounds: net/http allows 4,096 bytes above the setting (server.go:931-942), so 20,480 at the default.
 - Applies: every connection of every app that calls `Run`. A test that calls `Handler()` meets none of it.
-- Tests: H1, H2, P1.
+- Tests: H1, H2, H3, P1.
 - Sources: app/app.go:253-267; the `431` text is at server.go:2049-2050. The probe's 21,000-byte header got the `431` and its 20,300-byte one did not.
 
 **Connection limit** (in pkg/http/limits.go, new; used by `Run`)
@@ -60,18 +60,18 @@ The middleware chain (app/app.go:146-154) becomes, outermost first, with the new
 - Fails: at the cap a new connection waits in the kernel's accept queue, with no answer, until one closes. Nothing is logged. A failed buffer call is ignored: the connection works with the kernel's own sizes.
 - Bounds: Linux doubles the size it is given: `getsockopt` in the probe read 131,072 bytes each way. The probe's 200 clients that never read a 786,516-byte answer held 53,338 pages of 4 KiB (208 MiB) of socket memory before and 6,484 (25 MiB) after.
 - Applies: every connection.
-- Tests: N1, N2, F1.
+- Tests: N1, N2, N4, F1.
 - Sources: `golang.org/x/net` v0.57.0 is in the build (go.mod:129). The connector design measured the same kernel growth, about 0.77 MiB a connection (:1780-1792).
 
 **Body grace** (in pkg/http/limits.go, new)
 - Is: `func BodyGrace(next http.Handler) http.Handler`.
 - Inputs: None, because the 500 ms is a constant.
 - Does: when a request that declared a body, or sent one in chunks, returns from `next`, sets the connection's read deadline to 500 ms from then with `http.NewResponseController`. net/http sets a new deadline for the next request on the connection.
-- Fails: a client still sending gets the answer already written and then a closed connection. An error from `SetReadDeadline`, as on a hijacked connection or in a test recorder, is ignored.
+- Fails: a client still sending gets the answer already written and then a closed connection. An error from `SetReadDeadline`, as from a writer with no connection under it, is ignored. On a hijacked connection the call succeeds, so a websocket whose handshake declared a body reads nothing more after 500 ms once its handler returns; a handshake with no body, the ordinary one, is not touched. The probe showed both.
 - Bounds: without it, net/http waits for up to 256 KiB of unread body (server.go:1139-1148, :1453-1454) until the 15 s read timeout, so a refused or signed-out caller sending one byte holds a connection for 15 s; at the default address rate that is 20 × 15 = 300 connections, over the cap. The probe measured 15.0 s for a `429` without it, and with it 0.50 s for a `429`, a `GET /health` and a preflight.
 - Applies: every request, exempt ones included. It is outside every layer that wraps the writer, since the framework's `statusWriter` does not unwrap (pkg/http/middleware.go:105-124).
-- Tests: N3.
-- Sources: as cited above.
+- Tests: N3, N5.
+- Sources: as cited above; `SetReadDeadline` does not check for a hijack (server.go:499-501).
 
 **Limiter** (in pkg/http/limits.go, new)
 - Is: `func NewLimiter(total, each, rate, burst int, key func(*http.Request) string) *Limiter` with `func (this *Limiter) Middleware(next http.Handler) http.Handler`. It holds one mutex, a count of places, and 4,096 buckets, each with a count of places, a token balance and the time it was last filled.
@@ -81,7 +81,7 @@ The middleware chain (app/app.go:146-154) becomes, outermost first, with the new
 - Bounds: 4,096 × 40 bytes = 160 KiB, whatever the number of callers. Two keys share a bucket with a chance of 1 in 4,096, and the seed keeps an attacker from choosing whose.
 - Applies: the two uses below. `Buffered` without a place in the context, as in `pkg/mcp`, behaves as today.
 - Tests: A1, A2, A3, A4, A6.
-- Sources: the two-hold place is the connector's own (pkg/mcp/limits.go:104-129). `Buffered`'s goroutine outlives its answer (pkg/http/middleware.go:187-189, :270-276).
+- Sources: the two-hold place is the connector's own (`takeReader`, pkg/mcp/limits.go:52-77). `Buffered`'s goroutine outlives its answer (pkg/http/middleware.go:187-189, :270-276).
 
 **Address limit** (in app/app.go, `NewApp` and `Handler`, changed)
 - Is: one `Limiter` per app with `limit_in_flight`, `limit_address_in_flight`, `limit_address_rate` and `limit_address_burst`, keyed on `pkghttp.AddressKey(header string) func(*http.Request) string`.
@@ -90,7 +90,7 @@ The middleware chain (app/app.go:146-154) becomes, outermost first, with the new
 - Fails: **Limiter**, Fails. With `ENV=PRODUCTION` and no header named, `NewApp` logs one Warn, `limits: no client address header, callers behind a proxy share one allowance`.
 - Bounds: the config table's.
 - Applies: every request that reaches the timeout slot: API, pages, the callback, websockets for as long as they are open, and paths no route serves. Not `GET /health`, whose failure makes the host restart the app ("Infrastructure and dependencies", Host). Not a request the router hands the connector (`isConnector`, app/app.go:136-138), whose callers share the addresses of Claude's servers and which has its own 40 places; the trips design counts it apart too (its "Fit with existing features", Server limits, 2). Not a preflight, which `CORS` answers first (pkg/http/middleware.go:330-335). Once the app-sessions design merges, its routes and web app files are covered with no change here: they skip the timeout slot's buffer, not this layer.
-- Tests: A1, A3, A5, A6, A7.
+- Tests: A1, A3, A5, A6, A7, A8.
 - Sources: as cited above.
 
 **Subject limit** (in app/app.go, `NewApp` and `Handler`, changed)
@@ -126,12 +126,12 @@ The middleware chain (app/app.go:146-154) becomes, outermost first, with the new
 **Clean stop** (in app/app.go, `Run`, changed)
 - Is: `Run()` keeps its signature and handles `SIGTERM` and `SIGINT`.
 - Inputs: the signal; `limit_shutdown_seconds`.
-- Does: (1) logs Info `stopping server`; (2) calls `Server.Shutdown`, which stops accepting, closes idle connections and waits for requests in flight; (3) returns, so `main` returns and the process exits 0. A second signal ends the process at once.
+- Does: (1) stops catching signals, so a second one ends the process at once, and logs Info `stopping server`; (2) calls `Server.Shutdown`, which stops accepting, closes idle connections and waits for requests in flight; (3) returns, so `main` returns and the process exits 0.
 - Fails: past the time allowed, logs Warn `requests cut at shutdown` and returns; those callers see the connection drop. When the listener cannot open or serving fails, logs Fatal `server stopped` with the error, which exits 1; today the error is dropped (app/app.go:266) and the process exits 0.
 - Bounds: "Infrastructure and dependencies", Config keys, the row's working.
 - Applies: requests and nothing else. A websocket, a handler still running after its `504`, and a goroutine an app started end with the process, with no notice. So background work must keep its state in the database and be resumable; the host may restart the app at any time anyway (https://render.com/docs/free, search summary of 2026-12-25), which no stop hook would cover.
-- Tests: D1, D2, D3, D4.
-- Sources: app/app.go:253-267; `Fatal` exits (pkg/logger/CLAUDE.md, Contracts).
+- Tests: D1, D2, D3, D4, D5.
+- Sources: app/app.go:253-267; `Fatal` exits (pkg/logger/CLAUDE.md:14-15). A Go program that does not catch `SIGTERM` or `SIGINT` exits on it (https://raw.githubusercontent.com/golang/go/go1.25.0/src/os/signal/doc.go, :38-39, read 2026-12-26).
 
 What an existing app sees when it takes this version:
 
@@ -152,7 +152,7 @@ Duplication: `pkg/mcp/limits.go` and `pkg/auth/weblimit.go` also count callers. 
 | Header size and time; open connections; kernel send buffers (the connector design, :190-203) | **Server settings**, **Connection limit**. |
 | `TimeoutMW`'s buffer (same) | **Size limits**, and the address limit's place is held while the answer is written. |
 | `TimeoutMW`'s websocket bypass (same; :2486-2494) | Kept, now under both limiters and the body limit. Narrowing it to a real handshake is declined: any client can send those headers. |
-| A log write that cannot block (:205-223) | Declined. No caller can block stderr, and the connection limit now bounds the requests that wait on it to 256, 70.3 MiB at worst (F1's measurement). The app still stalls until the host reads its log. |
+| A log write that cannot block (:205-223) | Declined. No caller can block stderr, and the connection limit now bounds the requests that wait on it to 256, whose memory is F1's figure. The app still stalls until the host reads its log. |
 | A mark when zap drops lines; a test of zap's sampler (same; :5095-5132) | Declined. It protects no resource; the cost is that a flood hides some `request` lines with no trace. |
 | The length of a `request` line (same) | Bounded by the header limit: a path of at most 20 KiB, about 40 KiB once escaped, where it was about 2 MB (:2107-2114). |
 | The log volume against the host's price (same) | The hosting design's. Its input: at 200 requests a second zap writes 101 `request` lines (:2084-2088), so at most about 4 MB a second. |
@@ -164,7 +164,7 @@ Duplication: `pkg/mcp/limits.go` and `pkg/auth/weblimit.go` also count callers. 
 
 ## API contract
 
-None in `api/v1/openapi.yml`: these answers come from the framework around every route, as its `504` and `401` do, and the file lists neither. Each is RFC 9457 problem+json through `apierror`:
+None in `api/v1/openapi.yml`: these answers come from the framework around every route, as its `504` (pkg/http/middleware.go:275) and `401` (pkg/auth/middleware.go:56-59) do, and the file lists neither: its only error answers are a `400` and a `404` (api/v1/openapi.yml:37, :52). Each is RFC 9457 problem+json through `apierror`:
 
 | When | Status | `code` | `detail` | Header |
 |---|---|---|---|---|
@@ -173,7 +173,17 @@ None in `api/v1/openapi.yml`: these answers come from the framework around every
 | The body is over the limit | 413 | `payload_too_large` | `request body too large` | none |
 | The answer is over the limit | 500 | `internal` | `internal server error` | none |
 
-`429` needs one new constructor, `func TooMany(detail string) *Error` in pkg/http/apierror; the others exist (pkg/http/apierror/apierror.go:33-39). None is built from what the caller sent. A `429` or `503` means the handler did not run, so any method may be retried.
+The constructors of the last three exist (pkg/http/apierror/apierror.go:33-39). No `detail` is built from what the caller sent. A `429` or `503` means the handler did not run, so any method may be retried.
+
+**TooMany** (in pkg/http/apierror/apierror.go, new)
+- Is: `func TooMany(detail string) *Error`.
+- Inputs: `detail`, the text the client sees. It is not checked, as in the other constructors.
+- Does: returns an `Error` with the status and `code` of the table's first row.
+- Fails: None, because it only fills a struct.
+- Bounds: None, because its one input is a fixed text in the framework.
+- Applies: **Limiter** uses it for a rate or place refusal and sets `Retry-After` itself. A controller may pass one to `Problem`.
+- Tests: A1.
+- Sources: the shape of its neighbours, pkg/http/apierror/apierror.go:19-42; `Write` renders it (:57-78).
 
 ## Data model and migrations
 
@@ -190,30 +200,34 @@ None: every count is in memory, and a restart clears it.
 | Holder | Live MiB | Working |
 |---|---|---|
 | The process | 12.8 | the connector design's baseline (:1731, :1771-1772) |
-| Connections | 70.3 | F1's shape in the probe: 256 connections each holding 20,401 bytes of short header lines |
+| Connections | 71.3 | F1's figure |
 | Requests in flight | 51.0 | 48 × (1 MiB answer + 64 KiB body) |
 | The connector's 40 places | 152.8 | the connector design, for the framework's test shapes (:144-146, :1726-1727) |
-| Sum | 286.9 | leaves 113.1 for the app: its web export, and what 48 handlers hold |
+| Sum | 287.9 | leaves 112.1 for the app: its web export, and what 48 handlers hold |
 
 Outside Go's count, the kernel holds at most 256 × 2 × 128 KiB = 64 MiB, so 464 of the host's 512 MiB. Live bytes near 400 MiB make the collector work harder; they do not end the process. An app whose handlers hold more lowers `limit_in_flight`: the trips design works its own figure from its own reads ("Scaling", What breaks first).
 
 A decoded body is larger than its bytes. 65,536 bytes of `[{},{},…]` decoded into structs of eight strings held 3.2 MiB and allocated 14.7 MiB in the probe, which is why the body default is 64 KiB: one person's 8 places then hold 26 MiB, and at the connector's 256 KiB they would hold four times that.
 
-**Database connections.** A request uses one at a time, so an instance opens at most 48 + the connector's 32 running calls = 80, under Postgres's stock 100 (the trips design's probe R1).
+**Database connections.** Each `postgres.Service` call is one gorm call on the shared pool, and a `Transaction` runs its callback on one connection (pkg/postgres/service.go:46-101). So a handler that makes its calls one after another, and inside a `Transaction` uses only the `tx` it is given, uses one connection at a time. For such handlers an instance opens at most 48 + the connector's 32 running calls (pkg/mcp/limits.go:9) = 80, under Postgres's stock 100 (the trips design's probe R1). Nothing enforces that shape: an app whose handlers run calls in parallel lowers `limit_in_flight`.
 
 **What breaks first.**
 
 - The CPU. A refusal at about 0.11 ms means some 900 refused requests a second use all of 0.1 CPU. Nothing inside the process prevents that; the host's network does or does not.
-- Places, from several addresses. Three addresses at 16 places each fill the 48, and others get `503` until those requests end, at 10 s when handlers heed the cut. An attacker with many addresses is the first non-goal.
+- Places, from several addresses. Three addresses at 16 places each fill the 48, and others get `503` until those requests end, at 10 s (app/app.go:28) when handlers heed the cut. An attacker with many addresses is the first non-goal.
 - Places, when handlers hang. A handler waiting on a database that never answers keeps its place, by goal 3. See "Failure and rollback".
 
 ## Infrastructure and dependencies
 
-**Config keys.** `func NewLimits(config map[string]interface{}) Limits` in pkg/http reads them once, in `NewApp`, before any service is built. An app that wants another value declares the field in its config struct like any other key, with an `env:` tag if the host sets it. None is a secret.
-
-- Inputs: absent or `""` gives the default. The header key is text; every other is a whole number, as a YAML integer or as text, since an `env:` field must be a string (app/config.go:42-45).
-- Fails: anything else, or a number outside the range, panics at startup with `<key> must be a whole number from <min> to <max>`. `limit_address_in_flight` not below `limit_in_flight` panics with `limit_address_in_flight must be below limit_in_flight`, so one address can never hold every place.
-- Applies: every app. Tests: C1, and the tests of the element that uses the key.
+**Config keys** (`NewLimits` and `Limits`, in pkg/http/limits.go, new)
+- Is: `func NewLimits(config map[string]interface{}) Limits`. `Limits` is a struct with one field for each key in the table: a string for the header, an `int` in the key's own unit for every other.
+- Inputs: the app's config map. A key that is absent or `""` gives the default. The header key is text; every other is a whole number, as a YAML integer or as text, since an `env:` field must be a string (app/config.go:42-45). An app that wants another value declares the field in its config struct like any other key, with an `env:` tag if the host sets it. None is a secret.
+- Does: (1) reads each key, or takes its default; (2) checks each number against its range; (3) checks that `limit_address_in_flight` is below `limit_in_flight`, so one address can never hold every place; (4) returns the `Limits`. `NewApp` calls it once, before any service is built, and every element above takes its figures from the result.
+- Fails: a value that is not a whole number in its range panics at startup with `<key> must be a whole number from <min> to <max>`; step 3 panics with `limit_address_in_flight must be below limit_in_flight`. Neither is retried: the app does not start.
+- Bounds: the table's ranges, whose ends are explained under it.
+- Applies: every app, with or without a config struct.
+- Tests: C1, P1, and the tests of the element that uses the key.
+- Sources: the map holds each field under its `config:` tag (app/config.go:31-58), and is empty for an app with no config struct (app/app.go:61-64).
 
 | Key | Default | Range | Working |
 |---|---|---|---|
@@ -224,7 +238,7 @@ A decoded body is larger than its bytes. 65,536 bytes of `[{},{},…]` decoded i
 | `limit_idle_seconds` | 120 | 1 to 3,600 | Must outlast the proxy's own idle time, or the proxy reuses a connection the app has closed and the caller sees `502`. People on the host's forum say it recommends 120 s (https://community.render.com/t/some-percentage-of-requests-are-returning-502/281, search summary). Today it is 15, the read timeout (server.go:3636-3641). |
 | `limit_body_bytes` | 65,536 | 1 to 67,108,864 | The page form's cap (app/router.go:527), and "Scaling", Memory. thetraveler's largest body is under 3 KB (the trips design, "Every `/v1` operation"). |
 | `limit_response_bytes` | 1,048,576 | 1 to 67,108,864 | A rendered page's cap (pkg/http/page.go:15). |
-| `limit_in_flight` | 48 | 2 to 65,536 | "Scaling", Database connections: 48 + 32 = 80 of 100, leaving 20 for a migration and a console. If a deploy overlaps two instances, or the plan allows fewer connections, the hosting design lowers it. |
+| `limit_in_flight` | 48 | 2 to 65,536 | What "Scaling", Database connections, leaves once 20 connections are kept for a migration and a console. If a deploy overlaps two instances, or the plan allows fewer connections, the hosting design lowers it. |
 | `limit_address_in_flight` | 16 | 1 to 65,535 | A third of 48, so one machine with both an IPv4 and an IPv6 address leaves a third; and half of the app-sessions design's 32 lookups. |
 | `limit_address_rate` | 20 a second | 1 to 1,000,000 | Twice thetraveler's 10 people behind one address. |
 | `limit_address_burst` | 100 | 1 to 1,000,000 | A first page load of up to 100 files at once in number; 5 s of the rate. |
@@ -233,7 +247,22 @@ A decoded body is larger than its bytes. 65,536 bytes of `[{},{},…]` decoded i
 | `limit_subject_burst` | 40 | 1 to 1,000,000 | 4 s of the rate; a page's reads and a retry. |
 | `limit_shutdown_seconds` | 20 | 1 to 300 | 5 s of headers and the 15 s write timeout, under the host's 30 (Host). |
 
-Fixed, not keys: the 64 KiB socket buffers, the 500 ms body grace, the 4,096 buckets and the 15 exchanges. They follow from the keys or from net/http, and no app has a reason to move them.
+The ranges are chosen here. A low end is the least that still serves a request: 1 for most, 2 for `limit_in_flight` because one address must stay below it, and 1,024 header bytes, room for a request line and a few short headers. A high end only catches a mistyped value; "Scaling" is worked for the defaults, and an app that raises a key works its own sum.
+
+- 65,536 connections or places is 256 times the connection default; 65,535 is one below it, for the rule in step 3.
+- 1,048,576 header bytes is net/http's own default (server.go:931), so a key can restore it and not exceed it.
+- 67,108,864 body or answer bytes is 64 times the answer default, for an app on a larger host.
+- 15 s of headers is the read timeout; 3,600 s idle is one hour, 30 times the default; 300 s of shutdown is ten times the host's 30 (Host).
+- 1,000,000 a second or in a burst is over 100 times the 8,850 refusals a second that 113 µs each ("Scaling", Cost) allows one whole CPU, so it turns that limit off.
+
+Fixed, not keys, since none depends on what an app does:
+
+| Constant | Value | Working |
+|---|---|---|
+| Socket buffer, each way | 64 KiB | The largest power of two that fits. The kernel's 64 MiB in "Scaling", Memory, would be 128 MiB at 128 KiB, and with the 400 MiB that is 528 of the host's 512. |
+| Body grace | 500 ms | At the default address rate it holds 20 × 0.5 = 10 connections, 4% of 256, where **Body grace**, Bounds, has 300 without it. It leaves a body already on its way half a second to arrive, so its sender reads the answer. |
+| Buckets | 4,096 | With 100 addresses at once, ten times the 10 people of "Scaling", Load, one of them shares a bucket with another with a chance of 99 in 4,096, 2.4%. Their memory is in **Limiter**, Bounds. |
+| Exchanges a caller | 15 | **Exchange share**, Bounds. |
 
 **Libraries.** `golang.org/x/net` v0.57.0, for `netutil`, moves from indirect to direct (go.mod:129). No other.
 
@@ -266,7 +295,7 @@ It is relied on for nothing else: not for filtering floods, not for buffering sl
 | Postgres hangs | Its requests get `504` at 10 s, and their handlers keep their places until the connection breaks, since `postgres.Service` takes no context (pkg/postgres/service.go:15-26). Once 48 hang, other routes get `503` `server busy`; `/health` still answers. Without the limit they would pile up until memory ran out. |
 | A handler panics | Its place is given back (A2). |
 | A limit is too tight for an honest app | Set its key on the host and restart; no code. |
-| The clock steps back | None: Go's elapsed time is monotonic. |
+| The clock steps back | None: elapsed time between two `time.Now` readings uses the monotonic clock (https://raw.githubusercontent.com/golang/go/go1.25.0/src/time/time.go, :10-20, read 2026-12-26). |
 | The host kills the process without `SIGTERM`, or it runs out of memory | Requests in flight are lost, as today. |
 | A bad release | Revert the PR, or pin the commit before it. There is no data to undo, and an older version ignores the keys, since the config map takes any key (app/config.go:31-58). |
 
@@ -278,26 +307,31 @@ Committed Go tests, run by CI with `-race`. Tests on a real listener use small l
 - P1: an app with no key gets every default in the table on its server and limiters; the existing suites pass with no edit but `start`'s new argument.
 - H1: headers of 16,000 bytes are served; of 21,000 get `431` and a closed connection.
 - H2: with a 1 s header time, half a header block is closed within 2 s, and a whole request sent beside it is answered.
+- H3: with a 1 s idle time, a second request 500 ms after the first is answered on the same connection, which is then closed between 0.5 s and 2 s after that answer.
 - N1: with 2 connections allowed and both held, a third gets no answer until one closes; a stop while it waits still returns.
 - N2 (Linux): an accepted connection's send and receive buffers are 128 KiB.
 - N3: a `POST` refused `429`, a `GET /health` and a preflight, each with a declared body that never comes, are answered and closed within 2 s; a connection whose body did arrive serves a second request 1 s later.
+- N4: a listener whose `Accept` returns a TCP connection already closed, so that both buffer calls fail: `LimitListener`'s `Accept` returns that connection and no error.
+- N5: a request with a body through `BodyGrace` into a test recorder, whose `SetReadDeadline` fails, gets the handler's answer unchanged; a websocket whose handshake declared no body still reads a message 1 s after its handler returned, and one whose handshake declared a body does not.
 - B1: through `Bind` and `ParseBody`, a body at the limit decodes; one byte more is `413`, declared or chunked; a 200 KiB connector call and a 64 KiB page form still pass.
 - B2: an answer at the limit arrives whole with its headers; one byte more is the `500`, none of the handler's headers, and one `response too large` line.
 - B3: a websocket message at the limit is read; one byte more closes the socket.
-- A1: with 2 places an address, two blocked requests and a third: `429`, `Retry-After: 1`; another address is served.
+- A1: with 2 places an address, two blocked requests and a third: the `429` problem of "API contract", with its `code`, `detail` and `Retry-After: 1`; another address is served.
 - A2: a request cut at the budget, one whose client hung up, and one whose handler panicked: the first two count until the handler returns and not after; the third is given back at once.
 - A3: with every place held, another address gets `503` `server busy`; `GET /health` and a connector call are served.
 - A4: burst 3, rate 1: the fourth call at the same instant is refused, refusals spend nothing, and one call is admitted 1 s later.
 - A5: the key, as a table: header unnamed and sent; named and absent; a forged value before the real one, in one line and in two; text that is no address; two addresses in one /64 and in two; an IPv4-mapped address.
 - A6: a refused request reaches neither the auth layer nor the handler.
 - A7: a page, the web callback, a websocket and an unknown path each count against their address.
+- A8: `NewApp` with `ENV=PRODUCTION` and no header named writes the Warn line once; with a header named, or outside production, not at all.
 - S1: one subject from two addresses is refused at its limit while another subject is served; its connector calls do not count; an app without sign-in has no subject limit.
 - E1: one caller's 16th exchange in 60 s is refused and another caller's is not; the 61st of all callers still is.
 - D1: a request in flight when the stop begins is answered, a new connection is refused, and `Run` returns.
 - D2: a handler that outlasts a 1 s shutdown limit does not hold `Run` past it, and the Warn line is written.
 - D3: `Run` in the test process, sent `SIGTERM`, returns.
 - D4: `Run` on a port in use logs `server stopped`.
-- F1: with the defaults, 256 connections each hold 20,400 bytes of unfinished header lines; live heap grows by at most 100 MiB (70.3 in the probe), and `/health` answers once they time out.
+- D5: a child process holding a request is sent `SIGTERM` and, once it has logged `stopping server`, a second one: it is gone within 1 s, with the request unanswered and the shutdown time not run out.
+- F1: with the defaults, 256 connections each hold 20,401 bytes of short, unfinished header lines; live heap grows by at most 100 MiB (71.3 in the probe, the higher of two runs; the other gave 70.3), and `/health` answers once they time out.
 
 One live check, before thetraveler's first public deploy, run by the session that makes the deploy and recorded on its deploy issue:
 
@@ -329,10 +363,10 @@ Consumers to bump: thetraveler, whose bump sets its own figures and the header, 
 - At the connection cap the server stops accepting **(designer's call)**. Why: it costs nothing per waiting client and needs no code of ours. Over: closing the longest-idle connection to make room, which helps an app with no proxy in front, though a client that sends headers slowly defeats it too. Accepts: with no proxy, one client can keep others waiting ("Security").
 - The connector's requests are outside the address and subject limits **(designer's call)**. Why: its callers share Claude's addresses, so an address limit would make them one caller, and it already has places per person. Over: counting them, which makes `limit_in_flight` the one figure for the whole server. Accepts: a refused connector call costs a token check, and total places are 48 + 40.
 - One address gets 15 of the 60 sign-in exchanges a minute **(designer's call)**. Why: without it one caller at one request a second stops every sign-in, which the app-sessions design does not accept for a deploy in use ("Security", Anonymous cost). Over: a lower address rate, which would have to be under one request a second. Accepts: four addresses can still do it.
-- A body limit of 64 KiB, below the connector's **(designer's call)**. Why: a decoded body can be 50 times its bytes, and `Bind` has none of the connector's checks on shape (pkg/mcp/handler.go:27-28). Over: 256 KiB everywhere, one figure for the framework. Accepts: an app with larger bodies raises it for all its routes, since there is no limit per route.
+- A body limit of 64 KiB, below the connector's **(designer's call)**. Why: a decoded body is far larger than its bytes ("Scaling", Memory), and `Bind` has none of the connector's checks on shape (pkg/mcp/handler.go:27-28). Over: 256 KiB everywhere, one figure for the framework. Accepts: an app with larger bodies raises it for all its routes, since there is no limit per route.
 - An answer over the limit is a `500` **(designer's call)**. Why: only the app decides how much it returns, so it is the app's fault and must be seen. Over: sending it unbuffered, which lets a timeout meet a half-written body, what the buffer exists to stop (pkg/http/middleware.go:152-153). Accepts: an app with a larger answer finds out from the error line.
 - `Shutdown` with no hook for an app's own goroutines **(designer's call)**. Why: the host can end the process without warning, so work must survive that in any case. Over: a `Stop(ctx)` that services may implement, which saves a job some repeated work. Accepts: a deploy repeats the step a job was in.
-- Pool limits and a call deadline for `pkg/postgres` are declined **(designer's call)**. Why: the in-flight limits already bound the connections a flood can open to 80, and no caller can make Postgres hang; a deadline needs a context through every method of `postgres.Service`, which is that package's design and would hold up this one. Over: setting them here, as the app-sessions design lists under what its deploy waits for. Accepts: `database/sql` still opens and closes connections past its 2 idle ones, and a hung Postgres fills the places until its connections break. The app-sessions design's deploy check L2 asks only for the per-caller limits, which are here; its list needs the coordinator's word that these two do not hold the deploy.
+- Pool limits and a call deadline for `pkg/postgres` are declined **(designer's call)**. Why: the in-flight limits already bound the connections a flood can open ("Scaling", Database connections), and no caller can make Postgres hang; a deadline needs a context through every method of `postgres.Service`, which is that package's design and would hold up this one. Over: setting them here, as the app-sessions design lists under what its deploy waits for. Accepts: `database/sql` still opens and closes connections past its 2 idle ones (https://raw.githubusercontent.com/golang/go/go1.25.0/src/database/sql/sql.go, :960, read 2026-12-26; `pkg/postgres` sets no other figure, pkg/postgres/service.go:123-140), and a hung Postgres fills the places until its connections break. The app-sessions design's deploy check L2 asks only for the per-caller limits, which are here; its list needs the coordinator's word that these two do not hold the deploy.
 
 ## Left to the builder
 
