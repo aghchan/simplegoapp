@@ -98,6 +98,9 @@ these two keys to whatever the template already holds:
 {"email": {{ user.email }}, "email_verified": {{ user.email_verified }}}
 ```
 
+The template must hold no other top-level key that differs from these two only
+in case, such as `Email`: the decoder ignores case, so the last one would win.
+
 Save it once per environment, before the connector is connected. Without it
 every token is refused, named people's too, while web sign-in works; the sign is
 `auth: sign-in refused` with `no email` on a connector call: save it and connect
@@ -221,7 +224,7 @@ page's `GET` calls `BeginWebSignIn(w, r, data)`.
 |---|---|---|---|
 | `auth_client_id` | for web sign-in | absent: off | WorkOS client ID. Not a secret; committed. `WebSignInOn()` reports whether it is set |
 | `auth_api_key` | with `auth_client_id` | none | WorkOS API key, sent as the exchange's `client_secret`. Secret |
-| `auth_web_secret` | with `auth_client_id` | none | at least 32 bytes; seals the flow cookie. Secret |
+| `auth_web_secret` | with `auth_client_id` | none | at least 32 bytes; seals the flow cookie and keys the session cookie's check bytes. Secret |
 | `auth_workos_base_url` | no | `https://api.workos.com` | test seam; empty means the default |
 
 The two secrets come in through `env:` tags, so a variable on the host
@@ -515,8 +518,9 @@ result. There a flow cookie that does not open, and a page's flow left from an
 earlier release (logged as `no result`), are cleared and go to
 `/signin?error=expired`.
 
-`user.email` is kept when it is a string of 1-320 bytes with no U+0000. Anything
-else is kept as `""` and logged, and never ends the sign-in.
+`user.email` is kept when it is a string of 1-320 bytes with no U+0000. With no
+list, anything else is kept as `""` and logged, and does not end the sign-in;
+with one, step 7 has already refused it as `no email`.
 
 ### Shared sign-in
 

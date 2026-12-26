@@ -264,8 +264,9 @@ type exchangeAnswer struct {
 type account struct{ subject, email string }
 
 // exchange trades code for the WorkOS account, which must be one the app
-// serves. It is the one call to WorkOS, and reason is "" on success. It logs the status and a fixed word for the
-// error, never the error's text or the answer.
+// serves. It is the one call to WorkOS, and reason is "" on success. A failed
+// call is logged with the status and a fixed word for the error, never the
+// error's text or the answer; named logs an account that is not on the list.
 //
 // It first takes a slot in the exchange limit, and gives it back when
 // PostBytes returns, on every path, so a SignedIn or Failed that ignores its
@@ -326,9 +327,9 @@ func (this *service) exchange(ctx context.Context, code, verifier string) (who a
 	return account{}, reason
 }
 
-// usableEmail is raw's string when it is 1 to 320 bytes, else "": an unusable
-// email never ends a sign-in. U+0000 is unusable because Postgres refuses it
-// in text.
+// usableEmail is raw's string when it is 1 to 320 bytes, else "", which does
+// not end the sign-in: with a list, named has already refused such an email.
+// U+0000 is unusable because Postgres refuses it in text.
 func (this *service) usableEmail(ctx context.Context, raw json.RawMessage) string {
 	var email string
 	if json.Unmarshal(raw, &email) != nil || email == "" || len(email) > maxEmail || strings.ContainsRune(email, 0) {

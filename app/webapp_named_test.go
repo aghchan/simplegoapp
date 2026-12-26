@@ -334,6 +334,7 @@ func TestNP7ListChange(t *testing.T) {
 
 	bed.restart(t, kimEmail)
 	bed.wantOut(t, kim4, "5: Kim's cookie of 4, two addresses taken off")
+	bed.wantOut(t, kim2, "5: Kim's cookie of 2, one address taken off")
 	bed.signInAs(t, kim, kimEmail, "5: Kim again")
 	bed.wantOut(t, ana2, "5: Ana's cookie of 2, Ana taken off")
 	token := namedToken(bed.iss, ana, emailClaims("ana.named@example.test", true))
@@ -390,8 +391,14 @@ func TestNP8NoAddress(t *testing.T) {
 			if allowed != "" {
 				bed.fake.SetUser("user_01OTHER", otherEmail)
 				wantLocation(t, bed.signIn(t, newBrowser(nil), "/auth/web/start?return=/trips"), "/signin?error=not_allowed&return=%2Ftrips")
-				if got := bed.log.find(refusedLine); len(got) != 1 {
-					t.Errorf("the refusal lines are %v, want one", got)
+				lines := bed.log.find(refusedLine)
+				if len(lines) != 1 {
+					t.Fatalf("the refusal lines are %v, want one", lines)
+				}
+				line := lines[0]
+				id, _ := line.kv["request_id"].(string)
+				if line.level != "info" || len(line.kv) != 2 || line.kv["reason"] != "not on the list" || id == "" {
+					t.Errorf("refusal line %+v, want info with only request_id and the reason %q", line, "not on the list")
 				}
 			}
 			if got := bed.problems(); len(got) != 0 {
