@@ -1,7 +1,7 @@
 # App sessions and web app serving
 
 - Size: full
-- Status: in review
+- Status: approved 2026-12-26
 - From: the unapproved draft "App standard and Expo starter" (`docs/superpowers/specs/2026-12-03-app-standard-and-expo-starter-design.md` on branch `claude/sleepy-babbage-yagb39-expo-design`, tip ba7f382), its delivery parts 1 and 2, split off on 2026-12-25; session https://claude.ai/code/session_012U8BKMDCPmZpReTXvAzVWm
 
 Paths are this repository at 600ec89 unless another repository is named. "The draft" is the design named above. "The probe" is a throwaway program, not committed, run on 2026-12-25 against PostgreSQL 16.15 with gorm v1.31.2 and its Postgres driver v1.6.0 (go.mod:24-25). "The round-1 probes" are two more throwaway runs of 2026-12-25, not committed: two `psql` sessions against PostgreSQL 16.15, and B2 (pkg/mcp/heap_bench_test.go:22-63) with a block held live in the test process. "The round-4 probe" is one more throwaway run, not committed, of 2026-12-26 (UTC) against PostgreSQL 16.15 with the same gorm and driver versions. "The named-people design" is docs/superpowers/specs/2026-12-26-named-people-design.md, approved 2026-12-26. Revision 7 points to it for the phone; §1 here is built (2e26f68) and unchanged. "Delegated" marks a decision the coordinator of this work made under the owner's 2026-12-25 authority ("you have authority to make decisions"); the owner may overrule it.
@@ -1070,3 +1070,21 @@ Test note: §2: a phone-token lookup with Postgres failing answers 503 `sign-in 
 Test note: S18 / goal 6: the goroutine dump covers `NewApp` and requests but not `Run`, which the goal names.: declined: a fair case, carried to the plan
 Test note: N3: run it in an app with only app.AppSignIn and assert the token answer's email is non-empty; the built exchange reads email only when web sessions are on (pkg/auth/webcallback.go, exchange).: added N3
 Test note: N10: assert a phone-token sign-out sends no Set-Cookie; the built endSessions clears the cookie for every session caller, and the design says only on the cookie path.: added N10
+
+Round 9:
+- GOAL-11: closed
+- SEC-16: closed
+- GOAL-13 L4 does not read the list that a staging line would rest on: noted: the check deploy, Is, and the named-people design already hold a staging deploy to its list; the hosting design's steps read it with L4
+- GOAL-14 Success's spelled-out list of deploy conditions leaves out V1 and V2: noted: "every condition" covers V1 and V2, and Does 3 names them
+- QLT-16 The table does not name the built §1 functions that §2 has to change: noted: carried to §2's plan, which names the three functions
+- INF-11 The second check service needs its own auth_resource, and nothing says where it is set: noted: carried to the hosting design, which gives each service its own `auth_resource`
+- FUN-14 A Postgres hang during the token redemption is not stated: 504, and the code may be spent: noted: carried to §2's plan and to the client design: after a `504` the phone may retry once and treats `400` as start again
+Test note: L3/L4: also read the deployed process's startup line, `auth: only named people can sign in` with its count, not just the host variable. If the app's config struct lacks the `AUTH_ALLOWED_EMAILS` tag, the variable is set but ignored and the deploy is open.: declined: a fair case, carried to the plan
+Test note: N3 with only app.AppSignIn should assert the email on both the handoff row and the token answer, since the built exchange drops it when web sessions are off.: declined: a fair case, carried to the plan
+Test note: N5: stall the redemption's transaction past the request budget; expect the 504 problem with no token in it, then the same code answers 200 or 400 according to whether the stalled transaction committed.: declined: a fair case, carried to the plan
+Test note: N6: add a 64-character code and a 43-character verifier holding a byte outside the alphabet, a `null` body and a `null` field; each gets 400 `malformed body` with no statement.: declined: a fair case, carried to the plan
+Test note: N5: fail the DeleteReturning and, separately, the commit; each answers 503 `sign-in unavailable` and leaves no session row.: declined: a fair case, carried to the plan
+Test note: S13 phone case: fail the trim or sweep after the redemption's commit; the token route still answers 200 and the token works.: declined: a fair case, carried to the plan
+Test note: N10: the built endSessions (pkg/auth/sessionroutes.go) clears the cookie on every success; assert no Set-Cookie for a phone token on sign-out-all as well as on sign-out.: declined: a fair case, carried to the plan
+Test note: N3 with app.AppSignIn alone: assert that the app mounts SessionMiddleware, so GET /auth/session answers the sgs1_ token with its email.: declined: a fair case, carried to the plan
+Quorum: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear on revision 9
