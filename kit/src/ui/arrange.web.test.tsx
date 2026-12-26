@@ -69,6 +69,18 @@ test('C12 crossing the breakpoint: a field keeps its focus', async () => {
   }
 });
 
+test('C12 crossing the breakpoint: it is a region only while it is wide', async () => {
+  setDevice({ width: 900 });
+  await draw(board);
+  expect(screen.getByRole('region', { name: 'Days' })).toBe(screen.getByTestId('Columns'));
+
+  await act(async () => setDevice({ width: 320 }));
+  expect(screen.queryByRole('region')).toBeNull();
+
+  await act(async () => setDevice({ width: 900 }));
+  expect(screen.getByRole('region', { name: 'Days' })).toBe(screen.getByTestId('Columns'));
+});
+
 test('C12 narrow columns: no region, no Tab stop and no sideways scroll', async () => {
   setDevice({ width: 500 });
   await draw(board);

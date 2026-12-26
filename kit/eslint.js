@@ -161,8 +161,11 @@ const shareMessage = 'Keep sharing out of src/ui/: a component hands no text to 
 const inComponents = [
   { selector: property('^fontFamily$'), message: 'Drop fontFamily: the font is the system font.' },
   {
-    selector: `JSXOpeningElement[name.name='Screen']:has(> :matches(${['title', 'documentTitle']
-      .map((name) => literalAttribute(name)).join(', ')}) ~ JSXSpreadAttribute)`,
+    selector: [
+      `:has(> :matches(${['title', 'documentTitle'].map((name) => literalAttribute(name)).join(', ')}) ~ JSXSpreadAttribute)`,
+      // the spread can hold a documentTitle, which Screen prefers to the title; a computed title is reported above
+      `:has(> JSXSpreadAttribute):has(> ${literalAttribute('title')}):not(:has(> ${literalAttribute('documentTitle', '\\S')}))`,
+    ].map((form) => `JSXOpeningElement[name.name='Screen']${form}`).join(', '),
     message: 'Write the title and the documentTitle of Screen after the spread, which could put its own data in their place.',
   },
   { selector: attribute('^allowFontScaling$'), message: 'Drop allowFontScaling: text follows the person\'s own text size.' },

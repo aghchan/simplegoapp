@@ -156,6 +156,9 @@ const failing: Record<string, [text: string, path: string, message: string][]> =
   ],
   'a spread over the title of a Screen': rows(C, say.titleSpread, [
     '<Screen title="Trips" {...props} />;', '<Screen title={t} documentTitle="Trip" {...props} />;',
+    // the spread can hold a documentTitle, which Screen prefers to the title
+    '<Screen {...props} title="Trips" />;', '<Screen {...props} title="Trips" documentTitle="" />;',
+    '<Screen {...props} title="Trips" documentTitle={d} />;',
   ]),
   'app files only': [
     ...rows(C, say.appRouter, ['Link', 'Redirect', 'router', 'useRouter'].map((name) => `import { ${name} } from 'expo-router';`)),
@@ -225,6 +228,7 @@ const passing: Record<string, [text: string, path: string][]> = {
     ['const Panel = ({ open }) => <Modal visible={open} />; <Panel open={x} />; props.open; props.location;', C],
     ['<Screen title={t} documentTitle="Trip" />;', C],
     ['<Screen {...props} documentTitle="Trip" />;', C],
+    ['<Screen {...props} title="Trips" documentTitle="Trips" />;', C],
   ],
   'elsewhere': [
     ["export const nodes = [['rect', { x: '3', width: '18', height: '18' }]];", 'src/ui/icons.ts'],

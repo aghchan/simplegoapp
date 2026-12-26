@@ -119,7 +119,11 @@ export function Toaster({ ref, height }: { ref: Ref<Pick<UI, 'show' | 'dismiss'>
     const failed = toast.kind === 'failed';
     withdraw.current = announce(failed ? `Error: ${toast.message}` : toast.message, failed);
 
-    return withdraw.current;
+    return () => {
+      withdraw.current?.();
+      // the web's holds the announced words
+      withdraw.current = undefined;
+    };
   }, [toast, announce]);
 
   if (!present || !last.current) return null;

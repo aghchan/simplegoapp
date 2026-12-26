@@ -327,14 +327,14 @@ test("C13 a dialog's end shows a toast", async () => {
   expect(panel()).not.toBeNull();
 });
 
-test('a toast that has left is held nowhere, nor what its action closes over', async () => {
+test('a toast that has left is held nowhere, nor its announced words, nor what its action closes over', async () => {
   mockMotion(false);
   await drawToasts();
   const held = await (async () => {
     const onPress = () => {};
     await show(deleted(onPress));
 
-    return new WeakRef(onPress);
+    return { action: new WeakRef(onPress), words: new WeakRef(part('Announcer.status').firstChild!) };
   })();
   await dismiss();
   await pass(motion.exit);
@@ -346,5 +346,7 @@ test('a toast that has left is held nowhere, nor what its action closes over', a
   await new Promise((resolve) => setTimeout(resolve, 0));
   collect();
 
-  expect(held.deref()).toBeUndefined();
+  expect(held.action.deref()).toBeUndefined();
+  // not the node itself, which a failure would print in full
+  expect(held.words.deref()?.textContent).toBeUndefined();
 });
