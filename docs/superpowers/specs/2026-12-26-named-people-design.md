@@ -20,7 +20,7 @@ It is for whoever deploys an app on the framework, first the owner deploying the
   1. `email` must be a JSON string of 1-320 bytes, all in `0x21`-`0x7e`; if not, the reason is `no email` (NP2, NP4).
   2. `email_verified` must be the JSON value `true`; if not, `not verified`. A value of another type is this refusal and never a failed decode (NP2, NP4, NP5).
   3. The address is lower-cased and looked up in the set of list entries, lower-cased the same way; if absent, `not on the list`. Dots and `+` tags are not folded (NP2).
-- Fails: not named, with that reason, which only **The refusal log line** carries. No retry.
+- Fails: not named, with that reason, which only **The refusal log line** carries. No retry (NP2, NP4).
 - Bounds: 320 bytes is the session row's email limit (`maxEmail`, s1:pkg/auth/session.go:22). `0x21`-`0x7e` is printable ASCII without the space.
 - Applies: only with a list set.
 - Tests: NP2, NP4, NP5.
@@ -152,8 +152,8 @@ None: no table or column changes. A removed person's session rows, which hold th
 
 ## Infrastructure and dependencies
 
-- No library or service is added. Cost: $0; the template is a setting of the WorkOS environment already in use.
-- Secrets: none new. `auth_web_secret` now also keys **The check value**, so rotating it signs everyone out.
+- No library or service is added. Cost: $0 expected; the template is a setting of the WorkOS environment already in use, and staging is "Free for testing. Only production environments are billed" (https://workos.com/pricing, read 2026-12-26). That page does not mention JWT templates, so that one is free is not verified; saving it for NL1 with no billing step verifies it.
+- Secrets: none new. `auth_web_secret` now also keys **The check value**; for what rotating it does, see that element's Does 4.
 
 **`auth_allowed_emails`** (config key, read in pkg/auth)
 - Is: a string, `yaml:"allowed_emails" config:"auth_allowed_emails" env:"AUTH_ALLOWED_EMAILS"`, in the deploying app's config struct. Default empty. Only an absent key or a string of no bytes means no list.
@@ -174,7 +174,7 @@ None: no table or column changes. A removed person's session rows, which hold th
 - Is: Authentication, Features, JWT Template, holding `{"email": {{ user.email }}, "email_verified": {{ user.email_verified }}}`; the two keys are added to whatever the template already holds.
 - Inputs: None, because WorkOS fills in the user's own values.
 - Does: puts the two claims of **The token check** in every token the environment issues. Whoever deploys saves it once per WorkOS environment, before the connector is connected (NL1).
-- Fails: missing, or a token issued before it: "Failure and rollback".
+- Fails: missing, or a token issued before it: "Failure and rollback" (NP4).
 - Bounds: one template for an environment, so an app sharing it needs no second one.
 - Applies: to a deploy with a list that serves the connector or bearer tokens.
 - Tests: NL1.
@@ -255,9 +255,9 @@ In `pkg/auth` and `app` tests, with `authtest` and a Postgres whose calls are co
 - No list means open **(designer's call)**. Why: sign-up is open by the owner's ruling ("Why"), and an app that has no list today keeps working. Over: requiring a list or a written opt-out, which stops such an app at its next framework bump. Accepts: a deploy that loses its key opens, and the Warn line at each start is the sign.
 - At most 100 addresses **(designer's call)**. Why: the working under **`auth_allowed_emails`**, Bounds. Over: no cap, which leaves a list changed by restart to stand in for invitations, a non-goal. Accepts: an app for more named people needs another design.
 - The check key includes the list **(designer's call)**. Why: one HMAC a request refuses a removed person with no read. Over: the person's address in the HMAC, tried against each entry, which keeps everyone else signed in at a list change but costs up to 100 HMACs a signed-in request (100 × 0.7 = 70 µs) and a second form of the value for an app with no list, which has no address to try. Accepts: adding or removing anyone signs everybody out once; signing in again is one tap, and the phone's saved trips stay readable (owner, 2026-12-03).
-- Taking a person off the list refuses their sessions and deletes none **(designer's call)**. Why: a refusal then needs no statement, and what ends a session for good exists already (**The check value**, Does 4). Over: a column with each row's key mark and a delete of the others at a sign-in, which adds a migration and does nothing if nobody signs in between the two changes. Accepts: a person whose cookie was copied, and who is put back within 7 days, must sign out everywhere once they are back, or the copy works again.
+- Taking a person off the list refuses their sessions and deletes none **(designer's call)**. Why: a refusal then needs no statement, and what ends a session for good exists already (**The check value**, Does 4). Over: a column with each row's key mark and a delete of the others at a sign-in, which adds a migration and does nothing if nobody signs in between the two changes. Accepts: a person whose cookie was copied, and who is put back while that session is still live (**The check value**, Does 4), must sign out everywhere once they are back, or the copy works again.
 - Check bytes on the id **(designer's call)**. Why: 16 bytes and one HMAC, with the stored row unchanged. Over: keeping every live id in memory, which needs a load at start and breaks with two instances. Accepts: a longer cookie, and `auth_web_secret` rotation ending every session.
-- The check value applies with or without a list **(designer's call)**. Why: the wasted read is there in every app with `app.WebApp`, and one format is simpler than two. Over: only with a list, which leaves the 32 session slots open to random values elsewhere. Accepts: sessions made on an earlier build end once.
+- The check value applies with or without a list **(designer's call)**. Why: the wasted read is there in every app with `app.WebApp`, and one format is simpler than two. Over: only with a list, which leaves the 32 session slots open to random values elsewhere. Accepts: what "Fit with existing features", the row for **The check value**, says of sessions issued before.
 - `403` without `WWW-Authenticate` for an unnamed token **(designer's call)**. Why: the token is valid and signing in again gives the same one; a `401` tells a connector client to do just that. Over: `401` `invalid token`, which hides that a list exists but sends that client round the same sign-in. Accepts: a stranger learns the app is limited to some people, and can repeat the refusal on `/mcp` uncounted ("Scaling").
 - Addresses match exactly but for ASCII case **(designer's call)**. Why: the list then means what it says for every mail provider. Over: ignoring dots for Gmail, which is one provider's rule and a second way for two addresses to be equal. Accepts: a list entry with a dot out of place refuses its owner until it is corrected.
 - One comma-separated string **(designer's call)**. Why: an `env:` field must be a string (app/config.go:43-45), and addresses belong on the host, not in a committed file. Over: a YAML list, which no host variable could set. Accepts: an address with a comma in it cannot be listed.
