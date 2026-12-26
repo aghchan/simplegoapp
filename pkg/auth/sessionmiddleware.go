@@ -3,7 +3,6 @@ package auth
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"errors"
 	"net/http"
 	"time"
@@ -89,15 +88,18 @@ func (this *service) serveCookie(w http.ResponseWriter, r *http.Request, next ht
 	}
 }
 
-// lookupSession returns the live session of kind whose id is value, and extends it
-// when its last touch is an interval old. It returns errSessionRefused,
-// errSessionBusy or errSessionUnavailable on failure. Its slot is held to its
-// last statement and is free again when it returns.
+// lookupSession returns the live session of kind whose id value holds, and
+// extends it when its last touch is an interval old. It returns
+// errSessionRefused, errSessionBusy or errSessionUnavailable on failure. A value
+// checkedValue did not make for kind is refused before a slot or a statement.
+// Its slot is held to its last statement and is free again when it returns.
 func (this *service) lookupSession(value, kind string, requestID any) (Session, error) {
-	hash, ok := sessionHash(value)
+	id, ok := this.checkedID(kind, value)
 	if !ok {
 		return Session{}, errSessionRefused
 	}
+	sum := sha256.Sum256(id)
+	hash := sum[:]
 	release, ok := this.slots.take()
 	if !ok {
 		this.logger.Warn("auth: session limit full", "request_id", requestID)
@@ -149,18 +151,4 @@ func (this *service) touch(row Session, now time.Time, requestID any) {
 	if err != nil {
 		this.logger.Error("auth: session touch failed", "error", err.Error(), "request_id", requestID)
 	}
-}
-
-// sessionHash is the stored hash of the id that value encodes; ok is false
-// when value is not 32 bytes in unpadded base64url.
-func sessionHash(value string) (hash []byte, ok bool) {
-	if len(value) != sessionValueLength {
-		return nil, false
-	}
-	id, err := base64.RawURLEncoding.DecodeString(value)
-	if err != nil || len(id) != 32 {
-		return nil, false
-	}
-	sum := sha256.Sum256(id)
-	return sum[:], true
 }

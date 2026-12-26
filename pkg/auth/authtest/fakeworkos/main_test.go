@@ -52,8 +52,8 @@ func flowUser(t *testing.T, h http.Handler) string {
 func TestF1FakeUser(t *testing.T) {
 	h := handler(authtest.NewWorkOS("client_test"))
 	const (
-		defaultUser = `{"user":{"id":"user_01TEST","email":"user_01TEST@example.test"}}`
-		changedUser = `{"user":{"id":"user_02","email":"b@example.test"}}`
+		defaultUser = `{"user":{"id":"user_01TEST","email":"user_01TEST@example.test","email_verified":true}}`
+		changedUser = `{"user":{"id":"user_02","email":"b@example.test","email_verified":true}}`
 		change      = `{"id":"user_02","email":"b@example.test"}`
 	)
 

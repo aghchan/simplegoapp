@@ -62,9 +62,10 @@ func failMethod(method string) func(postgrestest.Call) error {
 }
 
 func TestSessionCookie(t *testing.T) {
+	s, _, _ := newWebService(t, "")
 	rec := httptest.NewRecorder()
-	setSessionCookie(rec, make([]byte, 32))
-	want := "__Host-session=" + strings.Repeat("A", 43) + "; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Strict"
+	s.setSessionCookie(rec, make([]byte, 32))
+	want := "__Host-session=" + webVector + "; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Strict"
 	if got := rec.Header().Values("Set-Cookie"); len(got) != 1 || got[0] != want {
 		t.Fatalf("Set-Cookie = %q, want %q", got, want)
 	}
@@ -103,11 +104,16 @@ func TestS5CookieCaller(t *testing.T) {
 		}
 	}
 
+	id, ok := bed.svc.checkedID(kindWeb, cookie)
+	if !ok {
+		t.Fatal("the live cookie's value does not check")
+	}
 	for name, value := range map[string]string{
 		"empty":         "",
-		"42 characters": cookie[:42],
-		"44 characters": cookie + "A",
-		"not base64url": cookie[:42] + "!",
+		"a bare id":     base64.RawURLEncoding.EncodeToString(id),
+		"63 characters": cookie[:63],
+		"65 characters": cookie + "A",
+		"not base64url": cookie[:63] + "!",
 	} {
 		t.Run(name, func(t *testing.T) {
 			bed.db.Reset()
@@ -135,7 +141,9 @@ func TestS5CookieCaller(t *testing.T) {
 	})
 
 	t.Run("no such session", func(t *testing.T) {
-		rec := bed.send(t, guarded(strings.Repeat("A", 43)))
+		bed.db.Reset()
+		rec := bed.send(t, guarded(bed.svc.checkedValue(kindWeb, make([]byte, 32))))
+		wantCalls(t, bed.db, "First", 1)
 		wantInvalid(t, rec)
 		wantSessionCleared(t, rec)
 	})
@@ -155,7 +163,9 @@ func TestS5CookieCaller(t *testing.T) {
 		if err := bed.db.Insert(&row); err != nil {
 			t.Fatal(err)
 		}
-		rec := bed.send(t, guarded(base64.RawURLEncoding.EncodeToString(id[:])))
+		bed.db.Reset()
+		rec := bed.send(t, guarded(bed.svc.checkedValue(kindWeb, id[:])))
+		wantCalls(t, bed.db, "First", 1)
 		wantInvalid(t, rec)
 		wantSessionCleared(t, rec)
 		if got := len(sessionRows(t, bed.db, "user_01OTHER")); got != 1 {
@@ -587,7 +597,7 @@ func TestSessionMiddlewareWebSessionsOff(t *testing.T) {
 	db.Reset()
 
 	rec := httptest.NewRecorder()
-	s.SessionMiddleware()(http.NotFoundHandler()).ServeHTTP(rec, guarded(base64.RawURLEncoding.EncodeToString(id)))
+	s.SessionMiddleware()(http.NotFoundHandler()).ServeHTTP(rec, guarded(s.checkedValue(kindWeb, id)))
 	wantA2(t, rec)
 	wantNoSetCookie(t, rec)
 	wantCalls(t, db, "", 0)

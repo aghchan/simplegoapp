@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/rsa"
+	"encoding/json"
 	"errors"
 	"slices"
 	"time"
@@ -16,6 +17,10 @@ var algorithms = []string{"RS256", "ES256"}
 type claims struct {
 	jwt.RegisteredClaims
 	SubProfile string `json:"sub_profile"`
+
+	// Read only with a list set, and raw, so that neither can fail the decode.
+	Email         json.RawMessage `json:"email"`
+	EmailVerified json.RawMessage `json:"email_verified"`
 }
 
 // Validate refuses a token with no subject and the agent-profile tokens;
@@ -81,6 +86,11 @@ func (this *service) Verify(ctx context.Context, token string) (Identity, error)
 		ParseWithClaims(token, verified, func(*jwt.Token) (any, error) { return key, nil })
 	if err != nil {
 		return Identity{}, ErrInvalidToken
+	}
+
+	// Step 5: the account, only now, so that a forged token learns nothing.
+	if !this.named(ctx, verified.Email, verified.EmailVerified) {
+		return Identity{}, ErrNotAllowed
 	}
 	return Identity{Subject: verified.Subject}, nil
 }

@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -11,8 +10,7 @@ import (
 )
 
 const (
-	sessionCookieName  = "__Host-session"
-	sessionValueLength = 43 // base64url of 32 bytes, unpadded
+	sessionCookieName = "__Host-session"
 
 	maxReturn = 512 // bytes
 )
@@ -120,8 +118,8 @@ func (this *service) endSessions(w http.ResponseWriter, r *http.Request, conds .
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func setSessionCookie(w http.ResponseWriter, id []byte) {
-	writeSessionCookie(w, base64.RawURLEncoding.EncodeToString(id), int(webAbsolute.Seconds()))
+func (this *service) setSessionCookie(w http.ResponseWriter, id []byte) {
+	writeSessionCookie(w, this.checkedValue(kindWeb, id), int(webAbsolute.Seconds()))
 }
 
 // clearSessionCookie clears the session cookie with the attributes it was set

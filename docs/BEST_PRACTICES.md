@@ -331,9 +331,20 @@ type Config struct {
         Issuer   string `yaml:"issuer"   config:"auth_issuer"`
         Resource string `yaml:"resource" config:"auth_resource"`
         JWKSURL  string `yaml:"jwks_url" config:"auth_jwks_url"`
+
+        AllowedEmails string `yaml:"allowed_emails" config:"auth_allowed_emails" env:"AUTH_ALLOWED_EMAILS"`
     } `yaml:"auth"`
 }
 ```
+
+A fifth key, `auth_allowed_emails`, is optional: the email addresses,
+separated by commas, of the only people the app serves. With it set, everyone
+else is refused at every sign-in and with `403` for a bearer token, on the API
+and the connector alike; without it anyone can sign in, and every start says
+so at Warn. The list itself is set on the host, never committed: an app that
+must never be open commits `nobody@example.invalid` in `config.yml`, which
+holds until the host's `AUTH_ALLOWED_EMAILS` is set. See "Only named people"
+and "Changing the list" in [pkg/auth/CLAUDE.md](../pkg/auth/CLAUDE.md).
 
 Handlers read the caller with `auth.FromContext(r.Context())`, which returns
 the verified `auth.Identity{Subject}`; `ok == false` means no verified caller,
@@ -343,7 +354,10 @@ registered, an app route on `/health` or a metadata path is never reached (see
 `app/CLAUDE.md`).
 
 WorkOS settings: enable Client ID Metadata Document, add a Resource Indicator
-equal to `auth_resource`, and turn public sign-up on.
+equal to `auth_resource`, and turn public sign-up on. An app with a list that
+takes bearer tokens also needs the token template of
+[pkg/auth/CLAUDE.md](../pkg/auth/CLAUDE.md), saved before the connector is
+connected, or every token is refused.
 
 **Ownership rule.** Sign-up is open, so a valid token only says who the caller
 is. Every record a handler reads or writes must be checked against
@@ -706,7 +720,8 @@ change:
    `auth_workos_base_url` in the config struct and config files (the two
    secrets empty in `config.yml`, with `env:` tags), and
    `app.WebSignIn(&signin.Result{})` in `routes`, its type in
-   `app/page/signin/`.
+   `app/page/signin/`. In an app with `auth_allowed_emails` its `Failed` also
+   gets `not_allowed`, for an account that is not on the list.
 
 **A new third-party integration**
 

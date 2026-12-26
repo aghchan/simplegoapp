@@ -2,7 +2,6 @@ package app
 
 import (
 	"bytes"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -60,6 +59,9 @@ type webAppOptions struct {
 	config *pagesConfig     // nil: a new one
 	workos string           // "": a closed port
 
+	allowed    string // allowed_emails in the file
+	allowedEnv string // AUTH_ALLOWED_EMAILS; "" leaves the file's value
+
 	services []interface{} // beside Postgres and auth.NewService
 
 	noService  bool // no auth.NewService
@@ -85,7 +87,11 @@ func newWebApp(t *testing.T, opts webAppOptions) (*App, *kvLogger) {
 		workos = opts.workos
 	}
 	t.Setenv("ENV", env)
-	yml := fmt.Sprintf("auth:\n  provider: workos\n  issuer: %q\n  resource: %q\n", issuer, a16Resource)
+	// Set on every call: flattenConfig exports the file's value to the variable,
+	// where it would beat the next app's file.
+	t.Setenv("AUTH_ALLOWED_EMAILS", opts.allowedEnv)
+	yml := fmt.Sprintf("auth:\n  provider: workos\n  issuer: %q\n  resource: %q\n  allowed_emails: %q\n",
+		issuer, a16Resource, opts.allowed)
 	if !opts.noClientID {
 		yml += fmt.Sprintf("  client_id: client_TEST\n  api_key: MARKER-apikey\n  web_secret: %q\n  workos_base_url: %q\n",
 			testPagesWebSecret, workos)
@@ -132,27 +138,58 @@ func newSessionDB(t *testing.T, log *kvLogger) *postgrestest.Hooked {
 	return postgrestest.Hook(postgrestest.New(t, log))
 }
 
-// newSessionCookie inserts a session that started at start and returns the
-// headers of a request the web app sends with it.
+// newSessionCookie signs subject in, makes the session one that started at
+// start, and returns the headers of a request the web app sends with it. The
+// sign-in runs on a service of its own over db: its cookie is good in an app
+// with the same auth_web_secret and no list.
 func newSessionCookie(t *testing.T, db postgres.Service, subject string, start time.Time) map[string]string {
 	t.Helper()
-	id := make([]byte, 32)
-	if _, err := rand.Read(id); err != nil {
+	fake := authtest.NewWorkOS("client_TEST")
+	fake.SetUser(subject, subject+"@example.test")
+	workos := httptest.NewServer(fake)
+	defer workos.Close()
+
+	config := authtest.NewIssuer(t).Config(a16Resource)
+	config["auth_client_id"] = "client_TEST"
+	config["auth_api_key"] = "MARKER-apikey"
+	config["auth_web_secret"] = testPagesWebSecret
+	config["auth_workos_base_url"] = workos.URL
+	svc := auth.NewService(config, &kvLogger{}, db)
+	mux := nethttp.NewServeMux()
+	mux.Handle("/auth/web/start", svc.EnableWebSessions().Start)
+	mux.Handle(webCallbackPath, svc.WebCallback(nil, 10*time.Second))
+
+	b := newBrowser(nil)
+	started := b.send(mux, click("/auth/web/start?return=/"))
+	client := &nethttp.Client{CheckRedirect: func(*nethttp.Request, []*nethttp.Request) error {
+		return nethttp.ErrUseLastResponse
+	}}
+	answer, err := client.Get(started.Header().Get("Location"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	hash := sha256.Sum256(id)
-	if err := db.Insert(&auth.Session{
-		IDHash:     hash[:],
-		Subject:    subject,
-		Kind:       "web",
-		Email:      subject + "@example.test",
-		CreatedAt:  start,
-		LastSeenAt: start,
-		ExpiresAt:  start.Add(7 * 24 * time.Hour),
-	}); err != nil {
-		t.Fatal(err)
+	defer answer.Body.Close()
+	back, err := answer.Location()
+	if err != nil {
+		t.Fatalf("authorize answered %d: %v", answer.StatusCode, err)
 	}
-	return sessionCookieHeader(base64.RawURLEncoding.EncodeToString(id))
+	b.back(mux, back.RawQuery)
+
+	value := b.cookies[sessionCookie]
+	raw, err := base64.RawURLEncoding.DecodeString(value)
+	if err != nil || len(raw) != 48 {
+		t.Fatalf("the sign-in's session cookie decodes to %d bytes (%v), want 48", len(raw), err)
+	}
+	hash := sha256.Sum256(raw[:32])
+	changed, err := db.Update(&auth.Session{}, map[string]interface{}{
+		"created_at":   start,
+		"last_seen_at": start,
+		"expires_at":   start.Add(7 * 24 * time.Hour),
+	}, "id_hash = ?", hash[:])
+	if err != nil || changed != 1 {
+		t.Fatalf("%d sessions given their times (%v), want 1", changed, err)
+	}
+	return sessionCookieHeader(value)
 }
 
 // sessionCookieHeader is what a page of the app's own origin sends with value
@@ -195,6 +232,7 @@ type webAppBed struct {
 	script *e2eScript // what the result was told
 	b      *browser
 
+	fake        *authtest.WorkOS
 	workos      *httptest.Server
 	workosCalls atomic.Int32 // every request the fake received
 
@@ -220,7 +258,7 @@ func newWebAppBed(t *testing.T) *webAppBed {
 	bed.secret("MARKER-apikey")
 	bed.secret(testPagesWebSecret)
 
-	fake := authtest.NewWorkOS("client_TEST")
+	bed.fake = authtest.NewWorkOS("client_TEST")
 	bed.workos = httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
 		bed.workosCalls.Add(1)
 		body, _ := io.ReadAll(r.Body)
@@ -231,7 +269,7 @@ func newWebAppBed(t *testing.T) *webAppBed {
 			bed.secret(exchange.Verifier)
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		fake.ServeHTTP(w, r)
+		bed.fake.ServeHTTP(w, r)
 	}))
 	t.Cleanup(bed.workos.Close)
 
@@ -315,9 +353,11 @@ func (this *webAppBed) send(b *browser, r *nethttp.Request) *httptest.ResponseRe
 	rec := b.send(this.h, r)
 	for _, c := range rec.Result().Cookies() {
 		this.secret(c.Value, "Set-Cookie")
-		if id, err := base64.RawURLEncoding.DecodeString(c.Value); c.Name == sessionCookie && err == nil && len(id) > 0 {
+		if raw, err := base64.RawURLEncoding.DecodeString(c.Value); c.Name == sessionCookie && err == nil && len(raw) == 48 {
+			id := raw[:32]
 			hash := sha256.Sum256(id)
 			this.secret(string(id))
+			this.secret(base64.RawURLEncoding.EncodeToString(id), "Set-Cookie")
 			this.secret(hex.EncodeToString(hash[:]))
 			this.secret(fmt.Sprint(hash[:]))
 		}

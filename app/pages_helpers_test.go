@@ -47,6 +47,7 @@ type pagesConfig struct {
 		APIKey        string `yaml:"api_key" config:"auth_api_key"`
 		WebSecret     string `yaml:"web_secret" config:"auth_web_secret"`
 		WorkOSBaseURL string `yaml:"workos_base_url" config:"auth_workos_base_url"`
+		AllowedEmails string `yaml:"allowed_emails" config:"auth_allowed_emails" env:"AUTH_ALLOWED_EMAILS"`
 	} `yaml:"auth"`
 }
 
