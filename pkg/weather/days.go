@@ -31,7 +31,8 @@ func (this *service) Days(ctx context.Context, latitude, longitude float64, from
 		return nil, ErrInvalid
 	}
 
-	if last.After(today.AddDate(0, 0, forecastDays)) {
+	lastForecast := today.AddDate(0, 0, forecastDays)
+	if last.After(lastForecast) && !first.After(lastForecast) {
 		return nil, ErrUnavailable
 	}
 
@@ -39,12 +40,16 @@ func (this *service) Days(ctx context.Context, latitude, longitude float64, from
 	defer c.cancel()
 
 	var days []Day
-	query := dailyQuery(latitude, longitude, first, last, forecastVariables)
-	this.send(c, this.forecastURL, query, func(body []byte) error {
-		var err error
-		days, err = parseForecast(body, datesBetween(first, last))
-		return err
-	})
+	if first.After(lastForecast) {
+		days = this.typical(c, today, latitude, longitude, first, last)
+	} else {
+		query := dailyQuery(latitude, longitude, first, last, forecastVariables)
+		this.send(c, this.forecastURL, query, func(body []byte) error {
+			var err error
+			days, err = parseForecast(body, datesBetween(first, last))
+			return err
+		})
+	}
 	if c.err != nil {
 		return nil, c.err
 	}

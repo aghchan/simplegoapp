@@ -1,6 +1,7 @@
 package weather
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -312,6 +314,44 @@ func edited(t *testing.T, name string, edit func(daily map[string]interface{})) 
 	}
 
 	return body
+}
+
+// sentSpans runs Days for a range of typical weather against a fake that
+// answers nothing, cancels it once five requests have arrived, and returns the
+// archive requests as <start_date>..<end_date>, latest first.
+func sentSpans(t *testing.T, from, to string) []string {
+	t.Helper()
+
+	f := newFake(t)
+	f.handle("forecast", blockUntilGone)
+	f.handle("archive", blockUntilGone)
+	s := f.service(&recordingLogger{})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Days(ctx, testLat, testLon, from, to)
+		done <- err
+	}()
+
+	f.waitArrived(5)
+	cancel()
+	if err := await(t, done, "the cancelled call"); err != context.Canceled {
+		t.Errorf("err = %v, want context.Canceled itself", err)
+	}
+	if got := len(f.seen("forecast")); got != 0 {
+		t.Errorf("%d forecast requests, want 0", got)
+	}
+
+	var spans []string
+	for _, query := range f.seen("archive") {
+		spans = append(spans, query.Get("start_date")+".."+query.Get("end_date"))
+	}
+	slices.Sort(spans)
+	slices.Reverse(spans)
+
+	return spans
 }
 
 // status is a handler that answers code with no body.

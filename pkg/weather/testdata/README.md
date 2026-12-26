@@ -37,3 +37,20 @@ Responses of the place lookup.
 
 A forecast for three days, 2026-11-27 to 2026-11-29, with the six daily
 variables.
+
+## typical3/
+
+Five archive years, 2022 to 2026, for 26 to 28 January, with the four archive
+variables. 2023 has exactly 1.0 mm on 26 January, the least that counts as a
+wet day.
+
+## leap2028/
+
+Five archive years, 2022 to 2026, for 28 February to 1 March. Only 2024 has a
+29 February, so its file holds three dates and the others two.
+
+## leap2027/
+
+Five archive years, 2022 to 2026, for 27 February to 2 March. 2024's file holds
+a fifth date, its 29 February, with **99.0 for every variable on purpose**: no
+asked date maps to it, so a mean that includes it is far off.
