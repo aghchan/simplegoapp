@@ -1,9 +1,16 @@
 package auth
 
 import (
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,11 +24,17 @@ import (
 // microseconds, and the boundary cases compare exactly.
 func newSessionService(t *testing.T, workos string) (*service, *recordingLogger, *testClock, *postgrestest.Hooked) {
 	t.Helper()
+	return newSessionServiceFor(t, authtest.NewIssuer(t), workos)
+}
+
+// newSessionServiceFor is newSessionService with iss as its token issuer.
+func newSessionServiceFor(t *testing.T, iss *authtest.Issuer, workos string) (*service, *recordingLogger, *testClock, *postgrestest.Hooked) {
+	t.Helper()
 	log := &recordingLogger{}
 	db := postgrestest.Hook(postgrestest.New(t, log))
 	db.RunMigrations([]interface{}{&Session{}})
 
-	s := NewService(webConfig(authtest.NewIssuer(t), workos), log, db).(*service)
+	s := NewService(webConfig(iss, workos), log, db).(*service)
 	clock := &testClock{now: time.Now().UTC().Truncate(time.Second)}
 	s.now = clock.Now
 	return s, log, clock, db
@@ -87,4 +100,165 @@ func wantFreeSlots(t *testing.T, s *service) {
 		}
 		defer release()
 	}
+}
+
+// sessionBed is a service with web sessions on behind SessionMiddleware. When
+// its test ends it fails the test if a secret leaked (G1) or a slot is held.
+type sessionBed struct {
+	svc   *service
+	log   *recordingLogger
+	clock *testClock
+	db    *postgrestest.Hooked
+	iss   *authtest.Issuer
+	h     http.Handler // SessionMiddleware around the routes; every other path, /guarded among them, answers 200 and the caller's subject, or "none"
+	leak  leakCheck
+}
+
+func newSessionBed(t *testing.T) *sessionBed {
+	t.Helper()
+	iss := authtest.NewIssuer(t)
+	s, log, clock, db := newSessionServiceFor(t, iss, "")
+	bed := &sessionBed{svc: s, log: log, clock: clock, db: db, iss: iss}
+
+	routes := s.EnableWebSessions()
+	mux := http.NewServeMux()
+	mux.Handle("/auth/session", routes.Session)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		subject := "none"
+		if id, ok := FromContext(r.Context()); ok {
+			subject = id.Subject
+		}
+		_, _ = w.Write([]byte(subject))
+	})
+	bed.h = s.SessionMiddleware()(mux)
+
+	t.Cleanup(func() {
+		for _, leak := range bed.leak.found(log.Entries()) {
+			t.Error(leak)
+		}
+		wantFreeSlots(t, s)
+	})
+	return bed
+}
+
+// signIn starts a web session and returns its cookie's value.
+func (this *sessionBed) signIn(t *testing.T, subject, email string) string {
+	t.Helper()
+	id, row, err := this.svc.startSession(this.db, subject, email, kindWeb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value := base64.RawURLEncoding.EncodeToString(id)
+	this.secret(value, "Set-Cookie")
+	this.secret(string(id), "")
+	this.secret(hex.EncodeToString(row.IDHash), "")
+	this.secret(subject, "/auth/session", "/guarded")
+	this.secret(email, "/auth/session", "/guarded")
+	return value
+}
+
+// connectorToken is a valid connector token for subject.
+func (this *sessionBed) connectorToken(subject string) string {
+	token := this.iss.Token("RS256", this.iss.Claims(subject, testResource, this.clock.Now()))
+	this.secret(token, "")
+	this.secret(subject, "/auth/session", "/guarded")
+	return token
+}
+
+// send runs r through the bed's handler and keeps the answer for the leak
+// check. It fails unless the answer carries Cache-Control: no-store (G2).
+func (this *sessionBed) send(t *testing.T, r *http.Request) *httptest.ResponseRecorder {
+	t.Helper()
+	return this.sendTo(t, this.h, r)
+}
+
+// sendTo is send to h, for a case that wraps the bed's handler. It may run on
+// a goroutine of the test's own.
+func (this *sessionBed) sendTo(t *testing.T, h http.Handler, r *http.Request) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := this.serve(h, r)
+	if got := rec.Header().Values("Cache-Control"); rec.Code != http.StatusGatewayTimeout && !slices.Equal(got, []string{"no-store"}) {
+		t.Errorf("%s %s: %d with Cache-Control %q, want no-store", r.Method, r.URL.Path, rec.Code, got)
+	}
+	return rec
+}
+
+// serve keeps h's answer for the leak check without G2's rule, for a public
+// path.
+func (this *sessionBed) serve(h http.Handler, r *http.Request) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	this.leak.add(r.URL.Path, rec)
+	return rec
+}
+
+// secret names a value that no log line may hold, and an answer only in one of
+// carriers: a header's name, or the path whose answers' body may hold it. ""
+// is nowhere.
+func (this *sessionBed) secret(value string, carriers ...string) {
+	this.leak.secret(value, carriers...)
+}
+
+// sameOrigin makes r the app's own request with cookie as its session cookie.
+func sameOrigin(r *http.Request, cookie string) *http.Request {
+	r.Header.Set("Sec-Fetch-Site", "same-origin")
+	r.Header.Add("Cookie", sessionCookieName+"="+cookie)
+	return r
+}
+
+// leakCheck finds secrets outside their carriers.
+type leakCheck struct {
+	mu      sync.Mutex
+	secrets map[string][]string // value -> carriers
+	answers []answerSeen
+}
+
+type answerSeen struct {
+	path   string
+	header http.Header
+	body   string
+}
+
+func (this *leakCheck) secret(value string, carriers ...string) {
+	if value == "" {
+		return
+	}
+	this.mu.Lock()
+	defer this.mu.Unlock()
+	if this.secrets == nil {
+		this.secrets = map[string][]string{}
+	}
+	this.secrets[value] = append(this.secrets[value], carriers...)
+}
+
+func (this *leakCheck) add(path string, rec *httptest.ResponseRecorder) {
+	this.mu.Lock()
+	defer this.mu.Unlock()
+	this.answers = append(this.answers, answerSeen{path: path, header: rec.Header().Clone(), body: rec.Body.String()})
+}
+
+// found describes each leak in lines and in the answers kept.
+func (this *leakCheck) found(lines []string) []string {
+	this.mu.Lock()
+	defer this.mu.Unlock()
+
+	var leaks []string
+	for value, carriers := range this.secrets {
+		for _, line := range lines {
+			if strings.Contains(line, value) {
+				leaks = append(leaks, fmt.Sprintf("secret %q in log line %q", value, line))
+			}
+		}
+		for _, answer := range this.answers {
+			for name, values := range answer.header {
+				if !slices.Contains(carriers, name) && strings.Contains(strings.Join(values, "\n"), value) {
+					leaks = append(leaks, fmt.Sprintf("secret %q in header %s of an answer from %s", value, name, answer.path))
+				}
+			}
+			if !slices.Contains(carriers, answer.path) && strings.Contains(answer.body, value) {
+				leaks = append(leaks, fmt.Sprintf("secret %q in the body of an answer from %s", value, answer.path))
+			}
+		}
+	}
+	return leaks
 }

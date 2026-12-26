@@ -13,6 +13,8 @@ import (
 
 const (
 	webIdle         = 7 * 24 * time.Hour
+	webAbsolute     = 30 * 24 * time.Hour
+	touchInterval   = time.Hour
 	sweepInterval   = time.Hour
 	sessionCap      = 20 // per subject
 	maxSessionCalls = 32
@@ -22,8 +24,8 @@ const (
 )
 
 var (
-	errSessionLimit = errors.New("auth: session limit full")
-	errSubject      = fmt.Errorf("auth: session subject must be 1 to %d bytes", maxSubject)
+	errSessionBusy = errors.New("auth: session limit full")
+	errSubject     = fmt.Errorf("auth: session subject must be 1 to %d bytes", maxSubject)
 )
 
 // Session is one live session. An app that lists app.WebApp registers it in
@@ -79,7 +81,7 @@ func (this *service) startSession(db postgres.Service, subject, email, kind stri
 	release, ok := this.slots.take()
 	if !ok {
 		this.logger.Warn("auth: session limit full")
-		return nil, Session{}, errSessionLimit
+		return nil, Session{}, errSessionBusy
 	}
 	defer release()
 

@@ -40,6 +40,14 @@ type Service interface {
 	Verify(ctx context.Context, token string) (Identity, error)
 	// Middleware guards every route except the public ones.
 	Middleware() pkghttp.Middleware
+	// SessionMiddleware is Middleware for an app with sessions: a caller is
+	// a bearer token's or, once EnableWebSessions was called, the session
+	// cookie's. Its answers carry Cache-Control: no-store.
+	SessionMiddleware() pkghttp.Middleware
+	// EnableWebSessions turns web sessions on and returns their handlers.
+	// Call it at most once, at startup, before anything is served. It panics
+	// without a postgres.Service.
+	EnableWebSessions() WebRoutes
 	ResourceMetadata() ResourceMetadata
 	// MetadataPaths are the public paths serving the metadata document.
 	MetadataPaths() []string
@@ -79,6 +87,8 @@ type service struct {
 	fetchMu   sync.Mutex
 	running   chan struct{} // non-nil while a fetch runs; closed when it ends
 	lastStart time.Time
+
+	webSessions bool // set by EnableWebSessions at startup, read-only once serving
 
 	slots     *sessionLimit
 	sweepMu   sync.Mutex
