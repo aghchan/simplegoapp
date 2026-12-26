@@ -2,7 +2,6 @@ package weather
 
 import (
 	"math"
-	"net/http"
 	"sync"
 	"time"
 )
@@ -20,50 +19,56 @@ const (
 // archiveVariables are the daily variables of an archive request.
 var archiveVariables = []string{"temperature_2m_max", "temperature_2m_min", "precipitation_sum", "wind_speed_10m_max"}
 
-// typical returns the typical weather of each date from first to last, from
-// typicalYears archive requests sent together on c. It returns once all of
-// them have, and a failure is in c.
-func (this *service) typical(c *call, today time.Time, latitude, longitude float64, first, last time.Time) []Day {
-	shift := firstShift(today, last)
+// pastYears is a span of dates and what the archive gave for it in each of
+// typicalYears past years.
+type pastYears struct {
+	first, last time.Time
+	shift       int
+	// values[i] is the span shifted by shift+i years. Each request writes only
+	// its own entry; the entries are read once every request has returned.
+	values [typicalYears]map[string][]*float64
+}
 
-	// years[i] is the span shifted by shift+i years. Each request writes only
-	// its own entry.
-	var years [typicalYears]map[string][]*float64
-	var requests sync.WaitGroup
-	for i := range years {
+func newPastYears(today, first, last time.Time) *pastYears {
+	return &pastYears{first: first, last: last, shift: firstShift(today, last)}
+}
+
+// sendArchive starts typicalYears archive requests on c, in requests, which
+// fill past. It does not wait for them. A failure is in c.
+func (this *service) sendArchive(c *call, requests *sync.WaitGroup, latitude, longitude float64, past *pastYears) {
+	for i := range past.values {
 		requests.Go(func() {
-			from, to := shiftDate(first, shift+i), shiftDate(last, shift+i)
+			from, to := shiftDate(past.first, past.shift+i), shiftDate(past.last, past.shift+i)
 			query := dailyQuery(latitude, longitude, from, to, archiveVariables)
 			this.send(c, this.archiveURL, query, func(body []byte) error {
 				var err error
-				years[i], err = parseDaily(body, archiveVariables, datesBetween(from, to), false)
+				past.values[i], err = parseDaily(body, archiveVariables, datesBetween(from, to), false)
 				return err
 			})
 		})
 	}
-	requests.Wait()
-	if c.err != nil {
-		return nil
-	}
+}
 
-	var days []Day
-	for date := first; !date.After(last); date = date.AddDate(0, 0, 1) {
+// days is the typical weather of each date of the span, once every request has
+// succeeded. ok is false when some date has a variable with no value in any
+// year.
+func (this *pastYears) days() (days []Day, ok bool) {
+	for date := this.first; !date.After(this.last); date = date.AddDate(0, 0, 1) {
 		// The year's values for date are at its shifted date's place in the
 		// year's own span, which may hold a 29 February nobody asked for.
 		var at [typicalYears]int
 		for i := range at {
-			at[i] = daysBetween(shiftDate(first, shift+i), shiftDate(date, shift+i))
+			at[i] = daysBetween(shiftDate(this.first, this.shift+i), shiftDate(date, this.shift+i))
 		}
 
-		day, ok := typicalDay(date, years, at)
+		day, ok := typicalDay(date, this.values, at)
 		if !ok {
-			c.fail(ErrBadResponse, http.StatusOK)
-			return nil
+			return nil, false
 		}
 		days = append(days, day)
 	}
 
-	return days
+	return days, true
 }
 
 // typicalDay is the typical weather of date, whose values in years[i] are at

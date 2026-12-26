@@ -92,6 +92,20 @@ func parseDaily(body []byte, variables, dates []string, ordered bool) (map[strin
 	return values, nil
 }
 
+// forecast returns the forecast of each date from first to last, from one
+// request on c. A failure is in c.
+func (this *service) forecast(c *call, latitude, longitude float64, first, last time.Time) []Day {
+	var days []Day
+	query := dailyQuery(latitude, longitude, first, last, forecastVariables)
+	this.send(c, this.forecastURL, query, func(body []byte) error {
+		var err error
+		days, err = parseForecast(body, datesBetween(first, last))
+		return err
+	})
+
+	return days
+}
+
 // parseForecast reads a forecast response into one Day per date. A null is
 // ErrBadResponse, except a null rain chance, which is -1.
 func parseForecast(body []byte, dates []string) ([]Day, error) {

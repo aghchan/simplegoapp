@@ -3,6 +3,8 @@ package weather
 import (
 	"context"
 	"math"
+	"net/http"
+	"sync"
 	"time"
 
 	"github.com/aghchan/simplegoapp/pkg/pagectx"
@@ -31,27 +33,42 @@ func (this *service) Days(ctx context.Context, latitude, longitude float64, from
 		return nil, ErrInvalid
 	}
 
-	lastForecast := today.AddDate(0, 0, forecastDays)
-	if last.After(lastForecast) && !first.After(lastForecast) {
-		return nil, ErrUnavailable
-	}
-
 	c := newCall(ctx)
 	defer c.cancel()
 
+	// The dates up to lastForecast come from the forecast and the later ones
+	// from past years. All the requests, of either kind, go out together.
+	lastForecast := today.AddDate(0, 0, forecastDays)
+	var requests sync.WaitGroup
 	var days []Day
-	if first.After(lastForecast) {
-		days = this.typical(c, today, latitude, longitude, first, last)
-	} else {
-		query := dailyQuery(latitude, longitude, first, last, forecastVariables)
-		this.send(c, this.forecastURL, query, func(body []byte) error {
-			var err error
-			days, err = parseForecast(body, datesBetween(first, last))
-			return err
-		})
+	if !first.After(lastForecast) {
+		to := last
+		if to.After(lastForecast) {
+			to = lastForecast
+		}
+		requests.Go(func() { days = this.forecast(c, latitude, longitude, first, to) })
 	}
+	var past *pastYears
+	if last.After(lastForecast) {
+		from := first
+		if !from.After(lastForecast) {
+			from = lastForecast.AddDate(0, 0, 1)
+		}
+		past = newPastYears(today, from, last)
+		this.sendArchive(c, &requests, latitude, longitude, past)
+	}
+	requests.Wait()
 	if c.err != nil {
 		return nil, c.err
+	}
+
+	if past != nil {
+		typical, ok := past.days()
+		if !ok {
+			c.fail(ErrBadResponse, http.StatusOK)
+			return nil, c.err
+		}
+		days = append(days, typical...)
 	}
 
 	return days, nil

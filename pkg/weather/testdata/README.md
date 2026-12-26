@@ -54,3 +54,9 @@ Five archive years, 2022 to 2026, for 28 February to 1 March. Only 2024 has a
 Five archive years, 2022 to 2026, for 27 February to 2 March. 2024's file holds
 a fifth date, its 29 February, with **99.0 for every variable on purpose**: no
 asked date maps to it, so a mean that includes it is far off.
+
+## cross/
+
+A range that crosses the last forecast date, 2026-12-11 on the test clock: a
+forecast for 10 and 11 December 2026, and five archive years, 2021 to 2025, for
+12 and 13 December.
