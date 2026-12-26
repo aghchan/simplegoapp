@@ -250,20 +250,21 @@ type exchangeRequest struct {
 }
 
 // exchangeAnswer holds the fields read from WorkOS's answer: the tokens and the
-// rest of the profile are never decoded. Email is kept raw, so that one of
-// another type does not fail the sign-in.
+// rest of the profile are never decoded. Both email fields are kept raw, so that
+// one of another type does not fail the decode.
 type exchangeAnswer struct {
 	User struct {
-		ID    string          `json:"id"`
-		Email json.RawMessage `json:"email"`
+		ID            string          `json:"id"`
+		Email         json.RawMessage `json:"email"`
+		EmailVerified json.RawMessage `json:"email_verified"`
 	} `json:"user"`
 }
 
 // account is who WorkOS says signed in; email is "" unless web sessions are on.
 type account struct{ subject, email string }
 
-// exchange trades code for the WorkOS account. It is the one call to WorkOS,
-// and reason is "" on success. It logs the status and a fixed word for the
+// exchange trades code for the WorkOS account, which must be one the app
+// serves. It is the one call to WorkOS, and reason is "" on success. It logs the status and a fixed word for the
 // error, never the error's text or the answer.
 //
 // It first takes a slot in the exchange limit, and gives it back when
@@ -298,6 +299,9 @@ func (this *service) exchange(ctx context.Context, code, verifier string) (who a
 	case status >= 200 && status < 300 && err == nil:
 		var decoded exchangeAnswer
 		if json.Unmarshal(answer, &decoded) == nil && decoded.User.ID != "" {
+			if !this.named(ctx, decoded.User.Email, decoded.User.EmailVerified) {
+				return account{}, FailNotAllowed
+			}
 			who.subject = decoded.User.ID
 			if this.webSessions {
 				who.email = this.usableEmail(ctx, decoded.User.Email)

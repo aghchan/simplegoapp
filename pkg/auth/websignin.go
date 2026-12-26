@@ -29,6 +29,7 @@ const (
 	FailExpired     FailReason = "expired"
 	FailDenied      FailReason = "denied"
 	FailUnavailable FailReason = "unavailable"
+	FailNotAllowed  FailReason = "not_allowed" // the account is not on the app's list
 )
 
 // WebSignInResult is the app's side of the callback. Each flow ends in

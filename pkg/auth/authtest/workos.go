@@ -31,8 +31,9 @@ type WorkOS struct {
 }
 
 type workosUser struct {
-	ID    string `json:"id"`
-	Email string `json:"email"`
+	ID            string `json:"id"`
+	Email         string `json:"email"`
+	EmailVerified bool   `json:"email_verified"` // always true
 }
 
 type issuedCode struct {
@@ -45,7 +46,7 @@ type issuedCode struct {
 func NewWorkOS(clientID string) *WorkOS {
 	return &WorkOS{
 		clientID: clientID,
-		user:     workosUser{ID: "user_01TEST", Email: "user_01TEST@example.test"},
+		user:     workosUser{ID: "user_01TEST", Email: "user_01TEST@example.test", EmailVerified: true},
 		codes:    map[string]issuedCode{},
 	}
 }
@@ -54,7 +55,7 @@ func NewWorkOS(clientID string) *WorkOS {
 func (this *WorkOS) SetUser(id, email string) {
 	this.mu.Lock()
 	defer this.mu.Unlock()
-	this.user = workosUser{ID: id, Email: email}
+	this.user = workosUser{ID: id, Email: email, EmailVerified: true}
 }
 
 func (this *WorkOS) ServeHTTP(w http.ResponseWriter, r *http.Request) {

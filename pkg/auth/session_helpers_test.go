@@ -29,9 +29,10 @@ func newSessionService(t *testing.T, workos string) (*service, *recordingLogger,
 	return newSessionServiceFor(t, authtest.NewIssuer(t), workos)
 }
 
-// newSessionServiceFor is newSessionService with iss as its token issuer. When
-// its test ends it fails the test for each secret of log.leak in a log line (G1).
-func newSessionServiceFor(t *testing.T, iss *authtest.Issuer, workos string) (*service, *recordingLogger, *testClock, *postgrestest.Hooked) {
+// newSessionServiceFor is newSessionService with iss as its token issuer and
+// change applied to its config. When its test ends it fails the test for each
+// secret of log.leak in a log line (G1).
+func newSessionServiceFor(t *testing.T, iss *authtest.Issuer, workos string, change ...func(config map[string]interface{})) (*service, *recordingLogger, *testClock, *postgrestest.Hooked) {
 	t.Helper()
 	log := &recordingLogger{}
 	t.Cleanup(func() {
@@ -42,10 +43,19 @@ func newSessionServiceFor(t *testing.T, iss *authtest.Issuer, workos string) (*s
 	db := postgrestest.Hook(postgrestest.New(t, log))
 	db.RunMigrations([]interface{}{&Session{}})
 
-	s := NewService(webConfig(iss, workos), log, db).(*service)
+	config := webConfig(iss, workos)
+	for _, apply := range change {
+		apply(config)
+	}
+	s := NewService(config, log, db).(*service)
 	clock := &testClock{now: time.Now().UTC().Truncate(time.Second)}
 	s.now = clock.Now
 	return s, log, clock, db
+}
+
+// withList makes allowed the config's auth_allowed_emails; "" is no list.
+func withList(allowed string) func(config map[string]interface{}) {
+	return func(config map[string]interface{}) { config["auth_allowed_emails"] = allowed }
 }
 
 // sessionRows are subject's rows, the oldest last_seen_at first.
@@ -132,11 +142,18 @@ type sessionBed struct {
 	workos      *authtest.WorkOS // the WorkOS in use, unless scripted is set
 	workosSrv   *httptest.Server
 	workosCalls atomic.Int32 // the code exchanges workos received
-	scripted    *fakeWorkOS  // nil but for newScriptedBed
+	scripted    *fakeWorkOS  // nil but for newScriptedBed and newScriptedNamedBed
 }
 
 // newSessionBed is a bed against authtest's fake WorkOS.
 func newSessionBed(t *testing.T) *sessionBed {
+	t.Helper()
+	return newNamedBed(t, "")
+}
+
+// newNamedBed is newSessionBed with allowed as its auth_allowed_emails; "" is
+// no list.
+func newNamedBed(t *testing.T, allowed string) *sessionBed {
 	t.Helper()
 	bed := &sessionBed{workos: authtest.NewWorkOS("client_TEST")}
 	bed.workosSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -146,7 +163,7 @@ func newSessionBed(t *testing.T) *sessionBed {
 		bed.workos.ServeHTTP(w, r)
 	}))
 	t.Cleanup(bed.workosSrv.Close)
-	bed.serveOver(t, bed.workosSrv.URL)
+	bed.serveOver(t, bed.workosSrv.URL, allowed)
 	return bed
 }
 
@@ -154,15 +171,31 @@ func newSessionBed(t *testing.T) *sessionBed {
 func newScriptedBed(t *testing.T) *sessionBed {
 	t.Helper()
 	bed := &sessionBed{scripted: newFakeWorkOS(t)}
-	bed.serveOver(t, bed.scripted.url())
+	bed.serveOver(t, bed.scripted.url(), "")
 	return bed
 }
 
-// serveOver builds the bed's service and routes with WorkOS at base.
-func (this *sessionBed) serveOver(t *testing.T, base string) {
+// newScriptedNamedBed is newScriptedBed with allowed as its
+// auth_allowed_emails, and user, JSON, as the user every exchange answers.
+func newScriptedNamedBed(t *testing.T, allowed, user string) *sessionBed {
+	t.Helper()
+	bed := &sessionBed{scripted: newFakeWorkOS(t)}
+	bed.scripted.configure(func(f *fakeWorkOS) { f.body = []byte(`{"user":` + user + `}`) })
+	bed.serveOver(t, bed.scripted.url(), allowed)
+	return bed
+}
+
+// serveOver builds the bed's service and routes with WorkOS at base and allowed
+// as its list, whose addresses join the leak check.
+func (this *sessionBed) serveOver(t *testing.T, base, allowed string) {
 	t.Helper()
 	this.iss = authtest.NewIssuer(t)
-	this.svc, this.log, this.clock, this.db = newSessionServiceFor(t, this.iss, base)
+	this.svc, this.log, this.clock, this.db = newSessionServiceFor(t, this.iss, base, withList(allowed))
+	for _, entry := range strings.Split(allowed, ",") {
+		entry = strings.Trim(entry, " ")
+		this.secret(entry, "/auth/session")
+		this.secret(strings.ToLower(entry), "/auth/session")
+	}
 	this.result = newResultRecorder()
 
 	routes := this.svc.EnableWebSessions()
