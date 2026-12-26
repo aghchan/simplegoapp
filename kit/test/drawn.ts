@@ -11,6 +11,8 @@ export type Drawn = {
   contentStyle(id: string, name: string, index?: number): string | number | undefined;
   /** the colour an icon is drawn in */
   stroke(id: string, index?: number): string | undefined;
+  /** the colour of a placeholder: a text input's own, or that of the text a button draws in its place */
+  placeholder(id: string, index?: number): string | number | undefined;
   /** the ids of the parts inside a part, in the order they are drawn and read */
   inside(id: string, index?: number): string[];
   semantics(id: string, index?: number): Semantics;

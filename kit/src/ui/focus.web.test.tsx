@@ -4,7 +4,7 @@ import { useState, type ReactElement } from 'react';
 
 import { drawScreen, layout } from '../../test/app';
 import { drawApp } from '../../test/router';
-import { Button, DragHandle, Header, IconButton, LinkButton, Screen, Text } from '.';
+import { Button, DragHandle, Header, IconButton, LinkButton, Screen, Text, TextArea, TextField } from '.';
 import { focusById, focusOpener } from './focus';
 
 const press = () => {};
@@ -37,6 +37,8 @@ async function hold(part: string): Promise<HTMLElement> {
   return control;
 }
 
+const name = { label: 'Name', value: 'Rome', onChange: press };
+const locked = { disabled: true, disabledReason: 'Sign in to edit.' } as const;
 const save = <Button label="Save" onPress={press} />;
 
 test.each<[name: string, part: string, before: ReactElement, after: ReactElement | null]>([
@@ -47,6 +49,10 @@ test.each<[name: string, part: string, before: ReactElement, after: ReactElement
   ['LinkButton, an action', 'LinkButton.fill', <LinkButton key="1" label="Undo" onPress={press} />, null],
   ['LinkButton, external', 'LinkButton.fill', <LinkButton key="1" label="Airbnb" href="https://x.example" external />, null],
   ['Button turned disabled', 'Button.fill', save, <Button label="Save" onPress={press} disabled disabledReason="Add a name first." />],
+  ['TextField', 'TextField.fill', <TextField key="1" {...name} />, null],
+  ['TextArea', 'TextArea.fill', <TextArea key="1" {...name} />, null],
+  ['TextField turned disabled', 'TextField.fill', <TextField key="1" {...name} />, <TextField key="1" {...name} {...locked} />],
+  ['TextArea turned disabled', 'TextArea.fill', <TextArea key="1" {...name} />, <TextArea key="1" {...name} {...locked} />],
 ])('C4 focus when a control leaves: %s', async (_, part, before, after) => {
   const swap = await drawSwap(before, after);
   await hold(part);

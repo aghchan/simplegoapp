@@ -9,6 +9,7 @@ export { DragHandle, IconButton } from './IconButton';
 export { LinkButton } from './LinkButton';
 export { Screen } from './Screen';
 export { Heading, Text } from './Text';
+export { TextArea, TextField } from './TextField';
 export { useLayout, useTokens } from './theme';
 export { useToast } from './Toast';
 export { tokens, type Tokens } from './tokens';

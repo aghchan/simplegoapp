@@ -30,6 +30,7 @@ export function compareLook(drawn: Drawn, subject: Subject, look: Look, scheme: 
     const id = parts[part];
     if (id === undefined) continue;
     if (part === 'fill') compare('fill', color[name], drawn.style(id, 'backgroundColor'));
+    else if (part === 'placeholder') compare('placeholder', color[name], drawn.placeholder(id));
     else if (part === 'icon') compare('icon', color[name], drawn.stroke(id));
     else if (part === 'border') {
       compare('border', color[name], drawn.style(id, 'borderColor'));

@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 
-import { Button, DragHandle, Header, IconButton, LinkButton } from '../src/ui';
+import { Button, DragHandle, Header, IconButton, LinkButton, TextArea, TextField } from '../src/ui';
 import type { Part, State } from './states';
 
 export type Subject = {
@@ -27,6 +27,20 @@ const button = (variant: 'primary' | 'secondary' | 'danger', bordered: boolean):
     if (state === 'Busy') return <Button {...props} busy busyLabel="Saving…" />;
 
     return <Button {...props} />;
+  },
+});
+
+// one subject for a field that is empty and one for a field that is filled: a text input is its own fill and value
+const textInput = (row: 'TextField' | 'TextArea', part: 'placeholder' | 'value'): Subject => ({
+  row,
+  behind: ['bg', 'surface'],
+  parts: both({ fill: `${row}.fill`, border: `${row}.fill`, [part]: `${row}.fill` }),
+  element: (state) => {
+    const Field = row === 'TextField' ? TextField : TextArea;
+    const props = { label: 'Name', placeholder: 'Trip to Rome', value: part === 'value' ? 'Rome' : '', onChange: press };
+    if (state === 'Disabled') return <Field {...props} disabled disabledReason="Sign in to edit." />;
+
+    return <Field {...props} error={state === 'Error' ? 'Enter a name.' : undefined} />;
   },
 });
 
@@ -59,4 +73,8 @@ export const subjects: Subject[] = [
     // with no router around it the path is `/`
     element: (state) => <Header links={[{ href: state === 'Current' ? '/' : '/trips', label: 'Trips' }]} />,
   },
+  textInput('TextField', 'placeholder'),
+  textInput('TextField', 'value'),
+  textInput('TextArea', 'placeholder'),
+  textInput('TextArea', 'value'),
 ];

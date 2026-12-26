@@ -10,7 +10,7 @@ import { compareLook, partsOf } from '../../test/looks';
 import { readPairs } from '../../test/standard';
 import { drawnLook, readStates, type Part, type State } from '../../test/states';
 import { subjects } from '../../test/subjects';
-import { Button, ConfirmDialog, Header, LinkButton, Screen, Text, tokens, type Tokens, UIProvider } from '.';
+import { Button, ConfirmDialog, Header, LinkButton, Screen, Text, TextField, tokens, type Tokens, UIProvider } from '.';
 
 const standard = readFileSync(join(__dirname, '../../UI_STANDARD.md'), 'utf8');
 const states = readStates(standard);
@@ -105,11 +105,19 @@ test.each(iconSides)('C16 icon sides: %s', async (_, element, control, order) =>
 const question = (
   <ConfirmDialog open title="Delete trip?" message="It has 3 days." confirmLabel="Delete" onConfirm={() => {}} onCancel={() => {}} />
 );
+const name = { label: 'Name', value: '', onChange: () => {} };
+const field = <TextField {...name} />;
+const lockedField = <TextField {...name} disabled disabledReason="Sign in to edit." />;
 const textColours: [name: string, element: ReactElement, part: string, colour: keyof Tokens['color']][] = [
   [
     'the reason of a disabled button', <Button label="Save" onPress={() => {}} disabled disabledReason="Add a name first." />,
     'Button.reason', 'muted',
   ],
+  ["a field's label", field, 'TextField.label', 'text'],
+  ['the label of a field in error', <TextField {...name} error="Enter a name." />, 'TextField.label', 'text'],
+  ["a field's error line", <TextField {...name} error="Enter a name." />, 'TextField.errorText', 'danger'],
+  ['the label of a disabled field', lockedField, 'TextField.label', 'text'],
+  ['the reason of a disabled field', lockedField, 'TextField.reason', 'muted'],
   ['a link that is no address', <LinkButton label="Site" href="www.example.com" external />, 'Text', 'text'],
   ["the app's name", <Header links={[]} />, 'Header.name', 'text'],
   ["a dialog's title", question, 'Dialog.title', 'text'],

@@ -1,7 +1,9 @@
 import type { ReactElement } from 'react';
 
 import { draw } from '../../test/draw';
-import { Button, Card, ConfirmDialog, DragHandle, Header, IconButton, LinkButton, Text, tokens, type Tokens, UIProvider } from '.';
+import {
+  Button, Card, ConfirmDialog, DragHandle, Header, IconButton, LinkButton, Text, TextArea, TextField, tokens, type Tokens, UIProvider,
+} from '.';
 
 const { size, space, type, weight } = tokens.light;
 const press = () => {};
@@ -79,6 +81,26 @@ const rows: Row[] = [
     width: { fills: ['Card'] },
     corners: { Card: 8 },
     padding: { Card: [16, 16] },
+  },
+  {
+    name: 'TextField',
+    element: <TextField label="Name" value="Rome" onChange={press} error="Enter a name." />,
+    root: 'TextField.root',
+    target: { part: 'TextField.fill', square: false },
+    width: { fills: ['TextField.root', 'TextField.fill'] },
+    text: { 'TextField.label': ['label', 'strong'], 'TextField.fill': ['body', 'regular'], 'TextField.errorText': ['caption', 'regular'] },
+    corners: { 'TextField.fill': 8 },
+    padding: { 'TextField.fill': [8, 12] },
+  },
+  {
+    name: 'TextArea',
+    element: <TextArea label="Name" value="Rome" onChange={press} error="Enter a name." />,
+    root: 'TextArea.root',
+    target: { part: 'TextArea.fill', square: false },
+    width: { fills: ['TextArea.root', 'TextArea.fill'] },
+    text: { 'TextArea.label': ['label', 'strong'], 'TextArea.fill': ['body', 'regular'], 'TextArea.errorText': ['caption', 'regular'] },
+    corners: { 'TextArea.fill': 8 },
+    padding: { 'TextArea.fill': [8, 12] },
   },
 ];
 

@@ -50,6 +50,7 @@ export async function draw(element: ReactElement): Promise<Drawn> {
     style: (id, name, index = 0) => readStyle(node(id, index).props.style, name),
     contentStyle: (id, name, index = 0) => readStyle(node(id, index).props.contentContainerStyle, name),
     stroke: (id, index = 0) => strokeOf(node(id, index) as Host),
+    placeholder: (id, index = 0) => node(id, index).props.placeholderTextColor ?? readStyle(node(id, index).props.style, 'color'),
     inside: (id, index = 0) =>
       parts(node(id, index) as Host).map(({ props }) => props.testID).filter((part) => part !== undefined),
     focusable: (id, index = 0) => {
