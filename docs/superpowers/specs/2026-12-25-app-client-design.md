@@ -4,7 +4,7 @@
 - Status: approved 2026-12-26
 - From: the unapproved draft "App standard and Expo starter" (`docs/superpowers/specs/2026-12-03-app-standard-and-expo-starter-design.md` on branch `claude/sleepy-babbage-yagb39-expo-design`, commit ba7f382), the client half of its delivery parts 3 to 5, split off on 2026-12-25; session https://claude.ai/code/session_012U8BKMDCPmZpReTXvAzVWm
 
-Paths are this repository at adc1050 unless a line says otherwise. Three documents are cited by short name:
+Paths are this repository at d286498 unless a line says otherwise. Three documents are cited by short name:
 
 - "The sessions design": docs/superpowers/specs/2026-12-25-app-sessions-design.md, approved.
 - "The UI standard": docs/superpowers/specs/2026-12-25-ui-standard-design.md, approved, on `main` at 284182b.
@@ -74,7 +74,7 @@ Anti-goals:
 
 | Thing | Change, and what its existing users see |
 |---|---|
-| `kit/` (the UI standard, **The package**; not built at adc1050) | Gains `src/client/`, `src/screens/`, `metro.js`, `e2e.js` with `e2e.d.ts`, `app-check.ts`, `move-sdk.mjs` and `fixture/`, their `exports` rows, seven peers and two `dependencies` ("Infrastructure and dependencies"), where that design had no `dependencies`. `tsconfig.json` and jest's `testMatch` go on covering the kit's own `src` and `test`; the type-check adds `app-check.ts` and `e2e.js`; `eslint.config.js` ignores `fixture/` and covers the new files beside it. |
+| `kit/` (the UI standard, **The package**; not built at d286498) | Gains `src/client/`, `src/screens/`, `metro.js`, `e2e.js` with `e2e.d.ts`, `app-check.ts`, `move-sdk.mjs` and `fixture/`, their `exports` rows, seven peers and two `dependencies` ("Infrastructure and dependencies"), where that design had no `dependencies`. `tsconfig.json` and jest's `testMatch` go on covering the kit's own `src` and `test`; the type-check adds `app-check.ts` and `e2e.js`; `eslint.config.js` ignores `fixture/` and covers the new files beside it. |
 | `ConfirmDialog` (the UI standard) | The `ui` part's one change: **`ConfirmDialog`**. A caller whose message never changes sees nothing new. |
 | `kit/CLAUDE.md`; new `kit/src/client/CLAUDE.md` and `kit/fixture/CLAUDE.md` | **The guides**. |
 | `kit/eslint.js` (the UI standard, **`uiRules`**) | **The screen block's imports**: `AppState` may be imported from `react-native`. No screen that passed lint fails it. |
@@ -85,8 +85,8 @@ Anti-goals:
 | .github/workflows/ci.yml:8-44 | Gains the `e2e` job. `verify` and `plugin` are untouched. |
 | main.go:44-86, config.yml, .basetobase/ci/local.yml | **The server's entries**. Today every route here is public, because no sign-in is registered (docs/BEST_PRACTICES.md:314-315). Afterwards `/hello`, `/v1/socket` and the sample orders need a signed-in caller. |
 | README.md:5, .basetobase/patrol/mainline.md:3-5, .basetobase/CLAUDE.md; .github/workflows/basetobase-agent.yml:78 | **The other starters**: who else starts this server, and what each gets. The workflow file does not change. |
-| pkg/auth/websignin.go:116-124 (`isClick`; its callers are :61 there and pkg/auth/sessionroutes.go:42), pkg/auth/CLAUDE.md:212-219, TestW23BeginOrigin (pkg/auth/websignin_test.go:180-232) and the sessions design's S2 | **`isClick`**: a missing `Sec-Fetch-User` no longer refuses a sign-in. Pages' `BeginWebSignIn` gains sign-in in Safari by it. |
-| `FailNotAllowed` (docs/superpowers/specs/2026-12-26-named-people-design.md, "the named-people design", approved, on `main` at 231ed53: **The sign-in check** and **The phone**; not built) | Its ask of this design is taken: `not_allowed` is in `SignInError` and has its message in **Shared screens**. Until that design is built no server sends it. |
+| pkg/auth/websignin.go:117-125 (`isClick`; its callers are :62 there and pkg/auth/sessionroutes.go:40), pkg/auth/CLAUDE.md:272-279, TestW23BeginOrigin (pkg/auth/websignin_test.go:180-232) and the sessions design's S2 | **`isClick`**: a missing `Sec-Fetch-User` no longer refuses a sign-in. Pages' `BeginWebSignIn` gains sign-in in Safari by it. |
+| `FailNotAllowed` (docs/superpowers/specs/2026-12-26-named-people-design.md, "the named-people design", approved: **The sign-in check** is on `main`, pkg/auth/websignin.go:32; **The phone** is not built) | Its ask of this design is taken: `not_allowed` is in `SignInError` and has its message in **Shared screens**. A server sends it only when its app sets `auth_allowed_emails`. |
 | domain/orders (domain/orders/service.go:31-43) | Unchanged: an in-memory store. Every signed-in caller sees the same sample orders, where today everyone does. That is against the ownership rule (CLAUDE.md:50-52) and is kept on purpose (delegated: no ownership change here); `NewService`'s comment, domain/CLAUDE.md and docs/BEST_PRACTICES.md §10 each gain one line saying that a real app checks `Identity.Subject` on each record and that this store is not a shape to copy. |
 | main_test.go:19-28, :61-72, :111-141 | G1 and G2. |
 | app/memlimit_test.go:15-33 (`startProduction` of TestD6MemoryLimit) | It appends an `auth` section to a copy of config.yml, which YAML refuses once the file has its own. In §1 it first takes the file's own section out of that copy; its `productionAuth` and its rows stay (a throwaway run of 2026-12-26: three rows fail without this, all pass with it). |
@@ -150,7 +150,7 @@ Anti-goals:
 
 UX-5, UX-6 and QLT-7 are about the order screens and orders ownership, which are out of scope.
 
-**Duplication, named.** The kit's reserved-path patterns repeat `app.ReservedPaths` in a JSON file that G3 holds equal. Two types are written by hand: `Problem` repeats api/v1/openapi.yml:61-70, because the kit is built without an app's generated types, and `SignInError` repeats the server's reasons (pkg/auth/websignin.go:26-32, the sessions design's `restart` and `invalid_request`, and the named-people design's `not_allowed`), where an unknown one reads as `unavailable`. Nothing else here exists elsewhere in the repository: it holds no Expo code (`git ls-files` at 3080fcd).
+**Duplication, named.** The kit's reserved-path patterns repeat `app.ReservedPaths` in a JSON file that G3 holds equal. Two types are written by hand: `Problem` repeats api/v1/openapi.yml:61-70, because the kit is built without an app's generated types, and `SignInError` repeats the server's reasons (pkg/auth/websignin.go:26-33, the sessions design's `restart` and `invalid_request`, and the named-people design's `not_allowed`), where an unknown one reads as `unavailable`. Nothing else here exists elsewhere in the repository: it holds no Expo code (`git ls-files` at 3080fcd).
 
 ## API contract
 
@@ -407,7 +407,7 @@ Is: the Value column. Inputs, Does, Fails, Bounds and Sources: None, because the
 - Fails:
   - `links` without `/` or without `/account` throws `AppRoot needs links to / and /account` (K15). Expo Go has no Back button of its own, so a missing link home would be a dead end.
   - An error thrown in a screen, but for one **`DataView`** catches, is drawn by `ScreenError`, below the `Header`; going back leaves it behind. One thrown in the root layout is drawn by `RootError`, with a `UIProvider` of its own. Both draw the "Something went wrong" screen of the UI standard's **Shared screens** and never the error's text; its "Try again" calls the boundary's retry (K18, E4).
-  - `/signin` while signed in goes to `/` on the web, and as **Signing in from saved data** says on the iPhone. The address's `return` is never followed by the client: it goes back to the server, which checks it (pkg/auth/webcallback.go:413-433) (E2).
+  - `/signin` while signed in goes to `/` on the web, and as **Signing in from saved data** says on the iPhone. The address's `return` is never followed by the client: it goes back to the server, which checks it (pkg/auth/webcallback.go:418-438) (E2).
 - Bounds: one per app. Nothing below the gate is mounted while it is closed, so no screen fetches before sign-in.
 - Applies: `client/src/app/_layout.tsx`, whose whole text is `AppRoot`, `export { RootError as ErrorBoundary }` and `export const unstable_settings = { screenErrorBoundary: ScreenError }`.
 - Tests: K15, K18, E1, E2, E4, E5.
@@ -581,7 +581,7 @@ Sources: None for a row, because each is new; the reasons are the sessions desig
   3. The `auth` sections of the two files are on `main`, every key included, from §1: the review of §2's and of §4's pull request reads .basetobase/ci/local.yml from `main` (.github/workflows/basetobase-agent.yml:55-58, :78), and main.go ignores a key it has no field for yet (app/config.go:21). No test, because it is the order of merges; G1, in §2, holds what the two sections say.
 - Fails:
   - No export built: outside production the API serves, and every web app path answers `503` `web app not built`; in production startup panics (the sessions design, **`app.WebApp`**, Fails) (G4).
-  - A secret missing: startup panics naming the key (pkg/auth/config.go:121-128) (G2).
+  - A secret missing: startup panics naming the key (pkg/auth/config.go:124-131) (G2).
 - Bounds: the directory is fixed. An app's is `client/dist`, relative to where the server starts, as config.yml is (app/config.go:11-17).
 - Applies: this repository. An app's main.go does the same with its own directory.
 - Tests: G1-G4, E1.
@@ -601,7 +601,7 @@ Sources: None for a row, because each is new; the reasons are the sessions desig
 - Tests: E9, G6.
 - Sources: .github/workflows/basetobase-agent.yml:78 (it copies the file) and :80-87 (it sets no secret); .basetobase/patrol/mainline.md:4-5; README.md:5; app/config.go:11-17 (outside production local.yml is the whole configuration); the sessions design, **The fake WorkOS**.
 
-**`isClick`** (pkg/auth/websignin.go:116-124, changed)
+**`isClick`** (pkg/auth/websignin.go:117-125, changed)
 - Is: the check that a sign-in start is a navigation a page of this origin made.
 - Inputs: `Sec-Fetch-Site`, `Sec-Fetch-Mode`, `Sec-Fetch-Dest`, `Sec-Fetch-User`.
 - Does: requires `same-origin`, `navigate` and `document` of the first three, as today. `Sec-Fetch-User` may now be absent; when present it must be `?1` (G5).
@@ -904,10 +904,10 @@ The 6, 3 and 2 are estimates: on this session's machine the install took 4 s fro
 - Inputs: the file's value, or the variable's when it is set and not empty (app/config.go:29-54).
 - Does: `auth.NewService` reads them once, at the start (G1, G2).
 - Fails: startup panics naming the key when a secret is empty with `auth_client_id` set (G2), and when the provider, an address or the secret's length is refused (TestA13ConfigPanics, pkg/auth/config_test.go:28-47; pkg/auth/webconfig_test.go:19-23).
-- Bounds: `auth_web_secret` is at least 32 bytes, and in production the issuer, the resource, the keys' address and the WorkOS address must be `https://` (pkg/auth/config.go:73-84, :127-132). `auth_app_redirect_uri`: **`RETURN_ADDRESS`**.
+- Bounds: `auth_web_secret` is at least 32 bytes, and in production the issuer, the resource, the keys' address and the WorkOS address must be `https://` (pkg/auth/config.go:75-86, :130-135). `auth_app_redirect_uri`: **`RETURN_ADDRESS`**.
 - Applies: this repository's server. An app's holds the same keys with its own values.
 - Tests: G1, G2, and the two existing ones above.
-- Sources: pkg/auth/config.go:37-140; the sessions design, "Infrastructure and dependencies" (`auth_app_redirect_uri`).
+- Sources: pkg/auth/config.go:39-152; the sessions design, "Infrastructure and dependencies" (`auth_app_redirect_uri`).
 
 **`EXPO_PUBLIC_API_URL`** (read in an app's `client/src/client.ts`)
 - Is: the client's one variable: the server's origin.
