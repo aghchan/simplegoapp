@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 
 import { draw } from '../../test/draw';
-import { Button, Card, DragHandle, Header, IconButton, LinkButton, Text, tokens, type Tokens, UIProvider } from '.';
+import { Button, Card, ConfirmDialog, DragHandle, Header, IconButton, LinkButton, Text, tokens, type Tokens, UIProvider } from '.';
 
 const { size, space, type, weight } = tokens.light;
 const press = () => {};
@@ -144,4 +144,19 @@ test('C18 padding: the reason stands 4 under its button', async () => {
   const drawn = await drawRow(rows[0]);
 
   expect(drawn.style('Button.root', 'gap')).toBe(space[4]);
+});
+
+test('C18 a dialog', async () => {
+  const drawn = await draw(
+    <UIProvider appName="App">
+      <ConfirmDialog open title="Delete trip?" message="It has 3 days." confirmLabel="Delete" onConfirm={press} onCancel={press} />
+    </UIProvider>,
+  );
+  const sizes = (part: string) => ['fontSize', 'lineHeight', 'fontWeight'].map((name) => drawn.style(part, name));
+
+  expect(sizes('Dialog.title')).toEqual([type.title.fontSize, type.title.lineHeight, weight.strong]);
+  expect(sizes('ConfirmDialog.message')).toEqual([type.body.fontSize, type.body.lineHeight, weight.regular]);
+  expect(['Dialog.panel', 'Dialog.body'].map((part) => drawn.style(part, 'borderRadius') ?? 0)).toEqual([8, 0]);
+  expect([...unset, 'stretch']).toContain(drawn.style('Dialog.body', 'alignItems'));
+  expect([...unset, 'stretch']).toContain(drawn.contentStyle('Dialog.body', 'alignItems'));
 });

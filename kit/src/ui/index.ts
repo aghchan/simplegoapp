@@ -1,5 +1,6 @@
 export { Card, Columns, Row, Stack } from './arrange';
 export { Button } from './Button';
+export { ConfirmDialog } from './ConfirmDialog';
 export { useMotion } from './context';
 export { useDragStyles } from './drag';
 export { Header } from './Header';

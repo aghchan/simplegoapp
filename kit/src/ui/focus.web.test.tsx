@@ -164,3 +164,13 @@ test('an opener that is still there gets the focus back, and one that has gone l
     expect(document.activeElement).toBe(title());
   }
 });
+
+test('a title that has the focus is not given it again', async () => {
+  await drawScreen(<Screen title="Trips">{save}</Screen>);
+  focus = jest.spyOn(HTMLElement.prototype, 'focus').mockClear();
+
+  await act(async () => focusOpener(null));
+
+  expect(document.activeElement).toBe(title());
+  expect(focus).not.toHaveBeenCalled();
+});

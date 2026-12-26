@@ -19,6 +19,9 @@ export const UIContext = createContext<UI | undefined>(undefined);
 /** Whether things may move. It is apart from `UI`, so that the device's answer re-renders only what animates. */
 export const MotionContext = createContext<boolean | undefined>(undefined);
 
+/** Inside a dialog, whether it is open: false while it leaves. Undefined outside every dialog. */
+export const DialogContext = createContext<boolean | undefined>(undefined);
+
 function inside<T>(name: string, value: T | undefined): T {
   if (value === undefined) throw new Error(`${name} must be used inside UIProvider`);
 

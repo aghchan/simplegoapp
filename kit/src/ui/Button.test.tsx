@@ -60,6 +60,10 @@ test('C4 types', async () => {
   expect(<Button label="Save" onPress={onPress} busy />).toBeTruthy();
   // @ts-expect-error disabled needs a disabledReason
   expect(<Button label="Save" onPress={onPress} disabled />).toBeTruthy();
+  // @ts-expect-error untyped code that gives no reason
+  const bare = await draw(provided(<Button label="Save" onPress={onPress} disabled />));
+  expect(bare.focusable('Button.fill')).toBe(false);
+  await bare.unmount();
   // @ts-expect-error a button is never disabled and busy
   const forced = <Button label="Save" onPress={onPress} disabled disabledReason="Add a name first." busy busyLabel="Saving…" />;
   const drawn = await draw(provided(forced));

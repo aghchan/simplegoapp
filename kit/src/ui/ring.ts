@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Platform, type FocusEvent, type ViewStyle } from 'react-native';
+import { useCallback, useLayoutEffect, useState, type ComponentRef, type RefObject } from 'react';
+import { Platform, type FocusEvent, type ScrollView, type ViewStyle } from 'react-native';
 
 import { useTokens } from './theme';
 import type { Tokens } from './tokens';
@@ -30,4 +30,29 @@ export function useRegionRing(): RegionRing {
     // 0 keeps the browser from drawing an outline of its own
     style: shown ? rowRing(t) : { outlineWidth: 0 },
   };
+}
+
+type ScrollStop = Partial<RegionRing> & { style: ViewStyle; tabIndex?: 0; onLayout?: () => void; onContentSizeChange?: () => void };
+
+/**
+ * The props of a scroll view that the keyboard can scroll: on the web it is a Tab stop, with that ring, while what it
+ * holds overflows it. With `stops` false it never is one.
+ */
+export function useScrollStop(ref: RefObject<ComponentRef<typeof ScrollView> | null>, stops = true): ScrollStop {
+  const ring = useRegionRing();
+  const [overflows, setOverflows] = useState(false);
+  const measured = Platform.OS === 'web' && stops;
+  const measure = useCallback(() => {
+    const element = ref.current as unknown as HTMLElement | null;
+    setOverflows(element !== null && element.scrollHeight > element.clientHeight);
+  }, [ref]);
+
+  // after every render too, because the observers below answer only once the page has been drawn
+  useLayoutEffect(() => {
+    if (measured) measure();
+  });
+
+  if (!measured) return { style: {} };
+
+  return { onLayout: measure, onContentSizeChange: measure, ...(overflows ? { tabIndex: 0, ...ring } : { style: {} }) };
 }

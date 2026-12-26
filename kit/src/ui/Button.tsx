@@ -1,4 +1,4 @@
-import { useId, useRef, type ComponentRef, type JSX } from 'react';
+import { useId, useRef, type ComponentRef, type JSX, type RefObject } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
 import { hugRoot, hugTarget, type PressState, shade } from './control';
@@ -36,33 +36,43 @@ const off = (look: Look): Look => ({
   fill: ['disabledBg', 'disabledBg', 'disabledBg'], label: 'disabledText', edge: look.edge && 'disabledText',
 });
 
-/**
- * An action with words. While `busy` it keeps focus and does nothing, for a request that is under way; `disabled` is
- * for one that cannot start yet. Given both by untyped code, it is disabled.
- */
-export function Button(props: ButtonProps): JSX.Element {
-  const { label, onPress, variant = 'secondary' } = props;
+type BaseButtonProps = {
+  ref?: RefObject<ComponentRef<typeof View> | null>;
+  label: string;
+  variant: 'primary' | 'secondary' | 'danger';
+  /** it does nothing for the moment, and keeps its place in the Tab order */
+  inert?: boolean;
+  busy?: boolean;
+  disabled?: boolean;
+  /** drawn under a disabled button */
+  disabledReason?: string;
+  onPress: () => void;
+};
+
+/** What `Button` draws, for the dialog's "Cancel" too, which is inert with nothing under it that says why. */
+export function BaseButton(
+  { ref, label, variant, inert = false, busy, disabled = false, disabledReason, onPress }: BaseButtonProps,
+): JSX.Element {
   const t = useTokens();
   const reasonId = useId();
-  const ref = useRef<ComponentRef<typeof View>>(null);
-  const disabled = props.disabled === true;
-  const busy = props.busy === true && !disabled;
-  const inert = useInert(ref, { inert: busy, busy, disabled });
-  useKeepFocus(ref, { disabled });
-  const look = disabled || busy ? off(looks[variant]) : looks[variant];
+  const ownRef = useRef<ComponentRef<typeof View>>(null);
+  const target = ref ?? ownRef;
+  const inertProps = useInert(target, { inert, busy, disabled });
+  useKeepFocus(target, { disabled });
+  const look = disabled || inert ? off(looks[variant]) : looks[variant];
   // React Native's types do not know the attribute, which is the web's
   const described = disabled ? { 'aria-describedby': reasonId } : {};
 
   return (
     <View testID="Button.root" style={{ gap: t.space[4], ...hugRoot }}>
       <Pressable
-        ref={ref}
+        ref={target}
         testID="Button.fill"
         role="button"
         {...described}
-        {...inert}
+        {...inertProps}
         onPress={() => {
-          if (!busy) onPress();
+          if (!inert) onPress();
         }}
         style={(state: PressState) => ({
           ...hugTarget(t, state),
@@ -79,7 +89,7 @@ export function Button(props: ButtonProps): JSX.Element {
             maxWidth: '100%',
           }}
         >
-          {busy ? props.busyLabel : label}
+          {label}
         </Text>
       </Pressable>
       {disabled && (
@@ -88,9 +98,22 @@ export function Button(props: ButtonProps): JSX.Element {
           id={reasonId}
           style={{ ...t.type.caption, fontWeight: t.weight.regular, color: t.color.muted }}
         >
-          {props.disabledReason}
+          {disabledReason}
         </Text>
       )}
     </View>
   );
+}
+
+/**
+ * An action with words. While `busy` it keeps focus and does nothing, for a request that is under way; `disabled` is
+ * for one that cannot start yet. Given both by untyped code, it is disabled.
+ */
+export function Button(props: ButtonProps): JSX.Element {
+  const { label, onPress, variant = 'secondary' } = props;
+  const shared = { variant, onPress };
+  if (props.disabled) return <BaseButton {...shared} label={label} disabled disabledReason={props.disabledReason} />;
+  if (props.busy) return <BaseButton {...shared} label={props.busyLabel} inert busy />;
+
+  return <BaseButton {...shared} label={label} />;
 }

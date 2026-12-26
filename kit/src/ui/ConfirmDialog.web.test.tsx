@@ -1,0 +1,297 @@
+import { act, fireEvent, screen } from '@testing-library/react';
+import { router } from 'expo-router';
+import { useState, type ComponentProps } from 'react';
+
+import { drawScreen, layout } from '../../test/app';
+import { draw } from '../../test/draw';
+import { mockMotion } from '../../test/motion';
+import { drawApp } from '../../test/router';
+import { Button, ConfirmDialog, Screen, Text, tokens, UIProvider } from '.';
+
+type Props = ComponentProps<typeof ConfirmDialog>;
+
+const { color, motion } = tokens.light;
+const onConfirm = jest.fn();
+const onCancel = jest.fn();
+const busy = { busy: true, busyLabel: 'Deleting…' };
+const asked = (props: Partial<Props> = {}) => {
+  const all = { open: true, title: 'Delete trip?', message: 'It has 3 days.', confirmLabel: 'Delete', onConfirm, onCancel, ...props };
+
+  return <UIProvider appName="Fixture"><ConfirmDialog {...all as Props} /></UIProvider>;
+};
+const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
+const part = (id: string) => screen.getByTestId(id);
+const title = (name: string) => screen.getByRole('heading', { level: 1, name });
+const escape = () => act(async () => {
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  fireEvent.keyUp(document.activeElement!, { key: 'Escape' });
+});
+const click = (element: HTMLElement) => act(async () => {
+  // a browser moves focus on the press, before the click
+  element.focus();
+  fireEvent.click(element);
+});
+
+/** a screen with a button that opens the dialog; `confirmed` runs in the same step that closes it */
+function Trips({ confirmed, removes = false }: { confirmed?: () => void; removes?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [there, setThere] = useState(true);
+
+  return (
+    <Screen title="Trips">
+      <Button label="Save" onPress={() => {}} />
+      {there && <Button label="Remove" onPress={() => setOpen(true)} />}
+      <ConfirmDialog
+        open={open}
+        title="Delete trip?"
+        confirmLabel="Delete"
+        onCancel={() => setOpen(false)}
+        onConfirm={() => {
+          confirmed?.();
+          setOpen(false);
+          if (removes) setThere(false);
+        }}
+      />
+    </Screen>
+  );
+}
+
+/** listens from now on: the arguments of each call that put focus on an element */
+function listen(): (element: HTMLElement) => unknown[][] {
+  const focus = jest.spyOn(HTMLElement.prototype, 'focus').mockClear();
+
+  return (element) => focus.mock.calls.filter((_, index) => focus.mock.contexts[index] === element);
+}
+
+beforeEach(() => {
+  mockMotion(true);
+  onConfirm.mockReset();
+  onCancel.mockReset();
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+  jest.useRealTimers();
+});
+
+test('C13 opening', async () => {
+  await draw(asked());
+
+  expect(screen.getByRole('dialog', { name: 'Delete trip?' }).getAttribute('aria-modal')).toBe('true');
+  expect(document.activeElement).toBe(button('Cancel'));
+  // -1 would do no good: the focus trap would still put focus there
+  expect(part('Dialog.scrim').hasAttribute('tabindex')).toBe(false);
+});
+
+test('C13 closing: a press beside the panel reaches the scrim', async () => {
+  await draw(asked());
+
+  expect(getComputedStyle(part('Dialog.space')).pointerEvents).toBe('none');
+  expect(getComputedStyle(part('Dialog.panel')).pointerEvents).toBe('auto');
+});
+
+test('C13 closing: Escape', async () => {
+  await draw(asked());
+
+  await escape();
+
+  expect(onCancel.mock.calls).toEqual([[]]);
+  expect(onConfirm).not.toHaveBeenCalled();
+});
+
+test('C13 busy', async () => {
+  const drawn = await draw(asked());
+  const confirming = button('Delete');
+  await act(async () => confirming.focus());
+
+  await drawn.update(asked(busy));
+
+  expect(document.activeElement).toBe(confirming);
+  for (const name of ['Cancel', 'Deleting…']) {
+    expect([button(name).getAttribute('aria-disabled'), button(name).disabled, button(name).tabIndex]).toEqual(['true', false, 0]);
+    await click(button(name));
+  }
+  expect([button('Cancel'), confirming].map((found) => found.getAttribute('aria-busy'))).toEqual([null, 'true']);
+  await escape();
+  expect(onConfirm).not.toHaveBeenCalled();
+  expect(onCancel).not.toHaveBeenCalled();
+
+  await drawn.update(asked());
+  for (const name of ['Cancel', 'Delete']) expect(button(name).hasAttribute('aria-disabled')).toBe(false);
+});
+
+test('C13 error', async () => {
+  // jsdom has no layout: the line stands 400 down in the content, is 18 high, and the body shows 200
+  const sizes: Record<string, [top: number, height: number]> = { 'ConfirmDialog.error': [400, 18], 'Dialog.body': [0, 200] };
+  const size = (index: 0 | 1) => function read(this: HTMLElement) {
+    return sizes[this.dataset.testid ?? '']?.[index] ?? 0;
+  };
+  jest.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(size(0));
+  jest.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(size(1));
+  jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function read(this: HTMLElement) {
+    return new DOMRect(0, 0, 240, sizes[this.dataset.testid ?? '']?.[1] ?? 0);
+  });
+  const settled = () => act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  const drawn = await draw(asked());
+  const line = part('Dialog.body').querySelector('[role="alert"]')!;
+  const body = part('Dialog.body');
+  expect(line.childNodes).toHaveLength(0);
+  const focused = document.activeElement;
+
+  await drawn.update(asked({ error: 'No network.' }));
+  await settled();
+
+  expect(line.textContent).toBe('Error: No network.');
+  expect(body.scrollTop).toBe(218);
+  expect(document.activeElement).toBe(focused);
+  // it is its own region, so the app's says nothing beside it
+  expect(part('Announcer.alert').textContent).toBe('');
+
+  body.scrollTop = 0;
+  await drawn.update(asked({ error: 'No network.', ...busy }));
+  await settled();
+  expect([line.textContent, body.scrollTop]).toEqual(['', 0]);
+
+  await drawn.update(asked({ error: 'No network.' }));
+  await settled();
+  expect([line.textContent, body.scrollTop]).toEqual(['Error: No network.', 218]);
+});
+
+test('C13 focus', async () => {
+  await drawScreen(<Trips />);
+  await click(button('Remove'));
+  expect(document.activeElement).toBe(button('Cancel'));
+
+  await act(async () => part('Screen.root').querySelector<HTMLElement>('button')!.focus());
+  expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
+  expect(document.activeElement).not.toBe(part('Dialog.scrim'));
+
+  await escape();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(button('Remove'));
+});
+
+test.each(['Delete', 'Cancel'])('C13 focus: the opener, once, after %s', async (pressed) => {
+  await drawScreen(<Trips />);
+  const opener = button('Remove');
+  await click(opener);
+  const callsOn = listen();
+
+  await click(button(pressed));
+
+  expect(document.activeElement).toBe(opener);
+  expect(callsOn(opener)).toEqual([[]]);
+  expect(callsOn(title('Trips'))).toEqual([]);
+});
+
+test('C13 focus: the opener has gone', async () => {
+  await drawScreen(<Trips removes />);
+  await click(button('Remove'));
+  const callsOn = listen();
+
+  await click(button('Delete'));
+
+  expect(document.activeElement).toBe(title('Trips'));
+  expect(callsOn(title('Trips'))).toEqual([[{ preventScroll: true }]]);
+});
+
+test('C13 focus: a dialog that is taken away while open', async () => {
+  let take: () => void;
+  const Page = () => {
+    const [state, setState] = useState<'shut' | 'open' | 'taken'>('shut');
+    take = () => setState('taken');
+
+    return (
+      <Screen title="Trips">
+        <Button label="Remove" onPress={() => setState('open')} />
+        {state === 'open' && <ConfirmDialog open title="Delete trip?" confirmLabel="Delete" onConfirm={onConfirm} onCancel={onCancel} />}
+      </Screen>
+    );
+  };
+  await drawScreen(<Page />);
+  await click(button('Remove'));
+  expect(document.activeElement).toBe(button('Cancel'));
+
+  await act(async () => take());
+
+  expect(document.activeElement).toBe(button('Remove'));
+});
+
+const trips = {
+  _layout: layout(),
+  index: () => <Trips confirmed={() => router.push('/b')} />,
+  'b/index': () => <Screen title="Rome"><Text>Breakfast</Text></Screen>,
+};
+
+test('C13 focus after a navigation closes the dialog', async () => {
+  await drawApp(trips, '/');
+  const opener = button('Remove');
+  await click(opener);
+  const callsOn = listen();
+
+  await click(button('Delete'));
+
+  expect(opener.isConnected).toBe(true);
+  expect(document.activeElement).toBe(title('Rome'));
+  expect(callsOn(title('Rome'))).toEqual([[{ preventScroll: true }]]);
+});
+
+test('C13 focus after a navigation closes the dialog: with motion on', async () => {
+  mockMotion(false);
+  await drawApp(trips, '/');
+  const opener = button('Remove');
+  await click(opener);
+  jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'nextTick', 'setImmediate'] });
+  const callsOn = listen();
+
+  await click(button('Delete'));
+  await act(async () => jest.advanceTimersByTime(motion.exit));
+
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(screen.getByText('Rome'));
+  // focus never passes over the screen that was left
+  expect(callsOn(opener)).toEqual([]);
+});
+
+/** jsdom has no layout, so a test says how high the body's content is */
+function overflow(scrollHeight: number): void {
+  jest.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(200);
+  jest.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(scrollHeight);
+}
+
+test('C13 a tall body', async () => {
+  overflow(400);
+  const drawn = await draw(asked());
+  const body = part('Dialog.body');
+  const ring = () => ['outlineWidth', 'outlineStyle', 'outlineColor', 'outlineOffset'].map((name) => drawn.style('Dialog.body', name));
+  expect(body.tabIndex).toBe(0);
+  expect(getComputedStyle(body).overflowY).toBe('auto');
+  expect(drawn.style('Dialog.body', 'outlineWidth')).toBe(0);
+  expect(document.activeElement).toBe(button('Cancel'));
+
+  jest.spyOn(body, 'matches').mockImplementation((selector) => selector === ':focus-visible');
+  await act(async () => body.focus());
+
+  expect(document.activeElement).toBe(body);
+  expect(ring()).toEqual([2, 'solid', color.focus, -2]);
+});
+
+test('C13 a tall body: one that fits is no Tab stop', async () => {
+  overflow(200);
+  await draw(asked());
+
+  expect(part('Dialog.body').hasAttribute('tabindex')).toBe(false);
+});
+
+test('C13 confirm once while leaving: Escape', async () => {
+  mockMotion(false);
+  const drawn = await draw(asked());
+  await drawn.update(asked({ open: false }));
+  expect(screen.getByRole('dialog')).toBeTruthy();
+
+  await escape();
+
+  expect(onCancel).not.toHaveBeenCalled();
+});
