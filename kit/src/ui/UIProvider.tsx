@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState, type JSX, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react';
 import { AccessibilityInfo } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { useAnnouncer } from './Announcer';
 import { MotionContext, UIContext, type UI } from './context';
+import { createToastHeight, Toaster } from './Toast';
 
 /** false until the device answers, and for good if it never does */
 function useMoves(): boolean {
@@ -35,12 +36,27 @@ export function UIProvider({ appName, children }: { appName: string; children: R
 
     return () => setHeaders((count) => count - 1);
   }, []);
-  const ui = useMemo<UI>(() => ({ appName, hasHeader, registerHeader, announce }), [appName, hasHeader, registerHeader, announce]);
+  const toaster = useRef<Pick<UI, 'show' | 'dismiss'>>(null);
+  const [toastHeight] = useState(createToastHeight);
+  const toasts = useMemo<Pick<UI, 'show' | 'dismiss' | 'toastHeight'>>(() => ({
+    // a request can finish after the app has gone, and then there is nothing to show it on
+    show: (toast) => toaster.current?.show(toast) ?? (() => {}),
+    dismiss: () => toaster.current?.dismiss(),
+    toastHeight,
+  }), [toastHeight]);
+  const ui = useMemo<UI>(
+    () => ({ appName, hasHeader, registerHeader, announce, ...toasts }),
+    [appName, hasHeader, registerHeader, announce, toasts],
+  );
 
   return (
     <UIContext value={ui}>
       <MotionContext value={moves}>
-        <SafeAreaProvider>{children}</SafeAreaProvider>
+        <SafeAreaProvider>
+          {/* first, so that Tab reaches it before the page */}
+          <Toaster ref={toaster} height={toastHeight} />
+          {children}
+        </SafeAreaProvider>
         {regions}
       </MotionContext>
     </UIContext>

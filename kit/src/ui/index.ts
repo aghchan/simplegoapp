@@ -10,6 +10,7 @@ export { LinkButton } from './LinkButton';
 export { Screen } from './Screen';
 export { Heading, Text } from './Text';
 export { useLayout, useTokens } from './theme';
+export { useToast } from './Toast';
 export { tokens, type Tokens } from './tokens';
 export type { IconName } from './types';
 export { UIProvider } from './UIProvider';

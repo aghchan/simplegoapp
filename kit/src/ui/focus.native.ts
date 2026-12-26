@@ -15,6 +15,8 @@ export function focusById(_: string | undefined): void {}
 
 export function focusOpener(_: Element | null): void {}
 
+export function leaveFocus(_: HostView | null): void {}
+
 export function focusControl(_: HostView | null): void {}
 
 export function useReturnFocus(_: boolean): void {}

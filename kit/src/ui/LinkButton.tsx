@@ -104,10 +104,21 @@ export function TextLink({ dismissTo, ...props }: LinkTarget & Face & { dismissT
   if (!external) return <Link href={href} dismissTo={dismissTo} asChild><LinkFace {...face} /></Link>;
   if (!isAddress(href)) return <Text>{face.label}</Text>;
 
-  const opens = Platform.OS === 'web'
-    ? { href, hrefAttrs: { target: '_blank', rel: 'noopener noreferrer' } }
-    // it says nothing yet when the link does not open: that is a toast's to say, and the kit has none so far
-    : { onPress: () => void Linking.openURL(href).catch(() => {}) };
+  return <ExternalLink {...face} href={href} />;
+}
+
+/** A link that leaves the app: a plain anchor on the web, and on iOS a press that says so when nothing opens. */
+function ExternalLink({ href, ...face }: Face & { href: string }): JSX.Element {
+  const { show } = useUI('LinkButton');
+  const withdraw = useRef<() => void>(undefined);
+  const open = () => {
+    // the failure of the last press, which this one may undo
+    withdraw.current?.();
+    Linking.openURL(href).catch(() => {
+      withdraw.current = show({ kind: 'failed', message: "Couldn't open the link." });
+    });
+  };
+  const opens = Platform.OS === 'web' ? { href, hrefAttrs: { target: '_blank', rel: 'noopener noreferrer' } } : { onPress: open };
 
   return <LinkFace {...face} {...opens} role="link" aria-label={`${face.label}, opens in the browser`} trailing="external" />;
 }

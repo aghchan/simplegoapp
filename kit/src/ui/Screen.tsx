@@ -11,6 +11,7 @@ import { claimScreen, focusTitle } from './focus';
 import { KeyboardRoom } from './KeyboardRoom';
 import { TextLink } from './LinkButton';
 import { useLayout, useTokens } from './theme';
+import { ToastRoom } from './Toast';
 
 type ScreenProps = {
   /** the page's one level-1 heading; never empty, so pass the screen's kind word while its data has no name */
@@ -89,7 +90,8 @@ export function Screen({ title, documentTitle, back, width = 'text', scroll = tr
       >
         {title}
       </NativeText>
-      {scroll ? group : <KeyboardRoom>{group}</KeyboardRoom>}
+      {/* outside the group, whose gap would make the room larger than the toast needs */}
+      {scroll ? <>{group}<ToastRoom /></> : <KeyboardRoom>{group}<ToastRoom /></KeyboardRoom>}
     </View>
   );
 

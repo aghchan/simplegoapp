@@ -50,6 +50,11 @@ export function focusOpener(opener: Element | null): void {
   else focusById(opener?.id);
 }
 
+/** For a part of the page that is about to go: when it holds focus, focus goes to the title. */
+export function leaveFocus(part: HostView | null): void {
+  if ((part as unknown as HTMLElement | null)?.contains(document.activeElement)) focusTitle();
+}
+
 /** Where a dialog's focus starts. */
 export function focusControl(control: HostView | null): void {
   (control as unknown as HTMLElement | null)?.focus();

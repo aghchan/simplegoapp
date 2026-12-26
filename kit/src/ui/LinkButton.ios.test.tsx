@@ -1,9 +1,10 @@
-import { fireEvent, screen } from '@testing-library/react-native';
+import { act, fireEvent, screen } from '@testing-library/react-native';
 import { renderRouter } from 'expo-router/testing-library';
 import type { ReactElement } from 'react';
 import { Linking } from 'react-native';
 
 import { draw } from '../../test/draw';
+import { mockMotion } from '../../test/motion';
 import { LinkButton, Text, UIProvider } from '.';
 import { TextLink } from './LinkButton';
 
@@ -51,6 +52,52 @@ test('C6 external: a link that will not open leaves no rejection', async () => {
   process.off('unhandledRejection', unhandled);
 
   expect(openURL).toHaveBeenCalledTimes(1);
+  expect(unhandled).not.toHaveBeenCalled();
+});
+
+test('C6 a link that will not open', async () => {
+  mockMotion(true);
+  openURL.mockRejectedValueOnce(new Error('no app'));
+  const drawn = await draw(external);
+
+  await fireEvent.press(link());
+  expect(drawn.count('Toast.panel')).toBe(1);
+  expect(drawn.text('Toast.message')).toBe("Couldn't open the link.");
+  expect([drawn.count('Toast.icon'), drawn.count('Toast.action')]).toEqual([1, 0]);
+
+  let open: () => void = () => {};
+  openURL.mockImplementationOnce(() => new Promise<void>((resolve) => {
+    open = resolve;
+  }));
+  await fireEvent.press(link());
+  // it goes before the link is asked for again, and not when that has opened
+  expect(drawn.count('Toast.panel')).toBe(0);
+  expect(openURL).toHaveBeenCalledTimes(2);
+
+  await act(async () => open());
+  expect(drawn.count('Toast.panel')).toBe(0);
+});
+
+test('C6 unmounted before the rejection', async () => {
+  const unhandled = jest.fn();
+  process.on('unhandledRejection', unhandled);
+  let refuse: (reason: Error) => void = () => {};
+  openURL.mockImplementationOnce(() => new Promise<void>((_, reject) => {
+    refuse = reject;
+  }));
+  const drawn = await draw(external);
+  await fireEvent.press(link());
+  await drawn.update(provided(<Text>Breakfast</Text>));
+
+  await act(async () => {
+    refuse(new Error('no app'));
+    // Node reports a rejection nobody took once the microtasks have run
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  process.off('unhandledRejection', unhandled);
+
+  expect(drawn.count('Toast.panel')).toBe(1);
+  expect(drawn.text('Toast.message')).toBe("Couldn't open the link.");
   expect(unhandled).not.toHaveBeenCalled();
 });
 

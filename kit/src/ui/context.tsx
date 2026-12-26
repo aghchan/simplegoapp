@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, type ReactNode } from 'react';
 
 import { useTokens } from './theme';
+import type { Toast } from './types';
 
 export type UI = {
   appName: string;
@@ -9,6 +10,12 @@ export type UI = {
   registerHeader(): () => void;
   /** reads text to a screen reader; the function it returns withdraws it, unless a later text of its urgency replaced it */
   announce(text: string, urgent: boolean): () => void;
+  /** shows a toast; the function it returns removes that toast, and does nothing once it has gone */
+  show(toast: Toast): () => void;
+  /** removes whatever toast is showing */
+  dismiss(): void;
+  /** the height of the toast on screen, 0 with none; for the room a Screen leaves, which alone re-renders with it */
+  toastHeight: { get(): number; subscribe(listener: () => void): () => void };
 };
 
 /** what each platform's announcer gives UIProvider: the function, and what it needs drawn */

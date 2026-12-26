@@ -8,8 +8,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Row } from './arrange';
 import { DialogContext } from './context';
-import { overlayShadow } from './drag';
 import { useReturnFocus } from './focus';
+import { overlayPanel } from './overlay';
 import { useScrollStop } from './ring';
 import { useTokens } from './theme';
 import { usePresence } from './usePresence';
@@ -95,10 +95,8 @@ export function Dialog({ open, title, onDismiss, buttons, body, children }: Dial
             <View
               testID="Dialog.panel"
               style={{
-                width: Math.min(width - 2 * t.space[16], t.layout.overlayMax),
-                maxHeight: height - insets.top - insets.bottom - 2 * t.space[24],
-                padding: t.space[24], backgroundColor: t.color.bg, borderRadius: t.radius,
-                borderWidth: t.line.border, borderStyle: 'solid', borderColor: t.color.border, ...overlayShadow(t),
+                ...overlayPanel(t, width), maxHeight: height - insets.top - insets.bottom - 2 * t.space[24],
+                padding: t.space[24], backgroundColor: t.color.bg,
               }}
             >
               <Text
