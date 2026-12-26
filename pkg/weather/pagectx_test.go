@@ -66,3 +66,30 @@ func TestF10PageContextRefused(t *testing.T) {
 		t.Errorf("the fake received %d requests, want 0", got)
 	}
 }
+
+func TestF10UnmarkedCallsSucceed(t *testing.T) {
+	f := newFake(t)
+	f.search("search/lisbon.json")
+	f.dir("forecast3")
+	s := f.service(&recordingLogger{})
+
+	marked := pagectx.Mark(context.Background())
+	if places, err := s.FindPlace(marked, "Lisbon"); err != ErrFromPage || places != nil {
+		t.Errorf("marked FindPlace = %v, %v, want nil, ErrFromPage", places, err)
+	}
+	if days, err := s.Days(marked, testLat, testLon, "2026-11-27", "2026-11-29"); err != ErrFromPage || days != nil {
+		t.Errorf("marked Days = %v, %v, want nil, ErrFromPage", days, err)
+	}
+	if got := f.total(); got != 0 {
+		t.Fatalf("the fake received %d requests from marked calls, want 0", got)
+	}
+
+	places, err := s.FindPlace(context.Background(), "Lisbon")
+	if err != nil || len(places) != 3 {
+		t.Errorf("unmarked FindPlace = %d places, %v, want 3, nil", len(places), err)
+	}
+	days, err := s.Days(context.Background(), testLat, testLon, "2026-11-27", "2026-11-29")
+	if err != nil || len(days) != 3 {
+		t.Errorf("unmarked Days = %d days, %v, want 3, nil", len(days), err)
+	}
+}

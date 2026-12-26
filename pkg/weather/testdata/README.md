@@ -32,3 +32,8 @@ Responses of the place lookup.
   must drop (values that are not objects, a missing, empty or non-string
   `name`, a missing, non-number or out-of-range coordinate), then three usable
   ones, the last with text fields of the wrong type.
+
+## forecast3/
+
+A forecast for three days, 2026-11-27 to 2026-11-29, with the six daily
+variables.

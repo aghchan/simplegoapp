@@ -1,6 +1,7 @@
 package weather
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,9 @@ const (
 	testLat = 38.7223
 	testLon = -9.1393
 )
+
+// markerLat and markerLon are coordinates no log line or error may hold.
+const markerLat, markerLon = 12.345678, -98.765432
 
 const (
 	// guard bounds every wait for something that must happen. It is below
@@ -203,6 +207,17 @@ func (this *fake) search(file string) {
 	})
 }
 
+// dir makes forecast and archive requests answer
+// testdata/<name>/<kind>_<start_date>_<end_date>.json, by the request's dates.
+func (this *fake) dir(name string) {
+	for _, kind := range []string{"forecast", "archive"} {
+		this.handle(kind, func(w http.ResponseWriter, r *http.Request) {
+			query := r.URL.Query()
+			this.file(w, name+"/"+kind+"_"+query.Get("start_date")+"_"+query.Get("end_date")+".json")
+		})
+	}
+}
+
 // file writes testdata/<name> as a 200. A missing file fails the test. It
 // runs on a handler's goroutine, so it reports with Errorf, never Fatalf.
 func (this *fake) file(w http.ResponseWriter, name string) {
@@ -271,6 +286,29 @@ func fixture(t *testing.T, name string) []byte {
 	body, err := os.ReadFile(filepath.Join("testdata", filepath.FromSlash(name)))
 	if err != nil {
 		t.Fatalf("fixture: %v", err)
+	}
+
+	return body
+}
+
+// edited is testdata/<name> with edit applied to its daily object. Call it
+// from the test's own goroutine.
+func edited(t *testing.T, name string, edit func(daily map[string]interface{})) []byte {
+	t.Helper()
+
+	var object map[string]interface{}
+	if err := json.Unmarshal(fixture(t, name), &object); err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	daily, ok := object["daily"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("%s: no daily object", name)
+	}
+	edit(daily)
+
+	body, err := json.Marshal(object)
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
 	}
 
 	return body
