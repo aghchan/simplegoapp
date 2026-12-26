@@ -47,6 +47,35 @@ the subject's default never follows `limit_address_in_flight`. Two panics stop
 the app at startup: `<key> must be a whole number from <min> to <max>`, and
 `<key> must be below limit_in_flight` for either share, the address one first.
 
+`NewLimiter(total, each, rate, burst, key, light)` counts requests by key, in
+4,096 buckets under a hash seeded per limiter, so its memory is fixed and two
+keys can share a bucket. Its `Middleware` answers `429` with no token left, then
+`429` with the key's places held, then `503` with all places held (`total` 0 is
+no such bound), each with `Retry-After: 1` and no log line; a refusal spends no
+token. A light request spends a token and takes no place, and an empty key is
+not limited, so a key function returns `""` only for a request that is meant to
+be exempt.
+
+- **The rule for a place:** either limit's place is held until the handler has
+  returned **and** the answer is written or cut, whichever is later. So a
+  handler that never returns keeps its place: heed `r.Context()`.
+- `Buffered` holds the place it finds in its request's context until its
+  handler goroutine ends, and drops it just before it reports the answer.
+  Without one, as in `pkg/mcp`, it only buffers.
+- A `Middleware` inside another's keeps its place until the outer one returns
+  too, because the answer may be written after the inner one has returned. A
+  third level would wait for the second and not for the answer.
+- Tests that count by key pick keys with `apartKeys`: fixed ones collide in
+  about 1 run of 4,096.
+
+`CallerAddress(header, exempt, absent)` stores the caller's address, and
+`CallerKey(ctx)` returns it with whether the named header gave it. Only the text
+after the last comma of the header's last value is believed; without an address
+there it is `RemoteAddr`'s and `absent` is called, which gets no argument so that
+it cannot log the value. An IPv6 address is keyed by its first 64 bits, and a
+`RemoteAddr` that is no address by `unknown`. `CallerKey` never returns a
+subject, and is `""` and false where the address limit did not apply.
+
 ## Pitfalls
 
 - `RegisterCodec` at startup only — the registry is unsynchronized.

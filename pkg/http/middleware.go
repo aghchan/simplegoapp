@@ -227,6 +227,9 @@ func Buffered(d time.Duration, log logger.Logger) Middleware {
 			var mu sync.Mutex
 			cut, finished := false, false
 			done := make(chan bufferedResult, 1)
+			// the handler can outlive the cut, and it still costs its place
+			held := placeFrom(ctx)
+			held.hold()
 			go func() {
 				rr := r.WithContext(ctx)
 				defer func() {
@@ -246,6 +249,10 @@ func Buffered(d time.Duration, log logger.Logger) Middleware {
 					finished = before
 					mu.Unlock()
 
+					// Before the report on done: a client that has its answer
+					// may send its next request at once, and with one place it
+					// would meet a 429.
+					held.drop()
 					switch {
 					case !before:
 						if p != nil && p != http.ErrAbortHandler && log != nil {
