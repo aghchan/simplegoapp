@@ -1042,9 +1042,6 @@ Test note: N8/N9: with only app.AppSignIn and a connector, send a live sgs1_ tok
 
 Round 8:
 Pre-check: 5 found, 5 fixed
-- GOAL-9: closed
-- SCL-14: closed
-- BLD-12: closed
 - GOAL-11 Gate L3 passes on a deploy the Expo Go ruling does not cover: it never reads auth_allowed_emails: revised How we'll know it works, Delivery
 - GOAL-12 The first public deploy's conditions leave out V1 and V2, which the cited ruling names: revised Scaling, Delivery
 - QLT-12 Item 6's mechanical edit to the sign-in rule would state the wrong public routes: revised Fit with existing features
@@ -1072,8 +1069,6 @@ Test note: N3: run it in an app with only app.AppSignIn and assert the token ans
 Test note: N10: assert a phone-token sign-out sends no Set-Cookie; the built endSessions clears the cookie for every session caller, and the design says only on the cookie path.: added N10
 
 Round 9:
-- GOAL-11: closed
-- SEC-16: closed
 - GOAL-13 L4 does not read the list that a staging line would rest on: noted: the check deploy, Is, and the named-people design already hold a staging deploy to its list; the hosting design's steps read it with L4
 - GOAL-14 Success's spelled-out list of deploy conditions leaves out V1 and V2: noted: "every condition" covers V1 and V2, and Does 3 names them
 - QLT-16 The table does not name the built §1 functions that §2 has to change: noted: carried to §2's plan, which names the three functions
