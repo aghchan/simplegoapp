@@ -1,7 +1,7 @@
 # Letting only named people sign in
 
 - Size: full
-- Status: in review
+- Status: approved 2026-12-26
 - From: thetraveler's trips design, "Before the app is opened to the public", 2(a) and 2(b) (thetraveler docs/superpowers/specs/2026-12-25-trips-design.md:713-717, read at bff0386), and docs/superpowers/specs/2026-12-25-app-sessions-design.md, **The check deploy**, Does 5; session https://claude.ai/code/session_012U8BKMDCPmZpReTXvAzVWm
 
 Paths are this repository at 284182b. `s1:` marks a path in the app sessions §1 build (branch `claude/sleepy-babbage-yagb39-app-sessions-s1`, commit 4e7e9d8, not yet on main), which this design builds on. "The sessions design" is docs/superpowers/specs/2026-12-25-app-sessions-design.md; "the trips design" is the file "From" names, at bff0386. "The probe" is the author's throwaway Go program of 2026-12-26, not committed, run with Go 1.25.0 and `golang-jwt` v5.3.1. "Delegated" marks a decision the coordinator of this work made under the owner's 2026-12-25 authority; the owner may overrule it.
