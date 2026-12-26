@@ -232,6 +232,7 @@ type webAppBed struct {
 	script *e2eScript // what the result was told
 	b      *browser
 
+	fake        *authtest.WorkOS
 	workos      *httptest.Server
 	workosCalls atomic.Int32 // every request the fake received
 
@@ -257,7 +258,7 @@ func newWebAppBed(t *testing.T) *webAppBed {
 	bed.secret("MARKER-apikey")
 	bed.secret(testPagesWebSecret)
 
-	fake := authtest.NewWorkOS("client_TEST")
+	bed.fake = authtest.NewWorkOS("client_TEST")
 	bed.workos = httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
 		bed.workosCalls.Add(1)
 		body, _ := io.ReadAll(r.Body)
@@ -268,7 +269,7 @@ func newWebAppBed(t *testing.T) *webAppBed {
 			bed.secret(exchange.Verifier)
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		fake.ServeHTTP(w, r)
+		bed.fake.ServeHTTP(w, r)
 	}))
 	t.Cleanup(bed.workos.Close)
 
