@@ -314,6 +314,13 @@ func edited(t *testing.T, name string, edit func(daily map[string]interface{})) 
 	return body
 }
 
+// status is a handler that answers code with no body.
+func status(code int) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(code)
+	}
+}
+
 // blockUntilGone is a handler that answers nothing and returns when its
 // request's context ends.
 func blockUntilGone(w http.ResponseWriter, r *http.Request) {
