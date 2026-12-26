@@ -7,10 +7,16 @@ The dev standard lives in `plugins/standard/` (plugin `standard@simplegoapp`).
 Owner's one-time setup: claude.ai → Customize → Plugins → Add → Add marketplace
 `aghchan/simplegoapp`, Sync automatically on.
 
+`kit/` is the TypeScript package apps build their Expo screens from: see
+kit/CLAUDE.md. Reusable Go packages go in `pkg/`; the TypeScript package is
+`kit/`.
+
 ## Commands
 
 - `make api` — regenerate api/v1/gen.go from openapi.yml (required after any spec edit)
 - `make check-api` — fail on codegen drift (CI runs this)
+- `make check-kit` — install, type-check, lint and test `kit/` (CI runs this;
+  needs Node and pnpm)
 - `go test ./... -count=1` — datastore integration tests self-skip without their
   Docker containers (start commands are printed in the skip messages)
 
