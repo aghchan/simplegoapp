@@ -33,7 +33,7 @@ answers `this.Problem` with `apierror.Internal("internal server error")`, so
 `Problem` logs nothing more and no byte of the page is sent. `NewPage` takes
 no func map: a value the template computes is a method on the data.
 
-## Limits (limits.go)
+## Limits (limits.go, sizes.go)
 
 `NewLimits(config)` reads the `limit_*` keys into a `Limits`, each `int` in its
 key's own unit; the keys, defaults and ranges are in its body. A key that is
@@ -75,6 +75,33 @@ there it is `RemoteAddr`'s and `absent` is called, which gets no argument so tha
 it cannot log the value. An IPv6 address is keyed by its first 64 bits, and a
 `RemoteAddr` that is no address by `unknown`. `CallerKey` never returns a
 subject, and is `""` and false where the address limit did not apply.
+
+`LimitSizes(body, response, log)` goes directly inside `TimeoutMW`:
+
+| Over | Answer | Log |
+|---|---|---|
+| `body`, by `Content-Length` | the 413 `request body too large`; the next handler never runs | none |
+| `body`, in a chunked body | the read that passes it fails, and `Bind`, `ParseBody` and `Problem` make that error the same 413 | none |
+| `response` | the 500 problem in place of the whole answer, headers included | one Error line, `response too large`, with `request_id` and `limit` |
+| `body`, in a websocket message | the socket closes with code 1009, and `ReadSocket` returns the error | one Warn line, `socket message too large`, with no keys |
+
+- The refused write returns an error, which `Respond` does not log. `response`
+  bounds the buffer and not the encoding: `Respond` builds the whole answer
+  before its one write.
+- It bounds `Buffered`'s own buffer. A request with `Upgrade: websocket`, which
+  `TimeoutMW` does not buffer, gets a buffer here that still hands over its
+  connection; once it has, nothing is written from the buffer.
+- Pages and the connector do not meet it: a page keeps 64 KiB of form and 1 MiB
+  of page, the connector 256 KiB each way.
+- `Upgrade` takes the socket's read limit from the request's context, and sets
+  none without `LimitSizes`. A handler that needs another size calls
+  `conn.SetReadLimit(n)` before its first read, and its app counts that size in
+  its own memory sum.
+- `SendMessage` does not report a lost message: once a write has failed, the
+  socket's writer discards the rest until the handler closes `out`. A handler
+  that reads in its loop returns when that read fails. One that only sends must
+  also read, in a goroutine of its own, and return when that read fails;
+  otherwise it keeps its place after its client has gone.
 
 ## Pitfalls
 

@@ -155,6 +155,8 @@ type bufferedWriter struct {
 	header http.Header
 	buf    bytes.Buffer
 	status int
+	limit  int  // the most bytes buf may hold; 0 is no limit
+	over   bool // a write was refused for the limit
 }
 
 func (this *bufferedWriter) Header() http.Header  { return this.header }
@@ -163,7 +165,23 @@ func (this *bufferedWriter) Write(b []byte) (int, error) {
 	if this.status == 0 {
 		this.status = 200
 	}
+	if this.limit > 0 && this.buf.Len()+len(b) > this.limit {
+		this.over = true
+		return 0, errAnswerTooLarge
+	}
 	return this.buf.Write(b)
+}
+
+// replaceOver turns an answer that lost a write to the limit into the 500
+// problem. The new buffer has no limit, since one can be below the problem's
+// own size.
+func (this *bufferedWriter) replaceOver(r *http.Request, log logger.Logger) {
+	if !this.over {
+		return
+	}
+	log.Error("response too large", "request_id", r.Context().Value(RequestIDKey), "limit", this.limit)
+	*this = bufferedWriter{header: http.Header{}}
+	apierror.Write(this, r, apierror.Internal("internal server error"))
 }
 
 func (this *bufferedWriter) flush(w http.ResponseWriter) {
