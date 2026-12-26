@@ -8,8 +8,9 @@ body) → `this.Problem(w, r, err)` for every failure (typed `apierror` values
 keep their status; unknown errors are logged with request ID and masked as
 500). Never write JSON or call http.Error directly.
 
-`apierror.Unavailable` (503 `unavailable`) and `apierror.TooLarge` (413
-`payload_too_large`) refuse a request on load and on size; a header such as
+`apierror.Unavailable` (503 `unavailable`), `apierror.TooLarge` (413
+`payload_too_large`) and `apierror.TooMany` (429 `too_many_requests`) refuse a
+request on load, on size and on one caller's use; a header such as
 `Retry-After` is set by the caller before `apierror.Write`.
 
 A page (`app.Page`) is the one HTML path. Its template is parsed once, by a
@@ -31,6 +32,20 @@ one Error line `page render failed` with `page` (the template's name) and
 answers `this.Problem` with `apierror.Internal("internal server error")`, so
 `Problem` logs nothing more and no byte of the page is sent. `NewPage` takes
 no func map: a value the template computes is a method on the data.
+
+## Limits (limits.go)
+
+`NewLimits(config)` reads the `limit_*` keys into a `Limits`, each `int` in its
+key's own unit; the keys, defaults and ranges are in its body. A key that is
+absent, `""` or the integer 0 takes its default, so 0 never turns a limit off,
+and an `int` config field the loaded file leaves out is safe. The text `"0"` is
+refused like any other bad value. A number is an integer or text (an `env:`
+field must be a string). The default of both in-flight shares is 8, or two
+fifths of `limit_in_flight`, rounded down and at least 1, when that is less, so
+that key can be lowered alone;
+the subject's default never follows `limit_address_in_flight`. Two panics stop
+the app at startup: `<key> must be a whole number from <min> to <max>`, and
+`<key> must be below limit_in_flight` for either share, the address one first.
 
 ## Pitfalls
 
