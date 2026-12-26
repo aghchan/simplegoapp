@@ -33,7 +33,7 @@ answers `this.Problem` with `apierror.Internal("internal server error")`, so
 `Problem` logs nothing more and no byte of the page is sent. `NewPage` takes
 no func map: a value the template computes is a method on the data.
 
-## Limits (limits.go, sizes.go, listener.go)
+## Limits (limits.go, sizes.go, listener.go, grace.go)
 
 `NewLimits(config)` reads the `limit_*` keys into a `Limits`, each `int` in its
 key's own unit; the keys, defaults and ranges are in its body. A key that is
@@ -125,6 +125,27 @@ answer until a slot is free. Nothing is logged.
   `431` ends in a reset, and the client may never read it.
 - `closeWait`, the 15 s, is read once, when the listener is made: a test sets it
   before that and restores it.
+
+`BodyGrace(next)` gives the rest of a request's body 250 ms to arrive once the
+answer is ready. The case it is for: a proxy that waits for whole headers,
+reuses idle connections and passes a body on as it arrives. A refused caller
+then sends its headers and one byte a second, net/http waits for that body until
+the server's 15 s read timeout, and nine such requests a second hold all 128
+connections.
+
+- It runs before the first `Write` and not only when the handler returns,
+  because net/http itself reads the body once an answer passes 2,048 bytes, and
+  a problem repeats the request's path.
+- It clears its deadline when the body has ended. net/http then keeps a read
+  waiting on the connection, and a deadline that ran out there would cancel the
+  next request's context.
+- A client still sending after the 250 ms, or with more than 256 KiB left, gets
+  its answer and then a closed connection. What a handler has not read when its
+  answer starts is discarded.
+- It goes outside every layer that wraps the writer, since `statusWriter` does
+  not unwrap: inside one it does nothing. It does nothing in a test recorder
+  either, so a test of it needs a real server. A hijacked connection is left
+  alone, and nothing is logged.
 
 ## Pitfalls
 
