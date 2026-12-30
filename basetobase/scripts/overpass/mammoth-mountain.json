@@ -2,8 +2,8 @@
   "version": 0.6,
   "generator": "Overpass API 0.7.62.11 87bfad18",
   "osm3s": {
-    "timestamp_osm_base": "2026-11-02T20:43:43Z",
-    "timestamp_areas_base": "2026-11-02T17:07:35Z",
+    "timestamp_osm_base": "2026-12-21T19:13:05Z",
+    "timestamp_areas_base": "2026-12-21T16:03:19Z",
     "copyright": "The data included in this document is from www.openstreetmap.org. The data is made available under ODbL."
   },
   "elements": [
@@ -103,6 +103,7 @@
   "type": "way",
   "id": 87096651,
   "tags": {
+    "name": "Sesame Street",
     "piste:difficulty": "novice",
     "piste:type": "downhill"
   }
@@ -202,7 +203,7 @@
   "type": "way",
   "id": 87096684,
   "tags": {
-    "name": "Sesame Street West",
+    "name": "Apple Pie",
     "piste:difficulty": "novice",
     "piste:type": "downhill"
   }
