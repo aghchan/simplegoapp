@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -146,6 +147,9 @@ type sessionBed struct {
 	h      http.Handler    // the sign-in routes, and SessionMiddleware around the others; every other path, /guarded among them, answers 200 and the caller's subject, or "none"
 	leak   leakCheck
 
+	opts   bedOptions
+	config map[string]interface{} // what newBed made svc with; remake changes a copy
+
 	workos      *authtest.WorkOS // the WorkOS in use, unless scripted is set
 	workosSrv   *httptest.Server
 	workosCalls atomic.Int32 // the code exchanges workos received
@@ -188,42 +192,69 @@ func newScriptedNamedBed(t *testing.T, allowed, user string) *sessionBed {
 	return newBed(t, bedOptions{allowed: allowed, scripted: true, user: user})
 }
 
-// newBed builds the bed opts describe. The addresses of its list join the leak
-// check.
+// newBed builds the bed opts describe.
 func newBed(t *testing.T, opts bedOptions) *sessionBed {
 	t.Helper()
-	bed := &sessionBed{iss: authtest.NewIssuer(t)}
-	config := withList(opts.allowed)
-	if opts.phone {
-		config = func(config map[string]interface{}) {
-			withList(opts.allowed)(config)
+	bed := &sessionBed{iss: authtest.NewIssuer(t), opts: opts}
+	bed.svc, bed.log, bed.clock, bed.db = newSessionServiceFor(t, bed.iss, bed.startWorkOS(t, opts), func(config map[string]interface{}) {
+		withList(opts.allowed)(config)
+		if opts.phone {
 			config["auth_app_redirect_uri"] = testReturn
 		}
+		bed.config = config
+	})
+	if opts.phone {
+		bed.db.RunMigrations([]interface{}{&Handoff{}})
 	}
-	bed.svc, bed.log, bed.clock, bed.db = newSessionServiceFor(t, bed.iss, bed.startWorkOS(t, opts), config)
-	for _, entry := range strings.Split(opts.allowed, ",") {
+	t.Cleanup(func() {
+		for _, leak := range bed.leak.found(bed.log.Entries()) {
+			t.Error(leak)
+		}
+	})
+	bed.mount(t, opts.allowed)
+	return bed
+}
+
+// remake replaces svc and its routes, as a restart with newBed's config and
+// change does: the database, clock, log and WorkOS stay.
+func (this *sessionBed) remake(t *testing.T, change ...func(config map[string]interface{})) {
+	t.Helper()
+	config := maps.Clone(this.config)
+	for _, apply := range change {
+		apply(config)
+	}
+	this.svc = NewService(config, this.log, this.db).(*service)
+	this.svc.now = this.clock.Now
+	allowed, _ := config["auth_allowed_emails"].(string)
+	this.mount(t, allowed)
+}
+
+// mount puts the routes of svc, whose auth_allowed_emails is allowed, on h. The
+// list's addresses join the leak check.
+func (this *sessionBed) mount(t *testing.T, allowed string) {
+	t.Helper()
+	for _, entry := range strings.Split(allowed, ",") {
 		entry = strings.Trim(entry, " ")
-		bed.person(entry)
-		bed.person(strings.ToLower(entry))
+		this.person(entry)
+		this.person(strings.ToLower(entry))
 	}
 
 	// the router mounts the sign-in routes without the auth layer
 	open, mux := http.NewServeMux(), http.NewServeMux()
 	var session, signOut, signOutAll http.Handler
-	if opts.phone {
-		bed.db.RunMigrations([]interface{}{&Handoff{}})
-		routes := bed.svc.EnableAppSignIn()
+	if this.opts.phone {
+		routes := this.svc.EnableAppSignIn()
 		session, signOut, signOutAll = routes.Session, routes.SignOut, routes.SignOutAll
 		open.Handle("/auth/app/start", routes.Start)
 		open.Handle("/auth/app/callback", routes.Callback)
 		open.Handle("/auth/app/token", routes.Token)
 	}
-	if !opts.noWeb {
-		bed.result = newResultRecorder()
-		routes := bed.svc.EnableWebSessions()
+	if !this.opts.noWeb {
+		this.result = newResultRecorder()
+		routes := this.svc.EnableWebSessions()
 		session, signOut, signOutAll = routes.Session, routes.SignOut, routes.SignOutAll
 		open.Handle("/auth/web/start", routes.Start)
-		open.Handle("/auth/web/callback", bed.svc.WebCallback(bed.result, 10*time.Second))
+		open.Handle("/auth/web/callback", this.svc.WebCallback(this.result, 10*time.Second))
 	}
 	mux.Handle("/auth/session", session)
 	mux.Handle("/auth/signout", signOut)
@@ -235,16 +266,11 @@ func newBed(t *testing.T, opts bedOptions) *sessionBed {
 		}
 		_, _ = w.Write([]byte(subject))
 	})
-	open.Handle("/", bed.svc.SessionMiddleware()(mux))
-	bed.h = open
+	open.Handle("/", this.svc.SessionMiddleware()(mux))
+	this.h = open
 
-	t.Cleanup(func() {
-		for _, leak := range bed.leak.found(bed.log.Entries()) {
-			t.Error(leak)
-		}
-		wantFreeSlots(t, bed.svc)
-	})
-	return bed
+	svc := this.svc
+	t.Cleanup(func() { wantFreeSlots(t, svc) })
 }
 
 // startWorkOS starts the WorkOS opts choose and returns its address.
