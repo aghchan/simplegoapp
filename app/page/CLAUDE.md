@@ -74,7 +74,7 @@ docs/superpowers/specs/2026-11-27-web-sign-in-and-pages-design.md §2.
 ## Inputs
 
 - A capability in a page path (an invite code) holds at least 128 random
-  bits; pages have no rate limit.
+  bits: the address limit alone slows a guesser, and only one address of theirs.
 - Check each path variable, query value and form field for length and format
   before use, a capability first for its exact length and alphabet, and show
   the page's own not-found screen for a bad one. Under a `UseEncodedPath`
