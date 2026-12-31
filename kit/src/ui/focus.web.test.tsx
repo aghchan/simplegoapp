@@ -165,7 +165,7 @@ test('C5 a moved handle', async () => {
 test('C5 a moved handle: what has its id now is disabled', async () => {
   const swap = await drawSwap(
     <div key="monday"><IconButton icon="edit" label="Edit" id="edit" onPress={press} /></div>,
-    // an app's own, because the kit disables no control that takes an id
+    // an app's own
     <div key="tuesday"><button data-testid="disabled" id="edit" disabled>Edit</button></div>,
   );
   await hold('IconButton.fill');

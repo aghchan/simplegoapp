@@ -25,8 +25,15 @@ export function EmptyState({ message, action }: { message: string; action?: Acti
   );
 }
 
+type ErrorStateProps = {
+  message: string;
+  action: Action;
+  /** the `id` of the action's button, so that focus passes to a `Button` with the same one that takes its place */
+  actionId?: string;
+};
+
 /** What a data screen shows when it could not load, announced at once. Its `action` is "Try again", or a way back. */
-export function ErrorState({ message, action }: { message: string; action: Action }): JSX.Element {
+export function ErrorState({ message, action, actionId }: ErrorStateProps): JSX.Element {
   const t = useTokens();
   useAnnounced(message, true);
 
@@ -34,7 +41,7 @@ export function ErrorState({ message, action }: { message: string; action: Actio
     <Stack>
       <Drawing testID="ErrorState.icon" node={icons.error} size={t.size.icon} colour={t.color.danger} />
       <Message part="ErrorState.message" tone="text">{message}</Message>
-      <Button label={action.label} onPress={action.onPress} />
+      <Button label={action.label} onPress={action.onPress} id={actionId} />
     </Stack>
   );
 }

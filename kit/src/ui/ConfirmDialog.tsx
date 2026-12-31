@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, type ComponentRef, type JSX, type RefObject } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, type ComponentRef, type JSX, type RefObject } from 'react';
 import { Platform, Text, View, type ScrollView } from 'react-native';
 
 import { BaseButton } from './Button';
-import { useAnnounced } from './context';
+import { DialogContext, useAnnounced, useUI } from './context';
 import { Dialog, scrollToShow, useWhileLive } from './Dialog';
 import { focusControl } from './focus';
 import { useTokens } from './theme';
@@ -91,12 +91,30 @@ function Buttons({ cancel, label, danger, busy, onConfirm, onCancel }: ButtonsPr
   );
 }
 
+/** On iOS, reads a message that changes while the dialog is open: not the one it opens with, and not one that goes away. */
+function useChangedMessage(message = ''): void {
+  const { announce } = useUI('ConfirmDialog');
+  const open = useContext(DialogContext) === true;
+  // undefined until the dialog has opened, and again once it leaves
+  const last = useRef<string>(undefined);
+
+  useEffect(() => {
+    const before = last.current;
+    last.current = open ? message : undefined;
+    // on the web the message is in a region of its own
+    if (Platform.OS === 'web' || !open || before === undefined) return;
+    if (message && message !== before) announce(message, false);
+  }, [announce, open, message]);
+}
+
 type QuestionProps = { body: RefObject<ComponentRef<typeof ScrollView> | null>; message?: string; error?: string };
 
 function Question({ body, message, error }: QuestionProps): JSX.Element {
   const t = useTokens();
   const content = useRef<HostView>(null);
   const line = useRef<HostView>(null);
+  // before the error's, so that the error is what a listener is left with when both change
+  useChangedMessage(message);
   // on the web the line is a region of its own
   useAnnounced(Platform.OS === 'web' ? undefined : error, true);
   useEffect(() => {
@@ -105,13 +123,15 @@ function Question({ body, message, error }: QuestionProps): JSX.Element {
 
   return (
     <View ref={content}>
-      {message ? (
-        <Text testID="ConfirmDialog.message" style={{ ...t.type.body, fontWeight: t.weight.regular, color: t.color.text }}>
-          {message}
-        </Text>
-      ) : null}
-      {/* There before any error, because a region that arrives holding its text is often not read. It is a view, since
-          iOS gives an empty text the height of a line. */}
+      {/* Both regions are there before any text, because one that arrives holding its text is often not read. They are
+          views, since iOS gives an empty text the height of a line. */}
+      <View testID="ConfirmDialog.status" role={Platform.OS === 'web' ? 'status' : undefined}>
+        {message ? (
+          <Text testID="ConfirmDialog.message" style={{ ...t.type.body, fontWeight: t.weight.regular, color: t.color.text }}>
+            {message}
+          </Text>
+        ) : null}
+      </View>
       <View ref={line} testID="ConfirmDialog.error" role="alert" style={error && message ? { marginTop: t.space[16] } : {}}>
         {error ? (
           <Text

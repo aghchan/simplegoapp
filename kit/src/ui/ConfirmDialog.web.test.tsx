@@ -166,6 +166,45 @@ test('C13 error', async () => {
   expect([line.textContent, body.scrollTop]).toEqual(['Error: No network.', 218]);
 });
 
+const region = () => within(screen.getByRole('dialog')).getByRole('status');
+const waking = 'Still waiting.';
+
+test.each([['busy', busy], ['not busy', {}]])('K26 a changed message: %s', async (_, props) => {
+  const drawn = await draw(asked());
+  const opened = region();
+  expect(opened.textContent).toBe('It has 3 days.');
+  const focused = document.activeElement;
+
+  await drawn.update(asked({ ...props, message: waking }));
+
+  expect(region()).toBe(opened);
+  expect(opened.textContent).toBe(waking);
+  expect(document.activeElement).toBe(focused);
+  // it is its own region, so the app's says nothing beside it
+  expect(part('Announcer.status').textContent).toBe('');
+});
+
+test('K26 opened with no message', async () => {
+  const drawn = await draw(asked({ message: undefined }));
+  const opened = region();
+  expect(opened.childNodes).toHaveLength(0);
+
+  await drawn.update(asked({ message: waking }));
+
+  expect(region()).toBe(opened);
+  expect(opened.textContent).toBe(waking);
+});
+
+test('K26 back to the question', async () => {
+  const drawn = await draw(asked());
+  await drawn.update(asked({ ...busy, message: waking }));
+
+  await drawn.update(asked({ error: 'No network.' }));
+
+  expect(region().textContent).toBe('It has 3 days.');
+  expect(part('ConfirmDialog.error').textContent).toBe('Error: No network.');
+});
+
 test('C13 focus', async () => {
   await drawScreen(<Trips />);
   await click(button('Remove'));

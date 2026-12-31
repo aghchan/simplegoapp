@@ -7,7 +7,13 @@ import { useInert } from './inert';
 import { useTokens } from './theme';
 import type { Tokens } from './tokens';
 
-type ButtonProps = { label: string; onPress: () => void; variant?: 'primary' | 'secondary' | 'danger' } & (
+type ButtonProps = {
+  label: string;
+  onPress: () => void;
+  variant?: 'primary' | 'secondary' | 'danger';
+  /** set on the element, so that focus finds the button, or the one that takes its place, when an update draws it anew */
+  id?: string;
+} & (
   | { disabled?: false; busy?: false }
   | {
     disabled: true;
@@ -38,6 +44,7 @@ const off = (look: Look): Look => ({
 
 type BaseButtonProps = {
   ref?: RefObject<ComponentRef<typeof View> | null>;
+  id?: string;
   label: string;
   variant: 'primary' | 'secondary' | 'danger';
   /** it does nothing for the moment, and keeps its place in the Tab order */
@@ -51,14 +58,14 @@ type BaseButtonProps = {
 
 /** What `Button` draws, for the dialog's "Cancel" too, which is inert with nothing under it that says why. */
 export function BaseButton(
-  { ref, label, variant, inert = false, busy, disabled = false, disabledReason, onPress }: BaseButtonProps,
+  { ref, id, label, variant, inert = false, busy, disabled = false, disabledReason, onPress }: BaseButtonProps,
 ): JSX.Element {
   const t = useTokens();
   const reasonId = useId();
   const ownRef = useRef<ComponentRef<typeof View>>(null);
   const target = ref ?? ownRef;
   const inertProps = useInert(target, { inert, busy, disabled });
-  useKeepFocus(target, { disabled });
+  useKeepFocus(target, { id, disabled });
   const look = disabled || inert ? off(looks[variant]) : looks[variant];
   // React Native's types do not know the attribute, which is the web's
   const described = disabled ? { 'aria-describedby': reasonId } : {};
@@ -68,6 +75,7 @@ export function BaseButton(
       <Pressable
         ref={target}
         testID="Button.fill"
+        id={id}
         role="button"
         {...described}
         {...inertProps}
@@ -110,8 +118,8 @@ export function BaseButton(
  * for one that cannot start yet. Given both by untyped code, it is disabled.
  */
 export function Button(props: ButtonProps): JSX.Element {
-  const { label, onPress, variant = 'secondary' } = props;
-  const shared = { variant, onPress };
+  const { label, onPress, variant = 'secondary', id } = props;
+  const shared = { id, variant, onPress };
   if (props.disabled) return <BaseButton {...shared} label={label} disabled disabledReason={props.disabledReason} />;
   if (props.busy) return <BaseButton {...shared} label={props.busyLabel} inert busy />;
 
