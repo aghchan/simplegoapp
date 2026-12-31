@@ -7,6 +7,7 @@ import (
 
 const (
 	appStateName    = "app-state" // the seal's associated data
+	appStateTTL     = 10 * time.Minute
 	appStateVersion = 1
 	maxAppState     = 512 // the most of a state that is read
 	// appStateSize is the layout: version, expiry, verifier and challenge.

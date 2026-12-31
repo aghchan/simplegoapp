@@ -87,18 +87,7 @@ func (this *service) beginFlow(w http.ResponseWriter, r *http.Request, data stri
 		return err
 	}
 
-	config := oauth2.Config{
-		ClientID:    this.clientID,
-		RedirectURL: this.redirectURI,
-		Endpoint:    oauth2.Endpoint{AuthURL: this.workosBaseURL + "/user_management/authorize"},
-	}
-	// The verifier is made here, not by oauth2.GenerateVerifier, so that it
-	// comes from this.rand (RFC 7636 §4.1: base64url of 32 bytes, unpadded).
-	location := config.AuthCodeURL(
-		base64.RawURLEncoding.EncodeToString(f.state[:]),
-		oauth2.S256ChallengeOption(base64.RawURLEncoding.EncodeToString(f.verifier[:])),
-		oauth2.SetAuthURLParam("provider", "GoogleOAuth"),
-	)
+	location := this.authorizeURL(this.redirectURI, base64.RawURLEncoding.EncodeToString(f.state[:]), f.verifier)
 
 	http.SetCookie(w, &http.Cookie{
 		Name:     flowCookieName,
@@ -112,6 +101,24 @@ func (this *service) beginFlow(w http.ResponseWriter, r *http.Request, data stri
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	http.Redirect(w, r, location, http.StatusFound)
 	return nil
+}
+
+// authorizeURL is where WorkOS signs a person in with Google and sends them back
+// to redirectURI with state.
+func (this *service) authorizeURL(redirectURI, state string, verifier [32]byte) string {
+	config := oauth2.Config{
+		ClientID:    this.clientID,
+		RedirectURL: redirectURI,
+		Endpoint:    oauth2.Endpoint{AuthURL: this.workosBaseURL + "/user_management/authorize"},
+	}
+	// The verifier is made by the caller, not by oauth2.GenerateVerifier, so
+	// that it comes from this.rand (RFC 7636 §4.1: base64url of 32 bytes,
+	// unpadded).
+	return config.AuthCodeURL(
+		state,
+		oauth2.S256ChallengeOption(base64.RawURLEncoding.EncodeToString(verifier[:])),
+		oauth2.SetAuthURLParam("provider", "GoogleOAuth"),
+	)
 }
 
 // isClick reports whether r is a top-level navigation a person started from a
