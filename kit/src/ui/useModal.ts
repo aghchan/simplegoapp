@@ -1,3 +1,4 @@
+import { useIsFocused } from 'expo-router';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Platform, type Animated } from 'react-native';
 
@@ -33,6 +34,15 @@ export function createDialogTurns(): UI['dialogTurns'] {
   };
 }
 
+/** Whether the screen this is on is the one on show: true outside every screen, where `useIsFocused` only throws. */
+function useScreenShows(): boolean {
+  try {
+    return useIsFocused();
+  } catch {
+    return true;
+  }
+}
+
 type ModalState = {
   /** whether the Modal is in the tree at all */
   mounted: boolean;
@@ -46,8 +56,9 @@ type ModalState = {
 
 /**
  * How a dialog's Modal comes and goes. On iOS an open dialog waits, unmounted, until those that opened before it have
- * been dismissed. A Modal that has left is kept with `visible` false until iOS says it has gone, because one that
- * unmounts is told nothing.
+ * been dismissed. It joins them only while its screen has focus: iOS presents nothing from a screen that another covers,
+ * so there it would hold the turn unseen. One that is up when its screen is covered stays up, and keeps its turn. A Modal
+ * that has left is kept with `visible` false until iOS says it has gone, because one that unmounts is told nothing.
  */
 export function useModal(open: boolean): ModalState {
   const { dialogTurns: turns } = useUI('Dialog');
@@ -55,9 +66,10 @@ export function useModal(open: boolean): ModalState {
   const [me] = useState(() => ({}));
   const isFirst = () => turns.first() === me;
   const mine = useSyncExternalStore(turns.subscribe, isFirst, isFirst) || !takesTurns;
+  const shows = useScreenShows() || !takesTurns;
   const [dismissing, setDismissing] = useState(false);
-  const { present, live, progress } = usePresence(open && mine && !dismissing);
-  const [wasPresent, setWasPresent] = useState(present);
+  const [wasPresent, setWasPresent] = useState(false);
+  const { present, live, progress } = usePresence(open && mine && !dismissing && (shows || wasPresent));
   if (wasPresent !== present) {
     setWasPresent(present);
     setDismissing(takesTurns && !present);
@@ -72,9 +84,9 @@ export function useModal(open: boolean): ModalState {
   // one that opens again while iOS dismisses it takes a new turn, after those that wait
   useLayoutEffect(() => {
     if (!takesTurns || dismissing) return;
-    if (open) turns.join(me);
+    if (open && shows) turns.join(me);
     else if (!present) turns.leave(me);
-  }, [open, present, dismissing, turns, me]);
+  }, [open, shows, present, dismissing, turns, me]);
 
   // A Modal that was never up is never dismissed, and must not hold up the rest. The dismissal has no animation, so this
   // is ample time for it.

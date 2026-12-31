@@ -1,10 +1,13 @@
 import { act, screen } from '@testing-library/react-native';
-import { Activity, StrictMode, type ReactElement } from 'react';
+import { router } from 'expo-router';
+import { Activity, StrictMode, useState, type ReactElement } from 'react';
 import { Easing, ScrollView } from 'react-native';
 
+import { layout } from '../../test/app';
 import { holdClock, pass } from '../../test/clock';
 import { draw } from '../../test/draw';
 import { mockMotion, recordTimings } from '../../test/motion';
+import { drawApp } from '../../test/router';
 import { ChoiceDialog, ConfirmDialog, tokens, UIProvider } from '.';
 
 // The preset's own Modal draws nothing once `visible` is false. React Native's keeps its host until iOS has dismissed it.
@@ -171,6 +174,104 @@ test('C13 one after another: hidden and shown again at once, it stays', async ()
   await pass(motion.exit);
   await pass(motion.exit);
   expect(modals()).toEqual([['First', true]]);
+});
+
+/** opens or closes the dialog of that title, wherever `Asks` has drawn it */
+const set: Record<string, (open: boolean) => void> = {};
+const change = (title: string, open: boolean) => act(async () => set[title](open));
+const go = (move: () => void) => act(async () => move());
+
+function Asks({ titles }: { titles: string[] }) {
+  const [open, setOpen] = useState<string[]>([]);
+  titles.forEach((title) => {
+    set[title] = (opens) => setOpen((now) => (opens ? [...now, title] : now.filter((other) => other !== title)));
+  });
+
+  return titles.map((title) => confirm(title, open.includes(title)));
+}
+
+/** two screens, one of which covers the other once it is pushed, and a dialog that belongs to neither */
+const twoScreens = {
+  _layout: layout(<Asks titles={['Layout']} />),
+  index: () => <Asks titles={['A1', 'A2']} />,
+  b: () => <Asks titles={['B']} />,
+};
+
+test('C13 one after another: one that opens on a covered screen waits there, and holds nothing up', async () => {
+  await drawApp(twoScreens, '/');
+  await go(() => router.push('/b'));
+
+  await change('A1', true);
+  await change('B', true);
+  expect(modals()).toEqual([['B', true]]);
+
+  await change('B', false);
+  await pass(motion.exit);
+  await dismissed();
+  expect(modals()).toEqual([]);
+
+  await go(() => router.back());
+  expect(modals()).toEqual([['A1', true]]);
+});
+
+test('C13 one after another: one that is up when its screen is covered stays, and keeps its turn', async () => {
+  await drawApp(twoScreens, '/');
+  await change('A1', true);
+
+  await go(() => router.push('/b'));
+  await change('B', true);
+  await pass(motion.exit * 2);
+  expect(modals()).toEqual([['A1', true]]);
+
+  await change('A1', false);
+  await pass(motion.exit);
+  await dismissed();
+  expect(modals()).toEqual([['B', true]]);
+});
+
+test('C13 one after another: one that waits when its screen is covered gives up its place', async () => {
+  await drawApp(twoScreens, '/');
+  await change('A1', true);
+  await change('A2', true);
+  await go(() => router.push('/b'));
+  await change('B', true);
+
+  await change('A1', false);
+  await pass(motion.exit);
+  await dismissed();
+  expect(modals()).toEqual([['B', true]]);
+
+  await change('B', false);
+  await pass(motion.exit);
+  await dismissed();
+  await go(() => router.back());
+  expect(modals()).toEqual([['A2', true]]);
+});
+
+test('C13 one after another: covered in the step that would give it the turn, it does not show', async () => {
+  await drawApp(twoScreens, '/');
+  await change('A1', true);
+  await change('A2', true);
+  await change('A1', false);
+  await pass(motion.exit);
+
+  await act(async () => {
+    router.push('/b');
+    hosts()[0].props.onDismiss();
+  });
+  await pass(motion.exit * 2);
+  await change('B', true);
+
+  expect(modals()).toEqual([['B', true]]);
+});
+
+test('C13 one after another: one in the layout belongs to no screen, and opens over any', async () => {
+  await drawApp(twoScreens, '/');
+  await go(() => router.push('/b'));
+
+  await change('Layout', true);
+
+  expect(modals()).toEqual([['Layout', true]]);
 });
 
 test('C8 in view: a list that had to wait', async () => {
