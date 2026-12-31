@@ -53,7 +53,7 @@ type webAppOptions struct {
 	dist   fs.FS            // nil: testExport
 	routes []interface{}
 	bare   bool             // routes are the whole slice: no app.WebApp is added
-	models []interface{}    // nil: &auth.Session{}
+	models []interface{}    // nil: &auth.Session{}, and with phone &auth.Handoff{}
 	db     postgres.Service // nil: a countingPostgres
 	log    *kvLogger        // nil: a new one
 	config *pagesConfig     // nil: a new one
@@ -61,6 +61,9 @@ type webAppOptions struct {
 
 	allowed    string // allowed_emails in the file
 	allowedEnv string // AUTH_ALLOWED_EMAILS; "" leaves the file's value
+
+	phone      bool // app.AppSignIn is added, bare or not, and phoneReturn is its key
+	noRedirect bool // with phone: the key is left empty
 
 	services []interface{} // beside Postgres and auth.NewService
 
@@ -96,6 +99,9 @@ func newWebApp(t *testing.T, opts webAppOptions) (*App, *kvLogger) {
 		yml += fmt.Sprintf("  client_id: client_TEST\n  api_key: MARKER-apikey\n  web_secret: %q\n  workos_base_url: %q\n",
 			testPagesWebSecret, workos)
 	}
+	if opts.phone && !opts.noRedirect {
+		yml += fmt.Sprintf("  app_redirect_uri: %q\n", phoneReturn)
+	}
 	if err := os.WriteFile(file, []byte(yml), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -121,8 +127,14 @@ func newWebApp(t *testing.T, opts webAppOptions) (*App, *kvLogger) {
 	if !opts.bare {
 		routes = append([]interface{}{WebApp(func() fs.FS { return opts.dist })}, routes...)
 	}
+	if opts.phone {
+		routes = append([]interface{}{AppSignIn()}, routes...)
+	}
 	if opts.models == nil {
 		opts.models = []interface{}{&auth.Session{}}
+		if opts.phone {
+			opts.models = append(opts.models, &auth.Handoff{})
+		}
 	}
 	if opts.config == nil {
 		opts.config = &pagesConfig{}
@@ -204,6 +216,9 @@ const (
 	// bedUser and bedEmail are who authtest's fake WorkOS signs in.
 	bedUser  = "user_01TEST"
 	bedEmail = "user_01TEST@example.test"
+
+	// phoneReturn is the phone's address in every test app with app.AppSignIn.
+	phoneReturn = "exp://a.example/--/signed-in"
 )
 
 // meAPI is an app.Spec controller: GET /v1/me answers the caller's subject.
@@ -246,15 +261,15 @@ type bedAnswer struct {
 	status   int
 	header   nethttp.Header
 	body     string
-	sessions bool // the app that gave it lists app.WebApp
+	sessions bool // the app that gave it lists app.WebApp or app.AppSignIn
 }
 
 func newWebAppBed(t *testing.T) *webAppBed {
 	t.Helper()
 	bed := &webAppBed{log: &kvLogger{}, iss: authtest.NewIssuer(t), script: newE2EScript(), b: newBrowser(nil)}
 	bed.db = newSessionDB(t, bed.log)
-	bed.secret(bedUser, "/v1/me", "/auth/session")
-	bed.secret(bedEmail, "/auth/session")
+	bed.secret(bedUser, "/v1/me", "/auth/session", "/auth/app/token")
+	bed.secret(bedEmail, "/auth/session", "/auth/app/token")
 	bed.secret("MARKER-apikey")
 	bed.secret(testPagesWebSecret)
 
@@ -318,7 +333,13 @@ func (this *webAppBed) back(b *browser, query string) *httptest.ResponseRecorder
 // address at WorkOS it is sent to.
 func (this *webAppBed) begin(t *testing.T, b *browser, target string) *url.URL {
 	t.Helper()
-	rec := this.click(b, target)
+	return this.toWorkOS(t, this.click(b, target), target)
+}
+
+// toWorkOS requires rec, target's answer, to send the browser to WorkOS, and
+// returns the address.
+func (this *webAppBed) toWorkOS(t *testing.T, rec *httptest.ResponseRecorder, target string) *url.URL {
+	t.Helper()
 	location, err := rec.Result().Location()
 	if err != nil || rec.Code != nethttp.StatusFound || !strings.HasPrefix(location.String(), this.workos.URL+"/") {
 		t.Fatalf("GET %s: %d to %v (%v), want 302 to WorkOS", target, rec.Code, location, err)
@@ -329,10 +350,17 @@ func (this *webAppBed) begin(t *testing.T, b *browser, target string) *url.URL {
 // signIn signs b in from a click on target, and returns the callback's answer.
 func (this *webAppBed) signIn(t *testing.T, b *browser, target string) *httptest.ResponseRecorder {
 	t.Helper()
+	return this.back(b, this.authorize(t, this.begin(t, b, target), webCallbackPath))
+}
+
+// authorize signs the fake's user in at address, and returns the query WorkOS
+// sends the browser back to the callback at path with.
+func (this *webAppBed) authorize(t *testing.T, address *url.URL, path string) (query string) {
+	t.Helper()
 	client := &nethttp.Client{CheckRedirect: func(*nethttp.Request, []*nethttp.Request) error {
 		return nethttp.ErrUseLastResponse
 	}}
-	answer, err := client.Get(this.begin(t, b, target).String())
+	answer, err := client.Get(address.String())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,25 +369,85 @@ func (this *webAppBed) signIn(t *testing.T, b *browser, target string) *httptest
 	if err != nil {
 		t.Fatalf("authorize answered %d: %v", answer.StatusCode, err)
 	}
-	if location.Path != webCallbackPath {
-		t.Fatalf("authorize sends the browser to %s, want %s", location.Path, webCallbackPath)
+	if location.Path != path {
+		t.Fatalf("authorize sends the browser to %s, want %s", location.Path, path)
 	}
 	this.secret(location.Query().Get("code"))
-	return this.back(b, location.RawQuery)
+	return location.RawQuery
+}
+
+// phoneCode signs the fake's user in through the sign-in sheet of a phone that
+// holds verifier, and returns the one-time code the phone gets.
+func (this *webAppBed) phoneCode(t *testing.T, verifier string) string {
+	t.Helper()
+	challenge := challengeOf(verifier)
+	this.secret(verifier)
+	this.secret(challenge)
+
+	sheet := newBrowser(nil)
+	get := func(target, site string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(nethttp.MethodGet, "https://a.example"+target, nil)
+		r.Header.Set("Sec-Fetch-Site", site)
+		return this.send(sheet, r)
+	}
+	started := get("/auth/app/start?challenge="+challenge, "none")
+	query := this.authorize(t, this.toWorkOS(t, started, "/auth/app/start"), "/auth/app/callback")
+	rec := get("/auth/app/callback?"+query, "cross-site")
+	expectStatus(t, rec, nethttp.StatusSeeOther, "the phone's callback")
+	code, ok := strings.CutPrefix(rec.Header().Get("Location"), phoneReturn+"?code=")
+	if !ok {
+		t.Fatalf("the callback sends the phone to %q, want %s?code=…", rec.Header().Get("Location"), phoneReturn)
+	}
+	this.secretID(code, "Location")
+	return code
+}
+
+// redeem trades code and verifier at the token route, as the phone app does.
+func (this *webAppBed) redeem(t *testing.T, code, verifier string) *httptest.ResponseRecorder {
+	t.Helper()
+	body, err := json.Marshal(map[string]string{"code": code, "verifier": verifier})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(nethttp.MethodPost, "https://a.example/auth/app/token", bytes.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	rec := this.send(newBrowser(nil), r)
+	if token, ok := strings.CutPrefix(answeredToken(rec), "sgs1_"); ok {
+		this.secretID(token, "/auth/app/token")
+	}
+	return rec
+}
+
+// answeredToken is the token in a token route's answer, "" when it holds none.
+func answeredToken(rec *httptest.ResponseRecorder) string {
+	var answer struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &answer)
+	return answer.Token
+}
+
+// phoneSignIn signs the fake's user in on a phone and returns its session token.
+func (this *webAppBed) phoneSignIn(t *testing.T) (token string) {
+	t.Helper()
+	const verifier = "MARKER-verifier-0123456789-0123456789-0123456789"
+	rec := this.redeem(t, this.phoneCode(t, verifier), verifier)
+	expectStatus(t, rec, nethttp.StatusOK, "POST /auth/app/token")
+	token = answeredToken(rec)
+	if !strings.HasPrefix(token, "sgs1_") {
+		t.Fatal("the token route's answer holds no sgs1_ token")
+	}
+	return token
 }
 
 // send sends r from b and keeps the answer, and the secrets it carries.
 func (this *webAppBed) send(b *browser, r *nethttp.Request) *httptest.ResponseRecorder {
 	rec := b.send(this.h, r)
 	for _, c := range rec.Result().Cookies() {
-		this.secret(c.Value, "Set-Cookie")
-		if raw, err := base64.RawURLEncoding.DecodeString(c.Value); c.Name == sessionCookie && err == nil && len(raw) == 48 {
-			id := raw[:32]
-			hash := sha256.Sum256(id)
-			this.secret(string(id))
-			this.secret(base64.RawURLEncoding.EncodeToString(id), "Set-Cookie")
-			this.secret(hex.EncodeToString(hash[:]))
-			this.secret(fmt.Sprint(hash[:]))
+		if c.Name == sessionCookie {
+			this.secretID(c.Value, "Set-Cookie")
+		} else {
+			this.secret(c.Value, "Set-Cookie")
 		}
 	}
 	if location, err := rec.Result().Location(); err == nil && rec.Code == nethttp.StatusFound {
@@ -372,7 +460,7 @@ func (this *webAppBed) send(b *browser, r *nethttp.Request) *httptest.ResponseRe
 		status:   rec.Code,
 		header:   rec.Header().Clone(),
 		body:     rec.Body.String(),
-		sessions: this.app.isWebApp != nil,
+		sessions: this.app.sessions,
 	})
 	return rec
 }
@@ -397,8 +485,24 @@ func (this *webAppBed) secret(value string, carriers ...string) {
 	this.secrets[value] = append(this.secrets[value], carriers...)
 }
 
+// secretID is secret for a value of 32 id bytes and 16 check bytes, and for
+// what identifies its row.
+func (this *webAppBed) secretID(value string, carriers ...string) {
+	this.secret(value, carriers...)
+	raw, err := base64.RawURLEncoding.DecodeString(value)
+	if err != nil || len(raw) != 48 {
+		return
+	}
+	id := raw[:32]
+	hash := sha256.Sum256(id)
+	this.secret(string(id))
+	this.secret(base64.RawURLEncoding.EncodeToString(id), carriers...)
+	this.secret(hex.EncodeToString(hash[:]))
+	this.secret(fmt.Sprint(hash[:]))
+}
+
 // noStore reports whether G2 holds for the answer: it came from a sign-in
-// handler or through the auth slot of an app with app.WebApp.
+// handler or through the auth slot of an app with sessions.
 func (this bedAnswer) noStore() bool {
 	return this.sessions && this.status != nethttp.StatusGatewayTimeout &&
 		(strings.HasPrefix(this.path, "/auth/") || strings.HasPrefix(this.path, "/v1/"))

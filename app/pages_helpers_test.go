@@ -39,15 +39,16 @@ const testPagesWebSecret = "MARKER-web-secret-32-bytes-long!"
 // pagesConfig is signInConfig with the web sign-in keys.
 type pagesConfig struct {
 	Auth struct {
-		Provider      string `yaml:"provider" config:"auth_provider"`
-		Issuer        string `yaml:"issuer" config:"auth_issuer"`
-		Resource      string `yaml:"resource" config:"auth_resource"`
-		JWKSURL       string `yaml:"jwks_url" config:"auth_jwks_url"`
-		ClientID      string `yaml:"client_id" config:"auth_client_id"`
-		APIKey        string `yaml:"api_key" config:"auth_api_key"`
-		WebSecret     string `yaml:"web_secret" config:"auth_web_secret"`
-		WorkOSBaseURL string `yaml:"workos_base_url" config:"auth_workos_base_url"`
-		AllowedEmails string `yaml:"allowed_emails" config:"auth_allowed_emails" env:"AUTH_ALLOWED_EMAILS"`
+		Provider       string `yaml:"provider" config:"auth_provider"`
+		Issuer         string `yaml:"issuer" config:"auth_issuer"`
+		Resource       string `yaml:"resource" config:"auth_resource"`
+		JWKSURL        string `yaml:"jwks_url" config:"auth_jwks_url"`
+		ClientID       string `yaml:"client_id" config:"auth_client_id"`
+		APIKey         string `yaml:"api_key" config:"auth_api_key"`
+		WebSecret      string `yaml:"web_secret" config:"auth_web_secret"`
+		WorkOSBaseURL  string `yaml:"workos_base_url" config:"auth_workos_base_url"`
+		AllowedEmails  string `yaml:"allowed_emails" config:"auth_allowed_emails" env:"AUTH_ALLOWED_EMAILS"`
+		AppRedirectURI string `yaml:"app_redirect_uri" config:"auth_app_redirect_uri"`
 	} `yaml:"auth"`
 }
 

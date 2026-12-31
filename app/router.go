@@ -118,6 +118,28 @@ func takeWebApp(routes []interface{}) (*webAppRoute, []interface{}) {
 	return entry, rest
 }
 
+type appSignInRoute struct{}
+
+// AppSignIn mounts the phone's sign-in routes and the session routes, and turns
+// phone sessions on. It checks nothing; NewApp does.
+func AppSignIn() interface{} { return appSignInRoute{} }
+
+// takeAppSignIn reports whether there is an app.AppSignIn entry, and returns
+// the other routes in order in a new slice.
+func takeAppSignIn(routes []interface{}) (phone bool, rest []interface{}) {
+	for _, route := range routes {
+		if _, ok := route.(appSignInRoute); !ok {
+			rest = append(rest, route)
+			continue
+		}
+		if phone {
+			panic("app.AppSignIn is registered twice")
+		}
+		phone = true
+	}
+	return phone, rest
+}
+
 // ReservedPaths returns, as regular expressions, the paths app.WebApp never
 // answers in an app with these routes: the framework's own, then an app.MCP
 // entry's. It works without an app.WebApp entry too, so a development proxy
@@ -588,15 +610,16 @@ const maxPageBody = 64 << 10
 // with a parenthesis.
 const strictSlashSuffix = "[/]?$"
 
-// mountPages mounts the pages in slice order, then the sign-in callback and,
-// with app.WebApp, the other sign-in routes, after every other route, so none
-// of them takes a path an earlier route serves. Last, the web app becomes the
-// router's not-found handler. It returns what Handler() needs to treat their
-// requests apart: the routes as the logged path reads them; isPublic, which
-// reports the requests the router hands a page, the callback or the web app's
-// sign-in start; and isWebApp, which reports the web app's own and is nil
-// without its entry. With no page and no entry it only checks that web sign-in
-// and an entry go together, adds nothing and returns nil three times.
+// mountPages mounts the pages in slice order, then the web callback and the
+// other sign-in routes of app.WebApp and, when phone is set, of app.AppSignIn,
+// after every other route, so none of them takes a path an earlier route
+// serves. Last, the web app becomes the router's not-found handler. It returns
+// what Handler() needs to treat their requests apart: the routes as the logged
+// path reads them; isPublic, which reports the requests the router hands a page
+// or a sign-in route that needs no caller; and isWebApp, which reports the web
+// app's own and is nil without its entry. With no page and no entry it only
+// checks that web sign-in and an entry go together, adds nothing and returns nil
+// three times.
 //
 // A page stops startup when an earlier route would serve its template text
 // under one of its methods. That probe tests one path, so an earlier route
@@ -608,6 +631,7 @@ func mountPages(
 	entry *webSignInRoute,
 	connector *mcpRoute,
 	web *webAppRoute,
+	phone bool,
 	signIn auth.Service,
 	models []interface{},
 	budget time.Duration,
@@ -623,14 +647,26 @@ func mountPages(
 		panic("app.WebApp requires auth.NewService in the service list")
 	case web != nil && !signIn.WebSignInOn():
 		panic("app.WebApp requires auth_client_id: web sign-in is off")
-	case entry == nil && web == nil && signIn != nil && signIn.WebSignInOn():
+	case phone && signIn == nil:
+		panic("app.AppSignIn requires auth.NewService in the service list")
+	case phone && !signIn.WebSignInOn():
+		panic("app.AppSignIn requires auth_client_id: web sign-in is off")
+	// A page's BeginWebSignIn needs the web callback, which app.AppSignIn does
+	// not mount.
+	case entry == nil && web == nil && (!phone || len(pages) > 0) && signIn != nil && signIn.WebSignInOn():
 		panic("auth_client_id is set but the routes have no app.WebSignIn entry")
-	case web != nil && !slices.ContainsFunc(models, isSessionModel):
+	case web != nil && !hasModel[auth.Session](models):
 		panic("app.WebApp requires &auth.Session{} in the models")
+	case phone && !hasModel[auth.Session](models):
+		panic("app.AppSignIn requires &auth.Session{} in the models")
+	case phone && !hasModel[auth.Handoff](models):
+		panic("app.AppSignIn requires &auth.Handoff{} in the models")
 	case web != nil && connector != nil && strings.Contains(connector.path, "{"):
 		panic("app.WebApp needs a fixed app.MCP path: " + connector.path + " holds a variable")
+	case phone && connector != nil && strings.Contains(connector.path, "{"):
+		panic("app.AppSignIn needs a fixed app.MCP path: " + connector.path + " holds a variable")
 	}
-	if len(pages) == 0 && entry == nil && web == nil {
+	if len(pages) == 0 && entry == nil && web == nil && !phone {
 		return nil, nil, nil
 	}
 
@@ -710,14 +746,18 @@ func mountPages(
 		}
 	}
 
-	var sessions auth.WebRoutes
+	var webRoutes auth.WebRoutes
 	if web != nil {
-		sessions = signIn.EnableWebSessions()
+		webRoutes = signIn.EnableWebSessions()
+	}
+	var appRoutes auth.AppRoutes
+	if phone {
+		appRoutes = signIn.EnableAppSignIn()
 	}
 	if entry != nil || web != nil {
 		// An app with app.WebSignIn alone keeps the narrower check it had before
-		// app.WebApp existed, so none that started then stops starting.
-		if web != nil {
+		// the session entries existed, so none that started then stops starting.
+		if web != nil || phone {
 			refuseAnswered(router, webCallbackPath)
 		} else if answeredGET(router, webCallbackPath) {
 			panic(webCallbackPath + alreadyAnswered)
@@ -729,20 +769,41 @@ func mountPages(
 		}
 		mountAuth(webCallbackPath, nethttp.MethodGet, signIn.WebCallback(result, budget), true)
 	}
+
+	type signInRoute struct {
+		path, method string
+		handler      nethttp.Handler
+		public       bool
+	}
+	var routes []signInRoute
 	if web != nil {
-		for _, route := range []struct {
-			path, method string
-			handler      nethttp.Handler
-			public       bool
-		}{
-			{"/auth/web/start", nethttp.MethodGet, sessions.Start, true},
-			{"/auth/session", nethttp.MethodGet, sessions.Session, false},
-			{"/auth/signout", nethttp.MethodPost, sessions.SignOut, false},
-			{"/auth/signout-all", nethttp.MethodPost, sessions.SignOutAll, false},
-		} {
-			refuseAnswered(router, route.path)
-			mountAuth(route.path, route.method, route.handler, route.public)
+		routes = append(routes, signInRoute{"/auth/web/start", nethttp.MethodGet, webRoutes.Start, true})
+	}
+	if web != nil || phone {
+		// Both entries return the same three handlers.
+		session, signOut, signOutAll := webRoutes.Session, webRoutes.SignOut, webRoutes.SignOutAll
+		if web == nil {
+			session, signOut, signOutAll = appRoutes.Session, appRoutes.SignOut, appRoutes.SignOutAll
 		}
+		routes = append(routes,
+			signInRoute{"/auth/session", nethttp.MethodGet, session, false},
+			signInRoute{"/auth/signout", nethttp.MethodPost, signOut, false},
+			signInRoute{"/auth/signout-all", nethttp.MethodPost, signOutAll, false},
+		)
+	}
+	if phone {
+		routes = append(routes,
+			signInRoute{"/auth/app/start", nethttp.MethodGet, appRoutes.Start, true},
+			signInRoute{"/auth/app/callback", nethttp.MethodGet, appRoutes.Callback, true},
+			signInRoute{"/auth/app/token", nethttp.MethodPost, appRoutes.Token, true},
+		)
+	}
+	for _, route := range routes {
+		refuseAnswered(router, route.path)
+		mountAuth(route.path, route.method, route.handler, route.public)
+	}
+	// Last, since the web app answers what no route on the router does.
+	if web != nil {
 		isWebApp = mountWebApp(router, connector, web, log)
 	}
 
@@ -763,12 +824,15 @@ func mountPages(
 	return logged, isPublic, isWebApp
 }
 
-func isSessionModel(model interface{}) bool {
-	switch model.(type) {
-	case auth.Session, *auth.Session:
-		return true
-	}
-	return false
+// hasModel reports whether models holds a T or a *T.
+func hasModel[T any](models []interface{}) bool {
+	return slices.ContainsFunc(models, func(model interface{}) bool {
+		switch model.(type) {
+		case T, *T:
+			return true
+		}
+		return false
+	})
 }
 
 // answered reports whether a route on the router serves path under any method.

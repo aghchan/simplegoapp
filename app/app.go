@@ -40,11 +40,14 @@ type App struct {
 	// mcpPath is the app.MCP entry's path; "" without one.
 	mcpPath string
 	// logged, isPublic and isWebApp are mountPages' results: all nil in an app
-	// with no page, no app.WebSignIn and no app.WebApp entry, and isWebApp nil
-	// without the last.
+	// with no page and no app.WebSignIn, app.WebApp or app.AppSignIn entry, and
+	// isWebApp nil without app.WebApp.
 	logged   []loggedRoute
 	isPublic func(*http.Request) bool
 	isWebApp func(*http.Request) bool
+	// sessions is set with an app.WebApp or app.AppSignIn entry: the auth slot
+	// then accepts sessions.
+	sessions bool
 	budget   time.Duration
 }
 
@@ -60,6 +63,7 @@ func NewApp(
 ) app {
 	entry, routes := takeMCP(routes)
 	web, routes := takeWebApp(routes)
+	phone, routes := takeAppSignIn(routes)
 	pages, webSignIn, routes := takePages(routes)
 	log := newLogger()
 
@@ -96,7 +100,7 @@ func NewApp(
 	router := newRouter(log, singletons, routes)
 	connector := mountConnector(router, entry, signIn, log, singletons)
 	budget := timeoutBudget
-	logged, isPublic, isWebApp := mountPages(router, pages, webSignIn, entry, web, signIn, models, budget, log, singletons)
+	logged, isPublic, isWebApp := mountPages(router, pages, webSignIn, entry, web, phone, signIn, models, budget, log, singletons)
 
 	app := &App{
 		logger:      log,
@@ -109,6 +113,7 @@ func NewApp(
 		logged:      logged,
 		isPublic:    isPublic,
 		isWebApp:    isWebApp,
+		sessions:    web != nil || phone,
 		budget:      budget,
 	}
 	if entry != nil {
@@ -130,14 +135,14 @@ func (this *App) runMigrations(models []interface{}) {
 // With a connector, the timeout slot lets the connector's requests past
 // TimeoutMW, since pkg/mcp cuts them itself.
 //
-// With app.WebApp, the auth slot holds SessionMiddleware for every request
-// off the connector's path, and the web app's own requests go past the auth and
-// timeout slots.
+// With app.WebApp or app.AppSignIn, the auth slot holds SessionMiddleware for
+// every request off the connector's path. With app.WebApp, the web app's own
+// requests go past the auth and timeout slots.
 //
-// An app with a page or the sign-in callback gets four wrappers more, and
+// An app with a page or a public sign-in route gets four wrappers more, and
 // any other app none: logPathMW outside the whole chain, so every layer,
 // Recover included, reads the logged path from its own request;
-// publicTimeout around the timeout slot, so a page's or the callback's
+// publicTimeout around the timeout slot, so a page's or a sign-in route's
 // request is cut whatever its Upgrade header; publicSkip around the auth
 // slot; and uncleanNotFound around the inner handler.
 func (this *App) Handler() http.Handler {
@@ -145,7 +150,7 @@ func (this *App) Handler() http.Handler {
 	if this.signIn != nil {
 		authMW = this.signIn.Middleware()
 	}
-	if this.isWebApp != nil {
+	if this.sessions {
 		authMW = sessionAuth(this.mcpPath, authMW, this.signIn.SessionMiddleware())
 	}
 	timeout := pkghttp.TimeoutMW(this.budget)

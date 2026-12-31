@@ -734,7 +734,7 @@ func TestC1MountPagesNothing(t *testing.T) {
 	router := newRouter(log, singletons, []interface{}{specMount(strict(get("/orders/")))})
 	before, lines := routeCount(t, router), len(log.lines())
 
-	logged, isPublic, isWebApp := mountPages(router, nil, nil, nil, nil, nil, nil, 10*time.Second, logger.Logger(log), singletons)
+	logged, isPublic, isWebApp := mountPages(router, nil, nil, nil, nil, false, nil, nil, 10*time.Second, logger.Logger(log), singletons)
 	if logged != nil || isPublic != nil || isWebApp != nil {
 		t.Fatalf("mountPages = %v, %t, %t; want a nil list, a nil isPublic and a nil isWebApp", logged, isPublic != nil, isWebApp != nil)
 	}
