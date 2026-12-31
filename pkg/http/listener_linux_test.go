@@ -325,6 +325,35 @@ func TestLimitsN7BlockedWrite(t *testing.T) {
 	wantAccepted(t, "the second client", second, time.Until(closed.Add(2*time.Second)))
 }
 
+func TestLimitsN7BlockedRead(t *testing.T) {
+	l := LimitListener(localListener(t), 1)
+	dialSmall(t, l)
+	conn := wantAccepted(t, "the client", acceptOne(t, l), 5*time.Second)
+	if _, err := conn.Write(make([]byte, closedAnswer)); err != nil {
+		t.Fatal(err)
+	}
+	read := make(chan error, 1)
+	go func() {
+		_, err := conn.Read(make([]byte, 1))
+		read <- err
+	}()
+	select {
+	case err := <-read:
+		t.Fatalf("Read returned (error %v) with nothing sent", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	conn.Close()
+	select {
+	case err := <-read:
+		if err == nil {
+			t.Error("the blocked Read returned no error")
+		}
+	case <-time.After(time.Second):
+		t.Error("Close did not end the blocked Read within 1 s")
+	}
+}
+
 // A client that resets its connection holds no bytes in the kernel, so its
 // slot must not wait out the 15 s.
 func TestLimitsN7Reset(t *testing.T) {

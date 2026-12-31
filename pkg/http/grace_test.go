@@ -159,6 +159,10 @@ func TestLimitsN3NextRequest(t *testing.T) {
 		fmt.Fprintf(w, "%s %v", body, err)
 	}
 	readNone := func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, nineKB) }
+	closeBody := func(w http.ResponseWriter, r *http.Request) {
+		r.Body.Close()
+		io.WriteString(w, "ok")
+	}
 	bind := func(w http.ResponseWriter, r *http.Request) {
 		var got struct {
 			V string `json:"v"`
@@ -216,6 +220,7 @@ func TestLimitsN3NextRequest(t *testing.T) {
 	}{
 		{"held, body read", readAll, "hello", []string{"Content-Length: 5"}, "hello <nil>"},
 		{"held, body unread", readNone, "hello", []string{"Content-Length: 5"}, nineKB},
+		{"held, body closed", closeBody, "hello", []string{"Content-Length: 5"}, "ok"},
 		{"held, chunks bound", bind, "9\r\n{\"v\":\"x\"}\r\n0\r\n\r\n",
 			[]string{"Content-Type: application/json", "Transfer-Encoding: chunked"}, "x <nil>"},
 	} {
@@ -226,6 +231,43 @@ func TestLimitsN3NextRequest(t *testing.T) {
 			wantLive(t, conn)
 		})
 	}
+}
+
+// net/http answers these itself, so LimitListener ends the wait for the body.
+func TestLimitsN3Expectation(t *testing.T) {
+	dial := func(t *testing.T, h http.HandlerFunc) graceConn {
+		l := LimitListener(localListener(t), 1)
+		srv := &http.Server{Handler: BodyGrace(h), ReadTimeout: 15 * time.Second}
+		go srv.Serve(l)
+		t.Cleanup(func() { srv.Close() })
+		conn := dialTo(t, l)
+		return graceConn{conn, bufio.NewReader(conn)}
+	}
+
+	for _, body := range []string{"Content-Length: 100", "Transfer-Encoding: chunked"} {
+		t.Run(body, func(t *testing.T) {
+			conn := dial(t, func(http.ResponseWriter, *http.Request) { t.Error("a handler ran") })
+			start := time.Now()
+			conn.send(t, "POST /", "", "Expect: other", body)
+			wantText(t, conn.answer(t, start.Add(time.Second)), 417, "")
+			conn.wantClosed(t)
+		})
+	}
+
+	t.Run("a handler's own 417, still being written", func(t *testing.T) {
+		conn := dial(t, func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusExpectationFailed)
+			io.WriteString(w, nineKB) // past net/http's buffers, so the answer starts
+			select {
+			case <-r.Context().Done():
+				io.WriteString(w, "cancelled")
+			case <-time.After(2 * unreadBodyWait):
+				io.WriteString(w, "live")
+			}
+		})
+		conn.send(t, "GET /", "")
+		wantText(t, conn.answer(t, time.Now().Add(5*time.Second)), 417, nineKB+"live")
+	})
 }
 
 // closeOn504 sets Connection: close on a 504, as the connector does.

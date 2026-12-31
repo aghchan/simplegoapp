@@ -1,6 +1,7 @@
 package http
 
 import (
+	"bytes"
 	"errors"
 	"net"
 	"sync"
@@ -22,7 +23,8 @@ var closeWait = 15 * time.Second
 // of closed ones. A connection closed with bytes its client has not
 // acknowledged stays counted until the client has them, or for 15 s, after
 // which they are discarded. Each connection has CloseWrite, which net/http needs
-// to end a refusal without a reset.
+// to end a refusal without a reset, and waits 250 ms at most for a body that
+// net/http refuses before any handler runs.
 func LimitListener(l net.Listener, n int) net.Listener {
 	shortQueue(l)
 	return &limitListener{
@@ -72,6 +74,29 @@ type limitConn struct {
 	wait time.Duration
 	free func()
 	once sync.Once
+}
+
+// Write also ends the wait for a body net/http refuses by itself. It answers an
+// Expect other than 100-continue with a 417, runs no handler, so BodyGrace never
+// sees the request, and then waits for the body until the read timeout.
+func (this *limitConn) Write(b []byte) (int, error) {
+	n, err := this.Conn.Write(b)
+	if endsUnexpected(b) {
+		this.Conn.SetReadDeadline(time.Now().Add(unreadBodyWait))
+	}
+	return n, err
+}
+
+// endsUnexpected reports whether b starts an HTTP/1 answer 417 that closes its
+// connection, as net/http's own does. A handler's 417 that keeps the connection
+// is left alone: the deadline would cancel a request that is still answering.
+func endsUnexpected(b []byte) bool {
+	const minor = len("HTTP/1.")
+	if len(b) <= minor || !bytes.HasPrefix(b, []byte("HTTP/1.")) || !bytes.HasPrefix(b[minor+1:], []byte(" 417 ")) {
+		return false
+	}
+	head, _, _ := bytes.Cut(b, []byte("\r\n\r\n"))
+	return bytes.Contains(head, []byte("\r\nConnection: close"))
 }
 
 // CloseWrite ends the sending side only. Without it net/http closes a

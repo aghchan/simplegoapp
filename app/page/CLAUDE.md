@@ -31,8 +31,9 @@ docs/superpowers/specs/2026-11-27-web-sign-in-and-pages-design.md §2.
 - Every screen of a page, "not found" and "expired" included, is
   `this.RenderPage(w, r, status, page, data)` with the page's own template.
 - Errors from before or around the page's code stay problem+json: the
-  router's 404 and 405, the form checks' 400, 413 and 415, `TimeoutMW`'s 504
-  and `Recover`'s 500. Never write one of them as HTML.
+  router's 404 and 405, the form checks' 400, 413 and 415, the address limit's
+  429 and 503, `TimeoutMW`'s 504 and `Recover`'s 500. Never write one of them
+  as HTML.
 
 ## Web sign-in
 

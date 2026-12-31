@@ -265,6 +265,58 @@ func TestLimitsB5Upgrade(t *testing.T) {
 	wantOversize(t, send("/over", 100, false), log, 1000)
 }
 
+// A second answer changes nothing, as on a connection net/http writes to itself.
+func TestLimitsB5AnswerTwice(t *testing.T) {
+	c := Controller{Logger: &levelLogger{}}
+	for _, tc := range []struct {
+		name string
+		h    http.HandlerFunc
+	}{
+		{"a failed upgrade, then Problem", func(w http.ResponseWriter, r *http.Request) {
+			if _, _, err := c.Upgrade(w, r); err != nil {
+				c.Problem(w, r, err)
+			}
+		}},
+		{"a write, then a status", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("X-Test", "first")
+			io.WriteString(w, "a")
+			w.Header().Set("X-Test", "second")
+			w.WriteHeader(http.StatusTeapot)
+		}},
+		{"an informational status first", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusEarlyHints)
+			w.Header().Set("X-Test", "first")
+			w.WriteHeader(http.StatusCreated)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			send := func(mws ...Middleware) (int, string, string, string) {
+				srv := httptest.NewServer(Chain(tc.h, mws...))
+				defer srv.Close()
+				req, err := http.NewRequest("GET", srv.URL, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("Upgrade", "websocket")
+				res, err := srv.Client().Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer res.Body.Close()
+				body, _ := io.ReadAll(res.Body)
+				return res.StatusCode, res.Header.Get("Content-Type"), res.Header.Get("X-Test"), string(body)
+			}
+			cut := TimeoutMW(10 * time.Second)
+			status, kind, header, body := send(cut, LimitSizes(100, 1000, &levelLogger{}))
+			wantStatus, wantKind, wantHeader, wantBody := send(cut)
+			if status != wantStatus || kind != wantKind || header != wantHeader || body != wantBody {
+				t.Errorf("%d, %q, X-Test %q, %q; without LimitSizes %d, %q, X-Test %q, %q",
+					status, kind, header, body, wantStatus, wantKind, wantHeader, wantBody)
+			}
+		})
+	}
+}
+
 // socket is one websocket to a handler that reads until a read fails.
 type socket struct {
 	client *websocket.Conn

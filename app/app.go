@@ -427,6 +427,8 @@ func (this *App) newServer() *http.Server {
 		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       time.Duration(this.limits.IdleSeconds) * time.Second,
 		MaxHeaderBytes:    this.limits.HeaderBytes,
+		// net/http would answer OPTIONS * itself, outside every limit
+		DisableGeneralOptionsHandler: true,
 	}
 }
 

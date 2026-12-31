@@ -196,6 +196,15 @@ func TestLimitsPlaces(t *testing.T) {
 	first.drop()
 	wantTake(t, "c after one is freed", l, keys[2], false, limiterStart, 0)
 	wantTake(t, "c again", l, keys[2], false, limiterStart, 503)
+
+	// two tokens and one place: a refusal for the place spends no token
+	l = NewLimiter(0, 1, 1, 2, oneKey, nil)
+	held := wantTake(t, "the only place", l, "a", false, limiterStart, 0)
+	for range 3 {
+		wantTake(t, "with the place held", l, "a", false, limiterStart, 429)
+	}
+	held.drop()
+	wantTake(t, "the last token", l, "a", false, limiterStart, 0)
 }
 
 func TestLimitsRefusal(t *testing.T) {

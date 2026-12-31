@@ -190,6 +190,80 @@ func TestLimitsH1Headers(t *testing.T) {
 	}
 }
 
+// Neither key is at its default, so both must come from the config.
+func TestLimitsServerKeys(t *testing.T) {
+	app, _ := newLimitsApp(t, limitsOptions{limits: "  connections: 2\n  header_bytes: 1024\n"})
+	addr := startApp(t, app)
+
+	large := connect(t, addr)
+	large.send(t, "GET /health HTTP/1.1\r\nHost: x\r\nX-Pad: "+strings.Repeat("a", 6000)+"\r\n\r\n")
+	large.SetReadDeadline(time.Now().Add(10 * time.Second))
+	if got, err := io.ReadAll(large.in); err != nil || !strings.HasPrefix(string(got), "HTTP/1.1 431 ") {
+		t.Errorf("6,000 bytes of headers: read %q, error %v; want the 431", got, err)
+	}
+	large.Close()
+
+	var held []client
+	for i := range 2 {
+		conn := connect(t, addr)
+		conn.get(t, "/health")
+		conn.want200(t, 10*time.Second, fmt.Sprintf("connection %d", i+1))
+		held = append(held, conn)
+	}
+	third := connect(t, addr)
+	third.get(t, "/health")
+	third.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	if b, err := third.in.Peek(1); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("connection 3 read %q, error %v; want no answer", b, err)
+	}
+	held[0].Close()
+	third.want200(t, 10*time.Second, "connection 3, once another closed")
+}
+
+// net/http answers these requests itself unless the server is told not to.
+func TestLimitsN3Server(t *testing.T) {
+	for _, row := range []struct {
+		name, request string
+		status        int
+	}{
+		{"OPTIONS *", "OPTIONS * HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n", 404},
+		{"OPTIONS *, chunked", "OPTIONS * HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n", 404},
+		{"another expectation", "POST /health HTTP/1.1\r\nHost: x\r\nExpect: other\r\nContent-Length: 100\r\n\r\n", 417},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			// with a page, a path mux would clean is a 404 and not a redirect
+			app, _ := newLimitsApp(t, limitsOptions{routes: []interface{}{Page("/invite/{code}", &invitePage{})}})
+			conn := connect(t, startApp(t, app))
+			conn.send(t, row.request)
+			conn.SetReadDeadline(time.Now().Add(time.Second))
+			got, err := io.ReadAll(conn.in)
+			if want := fmt.Sprintf("HTTP/1.1 %d ", row.status); err != nil || !strings.HasPrefix(string(got), want) {
+				t.Errorf("read %q, error %v; want a %d and the end within 1 s", got, err, row.status)
+			}
+		})
+	}
+
+	t.Run("OPTIONS * is counted and logged", func(t *testing.T) {
+		app, log := newLimitsApp(t, limitsOptions{limits: "  address_burst: 1\n  address_rate: 1\n"})
+		conn := connect(t, startApp(t, app))
+		for i, refused := range []bool{false, true} {
+			conn.send(t, "OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n")
+			conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+			res, err := nethttp.ReadResponse(conn.in, nil)
+			if err != nil {
+				t.Fatalf("request %d: %v", i+1, err)
+			}
+			io.Copy(io.Discard, res.Body)
+			if (res.StatusCode == 429) != refused {
+				t.Errorf("request %d: status %d, want a 429 %t", i+1, res.StatusCode, refused)
+			}
+		}
+		if n := len(log.find("request")); n != 2 {
+			t.Errorf("%d request lines, want 2", n)
+		}
+	})
+}
+
 func TestLimitsH2Late(t *testing.T) {
 	app, _ := newLimitsApp(t, limitsOptions{limits: "  header_seconds: 1\n"})
 	addr := startApp(t, app)

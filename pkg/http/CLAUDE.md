@@ -90,7 +90,9 @@ subject, and is `""` and false where the address limit did not apply.
   before its one write.
 - It bounds `Buffered`'s own buffer. A request with `Upgrade: websocket`, which
   `TimeoutMW` does not buffer, gets a buffer here that still hands over its
-  connection; once it has, nothing is written from the buffer.
+  connection; once it has, nothing is written from the buffer. Such a request
+  has net/http's rule for a second answer: the first status and the headers set
+  before it stand, where `Buffered` keeps the last status.
 - Pages and the connector do not meet it: a page keeps 64 KiB of form and 1 MiB
   of page, the connector 256 KiB each way.
 - `Upgrade` takes the socket's read limit from the request's context, and sets
@@ -120,6 +122,11 @@ answer until a slot is free. Nothing is logged.
   `GOOS=darwin go vet ./pkg/http ./app` after a change here.
 - A socket call that fails is ignored: the kernel's own sizes stay and a
   connection closes at once.
+- It ends the one wait for a body that `BodyGrace` cannot. A request whose
+  `Expect` is not `100-continue` gets a plain `417` from net/http itself, before
+  any handler, and so meets no other limit and writes no log line; net/http then
+  waits for a declared body until the read timeout. The connection sees that
+  answer pass, a `417` that closes, and gives the body the same 250 ms.
 - `CloseWrite` must stay reachable on the connection net/http gets, so a
   listener or connection wrapped around this one passes it on. Without it a
   `431` ends in a reset, and the client may never read it.
@@ -133,6 +140,10 @@ then sends its headers and one byte a second, net/http waits for that body until
 the server's 15 s read timeout, and nine such requests a second hold all 128
 connections.
 
+- It covers what reaches the server's handler. net/http answers two kinds of
+  request by itself: `OPTIONS *`, unless the server sets
+  `DisableGeneralOptionsHandler`, as `Run`'s does; and an unknown `Expect`, which
+  `LimitListener` covers.
 - It runs before the first `Write` and not only when the handler returns,
   because net/http itself reads the body once an answer passes 2,048 bytes, and
   a problem repeats the request's path.

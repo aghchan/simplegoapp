@@ -272,29 +272,29 @@ caller may cost it. The layers and their order are in
 [app/CLAUDE.md](../app/CLAUDE.md), the pieces in
 [pkg/http/CLAUDE.md](../pkg/http/CLAUDE.md).
 
-| Key | Default | Range | Meaning |
-|---|---|---|---|
-| `limit_client_ip_header` | none | text | The header the host's proxy sets with the caller's address |
-| `limit_connections` | 128 | 1 to 65536 | Open connections, a websocket's included; past it a new one waits |
-| `limit_header_bytes` | 16384 | 1024 to 1048576 | Size of a request's headers |
-| `limit_header_seconds` | 5 | 1 to 15 | Time for the headers to arrive |
-| `limit_idle_seconds` | 120 | 1 to 3600 | How long a connection may sit between requests; keep it above the proxy's own idle time |
-| `limit_body_bytes` | 16384 | 1 to 67108864 | Size of a request body, and of one websocket message |
-| `limit_response_bytes` | 1048576 | 1 to 67108864 | Size of an answer |
-| `limit_in_flight` | 20 | 2 to 65536 | Places: requests running at once, over all callers |
-| `limit_address_in_flight` | 8, or two fifths of `limit_in_flight` (rounded down, at least 1) when that is less | 1 to 65535 | Places one address may hold |
-| `limit_address_rate` | 20 | 1 to 1000000 | Requests a second from one address |
-| `limit_address_burst` | 100 | 1 to 1000000 | Requests one address may send at once before its rate applies |
-| `limit_subject_in_flight` | as `limit_address_in_flight`'s default | 1 to 65535 | Places one signed-in person may hold |
-| `limit_subject_rate` | 10 | 1 to 1000000 | Requests a second from one signed-in person |
-| `limit_subject_burst` | 40 | 1 to 1000000 | Requests one signed-in person may send at once before their rate applies |
-| `limit_shutdown_seconds` | 20 | 1 to 300 | How long requests in flight may take to finish after `SIGTERM` |
+| Key | `env:` name | Default | Range | Meaning |
+|---|---|---|---|---|
+| `limit_client_ip_header` | `LIMIT_CLIENT_IP_HEADER` | none | text | The header the host's proxy sets with the caller's address |
+| `limit_connections` | `LIMIT_CONNECTIONS` | 128 | 1 to 65536 | Open connections, a websocket's included; past it a new one waits |
+| `limit_header_bytes` | `LIMIT_HEADER_BYTES` | 16384 | 1024 to 1048576 | Size of a request's headers |
+| `limit_header_seconds` | `LIMIT_HEADER_SECONDS` | 5 | 1 to 15 | Time for the headers to arrive |
+| `limit_idle_seconds` | `LIMIT_IDLE_SECONDS` | 120 | 1 to 3600 | How long a connection may sit between requests; keep it above the proxy's own idle time |
+| `limit_body_bytes` | `LIMIT_BODY_BYTES` | 16384 | 1 to 67108864 | Size of a request body, and of one websocket message |
+| `limit_response_bytes` | `LIMIT_RESPONSE_BYTES` | 1048576 | 1 to 67108864 | Size of an answer |
+| `limit_in_flight` | `LIMIT_IN_FLIGHT` | 20 | 2 to 65536 | Places: requests running at once, over all callers |
+| `limit_address_in_flight` | `LIMIT_ADDRESS_IN_FLIGHT` | 8, or two fifths of `limit_in_flight` (rounded down, at least 1) when that is less | 1 to 65535 | Places one address may hold |
+| `limit_address_rate` | `LIMIT_ADDRESS_RATE` | 20 | 1 to 1000000 | Requests a second from one address |
+| `limit_address_burst` | `LIMIT_ADDRESS_BURST` | 100 | 1 to 1000000 | Requests one address may send at once before its rate applies |
+| `limit_subject_in_flight` | `LIMIT_SUBJECT_IN_FLIGHT` | as `limit_address_in_flight`'s default | 1 to 65535 | Places one signed-in person may hold |
+| `limit_subject_rate` | `LIMIT_SUBJECT_RATE` | 10 | 1 to 1000000 | Requests a second from one signed-in person |
+| `limit_subject_burst` | `LIMIT_SUBJECT_BURST` | 40 | 1 to 1000000 | Requests one signed-in person may send at once before their rate applies |
+| `limit_shutdown_seconds` | `LIMIT_SHUTDOWN_SECONDS` | 20 | 1 to 300 | How long requests in flight may take to finish after `SIGTERM` |
 
 Pages keep caps of their own on a form (64 KiB) and an answer (1 MiB), and the
 connector has its own caps and places (§5, "Connector tools").
 
 **Changing one.** An app declares only the keys it changes. A key the host sets
-has an `env:` tag, the key in upper case, and is then a string:
+has an `env:` tag, by the name in the table, and is then a string:
 
 ```go
 Limits struct {

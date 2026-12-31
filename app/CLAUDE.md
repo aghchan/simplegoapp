@@ -349,6 +349,9 @@ they call. Over either they get the `429`.
   `limit_idle_seconds` between requests, and 15 s each to read a request and to
   write its answer. A late or idle connection is closed with no answer and no
   log line.
+- `newServer` also turns off net/http's own answer to `OPTIONS *`, which would run
+  outside `Handler()`: with no body grace, count or log line. It is answered as
+  any path no route serves.
 - `serve` wraps the listener in `pkghttp.LimitListener`, so at
   `limit_connections` a new connection waits in the kernel.
 - The stop, in this order: stop catching signals, so that a second one ends the

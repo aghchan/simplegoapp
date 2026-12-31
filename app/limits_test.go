@@ -342,7 +342,29 @@ func TestLimitsA7Kinds(t *testing.T) {
 		h := from(app.Handler(), "10.0.0.1")
 		expectStatus(t, do(h, "GET", "/nowhere", nil), 404, "the first")
 		wantLimited(t, do(h, "GET", "/nowhere", nil), 429, "the second")
+
+		k := build(t)
+		h = from(k.h, "10.0.0.1")
+		k.held.hold(t, h, getRequest("/v1/hold", k.token))
+		wantLimited(t, do(h, "GET", "/nowhere", k.token), 429, "while its address's place is held")
+		k.held.release()
+		waitServed(t, h, k.token, "after the holder has ended")
+		for i := 1; i <= 3; i++ {
+			expectStatus(t, do(h, "GET", "/nowhere", k.token), 404, fmt.Sprintf("unknown path %d in a row", i))
+		}
 	})
+}
+
+// Every Handler() of one app counts in the same places.
+func TestLimitsTwoHandlers(t *testing.T) {
+	held := newHoldRoutes()
+	defer held.release()
+	app, _ := newLimitsApp(t, limitsOptions{
+		limits: headerNamed + "  address_in_flight: 1\n",
+		routes: []interface{}{held.spec()},
+	})
+	held.hold(t, from(app.Handler(), "10.0.0.1"), getRequest("/v1/hold", nil))
+	wantLimited(t, do(from(app.Handler(), "10.0.0.1"), "GET", "/v1/ok", nil), 429, "through a second handler")
 }
 
 const (
