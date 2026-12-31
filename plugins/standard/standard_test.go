@@ -32,7 +32,7 @@ const (
 	fixtureDir    = "../../testdata/precheck"
 	manifestPath  = ".claude-plugin/plugin.json"
 	findingSuffix = "→ a finding."
-	versionFloor  = "0.1.0"
+	versionFloor  = "0.6.0"
 	blockPath     = "review/block.md"
 	reviewPath    = "../../REVIEW.md"
 	// Granite Chief's patrol template reads the panel's prefixes up to ". Why:"
@@ -593,6 +593,46 @@ func TestGoBlock(t *testing.T) {
 	for _, want := range []string{"domain/", "api/", "pkg/http", "apierror", "app/", "main.go"} {
 		if !strings.Contains(block, want) {
 			t.Errorf("corduroy.md's Go block lacks %q", want)
+		}
+	}
+}
+
+func TestUIStandardBlock(t *testing.T) {
+	lines := strings.Split(readLens(t, "bluebird.md"), "\n")
+	start := slices.Index(lines, "## UI standard")
+	if start < 0 {
+		t.Fatal("bluebird.md has no ## UI standard block")
+	}
+	block := lines[start+1:]
+	if slices.Contains(block, "## UI standard") {
+		t.Error("bluebird.md has more than one ## UI standard block")
+	}
+	if len(block) < 2 {
+		t.Fatalf("bluebird.md's UI standard block has %d lines, want at least 2", len(block))
+	}
+	startingWith := func(prefix string) string {
+		i := slices.IndexFunc(block, func(line string) bool { return strings.HasPrefix(line, prefix) })
+		if i < 0 {
+			t.Errorf("bluebird.md's UI standard block has no line that starts %q", prefix)
+			return ""
+		}
+		return block[i]
+	}
+
+	for _, tc := range []struct {
+		name, text string
+		wants      []string
+	}{
+		{"first line", block[0], []string{"@simplegoapp/kit", "proposes to build on it"}},
+		{"second line", block[1], []string{"basetobase/", "app.Page", "email"}},
+		{"text", strings.Join(block, "\n"), []string{"kit/UI_STANDARD.md", "UI_ADDENDUM.md", "src/ui/"}},
+		{"built-from line", startingWith("- A screen built from"), []string{"Stack", "Slot", "Redirect", "header off", "ThemeProvider"}},
+		{"line on counts", startingWith("- A `Select`"), []string{"FlatList", "scroll={false}"}},
+	} {
+		for _, want := range tc.wants {
+			if !strings.Contains(tc.text, want) {
+				t.Errorf("the %s of bluebird.md's UI standard block lacks %q", tc.name, want)
+			}
 		}
 	}
 }
