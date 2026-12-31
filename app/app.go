@@ -123,6 +123,7 @@ func NewApp(
 	budget := timeoutBudget
 	logged, isPublic, isWebApp := mountPages(router, pages, webSignIn, entry, web, signIn, models, budget, log, singletons)
 
+	isWebApp = readWebApp(isWebApp)
 	app := &App{
 		logger:      log,
 		host:        host,
@@ -204,8 +205,10 @@ func (this *App) Handler() http.Handler {
 		authMW = publicSkip(this.isPublic, authMW)
 		inner = uncleanNotFound(inner)
 	}
+	address := this.address.Middleware
 	if this.isWebApp != nil {
 		timeout = webAppSkip(this.isWebApp, timeout)
+		address = storeWebApp(this.isWebApp, address)
 	}
 
 	chain := pkghttp.Chain(
@@ -216,7 +219,7 @@ func (this *App) Handler() http.Handler {
 		pkghttp.Recover(this.logger),
 		pkghttp.CORS,
 		pkghttp.CallerAddress(this.limits.ClientIPHeader, this.notCounted, this.addressAbsent),
-		this.address.Middleware,
+		address,
 		timeout,
 		authMW,
 		subject,
@@ -306,6 +309,36 @@ func sessionAuth(mcpPath string, connector, session pkghttp.Middleware) pkghttp.
 // publicKey is the context key under which webAppSkip and publicTimeout store
 // the request's public check for publicSkip.
 type publicKey struct{}
+
+// webAppKey is the context key under which storeWebApp keeps the request's web
+// app check.
+type webAppKey struct{}
+
+// storeWebApp runs the request's one web app check, a match against every route,
+// ahead of layer. The address limiter in layer asks for the answer, and so does
+// webAppSkip further in.
+func storeWebApp(isWebApp func(*http.Request) bool, layer pkghttp.Middleware) pkghttp.Middleware {
+	return func(next http.Handler) http.Handler {
+		layered := layer(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			layered.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), webAppKey{}, isWebApp(r))))
+		})
+	}
+}
+
+// readWebApp is isWebApp for a request that may have passed storeWebApp: it runs
+// isWebApp only when no answer is stored. It is nil when isWebApp is.
+func readWebApp(isWebApp func(*http.Request) bool) func(*http.Request) bool {
+	if isWebApp == nil {
+		return nil
+	}
+	return func(r *http.Request) bool {
+		if web, stored := r.Context().Value(webAppKey{}).(bool); stored {
+			return web
+		}
+		return isWebApp(r)
+	}
+}
 
 // webAppSkip sends a request for which isWebApp is true straight to the next
 // handler, stored as public, and every other request through timeout. Buffered

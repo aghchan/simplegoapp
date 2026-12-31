@@ -226,7 +226,11 @@ never public.
   is `isWebApp`, nil without `app.WebApp`: a web app request spends from its
   address's rate and takes no place. Places bound database connections and
   buffered answers, and a file uses neither, while a browser fetches a page's
-  files together, which 8 places would refuse from the 9th on.
+  files together, which 8 places would refuse from the 9th on. The check
+  matches the request against every route, so it runs once a request:
+  `storeWebApp`, directly outside the address limiter, stores the answer, and
+  `App.isWebApp` (`readWebApp`) returns the stored one to the limiter and to
+  `webAppSkip`.
 - With a page or the callback (`App.isPublic != nil`), `Handler()` adds four
   wrappers, and with neither it adds none, so the chain is the one above:
   - `publicTimeout(this.isPublic, this.budget, timeout)` wraps the whole
