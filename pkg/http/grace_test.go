@@ -223,6 +223,8 @@ func TestLimitsN3NextRequest(t *testing.T) {
 		{"held, body closed", closeBody, "hello", []string{"Content-Length: 5"}, "ok"},
 		{"held, chunks bound", bind, "9\r\n{\"v\":\"x\"}\r\n0\r\n\r\n",
 			[]string{"Content-Type: application/json", "Transfer-Encoding: chunked"}, "x <nil>"},
+		// the read here ends with no io.EOF, and net/http clears the deadline
+		{"held, 256 KiB unread", readNone, strings.Repeat("a", maxUnreadBody), []string{"Content-Length: 262144"}, nineKB},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			conn := dial(t, tc.first, 600*time.Millisecond)
