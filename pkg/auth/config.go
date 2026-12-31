@@ -26,9 +26,11 @@ type settings struct {
 	metadataURL   string
 	metadataPaths []string
 	publicPaths   []string
+	allowed       []string // who may sign in, lower-cased and sorted; nil: anyone
 
 	clientID, apiKey string
 	webKey           []byte // the flow cookie's AES-256 key; nil when web sign-in is off
+	checkKey         []byte // keys the check bytes; nil when web sign-in is off
 	workosBaseURL    string
 	redirectURI      string
 }
@@ -99,13 +101,14 @@ func readConfig(config map[string]interface{}) settings {
 		publicPaths:   append([]string{"/health"}, paths...),
 		redirectURI:   u.Scheme + "://" + u.Host + webCallbackPath,
 	}
+	s.allowed = readAllowed(config)
 	readWebConfig(config, &s)
 	return s
 }
 
-// readWebConfig fills the web sign-in settings. Its checks run only when
-// auth_client_id is set, so an app without web sign-in starts whatever the
-// other web keys hold.
+// readWebConfig fills the web sign-in settings; s.allowed must be set. Its
+// checks run only when auth_client_id is set, so an app without web sign-in
+// starts whatever the other web keys hold.
 func readWebConfig(config map[string]interface{}, s *settings) {
 	s.clientID, _ = config["auth_client_id"].(string)
 	s.apiKey, _ = config["auth_api_key"].(string)
@@ -136,6 +139,15 @@ func readWebConfig(config map[string]interface{}, s *settings) {
 		panic(fmt.Sprintf("auth: deriving the web sign-in key: %v", err))
 	}
 	s.webKey = key
+
+	// The list is part of the key, so a change to it refuses every earlier
+	// session without a read.
+	info := checkKeyInfo + "\n" + strings.Join(s.allowed, "\n")
+	key, err = hkdf.Key(sha256.New, []byte(secret), nil, info, 32)
+	if err != nil {
+		panic(fmt.Sprintf("auth: deriving the check key: %v", err))
+	}
+	s.checkKey = key
 }
 
 func isAbsoluteURL(value string) bool {

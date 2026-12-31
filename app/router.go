@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"mime"
 	nethttp "net/http"
@@ -14,6 +15,7 @@ import (
 	"reflect"
 	"regexp"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,6 +25,7 @@ import (
 	"github.com/aghchan/simplegoapp/pkg/logger"
 	"github.com/aghchan/simplegoapp/pkg/mcp"
 	"github.com/aghchan/simplegoapp/pkg/pagectx"
+	"github.com/aghchan/simplegoapp/pkg/webapp"
 	"github.com/gorilla/mux"
 )
 
@@ -77,6 +80,60 @@ func takeMCP(routes []interface{}) (*mcpRoute, []interface{}) {
 		entry = &found
 	}
 	return entry, rest
+}
+
+type webAppRoute struct {
+	dist func() fs.FS
+}
+
+// WebApp serves the web export in the directory dist returns on every GET and
+// HEAD no route answers, outside ReservedPaths, and turns web sessions on.
+// NewApp calls dist once, after the config is loaded. It checks nothing;
+// NewApp does.
+func WebApp(dist func() fs.FS) interface{} {
+	return webAppRoute{dist: dist}
+}
+
+const noDist = "app.WebApp needs a dist function that returns a file system"
+
+// takeWebApp returns the app.WebApp entry, nil when there is none, and the
+// other routes in order in a new slice.
+func takeWebApp(routes []interface{}) (*webAppRoute, []interface{}) {
+	var entry *webAppRoute
+	var rest []interface{}
+	for _, route := range routes {
+		found, ok := route.(webAppRoute)
+		if !ok {
+			rest = append(rest, route)
+			continue
+		}
+		if entry != nil {
+			panic("app.WebApp is registered twice")
+		}
+		if found.dist == nil {
+			panic(noDist)
+		}
+		entry = &found
+	}
+	return entry, rest
+}
+
+// ReservedPaths returns, as regular expressions, the paths app.WebApp never
+// answers in an app with these routes: the framework's own, then an app.MCP
+// entry's. It works without an app.WebApp entry too, so a development proxy
+// can read the same list; there a variable in the connector's path comes back
+// quoted, as text.
+func ReservedPaths(routes []interface{}) []string {
+	connector, _ := takeMCP(routes)
+	return reservedPaths(connector)
+}
+
+func reservedPaths(connector *mcpRoute) []string {
+	paths := []string{`^/v[0-9]+(/|$)`, `^/auth/`, `^/\.well-known/`, `^/health(/|$)`}
+	if connector != nil {
+		paths = append(paths, "^"+regexp.QuoteMeta(connector.path)+"(/|$)")
+	}
+	return paths
 }
 
 // pageRoute is an app.Page entry. methods holds GET and POST as the
@@ -531,13 +588,15 @@ const maxPageBody = 64 << 10
 // with a parenthesis.
 const strictSlashSuffix = "[/]?$"
 
-// mountPages mounts the pages in slice order and then the sign-in callback,
-// after every other route, so none of them takes a path an earlier route
-// serves. It returns what Handler() needs to treat their requests apart: the
-// routes as the logged path reads them, and isPublic, which reports the
-// requests the router hands one of them. With no page and no entry it only
-// checks that web sign-in and the entry go together, adds nothing and returns
-// nil, nil.
+// mountPages mounts the pages in slice order, then the sign-in callback and,
+// with app.WebApp, the other sign-in routes, after every other route, so none
+// of them takes a path an earlier route serves. Last, the web app becomes the
+// router's not-found handler. It returns what Handler() needs to treat their
+// requests apart: the routes as the logged path reads them; isPublic, which
+// reports the requests the router hands a page, the callback or the web app's
+// sign-in start; and isWebApp, which reports the web app's own and is nil
+// without its entry. With no page and no entry it only checks that web sign-in
+// and an entry go together, adds nothing and returns nil three times.
 //
 // A page stops startup when an earlier route would serve its template text
 // under one of its methods. That probe tests one path, so an earlier route
@@ -548,21 +607,31 @@ func mountPages(
 	pages []*pageRoute,
 	entry *webSignInRoute,
 	connector *mcpRoute,
+	web *webAppRoute,
 	signIn auth.Service,
+	models []interface{},
 	budget time.Duration,
 	log logger.Logger,
 	singletons map[reflect.Type]reflect.Value,
-) ([]loggedRoute, func(*nethttp.Request) bool) {
+) (logged []loggedRoute, isPublic, isWebApp func(*nethttp.Request) bool) {
 	switch {
 	case entry != nil && signIn == nil:
 		panic("app.WebSignIn requires auth.NewService in the service list")
 	case entry != nil && !signIn.WebSignInOn():
 		panic("app.WebSignIn requires auth_client_id: web sign-in is off")
-	case entry == nil && signIn != nil && signIn.WebSignInOn():
+	case web != nil && signIn == nil:
+		panic("app.WebApp requires auth.NewService in the service list")
+	case web != nil && !signIn.WebSignInOn():
+		panic("app.WebApp requires auth_client_id: web sign-in is off")
+	case entry == nil && web == nil && signIn != nil && signIn.WebSignInOn():
 		panic("auth_client_id is set but the routes have no app.WebSignIn entry")
+	case web != nil && !slices.ContainsFunc(models, isSessionModel):
+		panic("app.WebApp requires &auth.Session{} in the models")
+	case web != nil && connector != nil && strings.Contains(connector.path, "{"):
+		panic("app.WebApp needs a fixed app.MCP path: " + connector.path + " holds a variable")
 	}
-	if len(pages) == 0 && entry == nil {
-		return nil, nil
+	if len(pages) == 0 && entry == nil && web == nil {
+		return nil, nil, nil
 	}
 
 	// Left on, the flag would answer /invite/<code>/ with a 301 whose
@@ -585,7 +654,6 @@ func mountPages(
 		public = append(public, signIn.PublicPaths()...)
 	}
 
-	var logged []loggedRoute
 	mounted := map[*mux.Route]*regexp.Regexp{}
 	for _, page := range pages {
 		for _, taken := range public {
@@ -627,27 +695,61 @@ func mountPages(
 		logged = append(logged, route)
 	}
 
-	if entry != nil {
-		// As for the connector, a route that answers the path under another
-		// method counts, whatever Match returned.
-		probe := &nethttp.Request{Method: nethttp.MethodGet, URL: &url.URL{Path: webCallbackPath}}
-		var m mux.RouteMatch
-		if (router.Match(probe, &m) && m.MatchErr == nil) || m.MatchErr == mux.ErrMethodMismatch {
-			panic(webCallbackPath + " is already answered by a route on the router")
+	// mountAuth adds one of the framework's own sign-in routes; public reports
+	// whether it needs no caller.
+	mountAuth := func(path, method string, h nethttp.Handler, public bool) {
+		if public {
+			h = marked(h)
 		}
-		injectFields(log, singletons, reflect.ValueOf(entry.result).Elem())
-		callback := marked(signIn.WebCallback(entry.result.(auth.WebSignInResult), budget))
+		route := router.Handle(path, h).Methods(method)
+		log.Info("route: ", "path", path, "method", method)
+		if public {
+			re := pathRegexp(path)
+			mounted[route] = re
+			logged = append(logged, loggedRoute{template: path, re: re})
+		}
+	}
 
-		re := pathRegexp(webCallbackPath)
-		mounted[router.Handle(webCallbackPath, callback).Methods(nethttp.MethodGet)] = re
-		log.Info("route: ", "path", webCallbackPath, "method", nethttp.MethodGet)
-		logged = append(logged, loggedRoute{template: webCallbackPath, re: re})
+	var sessions auth.WebRoutes
+	if web != nil {
+		sessions = signIn.EnableWebSessions()
+	}
+	if entry != nil || web != nil {
+		// An app with app.WebSignIn alone keeps the narrower check it had before
+		// app.WebApp existed, so none that started then stops starting.
+		if web != nil {
+			refuseAnswered(router, webCallbackPath)
+		} else if answeredGET(router, webCallbackPath) {
+			panic(webCallbackPath + alreadyAnswered)
+		}
+		var result auth.WebSignInResult
+		if entry != nil {
+			injectFields(log, singletons, reflect.ValueOf(entry.result).Elem())
+			result = entry.result.(auth.WebSignInResult)
+		}
+		mountAuth(webCallbackPath, nethttp.MethodGet, signIn.WebCallback(result, budget), true)
+	}
+	if web != nil {
+		for _, route := range []struct {
+			path, method string
+			handler      nethttp.Handler
+			public       bool
+		}{
+			{"/auth/web/start", nethttp.MethodGet, sessions.Start, true},
+			{"/auth/session", nethttp.MethodGet, sessions.Session, false},
+			{"/auth/signout", nethttp.MethodPost, sessions.SignOut, false},
+			{"/auth/signout-all", nethttp.MethodPost, sessions.SignOutAll, false},
+		} {
+			refuseAnswered(router, route.path)
+			mountAuth(route.path, route.method, route.handler, route.public)
+		}
+		isWebApp = mountWebApp(router, connector, web, log)
 	}
 
 	// The matched route is compared by identity, so an earlier route that
 	// wins the match is never public; the decoded path must match too, so an
 	// encoded slash in a variable is not public either.
-	isPublic := func(r *nethttp.Request) bool {
+	isPublic = func(r *nethttp.Request) bool {
 		if unclean(r.URL.Path) {
 			return false
 		}
@@ -658,7 +760,117 @@ func mountPages(
 		re, ok := mounted[m.Route]
 		return ok && re.MatchString(r.URL.Path)
 	}
-	return logged, isPublic
+	return logged, isPublic, isWebApp
+}
+
+func isSessionModel(model interface{}) bool {
+	switch model.(type) {
+	case auth.Session, *auth.Session:
+		return true
+	}
+	return false
+}
+
+// answered reports whether a route on the router serves path under any method.
+func answered(router *mux.Router, path string) bool {
+	return routed(router, methodsOf(router), &nethttp.Request{URL: &url.URL{Path: path}})
+}
+
+// answeredGET reports whether one GET on path meets a route, of any method. It
+// misses a route of another method when mux forgets the mismatch (routed).
+func answeredGET(router *mux.Router, path string) bool {
+	probe := &nethttp.Request{Method: nethttp.MethodGet, URL: &url.URL{Path: path}}
+	var m mux.RouteMatch
+	return (router.Match(probe, &m) && m.MatchErr == nil) || m.MatchErr == mux.ErrMethodMismatch
+}
+
+// methodsOf returns the standard methods and every other one that a route on
+// the router names.
+func methodsOf(router *mux.Router) []string {
+	methods := []string{
+		nethttp.MethodGet, nethttp.MethodHead, nethttp.MethodPost, nethttp.MethodPut, nethttp.MethodPatch,
+		nethttp.MethodDelete, nethttp.MethodOptions, nethttp.MethodConnect, nethttp.MethodTrace,
+	}
+	_ = router.Walk(func(route *mux.Route, _ *mux.Router, _ []*mux.Route) error {
+		named, _ := route.GetMethods()
+		for _, method := range named {
+			if !slices.Contains(methods, method) {
+				methods = append(methods, method)
+			}
+		}
+		return nil
+	})
+	return methods
+}
+
+// routed reports whether the router has a route for r under one of methods. It
+// asks for each in turn: mux v1.8.1 reports a method mismatch as a plain miss
+// once any one matcher of a later route passes, a subrouter's prefix included.
+func routed(router *mux.Router, methods []string, r *nethttp.Request) bool {
+	return slices.ContainsFunc(methods, func(method string) bool {
+		probe := r.WithContext(r.Context())
+		probe.Method = method
+		var m mux.RouteMatch
+		return router.Match(probe, &m) && m.MatchErr == nil
+	})
+}
+
+const alreadyAnswered = " is already answered by a route on the router"
+
+// refuseAnswered stops startup when a route already serves path, one of the
+// framework's own under /auth/.
+func refuseAnswered(router *mux.Router, path string) {
+	if answered(router, path) {
+		panic(path + alreadyAnswered)
+	}
+}
+
+// mountWebApp loads the web app's export, makes it the router's not-found
+// handler and returns the check that decides which requests are its own; every
+// other miss keeps the 404 problem.
+func mountWebApp(router *mux.Router, connector *mcpRoute, web *webAppRoute, log logger.Logger) func(*nethttp.Request) bool {
+	if answered(router, "/signin") {
+		panic("/signin is the web app's sign-in screen and is already answered by a route")
+	}
+	dist := web.dist()
+	if dist == nil {
+		panic(noDist)
+	}
+	export := webapp.New(dist, os.Getenv("ENV") == "PRODUCTION", log)
+
+	var reserved []*regexp.Regexp
+	for _, expr := range reservedPaths(connector) {
+		reserved = append(reserved, regexp.MustCompile(expr))
+	}
+	// missed reports a GET or HEAD outside the reserved paths that no route
+	// takes. Match returns true for a miss and for a method mismatch alike, and
+	// a miss that still names a route is a subrouter's, whose own not-found
+	// handler answers.
+	missed := func(r *nethttp.Request) bool {
+		if r.Method != nethttp.MethodGet && r.Method != nethttp.MethodHead {
+			return false
+		}
+		for _, re := range reserved {
+			if re.MatchString(r.URL.Path) {
+				return false
+			}
+		}
+		var m mux.RouteMatch
+		router.Match(r, &m)
+		return m.MatchErr == mux.ErrNotFound && m.Route == nil
+	}
+	methods := methodsOf(router)
+	router.NotFoundHandler = nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+		switch {
+		case !missed(r):
+			notFound(w, r)
+		case routed(router, methods, r):
+			methodNotAllowed(w, r)
+		default:
+			export.ServeHTTP(w, r)
+		}
+	})
+	return func(r *nethttp.Request) bool { return missed(r) && !routed(router, methods, r) }
 }
 
 // pathRegexp is the regexp mux builds for a page template, which takePages

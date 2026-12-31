@@ -632,7 +632,7 @@ func TestW18Deadlines(t *testing.T) {
 		t.Fatalf("WebCallback(7s) panic = %v", msg)
 	}
 
-	off := NewService(authtest.NewIssuer(t).Config(testResource), &recordingLogger{})
+	off := NewService(authtest.NewIssuer(t).Config(testResource), &recordingLogger{}, nil)
 	if msg := panicMessage(t, func() { off.WebCallback(newResultRecorder(), 10*time.Second) }); msg != "auth: WebCallback needs auth_client_id" {
 		t.Fatalf("WebCallback with web sign-in off panic = %v", msg)
 	}

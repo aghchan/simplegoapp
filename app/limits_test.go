@@ -199,8 +199,8 @@ func (this countingAuth) Middleware() pkghttp.Middleware {
 
 // countedAuth is auth.NewService, wrapped in a countingAuth.
 func countedAuth(seen *atomic.Int32) interface{} {
-	return func(config map[string]interface{}, log logger.Logger) auth.Service {
-		return countingAuth{auth.NewService(config, log), seen}
+	return func(config map[string]interface{}, log logger.Logger, db postgres.Service) auth.Service {
+		return countingAuth{auth.NewService(config, log, db), seen}
 	}
 }
 
