@@ -64,5 +64,19 @@ if (inAuckland) {
     test('a day', async () => {
       expect(await throughThePicker('DateField', '2027-01-15')).toEqual(['2027-01-15', '2027-01-15']);
     });
+
+    test('the day whose noon is 0 ms, which the picker takes for no date and for no bound', async () => {
+      const day = '1970-01-01';
+      expect(new Date(1970, 0, 1, 12).getTime()).toBe(0);
+      expect(await throughThePicker('DateField', day)).toEqual([day, day]);
+
+      const drawn = await draw(
+        <UIProvider appName="Fixture"><DateField label="When" value={day} min={day} max={day} onChange={jest.fn()} /></UIProvider>,
+      );
+      await drawn.press('DateField.fill');
+
+      const { date, minimumDate, maximumDate } = pickerProps('DateField');
+      expect([date, minimumDate, maximumDate]).toEqual([60_000, 60_000, 60_000]);
+    });
   });
 }

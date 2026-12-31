@@ -21,10 +21,12 @@ test('C9 assertRange: one bound that is the other, and none', () => {
   expect(() => assertRange('date', { value: '', min: '0099-12-25', max: '2026-01-01' })).not.toThrow();
 });
 
-test.each(['2026-12-25', '0099-12-25', '0001-01-01', '9999-12-31', '2028-02-29'])('C9 a date is noon of its day here: %s', (text) => {
+test.each([
+  '2026-12-25', '0099-12-25', '0001-01-01', '9999-12-31', '2028-02-29', '1970-01-01',
+])('C9 a date is a minute past noon of its day here: %s', (text) => {
   const date = toDate('date', text);
 
-  expect([date.getHours(), date.getMinutes()]).toEqual([12, 0]);
+  expect([date.getHours(), date.getMinutes()]).toEqual([12, 1]);
   expect(date.getFullYear()).toBe(Number(text.slice(0, 4)));
   expect(fromDate('date', date)).toBe(text);
 });

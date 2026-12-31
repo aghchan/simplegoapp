@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { router } from 'expo-router';
-import { useState, type ComponentProps } from 'react';
+import { use, useState, type ComponentProps } from 'react';
 
 import { drawScreen, layout } from '../../test/app';
 import { holdClock, pass } from '../../test/clock';
@@ -379,6 +379,67 @@ describe.each([['reduced', true], ['on', false]])('C13 focus through several dia
 
     expect(document.activeElement).toBe(opener);
   });
+});
+
+const Plan = ({ text }: { text: Promise<string> }) => <Text>{use(text)}</Text>;
+
+/** a screen with two buttons, each with its dialog; "Delete" in the first suspends the screen, and `closes` that dialog too */
+function Suspending({ plan, closes }: { plan: Promise<string>; closes: boolean }) {
+  const [asks, setAsks] = useState<'trip' | 'days'>();
+  const [reads, setReads] = useState(false);
+  const shared = { confirmLabel: 'Delete', onCancel: () => setAsks(undefined) };
+
+  return (
+    <Screen title="Trips">
+      <Button label="Remove" onPress={() => setAsks('trip')} />
+      <Button label="Clear days" onPress={() => setAsks('days')} />
+      {reads && <Plan text={plan} />}
+      <ConfirmDialog
+        {...shared}
+        open={asks === 'trip'}
+        title="Delete trip?"
+        onConfirm={() => {
+          setReads(true);
+          if (closes) setAsks(undefined);
+        }}
+      />
+      <ConfirmDialog {...shared} open={asks === 'days'} title="Delete its days?" onConfirm={onConfirm} />
+    </Screen>
+  );
+}
+
+test.each<[when: string, motionIs: string, closes: boolean, reduced: boolean]>([
+  ['while a dialog is open', 'reduced', false, true], ['while a dialog is open', 'on', false, false],
+  ['in the step that closes a dialog', 'reduced', true, true], ['in the step that closes a dialog', 'on', true, false],
+])('C13 focus: a screen that suspends %s, motion %s', async (_, __, closes, reduced) => {
+  mockMotion(reduced);
+  let arrive: (text: string) => void;
+  const plan = new Promise<string>((resolve) => {
+    arrive = resolve;
+  });
+  await drawScreen(<Suspending plan={plan} closes={closes} />);
+  holdClock();
+  const opener = button('Remove');
+  await click(opener);
+
+  await click(button('Delete'));
+  // the router's boundary hides the screen, and shows the same one again
+  expect(opener.closest('[style*="display: none"]')).not.toBeNull();
+  await act(async () => arrive('Breakfast'));
+  expect(opener.closest('[style*="display: none"]')).toBeNull();
+  if (!closes) await click(button('Cancel'));
+  await pass(motion.exit);
+
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(opener);
+
+  // nothing of the first dialog is left to keep a later one from sending focus back
+  const later = button('Clear days');
+  await click(later);
+  await click(button('Cancel'));
+  await pass(motion.exit);
+
+  expect(document.activeElement).toBe(later);
 });
 
 test('C13 focus: a dialog over one that stays open, whose control has gone', async () => {

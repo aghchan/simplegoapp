@@ -50,6 +50,8 @@ async function open(name: (typeof names)[number], props: Partial<Props> = {}): P
 const buttons = (drawn: Drawn) => Array.from({ length: drawn.count('Button.label') }, (_, index) => drawn.text('Button.label', index));
 const pressButton = (drawn: Drawn, label: string) => drawn.press('Button.fill', buttons(drawn).indexOf(label));
 const exposed = (name: string) => screen.getByTestId(`${name}.fill`).props.accessibilityValue.text;
+/** a day as the picker is given it; the month is counted from 0 */
+const dateAt = (year: number, month: number, day: number) => new Date(year, month, day, 12, 1);
 /** a time as the picker is given it, on the day that stands for every time */
 const timeAt = (hour: number, minute = 0) => Date.UTC(1970, 0, 2, hour, minute);
 const plain = (text: string) => text.replace(/\s/g, ' ');
@@ -93,7 +95,7 @@ test.each(names)('C9 iOS opening: in dark, %s', async (name) => {
 test('C9 iOS opening: the bounds', async () => {
   const day = await open('DateField', { min: '2026-12-01', max: '2027-01-31' });
   expect([pickerProps('DateField').minimumDate, pickerProps('DateField').maximumDate])
-    .toEqual([new Date(2026, 11, 1, 12).getTime(), new Date(2027, 0, 31, 12).getTime()]);
+    .toEqual([dateAt(2026, 11, 1).getTime(), dateAt(2027, 0, 31).getTime()]);
   await day.unmount();
 
   await open('TimeField', { min: '09:00', max: '17:00' });
@@ -129,7 +131,7 @@ test.each(names)('C9 iOS buttons: their order and looks, %s', async (name) => {
 });
 
 test.each([
-  ['DateField', new Date(2027, 0, 2, 12), '2027-01-02'], ['TimeField', new Date(timeAt(18, 5)), '18:05'],
+  ['DateField', dateAt(2027, 0, 2), '2027-01-02'], ['TimeField', new Date(timeAt(18, 5)), '18:05'],
 ] as const)('C9 iOS buttons: Done, %s', async (name, turned, value) => {
   const drawn = await open(name);
 
@@ -184,11 +186,11 @@ test('C9 iOS buttons: a dialog that is leaving does nothing', async () => {
   await pressButton(drawn, 'Done');
   expect(drawn.count('Dialog.panel')).toBe(1);
 
-  await turnPicker('DateField', new Date(2027, 0, 2, 12));
+  await turnPicker('DateField', dateAt(2027, 0, 2));
   for (const label of ['Done', 'Clear', 'Cancel']) await pressButton(drawn, label);
 
   expect(onChange.mock.calls).toEqual([['2026-12-25']]);
-  expect(pickerProps('DateField').date).toBe(new Date(2026, 11, 25, 12).getTime());
+  expect(pickerProps('DateField').date).toBe(dateAt(2026, 11, 25).getTime());
 });
 
 test.each<[name: (typeof names)[number], props: Partial<Props>, opensOn: string]>([
@@ -213,7 +215,7 @@ test.each<[name: (typeof names)[number], props: Partial<Props>, opensOn: string]
   const [year, month, day] = opensOn.split('-').map(Number);
   const [hour, minute] = opensOn.split(':').map(Number);
   expect(pickerProps(name).date).toBe(
-    name === 'DateField' ? new Date(year, month - 1, day, 12).getTime() : timeAt(hour, minute),
+    name === 'DateField' ? dateAt(year, month - 1, day).getTime() : timeAt(hour, minute),
   );
   await pressButton(drawn, 'Done');
   expect(onChange.mock.calls).toEqual([[opensOn]]);
@@ -234,7 +236,7 @@ test('C9 iOS year 99', async () => {
 });
 
 test.each([
-  ['DateField', 'Dec 25, 2026', new Date(2027, 0, 2, 12), 'Jan 2, 2027'],
+  ['DateField', 'Dec 25, 2026', dateAt(2027, 0, 2), 'Jan 2, 2027'],
   ['TimeField', '9:30 AM', new Date(timeAt(18, 5)), '6:05 PM'],
 ] as const)('C9 iOS exposes: %s', async (name, before, turned, after) => {
   const drawn = await draw(when(name));

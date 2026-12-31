@@ -37,15 +37,16 @@ export function assertRange(kind: Kind, { value, min, max }: { value: string; mi
 }
 
 /**
- * The moment that stands for a text. A date is noon of its day in the device's time zone, so that no change of its
- * clocks moves it to another; a time is on one day in UTC, whose clocks never change. That day is the second of 1970:
- * on the first, midnight is 0 ms, which datetimepicker's iOS code takes for no date and for no bound.
+ * The moment that stands for a text. A date is a minute past noon of its day in the device's time zone, so that no change
+ * of its clocks moves it to another; a time is on the second day of 1970 in UTC, whose clocks never change. Neither is ever
+ * 0 ms, which datetimepicker's iOS code takes for no date and for no bound: midnight on the first day of 1970 is, and so
+ * is noon on that day where the clocks were 12 hours ahead, as in New Zealand.
  */
 export function toDate(kind: Kind, text: string): Date {
   const [first, second, third] = numbersOf(kind, text);
   if (kind === 'time') return new Date(Date.UTC(1970, 0, 2, first, second));
 
-  const date = new Date(1970, 0, 1, 12);
+  const date = new Date(1970, 0, 1, 12, 1);
   // the constructor takes the year 99 for 1999
   date.setFullYear(first, second - 1, third);
 

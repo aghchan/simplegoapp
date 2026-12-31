@@ -87,21 +87,25 @@ export function useReturnFocus(present: boolean): void {
   const drawn = useRef<Drawn>(undefined);
 
   useLayoutEffect(() => {
-    if (!present) return;
+    // a Suspense boundary that hid the dialog runs this anew when it shows it again, but not the effect below
+    if (!present || drawn.current) return;
     drawn.current = { openers: [document.activeElement, ...dialogs.at(-1)?.openers ?? []] };
     dialogs = [...dialogs, drawn.current];
   }, [present]);
 
   useEffect(() => {
     if (!present) return undefined;
-    const gone = drawn.current!;
 
-    // After every effect of the update: Modal's focus trap has let go, a new screen has claimed the focus, and a dialog
-    // that opened in the step that closed this one has taken over its openers.
-    return () => queueMicrotask(() => {
-      dialogs = dialogs.filter((dialog) => dialog !== gone);
-      returnFocus(gone);
-    });
+    return () => {
+      const gone = drawn.current!;
+      drawn.current = undefined;
+      // After every effect of the update: Modal's focus trap has let go, a new screen has claimed the focus, and a dialog
+      // that opened in the step that closed this one has taken over its openers.
+      queueMicrotask(() => {
+        dialogs = dialogs.filter((dialog) => dialog !== gone);
+        returnFocus(gone);
+      });
+    };
   }, [present]);
 }
 
