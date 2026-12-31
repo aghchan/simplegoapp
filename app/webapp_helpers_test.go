@@ -219,6 +219,8 @@ const (
 
 	// phoneReturn is the phone's address in every test app with app.AppSignIn.
 	phoneReturn = "exp://a.example/--/signed-in"
+
+	phoneVerifier = "MARKER-verifier-0123456789-0123456789-0123456789"
 )
 
 // meAPI is an app.Spec controller: GET /v1/me answers the caller's subject.
@@ -380,19 +382,25 @@ func (this *webAppBed) authorize(t *testing.T, address *url.URL, path string) (q
 // holds verifier, and returns the one-time code the phone gets.
 func (this *webAppBed) phoneCode(t *testing.T, verifier string) string {
 	t.Helper()
+	return this.phoneBack(t, this.phoneFlow(t, verifier))
+}
+
+// phoneFlow starts the sign-in of a phone that holds verifier, signs the fake's
+// user in at WorkOS, and returns the query the sheet comes back with.
+func (this *webAppBed) phoneFlow(t *testing.T, verifier string) (query string) {
+	t.Helper()
 	challenge := challengeOf(verifier)
 	this.secret(verifier)
 	this.secret(challenge)
+	started := this.sheet("/auth/app/start?challenge="+challenge, "none")
+	return this.authorize(t, this.toWorkOS(t, started, "/auth/app/start"), "/auth/app/callback")
+}
 
-	sheet := newBrowser(nil)
-	get := func(target, site string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(nethttp.MethodGet, "https://a.example"+target, nil)
-		r.Header.Set("Sec-Fetch-Site", site)
-		return this.send(sheet, r)
-	}
-	started := get("/auth/app/start?challenge="+challenge, "none")
-	query := this.authorize(t, this.toWorkOS(t, started, "/auth/app/start"), "/auth/app/callback")
-	rec := get("/auth/app/callback?"+query, "cross-site")
+// phoneBack returns the sheet to the callback with query, and returns the
+// one-time code it answers with.
+func (this *webAppBed) phoneBack(t *testing.T, query string) string {
+	t.Helper()
+	rec := this.sheet("/auth/app/callback?"+query, "cross-site")
 	expectStatus(t, rec, nethttp.StatusSeeOther, "the phone's callback")
 	code, ok := strings.CutPrefix(rec.Header().Get("Location"), phoneReturn+"?code=")
 	if !ok {
@@ -400,6 +408,13 @@ func (this *webAppBed) phoneCode(t *testing.T, verifier string) string {
 	}
 	this.secretID(code, "Location")
 	return code
+}
+
+// sheet is a load of target in a phone's sign-in sheet, which holds no cookie.
+func (this *webAppBed) sheet(target, site string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(nethttp.MethodGet, "https://a.example"+target, nil)
+	r.Header.Set("Sec-Fetch-Site", site)
+	return this.send(newBrowser(nil), r)
 }
 
 // redeem trades code and verifier at the token route, as the phone app does.
@@ -430,8 +445,7 @@ func answeredToken(rec *httptest.ResponseRecorder) string {
 // phoneSignIn signs the fake's user in on a phone and returns its session token.
 func (this *webAppBed) phoneSignIn(t *testing.T) (token string) {
 	t.Helper()
-	const verifier = "MARKER-verifier-0123456789-0123456789-0123456789"
-	rec := this.redeem(t, this.phoneCode(t, verifier), verifier)
+	rec := this.redeem(t, this.phoneCode(t, phoneVerifier), phoneVerifier)
 	expectStatus(t, rec, nethttp.StatusOK, "POST /auth/app/token")
 	token = answeredToken(rec)
 	if !strings.HasPrefix(token, "sgs1_") {
@@ -545,6 +559,16 @@ func (this *webAppBed) problems() []string {
 func (this *webAppBed) sessionRows(t *testing.T) []auth.Session {
 	t.Helper()
 	var rows []auth.Session
+	if err := this.db.Find(&rows, "subject = ?", bedUser); err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+// handoffRows are the handoffs stored for the fake's user.
+func (this *webAppBed) handoffRows(t *testing.T) []auth.Handoff {
+	t.Helper()
+	var rows []auth.Handoff
 	if err := this.db.Find(&rows, "subject = ?", bedUser); err != nil {
 		t.Fatal(err)
 	}

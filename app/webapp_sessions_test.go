@@ -137,21 +137,23 @@ func TestS16NoEntry(t *testing.T) {
 	}
 }
 
-// sessionGoroutines are the stacks of the goroutines that run in pkg/auth or
-// pkg/webapp, or that one of them started. The dot leaves authtest out.
-func sessionGoroutines() []string {
+// goroutineStacks is every goroutine's stack.
+func goroutineStacks() []string {
 	stacks := make([]byte, 1<<20)
 	for {
 		n := runtime.Stack(stacks, true)
 		if n < len(stacks) {
-			stacks = stacks[:n]
-			break
+			return strings.Split(string(stacks[:n]), "\n\n")
 		}
 		stacks = make([]byte, 2*len(stacks))
 	}
+}
 
+// sessionGoroutines are the stacks of the goroutines that run in pkg/auth or
+// pkg/webapp, or that one of them started. The dot leaves authtest out.
+func sessionGoroutines() []string {
 	var found []string
-	for _, stack := range strings.Split(string(stacks), "\n\n") {
+	for _, stack := range goroutineStacks() {
 		if slices.ContainsFunc(strings.Split(stack, "\n"), func(line string) bool {
 			frame := strings.TrimPrefix(line, "created by ")
 			return strings.HasPrefix(frame, "github.com/aghchan/simplegoapp/pkg/auth.") ||
@@ -208,11 +210,19 @@ func TestS18NoGoroutine(t *testing.T) {
 	}
 
 	bed := newWebAppBed(t)
+	bed.build(t, webAppOptions{phone: true, routes: []interface{}{
+		meRoute(), Page("/invite/{code}", &e2ePage{}), WebSignIn(&e2eResult{}),
+	}})
 	wantNone("after NewApp")
 
 	wantLocation(t, bed.signIn(t, bed.b, "/auth/web/start?return=/trips/1"), "/trips/1")
 	bed.wantMe(t, bed.b, "signed in")
 	wantNone("after a sign-in and a signed-in request")
+
+	phone := newBrowser(nil)
+	phone.token = bed.phoneSignIn(t)
+	bed.wantMe(t, phone, "signed in on a phone")
+	wantNone("after a phone's sign-in and a request with its token")
 
 	held("pkg/webapp", func(reached, release chan struct{}) {
 		w := blockingWriter{ResponseWriter: httptest.NewRecorder(), reached: reached, release: release}
@@ -228,6 +238,19 @@ func TestS18NoGoroutine(t *testing.T) {
 	})
 	bed.db.Before(nil)
 	wantNone("after the held requests")
+
+	// The server lives until the test binary ends: Run has no stop.
+	bed.app.port = 0
+	go bed.app.Run()
+	serving := func(stack string) bool {
+		return strings.Contains(stack, "app.(*App).Run(") && strings.Contains(stack, "net.(*TCPListener).Accept(")
+	}
+	for end := time.Now().Add(10 * time.Second); !slices.ContainsFunc(goroutineStacks(), serving); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("Run does not accept connections")
+		}
+	}
+	wantNone("after Run")
 }
 
 func TestS23WholeApp(t *testing.T) {
