@@ -314,9 +314,9 @@ type publicKey struct{}
 // app check.
 type webAppKey struct{}
 
-// storeWebApp runs the request's one web app check, a match against every route,
+// storeWebApp runs the chain's one web app check, a match against every route,
 // ahead of layer. The address limiter in layer asks for the answer, and so does
-// webAppSkip further in.
+// webAppSkip further in. The not-found handler matches again to serve a file.
 func storeWebApp(isWebApp func(*http.Request) bool, layer pkghttp.Middleware) pkghttp.Middleware {
 	return func(next http.Handler) http.Handler {
 		layered := layer(next)

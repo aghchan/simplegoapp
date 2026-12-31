@@ -227,10 +227,11 @@ never public.
   address's rate and takes no place. Places bound database connections and
   buffered answers, and a file uses neither, while a browser fetches a page's
   files together, which 8 places would refuse from the 9th on. The check
-  matches the request against every route, so it runs once a request:
+  matches the request against every route, so the chain runs it once:
   `storeWebApp`, directly outside the address limiter, stores the answer, and
   `App.isWebApp` (`readWebApp`) returns the stored one to the limiter and to
-  `webAppSkip`.
+  `webAppSkip`. The not-found handler, which serves a web app file, matches
+  again.
 - With a page or the callback (`App.isPublic != nil`), `Handler()` adds four
   wrappers, and with neither it adds none, so the chain is the one above:
   - `publicTimeout(this.isPublic, this.budget, timeout)` wraps the whole
@@ -354,8 +355,9 @@ they call. Over either they get the `429`.
   write its answer. A late or idle connection is closed with no answer and no
   log line.
 - `newServer` also turns off net/http's own answer to `OPTIONS *`, which would run
-  outside `Handler()`: with no body grace, count or log line. It is answered as
-  any path no route serves.
+  outside `Handler()`: with no body grace, count or log line. `*` is then an
+  unclean path: a `404` in an app with a page, a `401` with sign-in and no
+  token, and mux's redirect in an app with neither.
 - `serve` wraps the listener in `pkghttp.LimitListener`, so at
   `limit_connections` a new connection waits in the kernel.
 - The stop, in this order: stop catching signals, so that a second one ends the
