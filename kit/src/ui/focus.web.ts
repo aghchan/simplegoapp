@@ -20,10 +20,13 @@ export function claimScreen(screen: { root: HostView; title: ComponentRef<typeof
   };
 }
 
-/** Focus on an element of the page. An open dialog keeps the focus it has: when it closes, it sends it on itself. */
-function focusOnPage(element: HTMLElement, ...options: [FocusOptions?]): void {
+const dialogOf = (element: Element | null): Element | null => element?.closest('[aria-modal="true"]') ?? null;
+
+/** Moves focus, but not out of an open dialog, which keeps the focus it has: when it closes, it sends it on itself. */
+function moveFocus(element: HTMLElement, ...options: [FocusOptions?]): void {
+  const holder = dialogOf(document.activeElement);
   // Modal's focus trap would take it back, and put it on whichever end of the dialog it picks
-  if (!document.activeElement?.closest('[aria-modal="true"]')) element.focus(...options);
+  if (!holder || holder.contains(element)) element.focus(...options);
 }
 
 /** a browser ignores a call that would focus a disabled control, and leaves focus on the page's body */
@@ -32,7 +35,7 @@ const takesFocus = (element: Element): boolean => !element.matches(':disabled');
 /** Focus on the focused screen's title. The page stays where the person had scrolled it. */
 export function focusTitle(): void {
   // a dialog that closes in the step of a navigation asks for it after the new screen has
-  if (focused && document.activeElement !== focused.title) focusOnPage(focused.title, { preventScroll: true });
+  if (focused && document.activeElement !== focused.title) moveFocus(focused.title, { preventScroll: true });
 }
 
 /** the element with this id inside the focused screen, else its title */
@@ -40,13 +43,15 @@ export function focusById(id: string | undefined): void {
   // compared as text, because an app's id need not be a valid selector
   const found = id && [...focused?.root.querySelectorAll<HTMLElement>('[id]') ?? []]
     .find((element) => element.id === id && takesFocus(element));
-  if (found) focusOnPage(found);
+  if (found) moveFocus(found);
   else focusTitle();
 }
 
 /** the opener if it is in the document and in the focused screen, and not disabled, else its id, else the title */
 export function focusOpener(opener: Element | null): void {
-  if (opener?.isConnected && focused?.root.contains(opener) && takesFocus(opener)) focusOnPage(opener as HTMLElement);
+  // a plain focus on the title would scroll the page to its top
+  if (opener && opener === focused?.title) focusTitle();
+  else if (opener?.isConnected && focused?.root.contains(opener) && takesFocus(opener)) moveFocus(opener as HTMLElement);
   else focusById(opener?.id);
 }
 
@@ -60,19 +65,43 @@ export function focusControl(control: HostView | null): void {
   (control as unknown as HTMLElement | null)?.focus();
 }
 
+/**
+ * A dialog that is open or leaving. `openers`: what had focus when it was first drawn, then the openers of the dialog that
+ * was there already, so the last is what started the flow.
+ */
+type Drawn = { openers: (Element | null)[] };
+
+/** in the order they opened */
+let dialogs: Drawn[] = [];
+
+/** Focus once a dialog has gone: to its opener in a dialog that is still there, else to what started the flow. */
+function returnFocus({ openers }: Drawn): void {
+  const inside = openers.find((opener) => opener?.isConnected && dialogOf(opener) && takesFocus(opener));
+  if (inside) moveFocus(inside as HTMLElement);
+  // another dialog that is still there holds the focus, and sends it on when it goes
+  else if (dialogs.length === 0) focusOpener(openers.at(-1) ?? null);
+}
+
 /** For a dialog: notes what has focus when it is first drawn, and sends focus there, or to what stands in, once it has gone. */
 export function useReturnFocus(present: boolean): void {
-  const opener = useRef<Element | null>(null);
+  const drawn = useRef<Drawn>(undefined);
 
   useLayoutEffect(() => {
-    if (present) opener.current = document.activeElement;
+    if (!present) return;
+    drawn.current = { openers: [document.activeElement, ...dialogs.at(-1)?.openers ?? []] };
+    dialogs = [...dialogs, drawn.current];
   }, [present]);
 
   useEffect(() => {
     if (!present) return undefined;
+    const gone = drawn.current!;
 
-    // after every effect of the update: Modal's focus trap has let go, and a new screen has claimed the focus
-    return () => queueMicrotask(() => focusOpener(opener.current));
+    // After every effect of the update: Modal's focus trap has let go, a new screen has claimed the focus, and a dialog
+    // that opened in the step that closed this one has taken over its openers.
+    return () => queueMicrotask(() => {
+      dialogs = dialogs.filter((dialog) => dialog !== gone);
+      returnFocus(gone);
+    });
   }, [present]);
 }
 

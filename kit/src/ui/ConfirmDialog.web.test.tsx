@@ -1,12 +1,13 @@
-import { act, fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import { router } from 'expo-router';
 import { useState, type ComponentProps } from 'react';
 
 import { drawScreen, layout } from '../../test/app';
+import { holdClock, pass } from '../../test/clock';
 import { draw } from '../../test/draw';
 import { mockMotion } from '../../test/motion';
 import { drawApp } from '../../test/router';
-import { Button, ConfirmDialog, Screen, Text, tokens, UIProvider } from '.';
+import { Button, ChoiceDialog, ConfirmDialog, DragHandle, Screen, Text, tokens, UIProvider } from '.';
 
 type Props = ComponentProps<typeof ConfirmDialog>;
 
@@ -268,6 +269,148 @@ test('C13 focus: a dialog that is taken away while open', async () => {
   await act(async () => take());
 
   expect(document.activeElement).toBe(button('Remove'));
+});
+
+type Step = 'actions' | 'trip' | 'days';
+
+/**
+ * a screen whose handle opens a list, whose option opens a question, whose "Delete" opens another: each in the step that
+ * closes the one before, or the last over the first question, which `stays`; what ends the flow `moves` the handle
+ */
+function Flow({ stays = false, moves = false }: { stays?: boolean; moves?: boolean }) {
+  const [steps, setSteps] = useState<Step[]>([]);
+  const [day, setDay] = useState('monday');
+  const back = () => setSteps((all) => (stays ? all.slice(0, -1) : []));
+  const end = () => {
+    back();
+    if (moves) setDay('tuesday');
+  };
+
+  return (
+    <Screen title="Trips">
+      <div key={day}><DragHandle id="move-1" label="Actions" onPress={() => setSteps(['actions'])} /></div>
+      <ChoiceDialog
+        open={steps.includes('actions')}
+        title="Actions"
+        options={[{ value: 'delete', label: 'Delete trip' }]}
+        value={null}
+        onChoose={() => setSteps(['trip'])}
+        onClose={() => setSteps((all) => all.filter((step) => step !== 'actions'))}
+      />
+      <ConfirmDialog
+        open={steps.includes('trip')}
+        title="Delete trip?"
+        confirmLabel="Delete trip"
+        onConfirm={() => setSteps(stays ? ['trip', 'days'] : ['days'])}
+        onCancel={end}
+      />
+      <ConfirmDialog open={steps.includes('days')} title="Delete its days?" confirmLabel="Delete days" onConfirm={end} onCancel={end} />
+    </Screen>
+  );
+}
+
+describe.each([['reduced', true], ['on', false]])('C13 focus through several dialogs, motion %s', (_, reduced) => {
+  /** draws the flow, opens its list and chooses, which opens the first question */
+  async function start(props: Parameters<typeof Flow>[0] = {}): Promise<HTMLElement> {
+    mockMotion(reduced);
+    await drawScreen(<Flow {...props} />);
+    holdClock();
+    const opener = button('Actions');
+    await click(opener);
+    await click(screen.getByRole('option', { name: 'Delete trip' }));
+
+    return opener;
+  }
+  const settle = () => pass(motion.exit);
+
+  test.each(['has gone', 'is leaving'])('two, the second closed when the first %s', async (first) => {
+    const opener = await start();
+    if (first === 'has gone') await settle();
+    const callsOn = listen();
+
+    // the first has a "Cancel" too
+    await click(within(screen.getByRole('dialog', { name: 'Delete trip?' })).getByRole('button', { name: 'Cancel' }));
+    await settle();
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(callsOn(opener)).toEqual([[]]);
+    expect(callsOn(title('Trips'))).toEqual([]);
+  });
+
+  test('two, and a handle that has moved', async () => {
+    const opener = await start({ moves: true });
+    await settle();
+
+    await click(button('Cancel'));
+    await settle();
+
+    expect(opener.isConnected).toBe(false);
+    expect(document.activeElement).toBe(button('Actions'));
+  });
+
+  test('three', async () => {
+    const opener = await start();
+    await click(button('Delete trip'));
+    await settle();
+
+    await click(button('Delete days'));
+    await settle();
+
+    expect(document.activeElement).toBe(opener);
+  });
+
+  test('one over another that stays open', async () => {
+    const opener = await start({ stays: true });
+    await settle();
+    const first = button('Delete trip');
+    await click(first);
+    expect(document.activeElement?.closest('[role="dialog"]')).toBe(screen.getByRole('dialog', { name: 'Delete its days?' }));
+    const callsOn = listen();
+
+    await escape();
+    await settle();
+
+    expect(document.activeElement).toBe(first);
+    expect(callsOn(opener)).toEqual([]);
+
+    await escape();
+    await settle();
+
+    expect(document.activeElement).toBe(opener);
+  });
+});
+
+test('C13 focus: a dialog over one that stays open, whose control has gone', async () => {
+  const Page = () => {
+    const [options, setOptions] = useState([{ value: 'a', label: 'Monday' }, { value: 'b', label: 'Tuesday' }]);
+    const [asks, setAsks] = useState(false);
+
+    return (
+      <Screen title="Trips">
+        <ChoiceDialog open title="Days" options={options} value="b" onChoose={() => setAsks(true)} onClose={() => {}} />
+        <ConfirmDialog
+          open={asks}
+          title="Delete Tuesday?"
+          confirmLabel="Delete"
+          onCancel={onCancel}
+          onConfirm={() => {
+            setOptions(options.slice(0, 1));
+            setAsks(false);
+          }}
+        />
+      </Screen>
+    );
+  };
+  await drawScreen(<Page />);
+  await click(screen.getByRole('option', { name: 'Tuesday' }));
+  const callsOn = listen();
+
+  await click(button('Delete'));
+
+  expect(screen.getByRole('dialog', { name: 'Days' }).contains(document.activeElement)).toBe(true);
+  // the page under an open dialog is not touched, not for a moment either
+  expect(callsOn(screen.getByText('Trips'))).toEqual([]);
 });
 
 const trips = {

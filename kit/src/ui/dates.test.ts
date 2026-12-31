@@ -29,10 +29,10 @@ test.each(['2026-12-25', '0099-12-25', '0001-01-01', '9999-12-31', '2028-02-29']
   expect(fromDate('date', date)).toBe(text);
 });
 
-test.each(['00:00', '02:30', '23:59'])('C9 a time is on the first day of 1970, in UTC: %s', (text) => {
+test.each(['00:00', '02:30', '23:59'])('C9 a time is on the second day of 1970, in UTC: %s', (text) => {
   const date = toDate('time', text);
 
-  expect(date.toISOString()).toBe(`1970-01-01T${text}:00.000Z`);
+  expect(date.toISOString()).toBe(`1970-01-02T${text}:00.000Z`);
   expect(fromDate('time', date)).toBe(text);
 });
 

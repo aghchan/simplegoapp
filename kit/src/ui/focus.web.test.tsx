@@ -211,6 +211,16 @@ test('an opener that is still there gets the focus back, and one that has gone l
   }
 });
 
+test('an opener that is the title gets the focus back with no scroll', async () => {
+  await drawScreen(<Screen title="Trips">{save}</Screen>);
+  await hold('Button.fill');
+
+  await act(async () => focusOpener(title()));
+
+  expect(document.activeElement).toBe(title());
+  expect(callsOn(title())).toEqual([[{ preventScroll: true }]]);
+});
+
 test('a title that has the focus is not given it again', async () => {
   await drawScreen(<Screen title="Trips">{save}</Screen>);
   focus = jest.spyOn(HTMLElement.prototype, 'focus').mockClear();
