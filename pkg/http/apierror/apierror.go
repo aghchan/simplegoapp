@@ -37,6 +37,13 @@ func Unavailable(detail string) *Error {
 func TooLarge(detail string) *Error {
 	return &Error{Status: 413, Code: "payload_too_large", Detail: detail}
 }
+
+// TooMany refuses a caller that is over its own share, where Unavailable
+// refuses because the server is full.
+func TooMany(detail string) *Error {
+	return &Error{Status: 429, Code: "too_many_requests", Detail: detail}
+}
+
 func MethodNotAllowed() *Error {
 	return &Error{Status: 405, Code: "method_not_allowed", Detail: "method not allowed"}
 }

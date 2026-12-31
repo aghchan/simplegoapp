@@ -247,7 +247,7 @@ func TestS4Failures(t *testing.T) {
 	t.Run("exchange limit full", func(t *testing.T) {
 		bed := newSessionBed(t)
 		for i := 0; i < maxExchangesInFlight; i++ {
-			release, ok := bed.svc.exchanges.start(bed.clock.Now())
+			release, ok := bed.svc.exchanges.start(bed.clock.Now(), "")
 			if !ok {
 				t.Fatalf("%d exchange slots free, want %d", i, maxExchangesInFlight)
 			}

@@ -8,8 +8,9 @@ body) → `this.Problem(w, r, err)` for every failure (typed `apierror` values
 keep their status; unknown errors are logged with request ID and masked as
 500). Never write JSON or call http.Error directly.
 
-`apierror.Unavailable` (503 `unavailable`) and `apierror.TooLarge` (413
-`payload_too_large`) refuse a request on load and on size; a header such as
+`apierror.Unavailable` (503 `unavailable`), `apierror.TooLarge` (413
+`payload_too_large`) and `apierror.TooMany` (429 `too_many_requests`) refuse a
+request on load, on size and on one caller's use; a header such as
 `Retry-After` is set by the caller before `apierror.Write`.
 
 A page (`app.Page`) is the one HTML path. Its template is parsed once, by a
@@ -31,6 +32,131 @@ one Error line `page render failed` with `page` (the template's name) and
 answers `this.Problem` with `apierror.Internal("internal server error")`, so
 `Problem` logs nothing more and no byte of the page is sent. `NewPage` takes
 no func map: a value the template computes is a method on the data.
+
+## Limits (limits.go, sizes.go, listener.go, grace.go)
+
+`NewLimits(config)` reads the `limit_*` keys into a `Limits`, each `int` in its
+key's own unit; the keys, defaults and ranges are in its body. A key that is
+absent, `""` or the integer 0 takes its default, so 0 never turns a limit off,
+and an `int` config field the loaded file leaves out is safe. The text `"0"` is
+refused like any other bad value. A number is an integer or text (an `env:`
+field must be a string). The default of both in-flight shares is 8, or two
+fifths of `limit_in_flight`, rounded down and at least 1, when that is less, so
+that key can be lowered alone;
+the subject's default never follows `limit_address_in_flight`. Two panics stop
+the app at startup: `<key> must be a whole number from <min> to <max>`, and
+`<key> must be below limit_in_flight` for either share, the address one first.
+
+`NewLimiter(total, each, rate, burst, key, light)` counts requests by key, in
+4,096 buckets under a hash seeded per limiter, so its memory is fixed and two
+keys can share a bucket. Its `Middleware` answers `429` with no token left, then
+`429` with the key's places held, then `503` with all places held (`total` 0 is
+no such bound), each with `Retry-After: 1` and no log line; a refusal spends no
+token. A light request spends a token and takes no place, and an empty key is
+not limited, so a key function returns `""` only for a request that is meant to
+be exempt.
+
+- **The rule for a place:** either limit's place is held until the handler has
+  returned **and** the answer is written or cut, whichever is later. So a
+  handler that never returns keeps its place: heed `r.Context()`.
+- `Buffered` holds the place it finds in its request's context until its
+  handler goroutine ends, and drops it just before it reports the answer.
+  Without one, as in `pkg/mcp`, it only buffers.
+- A `Middleware` inside another's keeps its place until the outer one returns
+  too, because the answer may be written after the inner one has returned. A
+  third level would wait for the second and not for the answer.
+- Tests that count by key pick keys with `apartKeys`: fixed ones collide in
+  about 1 run of 4,096.
+
+`CallerAddress(header, exempt, absent)` stores the caller's address, and
+`CallerKey(ctx)` returns it with whether the named header gave it. Only the text
+after the last comma of the header's last value is believed; without an address
+there it is `RemoteAddr`'s and `absent` is called, which gets no argument so that
+it cannot log the value. An IPv6 address is keyed by its first 64 bits, and a
+`RemoteAddr` that is no address by `unknown`. `CallerKey` never returns a
+subject, and is `""` and false where the address limit did not apply.
+
+`LimitSizes(body, response, log)` goes directly inside `TimeoutMW`:
+
+| Over | Answer | Log |
+|---|---|---|
+| `body`, by `Content-Length` | the 413 `request body too large`; the next handler never runs | none |
+| `body`, in a chunked body | the read that passes it fails, and `Bind`, `ParseBody` and `Problem` make that error the same 413 | none |
+| `response` | the 500 problem in place of the whole answer, headers included | one Error line, `response too large`, with `request_id` and `limit` |
+| `body`, in a websocket message | the socket closes with code 1009, and `ReadSocket` returns the error | one Warn line, `socket message too large`, with no keys |
+
+- The refused write returns an error, which `Respond` does not log. `response`
+  bounds the buffer and not the encoding: `Respond` builds the whole answer
+  before its one write.
+- It bounds `Buffered`'s own buffer. A request with `Upgrade: websocket`, which
+  `TimeoutMW` does not buffer, gets a buffer here that still hands over its
+  connection; once it has, nothing is written from the buffer. Such a request
+  has net/http's rule for a second answer: the first status and the headers set
+  before it stand, where `Buffered` keeps the last status.
+- Pages and the connector do not meet it: a page keeps 64 KiB of form and 1 MiB
+  of page, the connector 256 KiB each way.
+- `Upgrade` takes the socket's read limit from the request's context, and sets
+  none without `LimitSizes`. A handler that needs another size calls
+  `conn.SetReadLimit(n)` before its first read, and its app counts that size in
+  its own memory sum.
+- `SendMessage` does not report a lost message: once a write has failed, the
+  socket's writer discards the rest until the handler closes `out`. A handler
+  that reads in its loop returns when that read fails. One that only sends must
+  also read, in a goroutine of its own, and return when that read fails;
+  otherwise it keeps its place after its client has gone.
+
+`LimitListener(l, n)` counts connections, a websocket's included, each from its
+accept until it is closed. At the cap `Accept` waits, and a new client gets no
+answer until a slot is free. Nothing is logged.
+
+- A closed connection stays counted while the kernel holds bytes its client has
+  not acknowledged. `Close` returns at once and ends any read or write in
+  progress; a client that has not taken its answer 15 s after the close loses
+  the rest. A client that resets frees the slot within 100 ms.
+- Every TCP connection gets 64 KiB buffers each way, so an answer nobody reads
+  waits in its request's place and not in the kernel. Linux doubles the size.
+- Linux only: the count of closed connections (elsewhere a connection closes at
+  once), and the queue of clients not yet accepted, cut to 128 with an 8 KiB
+  receive buffer each. The files are `listener_linux.go` and
+  `listener_other.go`; CI does not build the second, so run
+  `GOOS=darwin go vet ./pkg/http ./app` after a change here.
+- A socket call that fails is ignored: the kernel's own sizes stay and a
+  connection closes at once.
+- It ends the one wait for a body that `BodyGrace` cannot. A request whose
+  `Expect` is not `100-continue` gets a plain `417` from net/http itself, before
+  any handler, and so meets no other limit and writes no log line; net/http then
+  waits for a declared body until the read timeout. The connection sees that
+  answer pass, a `417` that closes, and gives the body the same 250 ms.
+- `CloseWrite` must stay reachable on the connection net/http gets, so a
+  listener or connection wrapped around this one passes it on. Without it a
+  `431` ends in a reset, and the client may never read it.
+- `closeWait`, the 15 s, is read once, when the listener is made: a test sets it
+  before that and restores it.
+
+`BodyGrace(next)` gives the rest of a request's body 250 ms to arrive once the
+answer is ready. The case it is for: a proxy that waits for whole headers,
+reuses idle connections and passes a body on as it arrives. A refused caller
+then sends its headers and one byte a second, net/http waits for that body until
+the server's 15 s read timeout, and nine such requests a second hold all 128
+connections.
+
+- It covers what reaches the server's handler. net/http answers two kinds of
+  request by itself: `OPTIONS *`, unless the server sets
+  `DisableGeneralOptionsHandler`, as `Run`'s does; and an unknown `Expect`, which
+  `LimitListener` covers.
+- It runs before the first `Write` and not only when the handler returns,
+  because net/http itself reads the body once an answer passes 2,048 bytes, and
+  a problem repeats the request's path.
+- It clears its deadline when the body has ended. net/http then keeps a read
+  waiting on the connection, and a deadline that ran out there would cancel the
+  next request's context.
+- A client still sending after the 250 ms, or with more than 256 KiB left, gets
+  its answer and then a closed connection. What a handler has not read when its
+  answer starts is discarded.
+- It goes outside every layer that wraps the writer, since `statusWriter` does
+  not unwrap: inside one it does nothing. It does nothing in a test recorder
+  either, so a test of it needs a real server. A hijacked connection is left
+  alone, and nothing is logged.
 
 ## Pitfalls
 
