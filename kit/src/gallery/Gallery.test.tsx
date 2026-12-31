@@ -130,6 +130,17 @@ test('G1 overlays: choices', async () => {
   expect(drawn.count('ChoiceDialog.option')).toBeGreaterThan(1);
 });
 
+test('G1 overlays: a choice that opens a confirm', async () => {
+  const drawn = await drawScreen(<Gallery />);
+  await pressButton(drawn, 'Open actions');
+  expect(drawn.text('Dialog.title')).toBe('Trip to Rome');
+
+  await drawn.press('ChoiceDialog.option', texts(drawn, 'ChoiceDialog.label').indexOf('Delete trip'));
+
+  expect(drawn.count('Dialog.panel')).toBe(1);
+  expect(drawn.text('Dialog.title')).toBe('Delete trip?');
+});
+
 test('G1 overlays: one of fifty', async () => {
   const drawn = await drawScreen(<Gallery />);
 

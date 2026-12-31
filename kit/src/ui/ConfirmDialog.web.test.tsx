@@ -346,3 +346,18 @@ test('C13 confirm once while leaving: Escape', async () => {
 
   expect(onCancel).not.toHaveBeenCalled();
 });
+
+test('C13 two at once: a dialog opened in the step that closes another does not wait for it', async () => {
+  mockMotion(false);
+  const two = (first: boolean) => (
+    <UIProvider appName="Fixture">
+      <ConfirmDialog open={first} title="First" confirmLabel="Delete" onConfirm={onConfirm} onCancel={onCancel} />
+      <ConfirmDialog open={!first} title="Second" confirmLabel="Delete" onConfirm={onConfirm} onCancel={onCancel} />
+    </UIProvider>
+  );
+  const drawn = await draw(two(true));
+
+  await drawn.update(two(false));
+
+  expect([drawn.text('Dialog.title', 0), drawn.text('Dialog.title', 1)]).toEqual(['First', 'Second']);
+});

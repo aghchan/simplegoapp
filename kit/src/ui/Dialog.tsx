@@ -12,7 +12,7 @@ import { useReturnFocus } from './focus';
 import { overlayPanel } from './overlay';
 import { useScrollStop } from './ring';
 import { useTokens } from './theme';
-import { usePresence } from './usePresence';
+import { useModal } from './useModal';
 
 type HostView = ComponentRef<typeof View>;
 type Body = ComponentRef<typeof ScrollView>;
@@ -44,7 +44,7 @@ export function Dialog({ open, title, onDismiss, buttons, body, children }: Dial
   const t = useTokens();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const { present, live, progress } = usePresence(open);
+  const { mounted, visible, live, progress, onDismiss: onDismissed } = useModal(open);
   const titleId = useId();
   const ownRef = useRef<Body>(null);
   const bodyRef = body?.ref ?? ownRef;
@@ -54,12 +54,12 @@ export function Dialog({ open, title, onDismiss, buttons, body, children }: Dial
   if (open) shown.current = { title, buttons, children };
 
   // before the dismissal, which on the web takes the focus away from a text field
-  useReturnFocus(present);
+  useReturnFocus(mounted);
   useLayoutEffect(() => {
     if (open) Keyboard.dismiss();
   }, [open]);
 
-  if (!present) return <></>;
+  if (!mounted) return <></>;
 
   const dismiss = () => {
     if (live) onDismiss();
@@ -67,12 +67,13 @@ export function Dialog({ open, title, onDismiss, buttons, body, children }: Dial
 
   return (
     <Modal
-      visible
+      visible={visible}
       transparent
       animationType="none"
       // iOS takes portrait alone when it is not told, and would turn a phone that is held sideways
       supportedOrientations={['portrait', 'landscape']}
       onRequestClose={dismiss}
+      onDismiss={onDismissed}
       aria-labelledby={titleId}
     >
       <DialogContext value={live}>

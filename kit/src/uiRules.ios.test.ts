@@ -104,6 +104,12 @@ const failing: Record<string, [text: string, path: string, message: string][]> =
     ...['<Screen title={t} />;', '<Screen title={t} documentTitle={d} />;', '<Screen title={`${t}`} />;',
       '<Screen title={t} documentTitle="" />;', "<Screen title={t} documentTitle={''} />;",
     ].flatMap((text) => both(text, say.screenTitle)),
+    // Screen prefers a documentTitle to the title, so a written title is no guard
+    ...['<Screen title="Trip" documentTitle={trip.name} />;', '<Screen documentTitle={trip.name} title="Trip" />;',
+      '<Screen title="Trip" documentTitle={`${t}`} />;', '<Screen title="Trip" documentTitle={on ? \'Trip\' : t} />;',
+      '<Screen title="Trip" documentTitle="" />;', '<Screen title="Trip" documentTitle=" " />;', '<Screen title="Trip" documentTitle />;',
+      '<Screen title={t} documentTitle="Trip" documentTitle={t} />;',
+    ].flatMap((text) => both(text, say.screenTitle)),
     ...['TextField', 'TextArea', 'Select', 'DateField', 'TimeField']
       .flatMap((field) => both(`<Row><${field} label="Name" /></Row>;`, say.fieldInRow)),
     ...['<Row><Stack><TextField label="Name" /></Stack></Row>;', '<Row>{on && <TextField label="Name" />}</Row>;',
@@ -214,6 +220,9 @@ const passing: Record<string, [text: string, path: string][]> = {
     ['<Stack><TextField label="Name" /><Row><Button label="Save" /></Row></Stack>;', S],
     ['<Columns><TextField label="Name" /></Columns>;', S],
     ['<Screen title={t} documentTitle="Trip" />;', S],
+    ['<Screen title="Trip details" documentTitle="Trip" />;', S],
+    ["<Screen title=\"Trip details\" documentTitle={'Trip'} />;", S],
+    ['<Screen title="Trip"><Note documentTitle={t} /></Screen>;', S],
   ],
   'in a component': [
     [kitComponent, C],
@@ -227,6 +236,7 @@ const passing: Record<string, [text: string, path: string][]> = {
     ["import { usePathname } from 'expo-router';", C],
     ['const Panel = ({ open }) => <Modal visible={open} />; <Panel open={x} />; props.open; props.location;', C],
     ['<Screen title={t} documentTitle="Trip" />;', C],
+    ['<Screen title="Trip details" documentTitle="Trip" />;', C],
     ['<Screen {...props} documentTitle="Trip" />;', C],
     ['<Screen {...props} title="Trips" documentTitle="Trips" />;', C],
   ],

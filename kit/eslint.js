@@ -115,7 +115,10 @@ const everywhere = [
   {
     selector: `JSXOpeningElement[name.name='Screen']${['title', 'documentTitle']
       // Screen takes an empty documentTitle for none, and falls back to the title
-      .map((name) => `:not(:has(> ${literalAttribute(name, name === 'title' ? '^' : '\\S')}))`).join('')}`,
+      .map((name) => `:not(:has(> ${literalAttribute(name, name === 'title' ? '^' : '\\S')}))`).join('')}`
+      // Screen prefers a documentTitle to the title, a computed one too. Beside a spread, the spread's own error reports it.
+      + ", JSXOpeningElement[name.name='Screen']:not(:has(> JSXSpreadAttribute))"
+      + `:has(> JSXAttribute[name.name='documentTitle']:not(${literalAttribute('documentTitle', '\\S')}))`,
     message: 'Give Screen a documentTitle written as a string: a computed title would put its data in the browser\'s history.',
   },
 ];

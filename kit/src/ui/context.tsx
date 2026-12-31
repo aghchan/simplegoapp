@@ -16,6 +16,13 @@ export type UI = {
   dismiss(): void;
   /** the height of the toast on screen, 0 with none; for the room a Screen leaves, which alone re-renders with it */
   toastHeight: { get(): number; subscribe(listener: () => void): () => void };
+  /** whose Modal may be up on iOS: the first one's; each dialog is known by an object of its own */
+  dialogTurns: {
+    first(): object | undefined;
+    join(dialog: object): void;
+    leave(dialog: object): void;
+    subscribe(listener: () => void): () => void;
+  };
 };
 
 /** what each platform's announcer gives UIProvider: the function, and what it needs drawn */

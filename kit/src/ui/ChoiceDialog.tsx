@@ -1,7 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type JSX, type RefObject } from 'react';
+import {
+  useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type JSX, type RefObject,
+} from 'react';
 import { Platform, Pressable, Text, View, type PressableProps, type ScrollView, type ViewProps } from 'react-native';
 
 import { BaseButton } from './Button';
+import { DialogContext } from './context';
 import { type PressState, shade } from './control';
 import { Dialog, scrollToShow, useWhileLive } from './Dialog';
 import { focusControl } from './focus';
@@ -34,7 +37,6 @@ export function ChoiceDialog({ open, title, options, value, onChoose, onClose }:
   assertUnique('ChoiceDialog', options);
 
   const body = useRef<ComponentRef<typeof ScrollView>>(null);
-  const content = useRef<HostView>(null);
   const stop = useRef<HostView>(null);
   const cancel = useRef<HostView>(null);
   // the option an arrow key went to; until one has, the list's Tab stop is the chosen option, else the first
@@ -55,9 +57,6 @@ export function ChoiceDialog({ open, title, options, value, onChoose, onClose }:
   useLayoutEffect(() => {
     if (moved !== undefined) focusControl(stop.current);
   }, [moved]);
-  useEffect(() => {
-    if (open) scrollToShow(body.current, content.current, stop.current);
-  }, [open]);
 
   return (
     <Dialog
@@ -68,7 +67,7 @@ export function ChoiceDialog({ open, title, options, value, onChoose, onClose }:
       buttons={<Cancel ref={cancel} onPress={onClose} />}
     >
       <Choices
-        ref={content}
+        body={body}
         stop={stop}
         title={title}
         options={options}
@@ -91,7 +90,7 @@ function Cancel({ ref, onPress }: { ref: RefObject<HostView | null>; onPress: ()
 }
 
 type ChoicesProps = {
-  ref: RefObject<HostView | null>;
+  body: RefObject<ComponentRef<typeof ScrollView> | null>;
   /** where the option that is the Tab stop is put */
   stop: RefObject<HostView | null>;
   title: string;
@@ -102,9 +101,15 @@ type ChoicesProps = {
   onChoose: (value: string) => void;
 };
 
-function Choices({ ref, stop, title, options, value, stopIndex, onMove, onChoose }: ChoicesProps): JSX.Element {
+function Choices({ body, stop, title, options, value, stopIndex, onMove, onChoose }: ChoicesProps): JSX.Element {
   const t = useTokens();
   const whileLive = useWhileLive();
+  const live = useContext(DialogContext);
+  const content = useRef<HostView>(null);
+  // here and not beside `open`, because on iOS an open dialog can have to wait before its list is there
+  useEffect(() => {
+    if (live) scrollToShow(body.current, content.current, stop.current);
+  }, [live, body, stop]);
   const last = options.length - 1;
   // React Native's types do not know the role
   const semantics = web ? { role: 'listbox', 'aria-label': title } as unknown as ViewProps : {};
@@ -119,7 +124,7 @@ function Choices({ ref, stop, title, options, value, stopIndex, onMove, onChoose
   }
 
   return (
-    <View ref={ref} testID="ChoiceDialog.list" {...semantics}>
+    <View ref={content} testID="ChoiceDialog.list" {...semantics}>
       {options.map((option, index) => (
         <Choice
           key={option.value}

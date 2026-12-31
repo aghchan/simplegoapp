@@ -197,7 +197,7 @@ function States(): JSX.Element {
 
 function Overlays(): JSX.Element {
   const { show } = useToast();
-  const [open, setOpen] = useState<'confirm' | 'long' | 'choices'>();
+  const [open, setOpen] = useState<'confirm' | 'long' | 'choices' | 'actions'>();
   const [error, setError] = useState<string>();
   const [day, setDay] = useState('Tuesday');
   const close = () => {
@@ -215,6 +215,7 @@ function Overlays(): JSX.Element {
         <Button label="Open confirm" onPress={() => setOpen('confirm')} />
         <Button label="Open long confirm" onPress={() => setOpen('long')} />
         <Button label="Open choices" onPress={() => setOpen('choices')} />
+        <Button label="Open actions" onPress={() => setOpen('actions')} />
         <Button label="Show done" onPress={() => show({ message: 'Trip saved' })} />
         <Button label="Show undo" onPress={showUndo} />
       </Row>
@@ -241,6 +242,17 @@ function Overlays(): JSX.Element {
         onCancel={close}
       />
       <ChoiceDialog open={open === 'choices'} title="Move Breakfast" options={days} value={day} onChoose={setDay} onClose={close} />
+      {/* a choice that opens another dialog in the step that closes this one */}
+      <ChoiceDialog
+        open={open === 'actions'}
+        title="Trip to Rome"
+        options={[{ value: 'copy', label: 'Copy trip' }, { value: 'delete', label: 'Delete trip' }]}
+        value={null}
+        onChoose={(action) => {
+          if (action === 'delete') setOpen('confirm');
+        }}
+        onClose={() => setOpen((now) => (now === 'actions' ? undefined : now))}
+      />
     </Stack>
   );
 }

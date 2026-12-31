@@ -5,6 +5,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useAnnouncer } from './Announcer';
 import { MotionContext, UIContext, type UI } from './context';
 import { createToastHeight, Toaster } from './Toast';
+import { createDialogTurns } from './useModal';
 
 /** false until the device answers, and for good if it never does */
 function useMoves(): boolean {
@@ -38,6 +39,7 @@ export function UIProvider({ appName, children }: { appName: string; children: R
   }, []);
   const toaster = useRef<Pick<UI, 'show' | 'dismiss'>>(null);
   const [toastHeight] = useState(createToastHeight);
+  const [dialogTurns] = useState(createDialogTurns);
   const toasts = useMemo<Pick<UI, 'show' | 'dismiss' | 'toastHeight'>>(() => ({
     // a request can finish after the app has gone, and then there is nothing to show it on
     show: (toast) => toaster.current?.show(toast) ?? (() => {}),
@@ -45,8 +47,8 @@ export function UIProvider({ appName, children }: { appName: string; children: R
     toastHeight,
   }), [toastHeight]);
   const ui = useMemo<UI>(
-    () => ({ appName, hasHeader, registerHeader, announce, ...toasts }),
-    [appName, hasHeader, registerHeader, announce, toasts],
+    () => ({ appName, hasHeader, registerHeader, announce, dialogTurns, ...toasts }),
+    [appName, hasHeader, registerHeader, announce, dialogTurns, toasts],
   );
 
   return (
