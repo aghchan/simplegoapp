@@ -16,7 +16,7 @@ const (
 )
 
 // WebRoutes are the handlers of an app with web sessions. All but Start need a
-// caller SessionMiddleware resolved.
+// caller SessionMiddleware resolved, and are the same handlers as AppRoutes'.
 type WebRoutes struct{ Start, Session, SignOut, SignOutAll http.Handler }
 
 func (this *service) EnableWebSessions() WebRoutes {
@@ -84,21 +84,34 @@ func serveSession(w http.ResponseWriter, r *http.Request) {
 
 // serveSignOut ends the caller's session.
 func (this *service) serveSignOut(w http.ResponseWriter, r *http.Request) {
-	caller, _ := sessionFrom(r.Context())
-	this.endSessions(w, r, "id_hash = ?", caller.hash)
+	this.endSessions(w, r, func(caller sessionCaller) error {
+		return this.db.Delete(&Session{}, "id_hash = ?", caller.hash)
+	})
 }
 
-// serveSignOutAll ends every session of the caller's subject.
+// serveSignOutAll ends every session of the caller's subject, of either kind,
+// and every handoff that could still become one.
 func (this *service) serveSignOutAll(w http.ResponseWriter, r *http.Request) {
 	who, _ := FromContext(r.Context())
-	this.endSessions(w, r, "subject = ?", who.Subject)
+	this.endSessions(w, r, func(sessionCaller) error {
+		// Handoffs first: a failure at either delete then leaves the caller's
+		// own session, so the request can be repeated. An app without phone
+		// sign-in need not have the table.
+		if this.appSignIn {
+			if err := this.db.Delete(&Handoff{}, "subject = ?", who.Subject); err != nil {
+				return err
+			}
+		}
+		return this.db.Delete(&Session{}, "subject = ?", who.Subject)
+	})
 }
 
-// endSessions deletes the sessions conds match and clears the cookie. A failure
+// endSessions runs end in a slot and clears a web caller's cookie. A failure
 // keeps the cookie, so the caller can repeat the request.
-func (this *service) endSessions(w http.ResponseWriter, r *http.Request, conds ...interface{}) {
+func (this *service) endSessions(w http.ResponseWriter, r *http.Request, end func(caller sessionCaller) error) {
 	w.Header().Set("Cache-Control", "no-store")
-	if _, ok := sessionFrom(r.Context()); !ok {
+	caller, ok := sessionFrom(r.Context())
+	if !ok {
 		apierror.Write(w, r, apierror.Forbidden("sign-out needs a session"))
 		return
 	}
@@ -110,11 +123,13 @@ func (this *service) endSessions(w http.ResponseWriter, r *http.Request, conds .
 	}
 	defer release()
 
-	if err := this.db.Delete(&Session{}, conds...); err != nil {
+	if err := end(caller); err != nil {
 		apierror.Write(w, r, apierror.Unavailable("sign-out unavailable"))
 		return
 	}
-	clearSessionCookie(w)
+	if caller.kind == kindWeb {
+		clearSessionCookie(w)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
