@@ -12,7 +12,7 @@ const say = {
   style: 'Drop the style: a screen styles nothing. Use a kit component, or one of the app\'s own from src/ui/.',
   spread: 'Write each prop out in place of the spread, which can carry a style.',
   styleOption: 'Drop the style option: a screen styles nothing, and the bar is the kit\'s Header.',
-  screenNative: 'Draw with the kit: from react-native a screen imports only FlatList, SectionList and Platform, by name.',
+  screenNative: 'Draw with the kit: from react-native a screen imports only FlatList, SectionList, Platform and AppState, by name.',
   screenDrawing: 'Draw with the kit: a screen imports nothing from react-native-web or react-native-svg.',
   screenElement: 'Draw with a kit component in place of this element.',
   horizontal: 'Drop horizontal: a screen never scrolls sideways. Use Columns.',
@@ -65,6 +65,7 @@ const failing: Record<string, [text: string, path: string, message: string][]> =
     ["import { 'View' as V } from 'react-native';", S, say.screenNative],
     ["import RN from 'react-native';", S, say.screenNative],
     ["import * as RN from 'react-native';", S, say.screenNative],
+    ["import { Alert } from 'react-native';", S, say.screenNative],
     ["import { View } from 'react-native-web';", S, say.screenDrawing],
     ["import 'react-native-web';", S, say.screenDrawing],
     ["import Svg from 'react-native-svg';", S, say.screenDrawing],
@@ -223,6 +224,9 @@ const passing: Record<string, [text: string, path: string][]> = {
     ['<Screen title="Trip details" documentTitle="Trip" />;', S],
     ["<Screen title=\"Trip details\" documentTitle={'Trip'} />;", S],
     ['<Screen title="Trip"><Note documentTitle={t} /></Screen>;', S],
+  ],
+  'K23 the state of the app, in a screen': [
+    ["import { AppState } from 'react-native';", S],
   ],
   'in a component': [
     [kitComponent, C],

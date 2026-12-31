@@ -5,7 +5,7 @@ import bundled from 'expo/bundledNativeModules.json';
 
 import expoGo from '../expo-go.json';
 import manifest from '../package.json';
-import { checkImports, checkPeers, checkPins } from '../test/peers';
+import { checkDependencies, checkImports, checkPeers, checkPins } from '../test/peers';
 
 const kit = join(__dirname, '..');
 const document = readFileSync(join(kit, 'UI_STANDARD.md'), 'utf8');
@@ -20,8 +20,17 @@ function sources(directory: string): Record<string, string> {
 }
 
 describe('UI5', () => {
-  test('no dependencies', () => {
-    expect(manifest).not.toHaveProperty('dependencies');
+  test('K27 the two dependencies', () => {
+    expect(checkDependencies(manifest)).toEqual([]);
+  });
+
+  test('K27 a third dependency', () => {
+    const { 'openapi-fetch': _, ...left } = manifest.dependencies;
+
+    expect(checkDependencies({ dependencies: { ...manifest.dependencies, lodash: '4.17.21' } })).toEqual([
+      expect.stringContaining('`lodash`'),
+    ]);
+    expect(checkDependencies({ dependencies: left })).toEqual([expect.stringContaining('`openapi-fetch`')]);
   });
 
   test('peers equal the document', () => {
@@ -41,7 +50,7 @@ describe('UI5', () => {
     expect(checkPeers(manifest, '# Nothing', expoGo)).toEqual(['no Peer packages table']);
   });
 
-  test('a peer Expo Go lacks', () => {
+  test('K27 a peer Expo Go lacks', () => {
     const added = { peerDependencies: { ...manifest.peerDependencies, 'lottie-ios': '~4.5.0' } };
     const row = '\n| `expo` | `~58.1.5` |';
     expect(document.split(row)).toHaveLength(2);
@@ -59,11 +68,18 @@ describe('UI5', () => {
   });
 
   test('a dev-only import', () => {
-    const text = "import Constants from 'expo-constants';";
+    const text = "import { openURL } from 'expo-linking';";
 
-    expect(checkImports({ 'src/ui/Clock.tsx': text }, manifest)).toEqual([expect.stringMatching(/src\/ui\/Clock\.tsx.*`expo-constants`/)]);
+    expect(checkImports({ 'src/ui/Clock.tsx': text }, manifest)).toEqual([expect.stringMatching(/src\/ui\/Clock\.tsx.*`expo-linking`/)]);
     expect(checkImports({ 'src/ui/Clock.test.tsx': text }, manifest)).toEqual([]);
   });
+
+  test.each(["import { useQuery } from '@tanstack/react-query';", "import createClient from 'openapi-fetch';"])(
+    'K27 an import of a dependency: %s',
+    (text) => {
+      expect(checkImports({ 'src/client/query.ts': text }, manifest)).toEqual([]);
+    },
+  );
 
   test.each([
     ["import '@scope/name/deep';", '@scope/name'],

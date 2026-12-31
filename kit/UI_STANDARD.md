@@ -447,7 +447,7 @@ Each of these is an error:
 |---|---|
 | Screen | A JSX attribute named `style`, or ending in `Style`; a spread attribute (`{...props}`) on any element |
 | Screen | A property of an object literal whose name, quoted or not, ends in `Style`, except `dateStyle` and `timeStyle`, which `## Words` prescribes for `Intl.DateTimeFormat`. A property named exactly `style` is not matched, because `Intl.NumberFormat` takes `style: 'currency'` |
-| Screen | A name imported from `react-native` other than `FlatList`, `SectionList` or `Platform`; a default or namespace import of it; any import of `react-native-web` or `react-native-svg` |
+| Screen | A name imported from `react-native` other than `FlatList`, `SectionList`, `Platform` or `AppState`; a default or namespace import of it; any import of `react-native-web` or `react-native-svg` |
 | Screen | A lower-case JSX element (`<div>`); the attribute `horizontal` |
 | Screen | `Link` imported from `expo-router`; an assignment to `document.title` |
 | Screen | A `FlatList` or `SectionList` without `keyboardShouldPersistTaps="handled"` |
@@ -475,7 +475,7 @@ What lint cannot catch, and who does. The design lens is the standard plugin's r
 | Kit components arranged badly: two competing actions, the key information last | The design lens, on the screen's design; screenshots in a browser |
 | A value passed through a variable or arithmetic before it reaches a style (`const pad = 13`), or a literal in a conditional nested inside another expression (`pad + (wide ? 13 : 16)`) | `/code-review` on the code PR, and the design lens reading the addendum's states |
 | A `Stack` without `headerShown: false`, a navigator that draws its own bar, or a style option passed through a variable | The design lens; `/code-review`; a count of each screen's level-1 headings in a browser |
-| A component imported into a screen from a package other than the kit, the app's `src/ui/` or the three `react-native` names | The design lens, where a screen built from anything else is a flaw; `/code-review`, where the package is a new line in `package.json` |
+| A component imported into a screen from a package other than the kit, the app's `src/ui/` or the four `react-native` names | The design lens, where a screen built from anything else is a flaw; `/code-review`, where the package is a new line in `package.json` |
 | A colour or a size written inside a longer string (`padding: '13px 16px'`), a size written as a template, or either under a property name the errors do not list | `/code-review`; in the kit, its tests compare what is drawn with the tokens |
 | In `src/ui/`: a spring, which takes no duration; an animation with none written, which React Native's `timing` runs for 500 ms; an easing with its numbers written out (`Easing.bezier(0.1, 0.7, 0.3, 1)`) | `/code-review`; in the kit, its tests time the overlays |
 | A style object written in `src/ui/icons.ts`, where the number error is off | `/code-review` |
@@ -485,7 +485,7 @@ What lint cannot catch, and who does. The design lens is the standard plugin's r
 | A client source file in a root directory other than `src/` or `app/`, or one ending in `.js` or `.jsx`, which Expo Router also takes as a route: neither block covers it | The design lens, on the file layout a design states; `/code-review` |
 | A screen or a layout file that calls `router.push` or `router.replace`, draws a `Redirect`, sets `location` or calls `window.open`, with an address taken from data (the screen block also holds the sign-in client, which has to leave the page); `document` or `window` reached through a variable; a banned name reached through a namespace import (`<R.Link>`) or taken out of an object (`const { Image: I } = Animated`); a banned element, or a `style` in a screen, passed through `createElement` (`createElement(FlatList, { style: { padding: 13 } })`) | `/code-review` |
 | In `src/ui/`: a browser or system call that stores, copies, shares or sends and that no error names, `ActionSheetIOS`'s share sheet, `navigator.clipboard`, `cookieStore` and `caches` among them | `/code-review`; no kit component uses one |
-| A request, a store or an image reached through another package (an HTTP client, a storage module, an image component) | `/code-review`; in the kit, a test holds every import to `## Peer packages` |
+| A request, a store or an image reached through another package (an HTTP client, a storage module, an image component) | `/code-review`; in the kit, a test holds every import to `## Peer packages` and the two packages the kit brings itself |
 | An app component with a wrong row, or a colour pair that is not in `## Contrast pairs` | The design lens, which works out each pair; `checkInventory` catches only a missing row |
 | Real layout: wrapping at 320 px, 44 px boxes, sideways scroll | A run in a browser |
 | The Tab order across a whole screen; VoiceOver on a device | The UX lens on the design; a run in a browser; a run on a device |
@@ -520,7 +520,7 @@ The kit's own `src/ui/` follows the same rule against this document, except that
 
 ## Peer packages
 
-An app installs these beside the kit, which has no other dependency. Each range takes a later patch of the version Expo SDK 58 pins. Every one with native code is in the App Store's Expo Go for that SDK; `react-dom` and `react-native-web` are the web's alone.
+An app installs these beside the kit, which brings `@tanstack/react-query` and `openapi-fetch` itself and has no other dependency. Each range takes a later patch: of the version Expo SDK 58 pins, or for `@playwright/test`, which the SDK does not pin, of the kit's own. Every one with native code is in the App Store's Expo Go for that SDK; `react-dom` and `react-native-web` are the web's alone, and `@playwright/test` runs on a computer alone.
 
 | Package | Range |
 |---|---|
@@ -533,3 +533,10 @@ An app installs these beside the kit, which has no other dependency. Each range 
 | `react-native-safe-area-context` | `~5.11.1` |
 | `react-native-svg` | `~15.16.0` |
 | `@react-native-community/datetimepicker` | `~9.2.1` |
+| `expo-secure-store` | `~58.0.4` |
+| `expo-web-browser` | `~58.1.0` |
+| `expo-crypto` | `~58.0.9` |
+| `expo-network` | `~58.0.6` |
+| `expo-constants` | `~58.0.16` |
+| `@react-native-async-storage/async-storage` | `~2.2.0` |
+| `@playwright/test` | `~1.66.1` |
