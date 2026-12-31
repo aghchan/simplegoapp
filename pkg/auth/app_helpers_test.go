@@ -6,6 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -174,15 +177,20 @@ func (this *sessionBed) finishPhoneAt(t *testing.T, h http.Handler, flow phoneFl
 	t.Helper()
 	rec := this.sendTo(t, h, phoneReturn(returnQuery(flow.state, flow.code)))
 	if _, code, ok := strings.Cut(rec.Header().Get("Location"), "?code="); ok {
-		this.secret(code, "Location")
-		if id, ok := this.svc.checkedID(kindHandoff, code); ok {
-			hash := sha256.Sum256(id)
-			this.secret(base64.RawURLEncoding.EncodeToString(id), "Location")
-			this.secret(string(id))
-			this.secret(hex.EncodeToString(hash[:]))
-		}
+		this.keepCode(code)
 	}
 	return rec
+}
+
+// keepCode adds what identifies code's handoff to the leak check.
+func (this *sessionBed) keepCode(code string) {
+	this.secret(code, "Location")
+	if id, ok := this.svc.checkedID(kindHandoff, code); ok {
+		hash := sha256.Sum256(id)
+		this.secret(base64.RawURLEncoding.EncodeToString(id), "Location")
+		this.secret(string(id))
+		this.secret(hex.EncodeToString(hash[:]))
+	}
 }
 
 // handoffCode fails unless rec is the callback's 303 to the phone with a code,
@@ -199,6 +207,100 @@ func (this *sessionBed) handoffCode(t *testing.T, rec *httptest.ResponseRecorder
 		t.Fatal("the code's check bytes are not a handoff's")
 	}
 	return code
+}
+
+// storeHandoff stores a handoff of subject, bound to verifier, without a
+// callback and so without its sweep, and returns its code.
+func (this *sessionBed) storeHandoff(t *testing.T, subject, verifier string) (code string) {
+	t.Helper()
+	code, err := this.svc.storeHandoff(account{subject: subject, email: testEmail}, challengeFor(verifier))
+	if err != nil {
+		t.Fatal(err)
+	}
+	this.keepCode(code)
+	this.secret(verifier, "")
+	this.person(subject)
+	this.person(testEmail)
+	return code
+}
+
+// redemption is the JSON body that redeems code with verifier.
+func redemption(code, verifier string) string {
+	return `{"code":"` + code + `","verifier":"` + verifier + `"}`
+}
+
+// tokenRequest is a phone's request to the token route, with a Content-Type
+// header for each of types.
+func tokenRequest(body io.Reader, types ...string) *http.Request {
+	r := httptest.NewRequest(http.MethodPost, "https://a.example/auth/app/token", body)
+	for _, value := range types {
+		r.Header.Add("Content-Type", value)
+	}
+	return r.WithContext(context.WithValue(r.Context(), pkghttp.RequestIDKey, phoneRequestID))
+}
+
+// redeem trades code and verifier at the token route.
+func (this *sessionBed) redeem(t *testing.T, code, verifier string) *httptest.ResponseRecorder {
+	t.Helper()
+	return this.sendToken(t, tokenRequest(strings.NewReader(redemption(code, verifier)), "application/json"))
+}
+
+// sendToken sends r, a request to the token route. A token in the answer joins
+// the leak check. It may run on a goroutine of the test's own.
+func (this *sessionBed) sendToken(t *testing.T, r *http.Request) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := this.send(t, r)
+	if value, ok := strings.CutPrefix(answeredToken(rec), tokenPrefix); ok {
+		this.secret(value, "/auth/app/token")
+		if id, ok := this.svc.checkedID(kindApp, value); ok {
+			hash := sha256.Sum256(id)
+			this.leak.session(id, Session{IDHash: hash[:], Kind: kindApp})
+		}
+	}
+	return rec
+}
+
+// answeredToken is the token in rec, or "".
+func answeredToken(rec *httptest.ResponseRecorder) string {
+	var body struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		return ""
+	}
+	return body.Token
+}
+
+// wantToken fails unless rec is a 200 with a token, which it returns.
+func wantToken(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	token := answeredToken(rec)
+	if rec.Code != http.StatusOK || len(token) != 69 || !strings.HasPrefix(token, "sgs1_") {
+		t.Fatalf("got %d with a token of %d characters, want 200 and 69 that start sgs1_", rec.Code, len(token))
+	}
+	wantNoSetCookie(t, rec)
+	return token
+}
+
+// signInPhone signs the fake's user in on a phone, from the sheet to the
+// redemption, and returns the token.
+func (this *sessionBed) signInPhone(t *testing.T) (token string) {
+	t.Helper()
+	code := this.handoffCode(t, this.finishPhone(t, this.startPhone(t, testVerifier)))
+	return wantToken(t, this.redeem(t, code, testVerifier))
+}
+
+// failingCommit is a Service whose transactions roll back after their function
+// succeeded, as a failed commit leaves them.
+type failingCommit struct{ postgres.Service }
+
+func (this failingCommit) Transaction(fn func(tx postgres.Service) error) error {
+	return this.Service.Transaction(func(tx postgres.Service) error {
+		if err := fn(tx); err != nil {
+			return err
+		}
+		return errors.New("hooked failure")
+	})
 }
 
 // wantPhoneFailure fails unless rec is the 303 to the phone with reason and

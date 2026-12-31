@@ -11,7 +11,7 @@ const tokenPrefix = "sgs1_"
 
 // AppRoutes are the handlers of an app with phone sign-in. Session, SignOut and
 // SignOutAll are WebRoutes' and need a caller SessionMiddleware resolved.
-type AppRoutes struct{ Start, Callback, Session, SignOut, SignOutAll http.Handler }
+type AppRoutes struct{ Start, Callback, Token, Session, SignOut, SignOutAll http.Handler }
 
 func (this *service) EnableAppSignIn() AppRoutes {
 	if this.db == nil {
@@ -24,6 +24,7 @@ func (this *service) EnableAppSignIn() AppRoutes {
 	return AppRoutes{
 		Start:      http.HandlerFunc(this.serveAppStart),
 		Callback:   http.HandlerFunc(this.serveAppCallback),
+		Token:      http.HandlerFunc(this.serveAppToken),
 		Session:    http.HandlerFunc(serveSession),
 		SignOut:    http.HandlerFunc(this.serveSignOut),
 		SignOutAll: http.HandlerFunc(this.serveSignOutAll),

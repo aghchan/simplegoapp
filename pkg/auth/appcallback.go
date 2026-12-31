@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	pkghttp "github.com/aghchan/simplegoapp/pkg/http"
@@ -58,12 +59,14 @@ func (this *service) serveAppStart(w http.ResponseWriter, r *http.Request) {
 
 // isChallenge reports whether value is 43 characters of the base64url alphabet.
 func isChallenge(value string) bool {
-	if len(value) != challengeLength {
-		return false
-	}
+	return len(value) == challengeLength && onlyHolds(value, "_-")
+}
+
+// onlyHolds reports whether value is ASCII letters, digits and marks alone.
+func onlyHolds(value, marks string) bool {
 	for i := 0; i < len(value); i++ {
 		c := value[i]
-		if (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' && c != '-' {
+		if (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') && (c < '0' || c > '9') && strings.IndexByte(marks, c) < 0 {
 			return false
 		}
 	}

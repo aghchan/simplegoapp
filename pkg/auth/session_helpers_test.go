@@ -216,6 +216,7 @@ func newBed(t *testing.T, opts bedOptions) *sessionBed {
 		session, signOut, signOutAll = routes.Session, routes.SignOut, routes.SignOutAll
 		open.Handle("/auth/app/start", routes.Start)
 		open.Handle("/auth/app/callback", routes.Callback)
+		open.Handle("/auth/app/token", routes.Token)
 	}
 	if !opts.noWeb {
 		bed.result = newResultRecorder()
