@@ -38,7 +38,7 @@ export function DataView<T>({
   const { online } = useConnection();
   const openSignIn = useOpenSignIn();
   // all read here, whatever is drawn: a query tells of a change only in what was read of it
-  const { data, dataUpdatedAt, error, isError, isFetching, isRefetchError, refetch } = query;
+  const { data, dataUpdatedAt, error, isError, isFetching, isPlaceholderData, isRefetchError, refetch } = query;
   const { isFetchNextPageError = false, isFetchingNextPage = false } = query as Partial<UseInfiniteQueryResult>;
   const waking = useWakingWhile(isFetching);
 
@@ -60,7 +60,9 @@ export function DataView<T>({
     return isFetching ? waiting : <ErrorState message={missing} action={tryAgain} />;
   }
 
-  if (data === undefined) {
+  // placeholder data was never loaded: it is drawn where the plain loading line would be, and is no data for any other row
+  const forLoading = isPlaceholderData && !isSignedOut && online && !waking;
+  if (data === undefined || (isPlaceholderData && !forLoading)) {
     if (isSignedOut) {
       return online
         ? <EmptyState message="Sign in to see this." action={signIn} />
@@ -96,7 +98,7 @@ export function DataView<T>({
 
     return undefined;
   };
-  const banner = over();
+  const banner = isPlaceholderData ? undefined : over();
 
   return (
     <Boundary loadedAt={dataUpdatedAt} fallback={inItsPlace()}>

@@ -51,15 +51,20 @@ export const clockOf = (time: number): string => new Intl.DateTimeFormat(undefin
 export const setOnline = (next: boolean): Promise<void> =>
   (Platform.OS === 'web' ? act(async () => onlineManager.setOnline(next)) : setNetwork(next));
 
-type Props = Partial<ComponentProps<typeof DataView<Item[]>>> & { select?: (items: Item[]) => Item[] };
+type Props = Partial<ComponentProps<typeof DataView<Item[]>>> & {
+  select?: (items: Item[]) => Item[];
+  /** what the screen shows until the list is loaded */
+  placeholder?: Item[];
+};
 
 /** a data screen as an app writes one */
-export const trips = ({ select, ...props }: Props = {}) => function Trips() {
+export const trips = ({ select, placeholder, ...props }: Props = {}) => function Trips() {
   const { api } = useClient('Trips').client;
   const query = useQuery({
     queryKey: ['trips'],
     queryFn: async ({ signal }) => unwrap<Item[]>(await api.GET('/trips', { signal })),
     select,
+    placeholderData: placeholder,
   });
 
   return (

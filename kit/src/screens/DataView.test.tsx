@@ -183,6 +183,43 @@ test('K16 refreshing', async () => {
   expect(look(drawn)).toEqual([`Banner: Refreshing. ${loaded} The server may be waking up.`, 'data: Paris']);
 });
 
+describe('K16 placeholder data, which was never loaded', () => {
+  const route = trips({ placeholder: [{ city: 'Oslo' }] });
+
+  test('it stands where the loading line would, until the waking line', async () => {
+    const drawn = await drawData({ answer: 'never', route });
+    expect(look(drawn)).toEqual(['data: Oslo']);
+
+    await pass(4_999);
+    expect(look(drawn)).toEqual(['data: Oslo']);
+    await pass(1);
+    expect(look(drawn)).toEqual(waking);
+  });
+
+  test('the data takes its place', async () => {
+    const drawn = await drawData({ route });
+
+    expect(look(drawn)).toEqual(['data: Paris']);
+  });
+
+  test('with no network it is no data, and no banner gives it a time', async () => {
+    const drawn = await drawData({ online: false, route });
+    expect(look(drawn)).toEqual([offline]);
+
+    await setOnline(true);
+    await pass(0);
+    expect(look(drawn)).toEqual(['data: Paris']);
+    await setOnline(false);
+    expect(look(drawn)).toEqual([`Banner: Offline. ${loaded}`, 'data: Paris']);
+  });
+
+  test('a first load that failed', async () => {
+    const drawn = await drawData({ answer: broken, route });
+
+    expect(look(drawn)).toEqual(failed);
+  });
+});
+
 describe('K16 a further page', () => {
   type Page = { cities: string[]; next?: string };
 
