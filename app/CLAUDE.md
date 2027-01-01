@@ -328,9 +328,9 @@ pkg/http/CLAUDE.md has the keys, the address rule and the rule for a place.
   path being counted; and a request the router hands the connector
   (`isConnector`), whose callers share the addresses of Claude's servers and
   which has its own places in `pkg/mcp`. `CORS` answers a preflight before the
-  limit. Everything else is counted: API routes, `app.WebApp`'s sign-in routes,
-  pages, the callback, websockets and paths no route serves. A web app request
-  is counted in the rate alone.
+  limit. Everything else is counted: API routes, the sign-in routes of
+  `app.WebApp` and `app.AppSignIn`, pages, the callback, websockets and paths no
+  route serves. A web app request is counted in the rate alone.
 - A websocket holds its place until its handler returns, so an app with sockets
   sets `limit_in_flight` to the sockets it expects open plus its ordinary
   requests. An app whose handler hands the socket on and returns counts it

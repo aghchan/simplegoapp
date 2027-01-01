@@ -387,8 +387,10 @@ and 15 made-up codes would stop everyone's sign-in. Each start keeps a hash of
 its caller, seeded once a process, and never the address.
 
 **Every new caller of the exchange passes the address key to `start`** the same
-way. The phone callback, when it is built on this limiter, does so and adds the
-test that a caller past 15 ends `unavailable` with no WorkOS call.
+way, and adds the test that one past 15 ends `unavailable` with no WorkOS call.
+The web and the phone callbacks both do, through `exchange`, so one address's web
+and phone sign-ins count in one share (`TestLimitsE2Callback` and
+`TestLimitsE2PhoneCallback`, app/limits_exchange_test.go).
 
 Page, web app and phone sign-ins share this one limit.
 

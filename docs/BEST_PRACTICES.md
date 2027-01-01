@@ -290,8 +290,9 @@ caller may cost it. The layers and their order are in
 | `limit_subject_burst` | `LIMIT_SUBJECT_BURST` | 40 | 1 to 1000000 | Requests one signed-in person may send at once before their rate applies |
 | `limit_shutdown_seconds` | `LIMIT_SHUTDOWN_SECONDS` | 20 | 1 to 300 | How long requests in flight may take to finish after `SIGTERM` |
 
-Pages keep caps of their own on a form (64 KiB) and an answer (1 MiB), and the
-connector has its own caps and places (§5, "Connector tools").
+Pages keep caps of their own on a form (64 KiB) and an answer (1 MiB), a phone's
+`POST /auth/app/token` takes a body of at most 1 KiB, and the connector has its
+own caps and places (§5, "Connector tools").
 
 **Changing one.** An app declares only the keys it changes. A key the host sets
 has an `env:` tag, by the name in the table, and is then a string:

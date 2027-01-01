@@ -93,8 +93,9 @@ subject, and is `""` and false where the address limit did not apply.
   connection; once it has, nothing is written from the buffer. Such a request
   has net/http's rule for a second answer: the first status and the headers set
   before it stand, where `Buffered` keeps the last status.
-- Pages and the connector do not meet it: a page keeps 64 KiB of form and 1 MiB
-  of page, the connector 256 KiB each way.
+- Pages, the public sign-in routes and the connector do not meet it: a page keeps
+  64 KiB of form and 1 MiB of page, `POST /auth/app/token` 1 KiB of body, the
+  connector 256 KiB each way.
 - `Upgrade` takes the socket's read limit from the request's context, and sets
   none without `LimitSizes`. A handler that needs another size calls
   `conn.SetReadLimit(n)` before its first read, and its app counts that size in
