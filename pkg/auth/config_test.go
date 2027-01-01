@@ -108,7 +108,7 @@ func TestA11MetadataPaths(t *testing.T) {
 			config := baseConfig()
 			config["auth_resource"] = tt.resource
 			s := readConfig(config)
-			svc := NewService(config, logger.NewService())
+			svc := NewService(config, logger.NewService(), nil)
 			if !reflect.DeepEqual(svc.MetadataPaths(), tt.paths) {
 				t.Fatalf("MetadataPaths = %v, want %v", svc.MetadataPaths(), tt.paths)
 			}
@@ -125,7 +125,7 @@ func TestA11MetadataPaths(t *testing.T) {
 func TestA11ResourceMetadataDocument(t *testing.T) {
 	config := baseConfig()
 	config["auth_resource"] = "https://a.example:8443/v1/mcp"
-	body, err := json.Marshal(NewService(config, logger.NewService()).ResourceMetadata())
+	body, err := json.Marshal(NewService(config, logger.NewService(), nil).ResourceMetadata())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestA11ResourceMetadataDocument(t *testing.T) {
 
 func TestStartupFetchesNothing(t *testing.T) {
 	iss := authtest.NewIssuer(t)
-	NewService(iss.Config("https://a.example/mcp"), logger.NewService())
+	NewService(iss.Config("https://a.example/mcp"), logger.NewService(), nil)
 	if got := iss.Fetches(); got != 0 {
 		t.Fatalf("Fetches = %d, want 0", got)
 	}
@@ -150,7 +150,7 @@ func startPanic(t *testing.T, env string, change map[string]interface{}) interfa
 	for k, v := range change {
 		cfg[k] = v
 	}
-	return panicMessage(t, func() { NewService(cfg, logger.NewService()) })
+	return panicMessage(t, func() { NewService(cfg, logger.NewService(), nil) })
 }
 
 func TestA13AbsoluteURLRule(t *testing.T) {
@@ -309,7 +309,7 @@ func TestA11PublicPathsList(t *testing.T) {
 		t.Run(tt.resource, func(t *testing.T) {
 			config := baseConfig()
 			config["auth_resource"] = tt.resource
-			got := NewService(config, logger.NewService()).PublicPaths()
+			got := NewService(config, logger.NewService(), nil).PublicPaths()
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("PublicPaths = %v, want %v", got, tt.want)
 			}

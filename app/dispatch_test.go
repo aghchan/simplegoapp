@@ -299,6 +299,6 @@ func TestA16UnhandledPublicPathPanics(t *testing.T) {
 		}
 	}()
 	buildAppWithServices(t, authtest.NewIssuer(t), a16Resource, nil, func(config map[string]interface{}, log logger.Logger) auth.Service {
-		return extraPathService{auth.NewService(config, log)}
+		return extraPathService{auth.NewService(config, log, nil)}
 	})
 }

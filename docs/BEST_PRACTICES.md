@@ -26,7 +26,7 @@ can wire everything automatically.
 │   └── tool/<name>/           # Connector tool sets (app.MCP), one package per set
 ├── domain/<name>/             # Business-logic services (application-specific)
 └── pkg/<name>/                # Infrastructure & integration services (reusable)
-    ├── auth/                  # Sign-in: bearer-token verification
+    ├── auth/                  # Sign-in: bearer tokens and web sessions
     ├── mcp/                   # Connector: serves tool sets as an MCP endpoint
     ├── logger/                # zap-backed structured logger
     ├── http/                  # Controller base type, outbound HTTP helpers, websockets
@@ -48,7 +48,9 @@ can wire everything automatically.
 - `app/tool/` holds connector tool sets, which call domain services as
   controllers do.
 - `main.go` is the single composition root — the only place where the full
-  dependency graph, routes, config shape, and DB models are declared.
+  dependency graph, routes, config shape, and DB models are declared. The
+  exception: a library's gorm model types live in its package; `main.go`
+  registers them.
 
 ---
 
@@ -213,20 +215,28 @@ type config struct {
 `local.yml` (git-ignored) holds the development value, and the host's
 environment holds production's.
 
-**Every host sets `ENV=PRODUCTION`.** Without it the app reads `local.yml`,
-which is never deployed, and panics with `loading config file`.
+**Every host sets two variables**, whether or not the app serves a connector:
 
-**A host that serves a connector** (`app.MCP`) has at least 512 MiB of memory
-and sets `GOMEMLIMIT=400MiB` in its environment, beside `ENV=PRODUCTION`. Go's
-runtime reads the variable at startup, so there is no config key; with it the
-collector works harder as the heap nears 400 MiB instead of letting it grow
-toward the host's limit, and the rest of the 512 MiB is for what Go does not
-count, such as the binary. With `ENV=PRODUCTION`, an app with an `app.MCP`
-entry and no memory limit panics at startup with `app.MCP in production
-requires a memory limit: set GOMEMLIMIT=400MiB`. A limit above what the host
-has cannot be seen from inside the process, so the host's size is checked
-where the host is chosen. Before such an app deploys, it measures its own
-tools with `mcptest.RequestHeap` (§5, "Connector tools").
+- `ENV=PRODUCTION`. Without it the app reads `local.yml`, which is never
+  deployed, and panics with `loading config file`.
+- `GOMEMLIMIT`: `400MiB` on a 512 MiB host. On a larger host at the default
+  limits (below) it is the host's memory less 112 MiB. Go's runtime reads the
+  variable at startup, so there is no config key. With it the collector works
+  harder as the heap nears the limit instead of letting it grow toward the
+  host's; the rest is for the kernel's buffers, the binary, and what the
+  collector lets past the limit.
+
+With `ENV=PRODUCTION` and no memory limit, an app with an `app.MCP` entry
+panics at startup with `app.MCP in production requires a memory limit: set
+GOMEMLIMIT=400MiB`, and any other app logs the Warn `limits: no memory limit,
+set GOMEMLIMIT` and starts. A limit above what the host has cannot be seen from
+inside the process, so the host's size is checked where the host is chosen.
+
+**A host that serves a connector** (`app.MCP`) has at least 512 MiB of memory.
+Before such an app deploys, it measures its own tools with
+`mcptest.RequestHeap` (§5, "Connector tools"). With `app.WebApp` too,
+`Heap.Bound()` plus twice the export's bytes (the `app.WebApp: web export
+loaded` line) is at most 400 MiB.
 
 **Listen address**: `main.go` calls `app.ListenAddr("localhost", 8080)`, which
 reads `HOST` and `PORT` (a set, non-empty variable replaces its default; `PORT`
@@ -250,9 +260,123 @@ func NewService(config map[string]interface{}) Service {
 - Prefix `config:` keys with the service name (`postgres_user`,
   `ticketmaster_api_key`) so keys stay unique in the flat map.
 - Config keys are two-level: a top-level section per service, leaf string
-  fields inside. Values are treated as strings.
+  fields inside. Values are treated as strings; only the number keys of
+  "Limits" below may also be `int` fields.
 - Document required config keys in a comment above `NewService` (see
   [pkg/twilio/service.go](../pkg/twilio/service.go)).
+
+### Limits
+
+Every app is limited, with no code, in what one connection, request, answer and
+caller may cost it. The layers and their order are in
+[app/CLAUDE.md](../app/CLAUDE.md), the pieces in
+[pkg/http/CLAUDE.md](../pkg/http/CLAUDE.md).
+
+| Key | `env:` name | Default | Range | Meaning |
+|---|---|---|---|---|
+| `limit_client_ip_header` | `LIMIT_CLIENT_IP_HEADER` | none | text | The header the host's proxy sets with the caller's address |
+| `limit_connections` | `LIMIT_CONNECTIONS` | 128 | 1 to 65536 | Open connections, a websocket's included; past it a new one waits |
+| `limit_header_bytes` | `LIMIT_HEADER_BYTES` | 16384 | 1024 to 1048576 | Size of a request's headers |
+| `limit_header_seconds` | `LIMIT_HEADER_SECONDS` | 5 | 1 to 15 | Time for the headers to arrive |
+| `limit_idle_seconds` | `LIMIT_IDLE_SECONDS` | 120 | 1 to 3600 | How long a connection may sit between requests; keep it above the proxy's own idle time |
+| `limit_body_bytes` | `LIMIT_BODY_BYTES` | 16384 | 1 to 67108864 | Size of a request body, and of one websocket message |
+| `limit_response_bytes` | `LIMIT_RESPONSE_BYTES` | 1048576 | 1 to 67108864 | Size of an answer |
+| `limit_in_flight` | `LIMIT_IN_FLIGHT` | 20 | 2 to 65536 | Places: requests running at once, over all callers |
+| `limit_address_in_flight` | `LIMIT_ADDRESS_IN_FLIGHT` | 8, or two fifths of `limit_in_flight` (rounded down, at least 1) when that is less | 1 to 65535 | Places one address may hold |
+| `limit_address_rate` | `LIMIT_ADDRESS_RATE` | 20 | 1 to 1000000 | Requests a second from one address |
+| `limit_address_burst` | `LIMIT_ADDRESS_BURST` | 100 | 1 to 1000000 | Requests one address may send at once before its rate applies |
+| `limit_subject_in_flight` | `LIMIT_SUBJECT_IN_FLIGHT` | as `limit_address_in_flight`'s default | 1 to 65535 | Places one signed-in person may hold |
+| `limit_subject_rate` | `LIMIT_SUBJECT_RATE` | 10 | 1 to 1000000 | Requests a second from one signed-in person |
+| `limit_subject_burst` | `LIMIT_SUBJECT_BURST` | 40 | 1 to 1000000 | Requests one signed-in person may send at once before their rate applies |
+| `limit_shutdown_seconds` | `LIMIT_SHUTDOWN_SECONDS` | 20 | 1 to 300 | How long requests in flight may take to finish after `SIGTERM` |
+
+Pages keep caps of their own on a form (64 KiB) and an answer (1 MiB), and the
+connector has its own caps and places (§5, "Connector tools").
+
+**Changing one.** An app declares only the keys it changes. A key the host sets
+has an `env:` tag, by the name in the table, and is then a string:
+
+```go
+Limits struct {
+    ClientIPHeader string `yaml:"client_ip_header" config:"limit_client_ip_header" env:"LIMIT_CLIENT_IP_HEADER"`
+    InFlight       string `yaml:"in_flight" config:"limit_in_flight" env:"LIMIT_IN_FLIGHT"`
+    BodyBytes      int    `yaml:"body_bytes" config:"limit_body_bytes"`
+} `yaml:"limits"`
+```
+
+- A value in the file for a key the struct does not declare is ignored with no
+  message.
+- Absent, empty or, in an `int` field, 0 means the default. No limit is turned
+  off with 0; a rate of 1000000 turns that rate off.
+- A value outside its range panics at startup, `0` in a string field included,
+  and so does an address or subject share that is not below `limit_in_flight`.
+
+**Behind a proxy**, name the header it sets in `limit_client_ip_header`, for
+example `CF-Connecting-IP`, and only one the proxy overwrites: a header it
+passes on lets a caller claim any address. Until the key is set, all callers
+share one address's allowance.
+
+**What a caller sees**, each as problem+json:
+
+| When | Status | `code` | `Retry-After` |
+|---|---|---|---|
+| An address or a person is over their rate or places | 429 | `too_many_requests` | `1` |
+| Every place is held | 503 | `unavailable` | `1` |
+| The body is over the limit | 413 | `payload_too_large` | none |
+| The answer is over the limit | 500 | `internal` | none |
+
+This 429 or 503 may be retried for any method, because the handler did not run.
+A request its address's limit admits and a later check refuses (the 413, the
+401, a person's 429) holds a place of its address while that answer is written,
+so three addresses can fill the 20 places with refusals alone.
+
+**Sizing `limit_in_flight`.** On a 512 MiB host, with `limit_connections` and
+`limit_header_bytes` at their defaults, it is at most
+
+```
+(335 − 12.8 − 35.3 − web export − connector) / m
+```
+
+all in MiB of live heap: 335 is what the host can carry, 12.8 the process and
+35.3 the connections.
+
+- `m` is what one place holds at its worst: the larger of an accepted body with
+  its rows, their encoding and the buffer, and a rejected body alone. The rows
+  are the app's own, and they count. The default of 20 is worked for an `m` of
+  4.46: a 16 KiB body decoded into structs of 128 bytes, and a 1 MiB answer.
+- A page's place is its 64 KiB form, about 1.9 MiB, both of its buffers and its
+  data. Without the data that measured 3.9 MiB. The default of 20 counts no
+  data, so an app adds what its pages load.
+- A place whose handler outlives its cut also keeps up to 0.28 MiB of headers.
+- `web export` is what a web app served from memory takes, and 0 without one.
+- `connector` is 0 without an `app.MCP` entry. With one it is what the
+  connector's own 40 places hold, 152.8 for the framework's test tools, and 32
+  times what one tool handler loads. The PR that gives an app its first
+  connector tool measures 32 calls holding their real rows and checks the whole
+  sum against the 335.
+
+Each place may also use one database connection when handlers make their calls
+one after another. An app whose handlers run calls in parallel lowers
+`limit_in_flight`.
+
+**Larger bodies.** `limit_body_bytes` is for every route, and a decoded body is
+larger than its bytes, so an app that raises it works `m` again. If it serves
+clients directly, with no proxy, a large body may also arrive slowly: on some
+kernels a connection keeps the 8 KiB receive window it had in the queue.
+
+**Websockets.** Each holds a place until its handler returns. An app with them:
+
+- sets `limit_in_flight` to its open sockets plus its ordinary requests, raises
+  `limit_address_in_flight` and, with sign-in, `limit_subject_in_flight`, and
+  keeps the total under `limit_connections`;
+- works its own memory and database sums, since the defaults' are for 20 places;
+- calls `conn.SetReadLimit(n)` before its first read in a handler that receives
+  messages over `limit_body_bytes`;
+- also reads in a handler that only sends, in a goroutine of its own, and
+  returns when that read fails. `SendMessage` does not report a client that has
+  gone, so without the read the handler keeps its place;
+- limits messages itself where its handler does costly work for each: the rates
+  are spent once, at the handshake.
 
 ---
 
@@ -265,9 +389,11 @@ everything else.
 
 ### Spec-first APIs (the standard for public endpoints)
 
-Public API endpoints are contract-first. Pages are the one exception: a page
-is a server-rendered HTML screen registered with `app.Page`, served without
-a token and outside the contract, that renders its own screens with
+Public API endpoints are contract-first. The exceptions are pages, the
+framework's own routes under `/auth/` and the web app (`app.WebApp`, see
+[pkg/webapp/CLAUDE.md](../pkg/webapp/CLAUDE.md)). A page is a
+server-rendered HTML screen registered with `app.Page`, served without a
+token and outside the contract, that renders its own screens with
 `this.RenderPage` (see [app/page/CLAUDE.md](../app/page/CLAUDE.md)); errors
 from around a page stay problem+json. For an API endpoint, author
 `api/v1/openapi.yml`, run `make api`, and implement the generated
@@ -287,17 +413,26 @@ validate, so controllers enforce the contract's constraints (see the limit
 clamp and sku/quantity checks in the reference); domain services own only
 invariants that must hold for every caller. `make check-api` (run by CI)
 fails if `api/` drifts from the spec. The verb-method convention below
-remains for websockets and out-of-contract endpoints (`/health` is
+remains for websockets and out-of-contract endpoints (`/health`, the
+framework's own routes under `/auth/` and the web app (`app.WebApp`) are
 framework-registered). See `app/controller/orders/` for the reference
 implementation.
 
 ### Sign-in (pkg/auth)
 
-Register `auth.NewService` in the service slice in main.go and every route
-except `/health`, the protected-resource metadata paths, the pages
-(`app.Page`) and the web sign-in callback `/auth/web/callback` then needs a
-bearer token. Without it, the app logs `auth: not registered, every route is
-public` and nothing changes.
+Register `auth.NewService` in the service slice in main.go. Two rules then
+hold:
+
+- Public are `/health`, the protected-resource metadata paths, the pages
+  (`app.Page`), the web sign-in callback `/auth/web/callback` and, with
+  `app.WebApp`, `GET /auth/web/start` and `GET`/`HEAD` on a path no route
+  serves outside `app.ReservedPaths`.
+- Every other route needs a caller: it accepts a connector's bearer token and,
+  with `app.WebApp`, a session cookie. The connector's own path accepts the
+  token only.
+
+Without it, the app logs `auth: not registered, every route is public` and
+nothing changes.
 
 Four config keys, none a secret, so they are committed in `config.yml` and
 set in `local.yml`: `auth_provider` (`workos`), `auth_issuer`,
@@ -316,9 +451,20 @@ type Config struct {
         Issuer   string `yaml:"issuer"   config:"auth_issuer"`
         Resource string `yaml:"resource" config:"auth_resource"`
         JWKSURL  string `yaml:"jwks_url" config:"auth_jwks_url"`
+
+        AllowedEmails string `yaml:"allowed_emails" config:"auth_allowed_emails" env:"AUTH_ALLOWED_EMAILS"`
     } `yaml:"auth"`
 }
 ```
+
+A fifth key, `auth_allowed_emails`, is optional: the email addresses,
+separated by commas, of the only people the app serves. With it set, everyone
+else is refused at every sign-in and with `403` for a bearer token, on the API
+and the connector alike; without it anyone can sign in, and every start says
+so at Warn. The list itself is set on the host, never committed: an app that
+must never be open commits `nobody@example.invalid` in `config.yml`, which
+holds until the host's `AUTH_ALLOWED_EMAILS` is set. See "Only named people"
+and "Changing the list" in [pkg/auth/CLAUDE.md](../pkg/auth/CLAUDE.md).
 
 Handlers read the caller with `auth.FromContext(r.Context())`, which returns
 the verified `auth.Identity{Subject}`; `ok == false` means no verified caller,
@@ -328,7 +474,10 @@ registered, an app route on `/health` or a metadata path is never reached (see
 `app/CLAUDE.md`).
 
 WorkOS settings: enable Client ID Metadata Document, add a Resource Indicator
-equal to `auth_resource`, and turn public sign-up on.
+equal to `auth_resource`, and turn public sign-up on. An app with a list that
+takes bearer tokens also needs the token template of
+[pkg/auth/CLAUDE.md](../pkg/auth/CLAUDE.md), saved before the connector is
+connected, or every token is refused.
 
 **Ownership rule.** Sign-up is open, so a valid token only says who the caller
 is. Every record a handler reads or writes must be checked against
@@ -484,6 +633,9 @@ func (this SocketController) SOCKET(w http.ResponseWriter, req *http.Request) {
 Writes always go through the `out` channel (never write to the conn directly) —
 a dedicated goroutine owns the write side.
 
+An open socket holds one of the app's places, and its messages are limited in
+size but not in rate: §4, "Limits", says what an app with websockets sets.
+
 ---
 
 ## 6. Wrapping Third-Party Libraries
@@ -555,7 +707,8 @@ integrating a third-party HTTP API:
 ### Postgres (primary store)
 
 - Models are plain structs with `gorm:` tags, declared in `main.go` and passed
-  to `NewApp`:
+  to `NewApp` (the exception: a library's gorm model types live in its
+  package; `main.go` registers them, as `&auth.Session{}` for `app.WebApp`):
 
   ```go
   type SampleModel struct {
@@ -695,7 +848,8 @@ change:
    `auth_workos_base_url` in the config struct and config files (the two
    secrets empty in `config.yml`, with `env:` tags), and
    `app.WebSignIn(&signin.Result{})` in `routes`, its type in
-   `app/page/signin/`.
+   `app/page/signin/`. In an app with `auth_allowed_emails` its `Failed` also
+   gets `not_allowed`, for an account that is not on the list.
 
 **A new third-party integration**
 

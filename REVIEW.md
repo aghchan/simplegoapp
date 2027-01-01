@@ -25,4 +25,4 @@
 <!-- /standard:review-block -->
 
 ## This repository
-- A public API route registered outside `api/v1/openapi.yml` and `app.Spec` is Important; pages use `app.Page` and connector tools `app.MCP` (CLAUDE.md, "The three golden flows").
+- A public API route registered outside `api/v1/openapi.yml` and `app.Spec` is Important; pages use `app.Page` and connector tools `app.MCP`, and the framework's own routes under `/auth/` and the web app (`app.WebApp`) are exceptions (CLAUDE.md, "The three golden flows").

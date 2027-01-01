@@ -162,7 +162,7 @@ func TestW9BeginData(t *testing.T) {
 	})
 
 	t.Run("off", func(t *testing.T) {
-		off := NewService(authtest.NewIssuer(t).Config(testResource), &recordingLogger{})
+		off := NewService(authtest.NewIssuer(t).Config(testResource), &recordingLogger{}, nil)
 		if off.WebSignInOn() {
 			t.Fatal("WebSignInOn() = true with no auth_client_id")
 		}

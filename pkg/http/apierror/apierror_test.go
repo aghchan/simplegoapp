@@ -105,3 +105,21 @@ func TestTooLarge(t *testing.T) {
 		t.Fatalf("got %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestTooMany(t *testing.T) {
+	e := TooMany("x")
+	if *e != (Error{Status: 429, Code: "too_many_requests", Detail: "x"}) {
+		t.Fatalf("got %+v", e)
+	}
+	rec := httptest.NewRecorder()
+	Write(rec, httptest.NewRequest("GET", "/", nil), e)
+
+	var p map[string]interface{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+		t.Fatalf("body not json: %v", err)
+	}
+	if rec.Code != 429 || p["status"] != float64(429) || p["title"] != "Too Many Requests" ||
+		p["code"] != "too_many_requests" || p["detail"] != "x" {
+		t.Fatalf("got %d %v", rec.Code, p)
+	}
+}

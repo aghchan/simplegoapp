@@ -213,7 +213,8 @@ func (this *handler) serve(drop func()) http.HandlerFunc {
 // refuse answers a request whose body is left unread, or read only in part,
 // and closes the connection after it. Without the close, net/http would try to
 // discard up to 256 KiB of the rest of the body before sending the answer, so a
-// slow sender would hold it back.
+// slow sender would hold it back. Behind pkghttp.BodyGrace the answer still
+// waits up to 250 ms for that rest.
 func refuse(w http.ResponseWriter, r *http.Request, err error) {
 	w.Header().Set("Connection", "close")
 	apierror.Write(w, r, err)

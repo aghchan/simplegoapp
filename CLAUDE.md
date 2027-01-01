@@ -7,10 +7,16 @@ The dev standard lives in `plugins/standard/` (plugin `standard@simplegoapp`).
 Owner's one-time setup: claude.ai → Customize → Plugins → Add → Add marketplace
 `aghchan/simplegoapp`, Sync automatically on.
 
+`kit/` is the TypeScript package apps build their Expo screens from: see
+kit/CLAUDE.md. Reusable Go packages go in `pkg/`; the TypeScript package is
+`kit/`.
+
 ## Commands
 
 - `make api` — regenerate api/v1/gen.go from openapi.yml (required after any spec edit)
 - `make check-api` — fail on codegen drift (CI runs this)
+- `make check-kit` — install, type-check, lint and test `kit/` (CI runs this;
+  needs Node and pnpm)
 - `go test ./... -count=1` — datastore integration tests self-skip without their
   Docker containers (start commands are printed in the skip messages)
 
@@ -19,7 +25,8 @@ Owner's one-time setup: claude.ai → Customize → Plugins → Add → Add mark
 - **New public endpoint:** edit `api/v1/openapi.yml` → `make api` → implement
   the generated `ServerInterface` on a controller → register with `app.Spec`
   in main.go. Never hand-register public API routes; pages use `app.Page`.
-  See api/CLAUDE.md.
+  The framework's own routes under `/auth/` and the web app (`app.WebApp`)
+  are exceptions. See api/CLAUDE.md.
 - **New service:** `Service` interface + unexported `service` struct +
   `NewService` constructor whose params declare its dependencies → add the
   constructor to the service slice in main.go. See domain/CLAUDE.md.
@@ -37,10 +44,14 @@ receivers and comment policy included.
   never hand-rolled JSON or `http.Error`; a page renders its own HTML screens
   with `RenderPage`, and errors around it stay problem+json.
 - main.go is the only composition root: routes, service constructors, config
-  struct, DB models all declared there.
-- Sign-in is `auth.NewService` in the service slice. Every route except
-  `/health`, the metadata paths, the pages (`app.Page`) and
-  `/auth/web/callback` then needs a bearer token; handlers read the
+  struct, DB models all declared there. The exception: a library's gorm model
+  types live in its package; `main.go` registers them.
+- Sign-in is `auth.NewService` in the service slice. Public are then
+  `/health`, the metadata paths, the pages (`app.Page`), `/auth/web/callback`
+  and, with `app.WebApp`, `GET /auth/web/start` and `GET`/`HEAD` on a path no
+  route serves outside `app.ReservedPaths`. Every other route needs a caller:
+  it accepts a connector's bearer token and, with `app.WebApp`, a session
+  cookie (never on the connector's own path). Handlers read the
   caller with `auth.FromContext` (`ok == false` means no verified caller:
   refuse). **Ownership rule:** sign-up is open, so a
   valid token only says who the caller is, and every record a handler reads or
