@@ -8,6 +8,11 @@ It draws nothing. `createClient` joins the parts; `auth.web.ts` and `auth.native
 when no usable answer comes. A `401` ends the session the request was sent in, never a later one. A new call of the kit's own
 goes through it too: with `own401` when it reads its `401` itself, and with `token` when it belongs to no session.
 
+The credential goes to the app's own origin alone: `serverUrl` on the phone, the page's on the web. A request to another
+host, such as a call that overrides `baseUrl`, carries no credential, the phone's token and a `token` option included, and
+is sent signed out too. Its `401` is an answer like any other and ends nothing. It still ends with the session it was
+sent in.
+
 ## How a session ends
 
 Each time the session's token goes, what it has in flight rejects with `ended`, and its toast leaves. Then:

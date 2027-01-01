@@ -17,8 +17,13 @@ export type Send = (request: Request, options?: SendOptions) => Promise<Response
 /**
  * The one way a request leaves the kit. `send` rejects with an `ApiError`, or with the caller's own reason when the
  * caller aborts, and never retries. `waking` says whether a request has waited past `wakingAfter`.
+ *
+ * `origin` is the app's own server, and empty on the web, where that is the page's. A request to any other address gets
+ * no credential, and its `401` is an answer like any other: it says nothing of the session.
  */
-export function createSend(session: Session): { send: Send; waking: Store<boolean> } {
+export function createSend(session: Session, origin: string): { send: Send; waking: Store<boolean> } {
+  const isOwn = (address: string): boolean => new URL(address).origin === new URL(origin || window.location.origin).origin;
+
   const waking = createStore(false);
   let late = 0;
   const countLate = (change: 1 | -1): void => {
@@ -29,10 +34,11 @@ export function createSend(session: Session): { send: Send; waking: Store<boolea
   const send: Send = async (request, { signal, own401 = false, token } = {}) => {
     const { id, token: held, signal: ended } = session.current();
     const belongs = token === undefined;
+    const own = isOwn(request.url);
     const init: RequestInit = {};
     if (Platform.OS === 'web') {
       init.credentials = 'same-origin';
-    } else {
+    } else if (own) {
       if (belongs && held === undefined) throw new ApiError('ended');
       const credential = belongs ? held : token;
       init.headers = new Headers(request.headers);
@@ -80,7 +86,7 @@ export function createSend(session: Session): { send: Send; waking: Store<boolea
     try {
       const { response, body } = await Promise.race([stopped, ask()]);
       const { status, statusText, headers } = response;
-      if (status === 401 && !own401) {
+      if (status === 401 && own && !own401) {
         if (belongs) session.refuse(id);
         throw new ApiError('ended');
       }

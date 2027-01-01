@@ -25,7 +25,7 @@ function start(answer?: Answer) {
   if (answer) server.on(route, answer);
   const session = createSession();
   session.begin('token');
-  const { send } = createSend(session);
+  const { send } = createSend(session, Platform.OS === 'web' ? '' : 'https://a.example');
   const baseUrl = Platform.OS === 'web' ? '/v1' : 'https://a.example/v1';
   const api = createClient<Paths>({ baseUrl, fetch: (request) => send(request) });
   const queries = createQueries();

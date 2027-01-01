@@ -46,7 +46,7 @@ export interface AppClient<Paths extends {}> {
 export function createClient<Paths extends {}>({ serverUrl }: { serverUrl: string }): AppClient<Paths> {
   const origin = apiOrigin(serverUrl);
   const session = createSession();
-  const { send, waking } = createSend(session);
+  const { send, waking } = createSend(session, origin);
   const queries = createQueries();
   const api = createApi<Paths>({ baseUrl: `${origin}/v1`, fetch: (request) => send(request) });
   const { auth, internals } = createAuth({ origin, send, session, queries });

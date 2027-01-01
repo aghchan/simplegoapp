@@ -20,7 +20,7 @@ function start() {
   session.onRefused(refused);
   session.begin(phone ? 'first' : undefined);
 
-  return { server, session, refused, ...createSend(session) };
+  return { server, session, refused, ...createSend(session, phone ? origin : '') };
 }
 
 /** what a promise has come to so far */
@@ -69,6 +69,72 @@ describe('K1 where a call goes', () => {
     expect(await request.text()).toBe('{"n":1}');
     expect(request.headers.get('Content-Type')).toBe('application/json');
   });
+});
+
+describe.each([
+  ['another host', 'https://other.example'],
+  ['another port', `${origin}:8443`],
+  ['another scheme', phone ? 'http://a.example' : 'https://localhost'],
+])('K1 %s', (_, other) => {
+  const elsewhere = (): Request => new Request(`${other}/v1/orders`);
+
+  test('it gets no credential, whichever was asked for', async () => {
+    const { server, send } = start();
+    server.on('GET /v1/orders', { status: 200, body: {} });
+
+    await send(elsewhere());
+    await send(elsewhere(), { token: 'second' });
+    await send(orders());
+
+    expect(server.calls().map(({ headers }) => headers.get('Authorization'))).toEqual([null, null, phone ? 'Bearer first' : null]);
+    if (!phone) expect(server.calls().map(({ credentials }) => credentials)).toEqual(['same-origin', 'same-origin', 'same-origin']);
+  });
+
+  test('its 401 is an answer, and the session goes on', async () => {
+    const { server, session, send, refused } = start();
+    server.on('GET /v1/orders', { status: 401, body: { code: 'theirs' } });
+    const { id } = session.current();
+
+    const answer = await send(elsewhere());
+
+    expect(answer.status).toBe(401);
+    expect(await answer.json()).toEqual({ code: 'theirs' });
+    expect(refused).not.toHaveBeenCalled();
+    expect(session.current().id).toBe(id);
+  });
+
+  test('it ends with the session all the same', async () => {
+    const { server, session, send } = start();
+    server.on('GET /v1/orders', 'never');
+    const seen = watch(send(elsewhere()));
+    await pass(10);
+
+    session.end();
+    await pass(0);
+
+    expect(seen).toEqual(failure('ended'));
+  });
+
+  test('signed out, it is sent', async () => {
+    const { server, session, send } = start();
+    server.on('GET /v1/orders', { status: 200, body: {} });
+    session.end();
+
+    expect((await send(elsewhere())).status).toBe(200);
+    expect(server.calls()[0].headers.get('Authorization')).toBeNull();
+  });
+});
+
+test('K1 the server\'s own address, written another way', async () => {
+  const { server, send, refused } = start();
+  server.on('GET /v1/orders', { status: 401 });
+
+  const seen = watch(send(new Request(phone ? 'HTTPS://A.EXAMPLE:443/v1/orders' : 'http://LOCALHOST:80/v1/orders')));
+  await pass(0);
+
+  expect(seen).toEqual(failure('ended'));
+  expect(server.calls()[0].headers.get('Authorization')).toBe(phone ? 'Bearer first' : null);
+  expect(refused).toHaveBeenCalledTimes(1);
 });
 
 test('K1 an empty 200', async () => {
