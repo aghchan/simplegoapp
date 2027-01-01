@@ -1,3 +1,5 @@
+import { page } from '../src/client/page';
+import { Channel, resetBrowser } from './browser';
 import { resetDevice } from './device';
 import { setInsets } from './mocks';
 
@@ -11,6 +13,7 @@ class ResizeObserverStub {
   disconnect() {}
 }
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver = ResizeObserverStub;
+(globalThis as { BroadcastChannel?: unknown }).BroadcastChannel = Channel;
 process.env.EXPO_ROUTER_IMPORT_MODE = 'sync';
 
 /**
@@ -34,4 +37,8 @@ afterEach(async () => {
 beforeEach(() => {
   resetDevice();
   setInsets({});
+  resetBrowser();
+  // jsdom cannot leave its page
+  page.assign = jest.fn();
+  page.replace = jest.fn();
 });
