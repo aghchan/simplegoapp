@@ -1,7 +1,7 @@
 import type { UseInfiniteQueryResult } from '@tanstack/react-query';
 import { useId, type JSX } from 'react';
 
-import { useAuth, useConnection } from '../client';
+import { ApiError, useAuth, useConnection } from '../client';
 import { Banner, Button, ErrorState, Stack } from '../ui';
 import { useWakingWhile, wakingRest, wakingWord } from './waking';
 
@@ -13,9 +13,11 @@ export function LoadMore({ query }: { query: UseInfiniteQueryResult<unknown, Err
   const isSignedOut = useAuth().status === 'signedOut';
   const { online } = useConnection();
   // all read here, whatever is drawn: a query tells of a change only in what was read of it
-  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query;
-  const isLoading = isFetchingNextPage && online && !isSignedOut;
-  const waking = useWakingWhile(isLoading);
+  const { error, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query;
+  // signed in, a page whose session ended is not one that failed: the session is being taken away, and the wait goes on
+  const hasEnded = isFetchNextPageError && error instanceof ApiError && error.kind === 'ended';
+  const isLoading = (isFetchingNextPage || hasEnded) && online && !isSignedOut;
+  const waking = useWakingWhile(isFetchingNextPage && isLoading);
   // the two buttons that take each other's place share it, so that focus passes between them
   const id = useId();
 

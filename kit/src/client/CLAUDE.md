@@ -28,7 +28,7 @@ A phone that shows saved data, signed out, holds no token, so `send` refuses a r
 as `ended`. `useFailure` tells that refusal from a session that ended under a request (`wasNeverSent`): it shows the
 `failed` toast "Sign in to do this." in place of the screen's sentence and action, where any other `ended` shows nothing.
 So a screen passes every error of an action to `fail`, also when it closes its `ConfirmDialog` on `ended`. The toast
-leaves when the person signs in.
+leaves when the person signs in. It is shown only while the state is `signedOut`: see the wait below.
 
 ## How a session ends
 
@@ -41,6 +41,13 @@ Each time the session's token goes, what it has in flight rejects with `ended`, 
 - **Phone, a `401`.** Saving stops, the item loses its token, and the saved copy and the cache stay, to be read signed out.
 - **Another person signs in.** The screens are covered before any of this. The web empties the cache and loads a fresh page
   at `/`. The phone empties it, removes the first person's items, opens the second's, and goes home.
+
+**The wait for the phone's clearing.** After a sign-out the token is gone at once, and the state stays `signedIn`, with
+every screen mounted, until storage has answered, which can take `openLimit`. The person sees the busy sign-out through
+it. Nothing of theirs may show a failure for it, so, while the state is `signedIn`: `useFailure` shows nothing for a
+request that was never sent, `DataView` with no data goes on as loading over an `ended` error, and `LoadMore` stays busy
+over one. A new place that draws a query's or an action's error does the same. A write pressed then is refused unsent.
+The web has no such wait: its state changes, and its gate closes, in the step that ends the session.
 
 Only a sign-out, "Remove saved data" and another person's sign-in clear the phone. A `401` or an error never does.
 

@@ -46,7 +46,8 @@ export function DataView<T>({
   const isPageError = isFetchNextPageError || (error instanceof Error && pageErrors.has(error));
 
   // a request that ended with its session says nothing of the one the person is in now
-  const failedToRefresh = isRefetchError && !isPageError && !(error instanceof ApiError && error.kind === 'ended');
+  const hasEnded = error instanceof ApiError && error.kind === 'ended';
+  const failedToRefresh = isRefetchError && !isPageError && !hasEnded;
 
   const signIn: Action = { label: 'Sign in', onPress: openSignIn };
   const tryAgain: Action = { label: 'Try again', onPress: () => void refetch() };
@@ -70,7 +71,8 @@ export function DataView<T>({
     }
     if (!online) return <EmptyState message={offline} />;
 
-    return isError && !isFetching ? <ErrorState message={failure} action={tryAgain} /> : waiting;
+    // signed in, a session that ended is being taken away, as a sign-out's is while the phone is cleared: the wait goes on
+    return isError && !isFetching && !hasEnded ? <ErrorState message={failure} action={tryAgain} /> : waiting;
   }
 
   const inItsPlace = (): JSX.Element => {
