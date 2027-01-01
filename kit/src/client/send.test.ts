@@ -2,7 +2,7 @@ import { Platform } from 'react-native';
 
 import { holdClock, pass } from '../../test/clock';
 import { fakeServer } from '../../test/server';
-import { createSend } from './send';
+import { createSend, wasNeverSent } from './send';
 import { createSession } from './session';
 
 const phone = Platform.OS !== 'web';
@@ -345,5 +345,20 @@ describe('K6 the session ends', () => {
     // the web cannot know: its cookie is out of a script's sight
     expect(seen).toEqual(phone ? failure('ended') : { value: expect.anything() });
     expect(server.calls()).toHaveLength(phone ? 0 : 1);
+    expect(wasNeverSent(seen.error)).toBe(phone);
+  });
+
+  test('only a request that was never sent says so', async () => {
+    const { server, session, send } = start();
+    server.on('GET /v1/orders', 'never');
+    server.on('GET /v1/trips', { status: 401 });
+    const flying = watch(send(orders()));
+    const refusedOne = watch(send(trips()));
+    await pass(0);
+    session.end();
+    await pass(0);
+
+    expect([flying, refusedOne]).toEqual([failure('ended'), failure('ended')]);
+    expect([flying.error, refusedOne.error, new Error('x'), undefined].map(wasNeverSent)).toEqual([false, false, false, false]);
   });
 });

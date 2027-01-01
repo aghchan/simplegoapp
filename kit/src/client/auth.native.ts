@@ -165,10 +165,11 @@ export function createAuth({ origin, send, session, queries }: AuthDeps): { auth
     const before = state.get();
     const holder = saved.openFor();
     const isOther = holder !== undefined && holder !== subject;
+    // the first person's toast, or the one that told a signed-out person to sign in
+    if (isOther || before.status === 'signedOut') shell?.dismissToast();
     if (isOther) {
       phase.set('moving');
       session.end();
-      shell?.dismissToast();
       queries.clear();
     } else {
       if (holder === undefined) phase.set('opening');

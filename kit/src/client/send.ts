@@ -14,6 +14,11 @@ export type SendOptions = {
 };
 export type Send = (request: Request, options?: SendOptions) => Promise<Response>;
 
+const unsent = new WeakSet<object>();
+
+/** Whether this is the `ended` of a request that a signed-out phone refused before sending it, and of no session that ended meanwhile. */
+export const wasNeverSent = (error: unknown): boolean => typeof error === 'object' && error !== null && unsent.has(error);
+
 /**
  * The one way a request leaves the kit. `send` rejects with an `ApiError`, or with the caller's own reason when the
  * caller aborts, and never retries. `waking` says whether a request has waited past `wakingAfter`.
@@ -39,7 +44,11 @@ export function createSend(session: Session, origin: string): { send: Send; waki
     if (Platform.OS === 'web') {
       init.credentials = 'same-origin';
     } else if (own) {
-      if (belongs && held === undefined) throw new ApiError('ended');
+      if (belongs && held === undefined) {
+        const refusal = new ApiError('ended');
+        unsent.add(refusal);
+        throw refusal;
+      }
       const credential = belongs ? held : token;
       init.headers = new Headers(request.headers);
       if (credential) init.headers.set('Authorization', `Bearer ${credential}`);

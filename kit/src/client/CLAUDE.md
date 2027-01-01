@@ -21,6 +21,14 @@ the code's 60 s (`codeLife`) last. A `400` to the second one means the first spe
 Anything else that fails is `unavailable`. Both requests end within one `requestLimit` of the first, so one that got no
 answer at all is not repeated.
 
+## A write on a phone that is signed out
+
+A phone that shows saved data, signed out, holds no token, so `send` refuses a request of the session before sending it,
+as `ended`. `useFailure` tells that refusal from a session that ended under a request (`wasNeverSent`): it shows the
+`failed` toast "Sign in to do this." in place of the screen's sentence and action, where any other `ended` shows nothing.
+So a screen passes every error of an action to `fail`, also when it closes its `ConfirmDialog` on `ended`. The toast
+leaves when the person signs in.
+
 ## How a session ends
 
 Each time the session's token goes, what it has in flight rejects with `ended`, and its toast leaves. Then:

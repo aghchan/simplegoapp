@@ -157,7 +157,9 @@ test('K6 the toast', async () => {
   await pass(0);
   await pass(200);
   expect(later.error).toMatchObject({ kind: 'ended' });
-  expect(drawn.count('Toast.message')).toBe(0);
+  // the phone still shows the screen, over its saved data, and never sent this one: the press is answered
+  if (Platform.OS === 'web') expect(drawn.count('Toast.message')).toBe(0);
+  else expect(drawn.text('Toast.message')).toBe('Sign in to do this.');
   expectSilence();
 });
 

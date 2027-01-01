@@ -6,6 +6,7 @@ import type { Action } from '../ui/types';
 import { useClient } from './context';
 import type { Auth, AuthState } from './createClient';
 import { ApiError } from './error';
+import { wasNeverSent } from './send';
 import type { Store } from './store';
 
 export const useStore = <T>({ subscribe, get }: Pick<Store<T>, 'subscribe' | 'get'>): T => useSyncExternalStore(subscribe, get);
@@ -31,13 +32,15 @@ export function useConnection(): { online: boolean; waking: boolean } {
 
 /**
  * For an action that failed and has no place of its own on the screen: it shows the screen's `message`, and the function
- * it returns removes it. A request that ended with the session shows nothing.
+ * it returns removes it. A request that ended with the session shows nothing. One that a phone never sent, because
+ * nobody is signed in over its saved data, shows the kit's own sentence in the screen's place, and no action.
  */
 export function useFailure(): (error: unknown, message: string, action?: Action) => () => void {
   useClient('useFailure');
   const { show } = useToast();
 
   return useCallback((error, message, action) => {
+    if (wasNeverSent(error)) return show({ message: 'Sign in to do this.', kind: 'failed' });
     if (error instanceof ApiError && error.kind === 'ended') return () => {};
 
     return show({ message, kind: 'failed', action });
