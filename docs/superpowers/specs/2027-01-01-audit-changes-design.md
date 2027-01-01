@@ -27,7 +27,7 @@ E4 keeps every rule of line 13. It adds "and" before "fix" and "that line" after
 
 ## Why
 
-- E1: Mainline is told to challenge "behaviour the goal left open" (.basetobase/patrol/mainline.md:11) and is never told to read the design, so behaviour an approved design states looks undecided. On https://github.com/aghchan/simplegoapp/pull/52 Mainline raised five hazards, four at f6c66eb (https://github.com/aghchan/simplegoapp/runs/160361371930) and one at 6926b40 (https://github.com/aghchan/simplegoapp/runs/160366437826). The PR's description answers four of them by quoting the approved design (FUN-1, FUN-2 and FUN-4 of the first run, FUN-1 of the second; docs/superpowers/specs/2026-12-24-postgres-errors-and-conditions-design.md:41, :82 and :203) and the fifth, FUN-3, as "not from this PR". All read 2027-01-01. Each run cost a review cycle.
+- E1: Mainline is told to challenge "behaviour the goal left open" (.basetobase/patrol/mainline.md:11) and is never told to read the design, so behaviour an approved design states looks undecided. On https://github.com/aghchan/simplegoapp/pull/52 Mainline raised five hazards, four at f6c66eb (https://github.com/aghchan/simplegoapp/runs/160361371930) and one at 6926b40 (https://github.com/aghchan/simplegoapp/runs/160366437826). The PR's description answers four of them by quoting the approved design (FUN-1, FUN-2 and FUN-4 of the first run, FUN-1 of the second; docs/superpowers/specs/2026-12-24-postgres-errors-and-conditions-design.md:41, :82 and :203) and the fifth, FUN-3, as "not from this PR". Two of the four are titled `Defend:` (FUN-4 of the first run, FUN-1 of the second), and E1 stops those outright; the other two are ordinary hazards, which stop only if Mainline, having read the design, sees the behaviour is stated. All read 2027-01-01. Each run cost a review cycle.
 - E2: `_verdict.md:6` makes a required check that could not be run a hazard, and a design PR has no code to run. On https://github.com/aghchan/simplegoapp/pull/55, a design PR, the "Base to Base" check run at ae060b6 (https://github.com/aghchan/simplegoapp/runs/160483260840, read 2027-01-01) lists Mainline's FUN-3, "Required live check not runnable: design adds no code or endpoint, so none of its behaviours were exercised".
 - E3: an `unspecified` `note` falls under SKILL.md:44 (the author answers a note) and SKILL.md:47 (an `unspecified` goes to the owner); the stricter wins, so minor questions reach the owner.
 - E4: rules.md:13 is one line of 90 words (`awk 'NR==13{print NF}'`) holding four rules, against the one-rule-per-line style of plugins/CLAUDE.md:8.
@@ -93,7 +93,7 @@ None, because there is no new service, library, config key, secret, job or job s
 
 Tests to commit, each failing on main today:
 
-- AC1 (main_test.go, beside `TestG6OtherStartersSignIn`): `mainline.md` holds E1's four lines and E2's line as whole lines, holds "the goal and its design left open", lacks "the goal left open:", still holds today's lines 8, 9, 10, 13 and 14 as whole lines, and has at most 40 lines.
+- AC1 (main_test.go, beside `TestG6OtherStartersSignIn`): `mainline.md` holds E1's four lines and E2's line as whole lines, holds line 11 as the whole line ``- Challenge behaviour the goal and its design left open: status codes, defaults, idempotency, error shapes. Unjustified → Defend hazard.``, lacks "the goal left open:", still holds today's lines 8, 9, 10, 13 and 14 as whole lines, and has at most 40 lines.
 - AC2 (`TestSkillReferences`): SKILL.md holds E3's two lines as whole lines, and no line that starts ``- `unspecified`: never guess``.
 - AC3 (`TestRulesStateTheStandard`): rules.md holds E4's four lines as whole lines, and no line holds "fix or answer each Important finding, and put".
 - AC4 (`TestPrecheck`, through `versionFloor`): the plugin version is above 0.8.0.
@@ -148,7 +148,7 @@ Panel: GOAL, QLT, SCL, SEC, FUN, BLD. Why: a short design with no screen; "Fit w
 
 Round 1:
 Pre-check: 4 found, 4 fixed
-- GOAL-1 E1 and E2 soften the stance in a role template, which .basetobase/CLAUDE.md:5 forbids
+- GOAL-1 E1 and E2 soften the stance in a role template, which .basetobase/CLAUDE.md:5 forbids: revised What we're building
 - GOAL-2 E1's "decided" line is not limited to Defend hazards, so it can reach the anti-goal: revised What we're building
 - GOAL-3 E1 drops "approved" from the audit's wording, and the decision on E1's wording does not say so: revised What we're building
 - GOAL-4 The goal says AC1 to AC4 prove each edit, but none covers the two E5 rows: revised How we'll know it works
@@ -162,7 +162,7 @@ Pre-check: 4 found, 4 fixed
 - SEC-1 "Such a PR changes nothing that runs" is false for a non-.md file under the specs directory: revised Security
 - SEC-2 E1 treats a design as decided without requiring that it is approved: revised What we're building
 - SEC-3 A security `unspecified` rated note can close as `noted:` without the owner being shown it: revised Security
-- FUN-1 No test proves either E5 edit, though Goals says AC1 to AC4 prove each edit
+- FUN-1 No test proves either E5 edit, though Goals says AC1 to AC4 prove each edit: revised How we'll know it works
 - FUN-2 No test holds the anti-goal that Mainline keeps its attacks on code: revised How we'll know it works
 - FUN-3 A failed `git show` does not clearly leave Mainline challenging as today: revised What we're building
 - FUN-4 AC1 does not run in CI when a later PR changes only `.basetobase/`: revised How we'll know it works
@@ -174,3 +174,8 @@ Test note: AC1 checks only that E1's and E2's lines are present; if E1 gains a c
 Test note: AC4 passes for any version above 0.8.0; the row's exact 0.8.1 is checked only by reading the diff: declined: a test pinned to 0.8.1 would fail at the next release, and a higher version ships nothing wrong
 Test note: Add a test holding both E5 lines as whole lines in plugins/CLAUDE.md and .basetobase/CLAUDE.md, rejecting "rationale, hedging" (FUN-1): added AC7, AC8
 Test note: AC3 could also assert the old single line is gone (no rules.md line holds "fix or answer each Important finding, and put"), as AC1 and AC2 do for their old text: added AC3
+
+Round 2:
+Pre-check: 3 found, 3 fixed
+- GOAL-8 Two of the four design-answered hazards cited for E1 were not `Defend:` hazards, the only kind E1 mutes: revised Why
+- FUN-6 AC1 holds only a fragment of the reworded mainline.md line 11: revised How we'll know it works
