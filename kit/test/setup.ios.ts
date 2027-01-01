@@ -8,6 +8,8 @@ jest.mock('react-native-safe-area-context', () => jest.requireActual('./mocks').
 jest.mock('react-native/Libraries/Modal/Modal', () => jest.requireActual('./modal'));
 jest.mock('react-native/Libraries/AppState/AppState', () => jest.requireActual('./phone').appState);
 jest.mock('expo-network', () => jest.requireActual('./phone').network);
+jest.mock('expo-secure-store', () => jest.requireActual('./phone').secureStore);
+jest.mock('@react-native-async-storage/async-storage', () => jest.requireActual('./phone').asyncStorage);
 
 process.env.EXPO_ROUTER_IMPORT_MODE = 'sync';
 
