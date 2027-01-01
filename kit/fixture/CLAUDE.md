@@ -35,5 +35,8 @@ app**): this repository's browser run (E1 to E6, E8, E9) and, later, the first p
   contexts the kit's components never see.
 - `e2e/failing/` holds the cases the harness must fail, and no run of `e2e` reads them: `e2e/harness.e2e.ts` starts
   Playwright over each as a process of its own and expects its message. A new check of the harness gets a case there.
+- A case that sets its own window stands in `e2e/look.narrow.e2e.ts` or `e2e/look.wide.e2e.ts`: `playwright.config.ts`
+  gives each to the project of that window alone, since the other would only run it a second time. Every other file
+  runs under both.
 - A test that answers an app file `404` on purpose uses Playwright's own `test`: the harness's fails it for that answer.
 - A list draws its first ten rows alone under jest: a test reaches a later row through the filter, not by its place.

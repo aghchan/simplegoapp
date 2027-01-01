@@ -59,6 +59,10 @@ function target(): Promise<string> {
       if (address === '/v1/cut' || address === '/v1/reset') {
         response.writeHead(200, { 'Content-Length': '1000' });
         response.write('{"d', () => (address === '/v1/cut' ? response.destroy() : incoming.socket.resetAndDestroy()));
+      } else if (address === '/v1/late') {
+        // the head and a part of the body reach the proxy first, and the reset a moment after them
+        response.writeHead(200, { 'Content-Length': '1000' });
+        response.write('{"d', () => setTimeout(() => incoming.socket.resetAndDestroy(), 100));
       } else if (address === '/v1/never') {
         response.on('close', () => left.push(address));
       } else if (method === 'POST') {
@@ -155,7 +159,7 @@ describe('withKit', () => {
     expect(got.map(({ address }) => address)).toEqual(['/health', '/auth/session', '/.well-known/x', '/health?x=1', '/v1?x=1']);
   });
 
-  test.each(['/v1/cut', '/v1/reset'])('K21 an answer cut off after its head: %s', async (path) => {
+  test.each(['/v1/cut', '/v1/reset', '/v1/late'])('K21 an answer cut off after its head: %s', async (path) => {
     const origin = await proxy(await target());
 
     const cut = await new Promise<{ status?: number; body: string; ended: boolean } | 'still open'>((done) => {

@@ -75,6 +75,16 @@ function entry(lines: Line[], key: string): { value: string; inside: Line[] } | 
 /** whether an entry's value is a flow mapping, `{…}`, in which this reader finds no key */
 const inFlow = (found: { value: string } | null): boolean => found !== null && found.value.startsWith('{');
 
+/** whether the whole text is one flow mapping, in which this reader finds no key */
+const allFlow = (lines: Line[]): boolean => lines.find((line) => !/^(---|%)/.test(line.text))?.text.startsWith('{') ?? false;
+
+/** whether one of the nearest entries of lines writes its key in the `? key` form, which this reader does not follow */
+function hasAskedKey(lines: Line[]): boolean {
+  const indent = Math.min(...lines.map((line) => line.indent));
+
+  return lines.some((line) => line.indent === indent && /^\?(\s|$)/.test(line.text));
+}
+
 const unquoted = (value: string): string => value.replace(/^(['"])(.*)\1$/, '$2');
 
 /** the version go.mod requires the framework at, or null */
@@ -122,9 +132,12 @@ function kitProblems(manifest: string | null, goMod: string | null): string[] {
 function callProblems(path: string, text: string): string[] {
   return yamlLines(text).flatMap((line) => {
     // GitHub reads the owner and the repository in any case
-    const ref = line.text.match(/\buses['"]?\s*:\s*['"]?aghchan\/simplegoapp\/[^@\s'"]*@([^\s'"#,}]*)/i)?.[1];
+    const call = line.text.match(/^(.*)\buses['"]?\s*:\s*['"]?aghchan\/simplegoapp\/[^@\s'"]*@([^\s'"#]*)/i);
+    if (!call) return [];
 
-    if (ref === undefined || ref === 'main') return [];
+    // `,` and `}` are part of a branch's name, except in a flow mapping, where they end the value
+    const ref = call[1].includes('{') ? call[2].replace(/[,}].*$/, '') : call[2];
+    if (ref === 'main') return [];
 
     return [`\`${path}\` calls aghchan/simplegoapp at \`${ref}\`; it must be \`main\`.`];
   });
@@ -141,8 +154,10 @@ function permissionProblems(path: string, text: string): string[] {
   const lines = yamlLines(text);
   const jobs = lines.length === 0 ? null : entry(lines, 'jobs');
   const client = jobs === null || jobs.inside.length === 0 ? null : entry(jobs.inside, 'client');
+  const unread = allFlow(lines) || inFlow(jobs) || inFlow(client)
+    || [lines, jobs?.inside ?? [], client?.inside ?? []].some((inside) => inside.length > 0 && hasAskedKey(inside));
   // a shape that cannot be read here is never a pass
-  if (inFlow(jobs) || inFlow(client)) return [`\`${path}\`: write \`jobs\` and the \`client\` job as blocks, a key to a line.`];
+  if (unread) return [`\`${path}\`: write \`jobs\` and the \`client\` job as blocks, a key to a line.`];
   if (client === null) return [];
 
   const own = client.inside.length === 0 ? null : entry(client.inside, 'permissions');
@@ -155,7 +170,9 @@ function permissionProblems(path: string, text: string): string[] {
 function addressProblems(config: string | null): string[] {
   const lines = config === null ? [] : yamlLines(config);
   const auth = lines.length === 0 ? null : entry(lines, 'auth');
-  if (inFlow(auth)) return ['`config.yml`: write `auth` as a block, a key to a line.'];
+  const unread = allFlow(lines) || inFlow(auth)
+    || [lines, auth?.inside ?? []].some((inside) => inside.length > 0 && hasAskedKey(inside));
+  if (unread) return ['`config.yml`: write `auth` as a block, a key to a line.'];
   const address = auth === null || auth.inside.length === 0 ? null : entry(auth.inside, 'app_redirect_uri');
   const value = address === null ? '' : unquoted(address.value);
 
@@ -164,9 +181,16 @@ function addressProblems(config: string | null): string[] {
   return [`\`config.yml\`: auth.app_redirect_uri must be ${RETURN_ADDRESS}.`];
 }
 
-function variableProblems(path: string, text: string): string[] {
-  // Expo puts in the bundle any `process.env` key that starts so, in whatever case the rest is
-  const names = new Set(text.match(/EXPO_PUBLIC_[A-Za-z0-9_$]+/g) ?? []);
+/** a name as a workflow writes it: there `$` starts the next variable */
+const shellName = /EXPO_PUBLIC_[A-Za-z0-9_]+/g;
+/**
+ * A name as source writes it. Expo puts in the bundle any `process.env` key that starts so, in whatever case the
+ * rest is: an identifier, with any letter and `$`, or a string in brackets, which may hold anything.
+ */
+const sourceName = /(['"`])(EXPO_PUBLIC_[^'"`\n]*)\1\s*\]|EXPO_PUBLIC_[\p{ID_Continue}$\u200c\u200d]+/gu;
+
+function variableProblems(path: string, text: string, pattern: RegExp): string[] {
+  const names = new Set(Array.from(text.matchAll(pattern), (match) => match[2] ?? match[0]));
   names.delete('EXPO_PUBLIC_API_URL');
 
   return [...names]
@@ -197,7 +221,8 @@ export function checkApp(root: string): string[] {
     ...workflows.flatMap((path) => callProblems(path, text(path))),
     ...workflows.flatMap((path) => permissionProblems(path, text(path))),
     ...addressProblems(read(join(root, 'config.yml'))),
-    ...[...workflows, ...sources].flatMap((path) => variableProblems(path, text(path))),
+    ...workflows.flatMap((path) => variableProblems(path, text(path), shellName)),
+    ...sources.flatMap((path) => variableProblems(path, text(path), sourceName)),
     ...routes
       .filter((path) => platforms.includes(innerParts(path).at(-1) ?? ''))
       .map((path) => `\`${path}\`: a route file has no platform ending.`),

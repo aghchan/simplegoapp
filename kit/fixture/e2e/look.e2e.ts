@@ -1,16 +1,12 @@
 import { signIn, test } from '@simplegoapp/kit/e2e';
-import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
+import { box, button, heading, headings, holds, keep, narrow, open, scrollScreenToEnd, scroller, sideways, wide, windowBox, type Box } from './looks';
 import { ana } from './people';
 
 // The UI standard's browser run (B1) and the app client design's own cases (E4), in headless Chromium. Nothing here is
 // evidence of a phone or of Safari.
 
-const narrow = { width: 320, height: 640 };
-const wide = { width: 1280, height: 800 };
-
-/** the level-1 headings a screen may have */
-const headings = 1;
 /** the smallest box of a button or a link, each way */
 const target = 44;
 /** from the press to focus on the chosen option of the 50-option `Select`; a failure changes the kit, never the number */
@@ -26,20 +22,6 @@ const screens = [
 ] as const;
 
 type Shown = (typeof screens)[number];
-type Box = { left: number; top: number; right: number; bottom: number; width: number; height: number };
-
-function heading(page: Page, title: string): Locator {
-  return page.getByRole('heading', { name: title, exact: true, level: 1 });
-}
-
-function button(within: Page | Locator, name: string): Locator {
-  return within.getByRole('button', { name, exact: true });
-}
-
-async function open(page: Page, path: string, title: string): Promise<void> {
-  await page.goto(path);
-  await expect(heading(page, title)).toBeVisible();
-}
 
 /** Opens each screen in turn, the sign-in screen before the sign-in, and calls `check` on it. */
 async function eachScreen(page: Page, check: (screen: Shown) => Promise<void>): Promise<void> {
@@ -48,37 +30,6 @@ async function eachScreen(page: Page, check: (screen: Shown) => Promise<void>): 
     await check(screen);
     if (screen.name === 'signin') await signIn(page, ana);
   }
-}
-
-/** Keeps a picture of the page, or of one part of it, under `test-results/`, and attaches it to the test. */
-async function keep(of: Page | Locator, testInfo: TestInfo, screen: string, scheme: 'light' | 'dark'): Promise<void> {
-  const name = `${screen}-${scheme}.png`;
-  const path = testInfo.outputPath(name);
-  await of.screenshot({ path });
-  await testInfo.attach(name, { path, contentType: 'image/png' });
-}
-
-/** how far the document reaches past the window, sideways: 0 when nothing scrolls that way */
-function sideways(page: Page): Promise<number> {
-  return page.evaluate(() => Math.max(document.documentElement.scrollWidth - window.innerWidth, 0));
-}
-
-function box(of: Locator): Promise<Box> {
-  return of.evaluate((element) => {
-    const { left, top, right, bottom, width, height } = element.getBoundingClientRect();
-    return { left, top, right, bottom, width, height };
-  });
-}
-
-/** whether the whole of `inner` is inside `outer`, to half a pixel */
-function holds(outer: Box, inner: Box): boolean {
-  return inner.left >= outer.left - 0.5 && inner.top >= outer.top - 0.5
-    && inner.right <= outer.right + 0.5 && inner.bottom <= outer.bottom + 0.5;
-}
-
-async function windowBox(page: Page): Promise<Box> {
-  const { width, height } = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
-  return { left: 0, top: 0, right: width, bottom: height, width, height };
 }
 
 /** Scrolls the window, and everything on the page that scrolls down, to its end. Answers how many of them moved. */
@@ -94,29 +45,6 @@ function scrollToEnd(page: Page): Promise<number> {
     }
 
     return moved;
-  });
-}
-
-/** the part of the screen in view that scrolls down */
-function scroller(page: Page): Locator {
-  return page.getByTestId('Screen.root').filter({ visible: true }).locator('*').filter({ visible: true })
-    .and(page.locator('[data-e4-scrolls]'));
-}
-
-/** Marks what scrolls down on the screen in view, so that `scroller` finds it, and puts it at its end. */
-async function scrollScreenToEnd(page: Page): Promise<number> {
-  await page.evaluate(() => {
-    for (const element of document.querySelectorAll<HTMLElement>('[data-testid="Screen.root"] *')) {
-      const scrolls = element.checkVisibility() && /auto|scroll/.test(getComputedStyle(element).overflowY)
-        && element.scrollHeight > element.clientHeight;
-      element.toggleAttribute('data-e4-scrolls', scrolls);
-    }
-  });
-  await expect(scroller(page)).toHaveCount(1);
-
-  return scroller(page).evaluate((element) => {
-    element.scrollTop = element.scrollHeight;
-    return element.scrollTop;
   });
 }
 
@@ -511,143 +439,6 @@ for (const colorScheme of ['light', 'dark'] as const) {
       expect(await font(text)).not.toBe('');
       expect(await font(date)).toBe(await font(text));
       expect(await font(time)).toBe(await font(text));
-    });
-
-    test.describe('at 1280', () => {
-      test.use({ viewport: wide });
-
-      test('E4 B1 widths at 1280', async ({ page }) => {
-        await signIn(page, ana);
-        await open(page, '/gallery', 'Gallery');
-
-        const add = button(page, 'Add a day');
-        const column = page.getByTestId('Stack').filter({ has: add }).last();
-        await expect(column.locator('> *')).toHaveCount(4);
-        const { width } = await box(column);
-        expect(width).toBeGreaterThan(600);
-
-        expect((await box(add)).width).toBeLessThan(width / 2);
-        expect((await box(page.getByLabel('City', { exact: true }))).width).toBe(width);
-        expect((await box(column.getByRole('link', { name: 'All trips Opens the first screen', exact: true }))).width).toBe(width);
-        expect((await box(button(column, 'A row that is a button'))).width).toBe(width);
-      });
-    });
-
-    test.describe('at 320', () => {
-      test.use({ viewport: narrow });
-
-      test('E4 B1 the long confirm at 320', async ({ page }) => {
-        await signIn(page, ana);
-        await open(page, '/gallery', 'Gallery');
-        await button(page, 'Open long confirm').click();
-
-        const dialog = page.getByRole('dialog', { name: 'Delete all days?', exact: true });
-        const confirm = button(dialog, 'Delete all days');
-        await expect(confirm).toBeVisible();
-        const all = await windowBox(page);
-        expect(holds(all, await box(button(dialog, 'Cancel')))).toBe(true);
-        expect(holds(all, await box(confirm))).toBe(true);
-
-        await confirm.click();
-        const error = dialog.getByTestId('ConfirmDialog.errorText');
-        await expect(error).toHaveText("Error: Couldn't delete the days.");
-        await expect(error).toBeInViewport({ ratio: 1 });
-        expect(holds(all, await box(error))).toBe(true);
-        // and inside the part of the dialog that scrolls
-        expect(holds(await box(dialog.getByTestId('Dialog.body')), await box(error))).toBe(true);
-        expect(holds(all, await box(button(dialog, 'Cancel')))).toBe(true);
-        expect(holds(all, await box(confirm))).toBe(true);
-        expect(await sideways(page)).toBe(0);
-      });
-
-      test('E4 B1 the toasts at 320', async ({ page }, testInfo) => {
-        await signIn(page, ana);
-        await open(page, '/gallery', 'Gallery');
-        const panel = page.getByTestId('Toast.panel');
-        const message = page.getByTestId('Toast.message');
-        const all = await windowBox(page);
-
-        await button(page, 'Show undo').click();
-        await expect(message).toHaveText('Trip deleted');
-        await expect(button(panel, 'Undo')).toBeInViewport({ ratio: 1 });
-        await expect(panel).toHaveCSS('opacity', '1');
-        expect(holds(all, await box(panel))).toBe(true);
-        await keep(page, testInfo, 'toast-undo', colorScheme);
-        await button(panel, 'Dismiss').click();
-        await expect(panel).toHaveCount(0);
-
-        await scrollScreenToEnd(page);
-        await button(page, 'Show failed').click();
-        await expect(message).toHaveText("Couldn't save your trip to Rome because you are now offline.");
-        expect((await message.innerText()).length).toBe(60);
-        await expect(button(panel, 'Try again')).toBeInViewport({ ratio: 1 });
-        await expect(button(panel, 'Dismiss')).toBeInViewport({ ratio: 1 });
-        await expect(panel).toHaveCSS('opacity', '1');
-        expect(holds(all, await box(panel))).toBe(true);
-        expect(await sideways(page)).toBe(0);
-        await keep(page, testInfo, 'toast-failed', colorScheme);
-      });
-
-      test('E4 unreachable at 320', async ({ page }, testInfo) => {
-        await page.route('**/auth/session', (route) => route.abort());
-        await page.goto('/');
-
-        await expect(page.getByTestId('ErrorState.message')).toHaveText("Couldn't reach the server.");
-        await expect(page.getByRole('heading', { level: 1 })).toHaveCount(headings);
-        await expect(page.getByRole('heading', { level: 1 })).toHaveText('Opening');
-        await expect(button(page, 'Try again')).toBeInViewport({ ratio: 1 });
-        expect(await sideways(page)).toBe(0);
-        await keep(page, testInfo, 'unreachable', colorScheme);
-      });
-
-      test('E4 not found at 320', async ({ page }, testInfo) => {
-        await signIn(page, ana);
-        await open(page, '/nowhere', 'Not found');
-
-        await expect(page.getByRole('heading', { level: 1 })).toHaveCount(headings);
-        await expect(page.getByText("There's nothing at this address.", { exact: true })).toBeVisible();
-        expect(await sideways(page)).toBe(0);
-        await keep(page, testInfo, 'not-found', colorScheme);
-      });
-
-      test('E4 a long banner at 320', async ({ page }, testInfo) => {
-        await signIn(page, ana);
-        // the page's clock, so that the orders are old enough to be asked for again; the first answer is made here, since
-        // the server's store may hold none
-        await page.clock.install();
-        let isDown = false;
-        await page.route('**/v1/orders*', (route) => (isDown
-          ? route.fulfill({
-            status: 503,
-            contentType: 'application/problem+json',
-            body: JSON.stringify({ type: 'about:blank', title: 'Service Unavailable', status: 503 }),
-          })
-          : route.fulfill({ json: { items: [{ id: 'e4-1', sku: 'e4 order 1', quantity: 1, status: 'pending' }], next_cursor: '' } })));
-        await open(page, '/', 'Orders');
-        await expect(page.getByText('e4 order 1', { exact: true })).toBeVisible();
-
-        isDown = true;
-        await page.clock.fastForward(61_000);
-        // the window's focus: the query library asks again for what is no longer fresh
-        await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
-
-        const banner = page.getByTestId('Banner.root');
-        const again = button(banner, 'Try again');
-        // each failed try waits before the next
-        await expect(async () => {
-          await page.clock.fastForward(10_000);
-          await expect(again).toBeVisible({ timeout: 500 });
-        }).toPass();
-        await expect(page.getByTestId('Banner.text')).toHaveText(/^Couldn't refresh\. Showing what was loaded at \S.*\.$/);
-
-        const all = await windowBox(page);
-        expect(holds(all, await box(banner))).toBe(true);
-        expect(holds(all, await box(again))).toBe(true);
-        await expect(again).toBeInViewport({ ratio: 1 });
-        await expect(page.getByText('e4 order 1', { exact: true })).toBeVisible();
-        expect(await sideways(page)).toBe(0);
-        await keep(page, testInfo, 'long-banner', colorScheme);
-      });
     });
   });
 }

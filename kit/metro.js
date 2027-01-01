@@ -45,7 +45,7 @@ function withKit(config, options) {
       if (!response.writableFinished) outgoing.destroy();
     });
     outgoing.on('error', () => {
-      // no 502 for a browser that has left, nor after a head: Node reports a cut after the head on the answer above
+      // no 502 for a browser that has left, nor after a head: a reset that comes after the head is reported here too
       if (response.destroyed || response.headersSent) return void response.destroy();
 
       response.writeHead(502, { 'Content-Type': 'application/problem+json' });

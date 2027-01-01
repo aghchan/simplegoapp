@@ -78,6 +78,22 @@ test.describe('the harness', () => {
   });
 });
 
+test('E4 a case that sets its own window runs under one project', async () => {
+  const cli = require.resolve('@playwright/test/cli');
+  const output = await new Promise<string>((resolve) => {
+    execFile(process.execPath, [cli, 'test', '--list'], { cwd: fixture, timeout: 60_000 }, (_, stdout, stderr) => resolve(stdout + stderr));
+  });
+  const cases = (project: string, file: string): number =>
+    output.split('\n').filter((line) => line.includes(`[${project}] › ${file}:`)).length;
+
+  // each case once in light and once in dark
+  expect({ narrow: cases('narrow', 'look.narrow.e2e.ts'), wide: cases('wide', 'look.narrow.e2e.ts') }).toEqual({ narrow: 10, wide: 0 });
+  expect({ narrow: cases('narrow', 'look.wide.e2e.ts'), wide: cases('wide', 'look.wide.e2e.ts') }).toEqual({ narrow: 0, wide: 2 });
+  // and every other file under both
+  expect(cases('narrow', 'look.e2e.ts')).toBeGreaterThan(0);
+  expect(cases('wide', 'look.e2e.ts')).toBe(cases('narrow', 'look.e2e.ts'));
+});
+
 test('E3 every route is clean', async ({ page, baseURL }) => {
   const origin = new URL(baseURL!).origin;
   const first = firstWave(origin);
