@@ -37,13 +37,14 @@ export function UIProvider({ appName, children }: { appName: string; children: R
 
     return () => setHeaders((count) => count - 1);
   }, []);
-  const toaster = useRef<Pick<UI, 'show' | 'dismiss'>>(null);
+  const toaster = useRef<Pick<UI, 'show' | 'dismiss' | 'clear'>>(null);
   const [toastHeight] = useState(createToastHeight);
   const [dialogTurns] = useState(createDialogTurns);
-  const toasts = useMemo<Pick<UI, 'show' | 'dismiss' | 'toastHeight'>>(() => ({
+  const toasts = useMemo<Pick<UI, 'show' | 'dismiss' | 'clear' | 'toastHeight'>>(() => ({
     // a request can finish after the app has gone, and then there is nothing to show it on
     show: (toast) => toaster.current?.show(toast) ?? (() => {}),
     dismiss: () => toaster.current?.dismiss(),
+    clear: () => toaster.current?.clear(),
     toastHeight,
   }), [toastHeight]);
   const ui = useMemo<UI>(

@@ -83,3 +83,9 @@ test('C4 busy, disabled, busy, live', async () => {
 
   expect(seen).toEqual([['true', 'true', null], ['true', null, ''], ['true', 'true', null], [null, null, null]]);
 });
+
+test("a Button's id", async () => {
+  await draw(<Button label="Save" onPress={onPress} id="save" />);
+
+  expect(document.getElementById('save')).toBe(button());
+});

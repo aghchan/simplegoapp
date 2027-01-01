@@ -1,7 +1,9 @@
 # kit/ — `@simplegoapp/kit`
 
-The TypeScript package apps build their Expo screens from, on the web and iOS: tokens, components and lint rules,
-shipped as source. The look, the states and the rules of a screen are in `kit/UI_STANDARD.md`; read it first.
+The TypeScript package apps build their Expo screens from, on the web and iOS, shipped as source: tokens, components and
+lint rules; the client, `src/client/`, which makes every request and signs people in (its guide is
+`kit/src/client/CLAUDE.md`); and the shared screens, `src/screens/`, with `AppRoot`, `DataView` and `LoadMore`. The look,
+the states and the rules of a screen are in `kit/UI_STANDARD.md`; read it first.
 
 ## Commands
 
@@ -21,6 +23,8 @@ shipped as source. The look, the states and the rules of a screen are in `kit/UI
 4. Its own tests beside it, each seen to fail first.
 5. Its place in the `Gallery`, in each state a prop sets.
 
+A new shared screen or `DataView` state is its code in `src/screens/`, its row in `kit/UI_STANDARD.md` and its K test.
+
 ## Traps
 
 - Styles are plain objects, never `StyleSheet.create`: jsdom misreads sizes and weights from the class rules that makes,
@@ -28,6 +32,11 @@ shipped as source. The look, the states and the rules of a screen are in `kit/UI
 - An overlay leaves on a timer of `motion.exit` (`usePresence`), never on an animation's completion callback: under jest
   the web's `Animated` ends at once, so a callback would remove it immediately.
 - A web test sends keys with `pressKey` from `test/enter`: jsdom leaves out the click a browser makes for Enter or Space.
+- A change that must be drawn before a browser's handler returns (`pagehide`) goes through `drawNow`: React draws any other
+  after it, and the browser may freeze the page first.
+- `AppRoot`'s gate covers the `Stack` through its `layout` and never unmounts it to hide a screen: a `Stack` that unmounts
+  forgets its place, and on the web the address with it.
+- The query library reports a change by a timer, so a test that reads the screen after an answer first does `await pass(0)`.
 
 ## Architecture rules
 - In `src/ui/`, every colour, size, gap, weight, duration and easing comes from the tokens, however it is written: inside a longer string, a template, a variable or arithmetic. An animation always states its duration, so none is a spring. `src/ui/icons.ts` holds node lists and no styles.
@@ -37,3 +46,9 @@ shipped as source. The look, the states and the rules of a screen are in `kit/UI
 - Nothing in `src/ui/` makes a request, stores, logs, copies or shares anything, or loads an image, by any package or platform call.
 - An address taken from data leaves a screen only through `LinkButton` or `ListRow`, never through `router`, `Redirect`, `location` or `window.open`.
 - Client source is `.ts` or `.tsx`, under `src/` or a root `app/` only.
+- Every request of an app goes through the client `createClient` returns; no `fetch` and no other HTTP library.
+- No API data and no credential in any browser storage. On the phone, only the kit's keychain item and saved copy hold them.
+- No secret in an `EXPO_PUBLIC_` variable; `EXPO_PUBLIC_API_URL` is the only one.
+- Query hooks are imported from the kit, never from the query library.
+- A route file has no platform ending and no dot in its name; web-only code sits in a `.web` module outside `src/app/`.
+- A route's path and query carry opaque ids only.

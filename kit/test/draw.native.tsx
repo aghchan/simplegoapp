@@ -29,6 +29,9 @@ function strokeOf(host: Host): string | undefined {
   return payload === undefined ? undefined : `#${(payload & 0xffffff).toString(16).padStart(6, '0')}`.toUpperCase();
 }
 
+const textsOf = (host: Host): string =>
+  [host.props.value ?? '', ...host.children.map((child) => (typeof child === 'string' ? child : textsOf(child)))].join(' ');
+
 export async function draw(element: ReactElement): Promise<Drawn> {
   await render(element);
   const node = (id: string, index: number) => {
@@ -68,6 +71,7 @@ export async function draw(element: ReactElement): Promise<Drawn> {
         hidden: isHiddenFromAccessibility(drawn),
       };
     },
+    page: () => textsOf(screen.container as Host),
     press: async (id, index = 0) => {
       await fireEvent.press(node(id, index));
     },

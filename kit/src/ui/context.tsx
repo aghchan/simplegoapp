@@ -14,6 +14,8 @@ export type UI = {
   show(toast: Toast): () => void;
   /** removes whatever toast is showing */
   dismiss(): void;
+  /** takes the toast off the screen with no animation, one that was already leaving too */
+  clear(): void;
   /** the height of the toast on screen, 0 with none; for the room a Screen leaves, which alone re-renders with it */
   toastHeight: { get(): number; subscribe(listener: () => void): () => void };
   /** whose Modal may be up on iOS: the first one's; each dialog is known by an object of its own */

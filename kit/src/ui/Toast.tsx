@@ -62,9 +62,10 @@ export function ToastRoom(): JSX.Element | null {
 type Shown = Toast & { id: number; stays: boolean };
 
 /** Draws the one toast there can be. What is showing is this component's state, so nothing else re-renders with it. */
-export function Toaster({ ref, height }: { ref: Ref<Pick<UI, 'show' | 'dismiss'>>; height: ToastHeight }): JSX.Element | null {
+export function Toaster({ ref, height }: { ref: Ref<Pick<UI, 'show' | 'dismiss' | 'clear'>>; height: ToastHeight }): JSX.Element | null {
   const { announce } = useUI('Toast');
-  const [toast, setToast] = useState<Shown>();
+  // a new object each time, so that `clear` draws anew when what it clears is already leaving
+  const [{ toast }, setDrawn] = useState<{ toast?: Shown }>({});
   const { present, progress } = usePresence(toast !== undefined);
   // what `toast` will be once React has rendered: two calls in one step must know of each other
   const showing = useRef<Shown>(undefined);
@@ -79,14 +80,14 @@ export function Toaster({ ref, height }: { ref: Ref<Pick<UI, 'show' | 'dismiss'>
     if (!present) last.current = undefined;
   }, [present]);
 
-  const [{ show, dismiss, remove }] = useState(() => {
+  const [{ show, dismiss, clear, remove }] = useState(() => {
     let id = 0;
     /** takes away what is showing, its announced text and its focus, before anything else runs */
     const put = (next: Shown | undefined) => {
       withdraw.current?.();
       leaveFocus(panel.current);
       showing.current = next;
-      setToast(next);
+      setDrawn({ toast: next });
     };
     /** whether it was still showing */
     const remove = (shown: Shown): boolean => {
@@ -110,9 +111,13 @@ export function Toaster({ ref, height }: { ref: Ref<Pick<UI, 'show' | 'dismiss'>
       dismiss: () => {
         if (showing.current) put(undefined);
       },
+      clear: () => {
+        put(undefined);
+        last.current = undefined;
+      },
     };
   });
-  useImperativeHandle(ref, () => ({ show, dismiss }), [show, dismiss]);
+  useImperativeHandle(ref, () => ({ show, dismiss, clear }), [show, dismiss, clear]);
 
   useEffect(() => {
     if (!toast) return undefined;

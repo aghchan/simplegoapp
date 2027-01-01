@@ -1,3 +1,4 @@
+import type * as Constants from 'expo-constants';
 import type { ReactNode } from 'react';
 import type * as SafeArea from 'react-native-safe-area-context';
 
@@ -31,4 +32,17 @@ export function safeArea(): object {
       <actual.SafeAreaProvider initialMetrics={{ insets: { ...insets }, frame }}>{children}</actual.SafeAreaProvider>
     ),
   };
+}
+
+/** of `app.json`: the name, which the kit reads, and the version, which must change nothing */
+export const appConfig: { name?: string; version?: string } = {};
+
+export function setAppConfig(next: typeof appConfig): void {
+  Object.assign(appConfig, { name: undefined, version: undefined }, next);
+}
+
+export function constants(): object {
+  const actual = jest.requireActual<typeof Constants>('expo-constants');
+
+  return { ...actual, __esModule: true, default: Object.create(actual.default, { expoConfig: { get: () => appConfig } }) };
 }

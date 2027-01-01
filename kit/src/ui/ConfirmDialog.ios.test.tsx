@@ -2,9 +2,10 @@ import { act, screen } from '@testing-library/react-native';
 import type { ComponentProps } from 'react';
 import { AccessibilityInfo, ScrollView } from 'react-native';
 
+import { holdClock, pass } from '../../test/clock';
 import { draw } from '../../test/draw';
 import { mockMotion } from '../../test/motion';
-import { ConfirmDialog, UIProvider } from '.';
+import { ConfirmDialog, tokens, UIProvider } from '.';
 
 type Props = ComponentProps<typeof ConfirmDialog>;
 type Measured = (x: number, y: number, width: number, height: number) => void;
@@ -26,6 +27,8 @@ beforeEach(() => {
   mockMotion(true);
   [onConfirm, onCancel, measureLayout, measureInWindow].forEach((mock) => mock.mockReset());
 });
+
+afterEach(() => jest.useRealTimers());
 
 /** where the error line is in the body's content, and how high the line and the body are */
 function place(y: number, line: number, body: number): void {
@@ -100,4 +103,62 @@ test.each([
   await drawn.update(asked({ error: 'No network.' }));
 
   expect(scrollTo.mock.calls).toEqual([[{ y: expected, animated: false }]]);
+});
+
+const waking = 'Still waiting.';
+const listen = () => jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockClear();
+
+test.each([['busy', busy], ['not busy', {}]])('K26 a changed message: %s', async (_, props) => {
+  const announce = listen();
+  const drawn = await draw(asked());
+
+  await drawn.update(asked({ ...props, message: waking }));
+
+  expect(announce.mock.calls).toEqual([[waking]]);
+});
+
+test('K26 opened with no message', async () => {
+  const announce = listen();
+  const drawn = await draw(asked({ message: undefined }));
+  expect(drawn.text('ConfirmDialog.status')).toBe('');
+  expect(drawn.semantics('ConfirmDialog.status').role).toBeUndefined();
+
+  await drawn.update(asked({ message: waking }));
+
+  expect(announce.mock.calls).toEqual([[waking]]);
+});
+
+test('K26 no call', async () => {
+  const announce = listen();
+  const drawn = await draw(asked());
+
+  await drawn.update(asked({ danger: true }));
+  await drawn.update(asked({ message: undefined }));
+
+  expect(announce).not.toHaveBeenCalled();
+});
+
+test('K26 no call: opened again while it leaves, with another question', async () => {
+  mockMotion(false);
+  holdClock();
+  const announce = listen();
+  const drawn = await draw(asked());
+  await drawn.update(asked({ open: false }));
+  await pass(tokens.light.motion.exit - 1);
+
+  await drawn.update(asked({ message: 'It has 5 days.' }));
+
+  expect(drawn.text('ConfirmDialog.message')).toBe('It has 5 days.');
+  expect(announce).not.toHaveBeenCalled();
+});
+
+test('K26 back to the question', async () => {
+  const announce = listen();
+  const drawn = await draw(asked());
+  await drawn.update(asked({ ...busy, message: waking }));
+
+  await drawn.update(asked({ error: 'No network.' }));
+
+  // the error last, so that it is what a listener is left with
+  expect(announce.mock.calls).toEqual([[waking], ['It has 3 days.'], ['Error: No network.']]);
 });

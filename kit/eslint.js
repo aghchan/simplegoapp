@@ -136,10 +136,10 @@ const inScreens = [
   },
   {
     selector: [
-      named('react-native', '^(?!(FlatList|SectionList|Platform)$)'),
+      named('react-native', '^(?!(FlatList|SectionList|Platform|AppState)$)'),
       "ImportDeclaration[source.value='react-native'] > :matches(ImportDefaultSpecifier, ImportNamespaceSpecifier)",
     ].join(', '),
-    message: 'Draw with the kit: from react-native a screen imports only FlatList, SectionList and Platform, by name.',
+    message: 'Draw with the kit: from react-native a screen imports only FlatList, SectionList, Platform and AppState, by name.',
   },
   {
     selector: 'ImportDeclaration[source.value=/^react-native-(web|svg)$/]',
