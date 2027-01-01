@@ -3,8 +3,10 @@ package app
 import (
 	"bytes"
 	"fmt"
+	"io"
 	nethttp "net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
@@ -152,13 +154,16 @@ func TestLimitsWebAppRoutes(t *testing.T) {
 		{"GET", "/auth/session", true},
 		{"POST", "/auth/signout", true},
 		{"POST", "/auth/signout-all", true},
+		{"GET", "/auth/app/start", false},
+		{"GET", "/auth/app/callback", false},
+		{"POST", "/auth/app/token", false},
 	} {
 		t.Run(row.method+" "+row.path, func(t *testing.T) {
-			app, _ := newWebApp(t, webAppOptions{})
+			app, _ := newWebApp(t, webAppOptions{phone: strings.HasPrefix(row.path, "/auth/app/")})
 			setLimits(app, func(l *pkghttp.Limits) { l.AddressRate, l.AddressBurst = 1, 1 })
 			h := from(app.Handler(), "10.0.0.1")
-			if w := do(h, row.method, row.path, nil); w.Code == 429 {
-				t.Fatalf("the first request was refused: %s", w.Body)
+			if w := do(h, row.method, row.path, nil); w.Code == 429 || w.Code == 404 {
+				t.Fatalf("the first request got %d: %s", w.Code, w.Body)
 			}
 			wantLimited(t, do(h, row.method, row.path, nil), 429, "the second request")
 
@@ -187,4 +192,68 @@ func TestLimitsWebAppRoutes(t *testing.T) {
 			expectStatus(t, w, status, "the first address")
 		}
 	})
+}
+
+func TestLimitsPhoneSubject(t *testing.T) {
+	bed := newWebAppBed(t)
+	bed.build(t, webAppOptions{phone: true})
+	token := bearer(bed.phoneSignIn(t))
+	setLimits(bed.app, func(l *pkghttp.Limits) { l.SubjectRate, l.SubjectBurst = 1, 1 })
+	h := bed.app.Handler()
+	expectStatus(t, do(from(h, "10.0.0.1"), "GET", "/auth/session", token), 200, "the first address")
+	wantLimited(t, do(from(h, "10.0.0.2"), "GET", "/auth/session", token), 429, "the second address")
+}
+
+// A token request whose body never arrives takes none of pkg/auth's 32 session
+// slots while it waits, and ends with its answer, where net/http would wait for
+// the body until the server's 15 s read timeout.
+func TestLimitsPhoneBodyNeverArrives(t *testing.T) {
+	const slots = 32
+	bed := newWebAppBed(t)
+	setBudget(t, 3*time.Second) // under the web callback's 8 s, so app.AppSignIn alone
+	bed.build(t, webAppOptions{bare: true, phone: true})
+	setLimits(bed.app, func(l *pkghttp.Limits) {
+		l.InFlight, l.AddressInFlight = 2*slots, slots
+		l.AddressRate, l.AddressBurst = 1000, 10000
+	})
+	addresses := apartAddresses(t, bed.app, 2)
+	h := bed.app.Handler()
+	bed.h = from(h, addresses[1])
+	code := bed.phoneCode(t, phoneVerifier)
+	first := func() *httptest.ResponseRecorder { return do(from(h, addresses[0]), "GET", "/auth/app/callback", nil) }
+
+	entered, inner := make(chan struct{}, slots), bed.app.inner
+	bed.app.inner = nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+		entered <- struct{}{}
+		inner.ServeHTTP(w, r)
+	})
+	addr := startApp(t, bed.app)
+	start := time.Now()
+	var waiting []client
+	for range slots {
+		conn := connect(t, addr)
+		conn.send(t, "POST /auth/app/token HTTP/1.1\r\nHost: x\r\n"+addressHeader+": "+addresses[0]+
+			"\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n")
+		waiting = append(waiting, conn)
+	}
+	for i := range slots {
+		select {
+		case <-entered:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%d requests reached the route, want %d", i, slots)
+		}
+	}
+	wantLimited(t, first(), 429, "their address, while they wait")
+	expectStatus(t, bed.redeem(t, code, phoneVerifier), 200, "a whole token request beside them")
+
+	for i, conn := range waiting {
+		conn.SetReadDeadline(start.Add(10 * time.Second))
+		got, err := io.ReadAll(conn.in)
+		if err != nil || !strings.HasPrefix(string(got), "HTTP/1.1 504 ") {
+			t.Fatalf("request %d: read %q, error %v; want the 504 and the end within 10 s", i+1, got, err)
+		}
+	}
+	if !waitFor(time.Second, func() bool { return first().Code == 303 }) {
+		t.Error("their address's places are still held")
+	}
 }

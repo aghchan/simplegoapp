@@ -44,13 +44,18 @@ type Service interface {
 	// Middleware guards every route except the public ones.
 	Middleware() pkghttp.Middleware
 	// SessionMiddleware is Middleware for an app with sessions: a caller is
-	// a bearer token's or, once EnableWebSessions was called, the session
-	// cookie's. Its answers carry Cache-Control: no-store.
+	// a bearer token's; once EnableWebSessions was called, also the session
+	// cookie's; once EnableAppSignIn was called, also an app session token's.
+	// Its answers carry Cache-Control: no-store.
 	SessionMiddleware() pkghttp.Middleware
 	// EnableWebSessions turns web sessions on and returns their handlers.
 	// Call it at most once, at startup, before anything is served. It panics
 	// without a postgres.Service.
 	EnableWebSessions() WebRoutes
+	// EnableAppSignIn turns phone sign-in on and returns its handlers. Call it
+	// at most once, at startup, before anything is served. It panics without a
+	// postgres.Service, with web sign-in off or without auth_app_redirect_uri.
+	EnableAppSignIn() AppRoutes
 	ResourceMetadata() ResourceMetadata
 	// MetadataPaths are the public paths serving the metadata document.
 	MetadataPaths() []string
@@ -101,6 +106,7 @@ type service struct {
 
 	webSessions bool      // set by EnableWebSessions at startup, read-only once serving
 	recorded    *callback // the last WebCallback's, as webSessions is; nil until then
+	appSignIn   bool      // set by EnableAppSignIn at startup, read-only once serving
 
 	slots     *sessionLimit
 	sweepMu   sync.Mutex

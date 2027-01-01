@@ -22,7 +22,8 @@ var ErrDataTooLarge = errors.New("auth: web sign-in data over 1 KiB")
 // on a link on the app's own page.
 var ErrCrossSite = errors.New("auth: sign-in must start from a link on the app's own page")
 
-// FailReason says why a web sign-in ended without an identity.
+// FailReason says why a web or phone sign-in ended without an identity. A phone
+// is sent its text.
 type FailReason string
 
 const (
@@ -87,18 +88,7 @@ func (this *service) beginFlow(w http.ResponseWriter, r *http.Request, data stri
 		return err
 	}
 
-	config := oauth2.Config{
-		ClientID:    this.clientID,
-		RedirectURL: this.redirectURI,
-		Endpoint:    oauth2.Endpoint{AuthURL: this.workosBaseURL + "/user_management/authorize"},
-	}
-	// The verifier is made here, not by oauth2.GenerateVerifier, so that it
-	// comes from this.rand (RFC 7636 §4.1: base64url of 32 bytes, unpadded).
-	location := config.AuthCodeURL(
-		base64.RawURLEncoding.EncodeToString(f.state[:]),
-		oauth2.S256ChallengeOption(base64.RawURLEncoding.EncodeToString(f.verifier[:])),
-		oauth2.SetAuthURLParam("provider", "GoogleOAuth"),
-	)
+	location := this.authorizeURL(this.redirectURI, base64.RawURLEncoding.EncodeToString(f.state[:]), f.verifier)
 
 	http.SetCookie(w, &http.Cookie{
 		Name:     flowCookieName,
@@ -112,6 +102,24 @@ func (this *service) beginFlow(w http.ResponseWriter, r *http.Request, data stri
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	http.Redirect(w, r, location, http.StatusFound)
 	return nil
+}
+
+// authorizeURL is where WorkOS signs a person in with Google and sends them back
+// to redirectURI with state.
+func (this *service) authorizeURL(redirectURI, state string, verifier [32]byte) string {
+	config := oauth2.Config{
+		ClientID:    this.clientID,
+		RedirectURL: redirectURI,
+		Endpoint:    oauth2.Endpoint{AuthURL: this.workosBaseURL + "/user_management/authorize"},
+	}
+	// The verifier is made by the caller, not by oauth2.GenerateVerifier, so
+	// that it comes from this.rand (RFC 7636 §4.1: base64url of 32 bytes,
+	// unpadded).
+	return config.AuthCodeURL(
+		state,
+		oauth2.S256ChallengeOption(base64.RawURLEncoding.EncodeToString(verifier[:])),
+		oauth2.SetAuthURLParam("provider", "GoogleOAuth"),
+	)
 }
 
 // isClick reports whether r is a top-level navigation a person started from a

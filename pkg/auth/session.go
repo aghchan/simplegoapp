@@ -14,14 +14,17 @@ import (
 const (
 	webIdle         = 7 * 24 * time.Hour
 	webAbsolute     = 30 * 24 * time.Hour
+	appIdle         = 30 * 24 * time.Hour
+	appAbsolute     = 30 * 24 * time.Hour
 	touchInterval   = time.Hour
 	sweepInterval   = time.Hour
-	sessionCap      = 20 // per subject
+	sessionCap      = 20 // per subject, both kinds together
 	maxSessionCalls = 32
 	maxSubject      = 255 // bytes
 	maxEmail        = 320 // bytes
 
 	kindWeb = "web"
+	kindApp = "app"
 )
 
 var (
@@ -29,8 +32,8 @@ var (
 	errSubject     = fmt.Errorf("auth: session subject must be 1 to %d bytes", maxSubject)
 )
 
-// Session is one live session. An app that lists app.WebApp registers it in
-// its models.
+// Session is one live session. An app that lists app.WebApp or app.AppSignIn
+// registers it in its models.
 type Session struct {
 	IDHash     []byte    `gorm:"primaryKey;type:bytea"` // SHA-256 of the id only the client holds
 	Subject    string    `gorm:"type:varchar(255);not null;index:auth_sessions_subject_seen,priority:1"`
@@ -42,6 +45,14 @@ type Session struct {
 }
 
 func (Session) TableName() string { return "auth_sessions" }
+
+// lifetimes are kind's idle and absolute expiry.
+func lifetimes(kind string) (idle, absolute time.Duration) {
+	if kind == kindApp {
+		return appIdle, appAbsolute
+	}
+	return webIdle, webAbsolute
+}
 
 // sessionLimit bounds this instance's requests inside Postgres for a session:
 // at most 32 at once. No postgres.Service method takes a context, so without
@@ -86,12 +97,25 @@ func (this *service) startSession(db postgres.Service, subject, email, kind stri
 	}
 	defer release()
 
+	id, row, err = this.insertSession(db, subject, email, kind)
+	if err != nil {
+		return nil, Session{}, err
+	}
+	this.settleSessions(db, subject, row.CreatedAt)
+
+	return id, row, nil
+}
+
+// insertSession makes an id and inserts its session through db. The caller has
+// checked subject and holds a slot.
+func (this *service) insertSession(db postgres.Service, subject, email, kind string) (id []byte, row Session, err error) {
 	id = make([]byte, 32)
 	if _, err := io.ReadFull(this.rand, id); err != nil {
 		return nil, Session{}, err
 	}
 	hash := sha256.Sum256(id)
 	now := this.now()
+	idle, _ := lifetimes(kind)
 	row = Session{
 		IDHash:     hash[:],
 		Subject:    subject,
@@ -99,16 +123,20 @@ func (this *service) startSession(db postgres.Service, subject, email, kind stri
 		Email:      email,
 		CreatedAt:  now,
 		LastSeenAt: now,
-		ExpiresAt:  now.Add(webIdle),
+		ExpiresAt:  now.Add(idle),
 	}
 	if err := db.Insert(&row); err != nil {
 		return nil, Session{}, err
 	}
 
+	return id, row, nil
+}
+
+// settleSessions trims subject and sweeps when that is due; neither failing is
+// returned. The caller holds a slot.
+func (this *service) settleSessions(db postgres.Service, subject string, now time.Time) {
 	this.trimSessions(db, subject)
 	this.sweep(db, now)
-
-	return id, row, nil
 }
 
 // trimSessions keeps subject's newest sessions, up to the cap. It runs after
@@ -126,13 +154,21 @@ func (this *service) trimSessions(db postgres.Service, subject string) {
 	}
 }
 
-// sweep deletes the expired sessions, at most once an interval. It runs inside
-// a sign-in and never on a timer: a host may stop an idle process.
+// sweep deletes the expired sessions, and with phone sign-in on the expired
+// handoffs, at most once an interval. It runs inside a sign-in and never on a
+// timer: a host may stop an idle process.
 func (this *service) sweep(db postgres.Service, now time.Time) {
 	if !this.sweepDue(now) {
 		return
 	}
 	if err := db.Delete(&Session{}, "expires_at <= ?", now); err != nil {
+		this.logger.Error("auth: sweep failed", "error", err.Error())
+	}
+	// an app without phone sign-in need not have the table
+	if !this.appSignIn {
+		return
+	}
+	if err := db.Delete(&Handoff{}, "expires_at <= ?", now); err != nil {
 		this.logger.Error("auth: sweep failed", "error", err.Error())
 	}
 }

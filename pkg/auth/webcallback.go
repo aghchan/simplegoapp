@@ -17,7 +17,8 @@ import (
 
 const (
 	minCallbackBudget = 8 * time.Second
-	stateLength       = 43 // base64url of 32 bytes, unpadded
+	exchangeBudget    = 5 * time.Second // of a callback, the phone's too
+	stateLength       = 43              // base64url of 32 bytes, unpadded
 	maxCode           = 512
 	maxLoggedError    = 64
 	maxExchangeAnswer = 65536
@@ -33,7 +34,7 @@ type callbackDeadlines struct {
 // that SignedIn and then Failed each end before TimeoutMW answers 504.
 func webDeadlines(budget time.Duration) callbackDeadlines {
 	return callbackDeadlines{
-		exchange: 5 * time.Second,
+		exchange: exchangeBudget,
 		signedIn: budget - 2*time.Second,
 		failed:   budget - time.Second,
 	}
@@ -82,11 +83,11 @@ func (this *callback) run(r *http.Request) callbackRun {
 	}
 }
 
-// seeOther answers 303 to path, a path on this site.
-func seeOther(w http.ResponseWriter, path string) {
+// seeOther answers 303 to location: a path on this site, or the phone's address.
+func seeOther(w http.ResponseWriter, location string) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	// Set directly: http.Redirect would clean the path and add a body.
-	w.Header().Set("Location", path)
+	w.Header().Set("Location", location)
 	w.WriteHeader(http.StatusSeeOther)
 }
 
@@ -148,7 +149,7 @@ func (this callbackRun) end(w http.ResponseWriter, r *http.Request) string {
 	}
 
 	ctx, cancel := context.WithDeadline(this.base, this.start.Add(this.deadlines.exchange))
-	who, failure := this.exchange(ctx, codes[0], base64.RawURLEncoding.EncodeToString(f.verifier[:]))
+	who, failure := this.exchange(ctx, kindWeb, codes[0], base64.RawURLEncoding.EncodeToString(f.verifier[:]))
 	cancel()
 	if failure != "" {
 		return this.fail(f.web, failure, f.data)
@@ -260,7 +261,8 @@ type exchangeAnswer struct {
 	} `json:"user"`
 }
 
-// account is who WorkOS says signed in; email is "" unless web sessions are on.
+// account is who WorkOS says signed in; email is "" unless sessions of either
+// kind are on.
 type account struct{ subject, email string }
 
 // exchange trades code for the WorkOS account, which must be one the app
@@ -268,10 +270,12 @@ type account struct{ subject, email string }
 // call is logged with the status and a fixed word for the error, never the
 // error's text or the answer; named logs an account that is not on the list.
 //
+// kind, web or app, is the flow's word in the log.
+//
 // It first takes a slot in the exchange limit, and gives it back when
 // PostBytes returns, on every path, so a SignedIn or Failed that ignores its
 // context holds none.
-func (this *service) exchange(ctx context.Context, code, verifier string) (who account, reason FailReason) {
+func (this *service) exchange(ctx context.Context, kind, code, verifier string) (who account, reason FailReason) {
 	// An address not read from the named header may be a proxy's, which every
 	// caller has, and one share would then be the whole app's.
 	caller, named := pkghttp.CallerKey(ctx)
@@ -280,7 +284,7 @@ func (this *service) exchange(ctx context.Context, code, verifier string) (who a
 	}
 	release, ok := this.exchanges.start(this.now(), caller)
 	if !ok {
-		this.logger.Warn("auth: web sign-in exchange limit reached", "request_id", ctx.Value(pkghttp.RequestIDKey))
+		this.logger.Warn("auth: "+kind+" sign-in exchange limit reached", "request_id", ctx.Value(pkghttp.RequestIDKey))
 		return account{}, FailUnavailable
 	}
 	defer release()
@@ -310,7 +314,7 @@ func (this *service) exchange(ctx context.Context, code, verifier string) (who a
 				return account{}, FailNotAllowed
 			}
 			who.subject = decoded.User.ID
-			if this.webSessions {
+			if this.webSessions || this.appSignIn {
 				who.email = this.usableEmail(ctx, decoded.User.Email)
 			}
 			return who, ""
@@ -329,7 +333,7 @@ func (this *service) exchange(ctx context.Context, code, verifier string) (who a
 	if err != nil {
 		kv = append(kv, "error_class", errorClass(err))
 	}
-	this.logger.Warn("auth: web sign-in exchange failed", kv...)
+	this.logger.Warn("auth: "+kind+" sign-in exchange failed", kv...)
 	return account{}, reason
 }
 

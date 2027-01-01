@@ -26,7 +26,7 @@ can wire everything automatically.
 │   └── tool/<name>/           # Connector tool sets (app.MCP), one package per set
 ├── domain/<name>/             # Business-logic services (application-specific)
 └── pkg/<name>/                # Infrastructure & integration services (reusable)
-    ├── auth/                  # Sign-in: bearer tokens and web sessions
+    ├── auth/                  # Sign-in: bearer tokens, web and phone sessions
     ├── mcp/                   # Connector: serves tool sets as an MCP endpoint
     ├── logger/                # zap-backed structured logger
     ├── http/                  # Controller base type, outbound HTTP helpers, websockets
@@ -290,8 +290,9 @@ caller may cost it. The layers and their order are in
 | `limit_subject_burst` | `LIMIT_SUBJECT_BURST` | 40 | 1 to 1000000 | Requests one signed-in person may send at once before their rate applies |
 | `limit_shutdown_seconds` | `LIMIT_SHUTDOWN_SECONDS` | 20 | 1 to 300 | How long requests in flight may take to finish after `SIGTERM` |
 
-Pages keep caps of their own on a form (64 KiB) and an answer (1 MiB), and the
-connector has its own caps and places (§5, "Connector tools").
+Pages keep caps of their own on a form (64 KiB) and an answer (1 MiB), a phone's
+`POST /auth/app/token` takes a body of at most 1 KiB, and the connector has its
+own caps and places (§5, "Connector tools").
 
 **Changing one.** An app declares only the keys it changes. A key the host sets
 has an `env:` tag, by the name in the table, and is then a string:
@@ -424,12 +425,13 @@ Register `auth.NewService` in the service slice in main.go. Two rules then
 hold:
 
 - Public are `/health`, the protected-resource metadata paths, the pages
-  (`app.Page`), the web sign-in callback `/auth/web/callback` and, with
-  `app.WebApp`, `GET /auth/web/start` and `GET`/`HEAD` on a path no route
-  serves outside `app.ReservedPaths`.
-- Every other route needs a caller: it accepts a connector's bearer token and,
-  with `app.WebApp`, a session cookie. The connector's own path accepts the
-  token only.
+  (`app.Page`), the web sign-in callback `/auth/web/callback`; with
+  `app.WebApp`, `GET /auth/web/start` and `GET`/`HEAD` on a path no route serves
+  outside `app.ReservedPaths`; and, with `app.AppSignIn`, `GET /auth/app/start`,
+  `GET /auth/app/callback` and `POST /auth/app/token`.
+- Every other route needs a caller: it accepts a connector's bearer token; with
+  `app.WebApp`, a session cookie; or, with `app.AppSignIn`, an app session
+  token. The connector's own path accepts the connector's token only.
 
 Without it, the app logs `auth: not registered, every route is public` and
 nothing changes.
@@ -465,6 +467,11 @@ so at Warn. The list itself is set on the host, never committed: an app that
 must never be open commits `nobody@example.invalid` in `config.yml`, which
 holds until the host's `AUTH_ALLOWED_EMAILS` is set. See "Only named people"
 and "Changing the list" in [pkg/auth/CLAUDE.md](../pkg/auth/CLAUDE.md).
+
+A sixth key, `auth_app_redirect_uri`, is optional and not a secret: the address
+of the phone app that `app.AppSignIn` sends a finished sign-in to. Read "Phone
+sign-in" in [pkg/auth/CLAUDE.md](../pkg/auth/CLAUDE.md) before setting an
+`exp://` address on a deploy that people use.
 
 Handlers read the caller with `auth.FromContext(r.Context())`, which returns
 the verified `auth.Identity{Subject}`; `ok == false` means no verified caller,
@@ -708,7 +715,8 @@ integrating a third-party HTTP API:
 
 - Models are plain structs with `gorm:` tags, declared in `main.go` and passed
   to `NewApp` (the exception: a library's gorm model types live in its
-  package; `main.go` registers them, as `&auth.Session{}` for `app.WebApp`):
+  package; `main.go` registers them, as `&auth.Session{}` for `app.WebApp` and
+  `app.AppSignIn`, with `&auth.Handoff{}` beside it for the latter):
 
   ```go
   type SampleModel struct {

@@ -80,13 +80,13 @@ func TestW4CookieOpen(t *testing.T) {
 		flip[20] = 'A'
 	}
 
-	otherName, err := s.sealBytes(f.encode(), "__Host-other")
+	otherName, err := s.sealBytes(s.webKey, f.encode(), "__Host-other")
 	if err != nil {
 		t.Fatal(err)
 	}
 	v2 := f.encode()
 	v2[0] = 2
-	oldVersion, err := s.sealBytes(v2, flowCookieName)
+	oldVersion, err := s.sealBytes(s.webKey, v2, flowCookieName)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,6 +97,7 @@ func TestW4CookieOpen(t *testing.T) {
 		{"4,097 bytes", strings.Repeat("A", maxFlowCookie+1), "too large"},
 		{"4,096 bytes", strings.Repeat("A", maxFlowCookie), "tampered"},
 		{"one byte changed", string(flip), "tampered"},
+		{"the last character's spare bits set", good[:len(good)-1] + string(good[len(good)-1]+1), "tampered"},
 		{"other associated data", otherName, "tampered"},
 		{"not base64url", good[:40] + "=" + good[41:], "tampered"},
 		{"too short", good[:10], "tampered"},
@@ -112,7 +113,7 @@ func TestW4CookieOpen(t *testing.T) {
 
 	t.Run("short body", func(t *testing.T) {
 		body := f.encode()
-		short, err := s.sealBytes(body[:len(body)-1], flowCookieName)
+		short, err := s.sealBytes(s.webKey, body[:len(body)-1], flowCookieName)
 		if err != nil {
 			t.Fatal(err)
 		}

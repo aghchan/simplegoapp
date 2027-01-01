@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -73,14 +74,20 @@ func sessionRows(t *testing.T, db postgres.Service, subject string) []Session {
 // identifies it joins the log's leak check.
 func start(t *testing.T, s *service, subject string) ([]byte, Session) {
 	t.Helper()
+	return startKind(t, s, subject, kindWeb)
+}
+
+// startKind is start for a session of kind.
+func startKind(t *testing.T, s *service, subject, kind string) ([]byte, Session) {
+	t.Helper()
 	email := subject + "@example.test"
-	id, row, err := s.startSession(s.db, subject, email, kindWeb)
+	id, row, err := s.startSession(s.db, subject, email, kind)
 	if err != nil {
 		t.Fatal(err)
 	}
 	leak := &s.logger.(*recordingLogger).leak
 	leak.session(id, row)
-	leak.secret(s.checkedValue(kindWeb, id), "Set-Cookie")
+	leak.secret(s.checkedValue(kind, id), "Set-Cookie")
 	leak.secret(subject)
 	leak.secret(email)
 	return id, row
@@ -127,83 +134,131 @@ func wantFreeSlots(t *testing.T, s *service) {
 	}
 }
 
-// sessionBed is a service with web sessions on, its sign-in routes, and the
-// rest behind SessionMiddleware. When its test ends it fails the test if a
-// secret leaked (G1) or a slot is held.
+// sessionBed is a service with sessions on, its sign-in routes, and the rest
+// behind SessionMiddleware. When its test ends it fails the test if a secret
+// leaked (G1) or a slot is held.
 type sessionBed struct {
 	svc    *service
 	log    *recordingLogger
 	clock  *testClock
 	db     *postgrestest.Hooked
 	iss    *authtest.Issuer
-	result *resultRecorder // the callback's result
+	result *resultRecorder // the web callback's result
 	h      http.Handler    // the sign-in routes, and SessionMiddleware around the others; every other path, /guarded among them, answers 200 and the caller's subject, or "none"
 	leak   leakCheck
+
+	opts   bedOptions
+	config map[string]interface{} // what newBed made svc with; remake changes a copy
 
 	workos      *authtest.WorkOS // the WorkOS in use, unless scripted is set
 	workosSrv   *httptest.Server
 	workosCalls atomic.Int32 // the code exchanges workos received
-	scripted    *fakeWorkOS  // nil but for newScriptedBed and newScriptedNamedBed
+	scripted    *fakeWorkOS  // nil but for bedOptions.scripted
+}
+
+// bedOptions choose what a bed's service has on; the zero value is web sessions
+// alone, against authtest's fake WorkOS.
+type bedOptions struct {
+	allowed  string // auth_allowed_emails; "" is no list
+	noWeb    bool   // no EnableWebSessions, no web callback
+	phone    bool   // EnableAppSignIn, testReturn in the config, &Handoff{} migrated
+	scripted bool   // fakeWorkOS in place of authtest's
+	user     string // the scripted exchange's user, JSON; "" is the fake's default
 }
 
 // newSessionBed is a bed against authtest's fake WorkOS.
 func newSessionBed(t *testing.T) *sessionBed {
 	t.Helper()
-	return newNamedBed(t, "")
+	return newBed(t, bedOptions{})
 }
 
 // newNamedBed is newSessionBed with allowed as its auth_allowed_emails; "" is
 // no list.
 func newNamedBed(t *testing.T, allowed string) *sessionBed {
 	t.Helper()
-	bed := &sessionBed{workos: authtest.NewWorkOS("client_TEST")}
-	bed.workosSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost {
-			bed.workosCalls.Add(1)
-		}
-		bed.workos.ServeHTTP(w, r)
-	}))
-	t.Cleanup(bed.workosSrv.Close)
-	bed.serveOver(t, bed.workosSrv.URL, allowed)
-	return bed
+	return newBed(t, bedOptions{allowed: allowed})
 }
 
 // newScriptedBed is a bed whose code exchange a test scripts.
 func newScriptedBed(t *testing.T) *sessionBed {
 	t.Helper()
-	bed := &sessionBed{scripted: newFakeWorkOS(t)}
-	bed.serveOver(t, bed.scripted.url(), "")
-	return bed
+	return newBed(t, bedOptions{scripted: true})
 }
 
 // newScriptedNamedBed is newScriptedBed with allowed as its
 // auth_allowed_emails, and user, JSON, as the user every exchange answers.
 func newScriptedNamedBed(t *testing.T, allowed, user string) *sessionBed {
 	t.Helper()
-	bed := &sessionBed{scripted: newFakeWorkOS(t)}
-	bed.scripted.configure(func(f *fakeWorkOS) { f.body = []byte(`{"user":` + user + `}`) })
-	bed.serveOver(t, bed.scripted.url(), allowed)
+	return newBed(t, bedOptions{allowed: allowed, scripted: true, user: user})
+}
+
+// newBed builds the bed opts describe.
+func newBed(t *testing.T, opts bedOptions) *sessionBed {
+	t.Helper()
+	bed := &sessionBed{iss: authtest.NewIssuer(t), opts: opts}
+	bed.svc, bed.log, bed.clock, bed.db = newSessionServiceFor(t, bed.iss, bed.startWorkOS(t, opts), func(config map[string]interface{}) {
+		withList(opts.allowed)(config)
+		if opts.phone {
+			config["auth_app_redirect_uri"] = testReturn
+		}
+		bed.config = config
+	})
+	if opts.phone {
+		bed.db.RunMigrations([]interface{}{&Handoff{}})
+	}
+	t.Cleanup(func() {
+		for _, leak := range bed.leak.found(bed.log.Entries()) {
+			t.Error(leak)
+		}
+	})
+	bed.mount(t, opts.allowed)
 	return bed
 }
 
-// serveOver builds the bed's service and routes with WorkOS at base and allowed
-// as its list, whose addresses join the leak check.
-func (this *sessionBed) serveOver(t *testing.T, base, allowed string) {
+// remake replaces svc and its routes, as a restart with newBed's config and
+// change does: the database, clock, log and WorkOS stay.
+func (this *sessionBed) remake(t *testing.T, change ...func(config map[string]interface{})) {
 	t.Helper()
-	this.iss = authtest.NewIssuer(t)
-	this.svc, this.log, this.clock, this.db = newSessionServiceFor(t, this.iss, base, withList(allowed))
+	config := maps.Clone(this.config)
+	for _, apply := range change {
+		apply(config)
+	}
+	this.svc = NewService(config, this.log, this.db).(*service)
+	this.svc.now = this.clock.Now
+	allowed, _ := config["auth_allowed_emails"].(string)
+	this.mount(t, allowed)
+}
+
+// mount puts the routes of svc, whose auth_allowed_emails is allowed, on h. The
+// list's addresses join the leak check.
+func (this *sessionBed) mount(t *testing.T, allowed string) {
+	t.Helper()
 	for _, entry := range strings.Split(allowed, ",") {
 		entry = strings.Trim(entry, " ")
-		this.secret(entry, "/auth/session")
-		this.secret(strings.ToLower(entry), "/auth/session")
+		this.person(entry)
+		this.person(strings.ToLower(entry))
 	}
-	this.result = newResultRecorder()
 
-	routes := this.svc.EnableWebSessions()
-	mux := http.NewServeMux()
-	mux.Handle("/auth/session", routes.Session)
-	mux.Handle("/auth/signout", routes.SignOut)
-	mux.Handle("/auth/signout-all", routes.SignOutAll)
+	// the router mounts the sign-in routes without the auth layer
+	open, mux := http.NewServeMux(), http.NewServeMux()
+	var session, signOut, signOutAll http.Handler
+	if this.opts.phone {
+		routes := this.svc.EnableAppSignIn()
+		session, signOut, signOutAll = routes.Session, routes.SignOut, routes.SignOutAll
+		open.Handle("/auth/app/start", routes.Start)
+		open.Handle("/auth/app/callback", routes.Callback)
+		open.Handle("/auth/app/token", routes.Token)
+	}
+	if !this.opts.noWeb {
+		this.result = newResultRecorder()
+		routes := this.svc.EnableWebSessions()
+		session, signOut, signOutAll = routes.Session, routes.SignOut, routes.SignOutAll
+		open.Handle("/auth/web/start", routes.Start)
+		open.Handle("/auth/web/callback", this.svc.WebCallback(this.result, 10*time.Second))
+	}
+	mux.Handle("/auth/session", session)
+	mux.Handle("/auth/signout", signOut)
+	mux.Handle("/auth/signout-all", signOutAll)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		subject := "none"
 		if id, ok := FromContext(r.Context()); ok {
@@ -211,19 +266,32 @@ func (this *sessionBed) serveOver(t *testing.T, base, allowed string) {
 		}
 		_, _ = w.Write([]byte(subject))
 	})
-	// the router mounts these two without the auth layer
-	open := http.NewServeMux()
-	open.Handle("/auth/web/start", routes.Start)
-	open.Handle("/auth/web/callback", this.svc.WebCallback(this.result, 10*time.Second))
 	open.Handle("/", this.svc.SessionMiddleware()(mux))
 	this.h = open
 
-	t.Cleanup(func() {
-		for _, leak := range this.leak.found(this.log.Entries()) {
-			t.Error(leak)
+	svc := this.svc
+	t.Cleanup(func() { wantFreeSlots(t, svc) })
+}
+
+// startWorkOS starts the WorkOS opts choose and returns its address.
+func (this *sessionBed) startWorkOS(t *testing.T, opts bedOptions) string {
+	t.Helper()
+	if opts.scripted {
+		this.scripted = newFakeWorkOS(t)
+		if opts.user != "" {
+			this.scripted.configure(func(f *fakeWorkOS) { f.body = []byte(`{"user":` + opts.user + `}`) })
 		}
-		wantFreeSlots(t, this.svc)
-	})
+		return this.scripted.url()
+	}
+	this.workos = authtest.NewWorkOS("client_TEST")
+	this.workosSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			this.workosCalls.Add(1)
+		}
+		this.workos.ServeHTTP(w, r)
+	}))
+	t.Cleanup(this.workosSrv.Close)
+	return this.workosSrv.URL
 }
 
 // exchanged is how many code exchanges the WorkOS in use received.
@@ -381,8 +449,8 @@ func (this *sessionBed) signInThrough(t *testing.T, returnPath string) *httptest
 // an answer to themself.
 func (this *sessionBed) setUser(id, email string) {
 	this.workos.SetUser(id, email)
-	this.secret(id, "/auth/session", "/guarded")
-	this.secret(email, "/auth/session", "/guarded")
+	this.person(id)
+	this.person(email)
 }
 
 // sessionValue is the session cookie rec sets, or "".
@@ -415,8 +483,8 @@ func (this *sessionBed) signIn(t *testing.T, subject, email string) string {
 	value := this.svc.checkedValue(kindWeb, id)
 	this.leak.session(id, row)
 	this.secret(value, "Set-Cookie")
-	this.secret(subject, "/auth/session", "/guarded")
-	this.secret(email, "/auth/session", "/guarded")
+	this.person(subject)
+	this.person(email)
 	return value
 }
 
@@ -424,7 +492,7 @@ func (this *sessionBed) signIn(t *testing.T, subject, email string) string {
 func (this *sessionBed) connectorToken(subject string) string {
 	token := this.iss.Token("RS256", this.iss.Claims(subject, testResource, this.clock.Now()))
 	this.secret(token, "")
-	this.secret(subject, "/auth/session", "/guarded")
+	this.person(subject)
 	return token
 }
 
@@ -462,6 +530,12 @@ func (this *sessionBed) secret(value string, carriers ...string) {
 	this.leak.secret(value, carriers...)
 }
 
+// person is secret for a subject or an email, which only an answer to the person
+// themself may hold.
+func (this *sessionBed) person(value string) {
+	this.secret(value, "/auth/session", "/guarded", "/auth/app/token")
+}
+
 // sameOrigin makes r the app's own request with cookie as its session cookie.
 func sameOrigin(r *http.Request, cookie string) *http.Request {
 	r.Header.Set("Sec-Fetch-Site", "same-origin")
@@ -494,9 +568,14 @@ func (this *leakCheck) secret(value string, carriers ...string) {
 	this.secrets[value] = append(this.secrets[value], carriers...)
 }
 
-// session names id, which only its cookie may carry, and row's hash.
+// session names id, which only its cookie, or for a phone the token's answer,
+// may carry, and row's hash.
 func (this *leakCheck) session(id []byte, row Session) {
-	this.secret(base64.RawURLEncoding.EncodeToString(id), "Set-Cookie")
+	carrier := "Set-Cookie"
+	if row.Kind == kindApp {
+		carrier = "/auth/app/token"
+	}
+	this.secret(base64.RawURLEncoding.EncodeToString(id), carrier)
 	this.secret(string(id))
 	this.secret(hex.EncodeToString(row.IDHash))
 }

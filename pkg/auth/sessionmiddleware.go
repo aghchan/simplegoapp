@@ -48,6 +48,10 @@ func (this *service) SessionMiddleware() pkghttp.Middleware {
 			// Any Authorization header, an empty one included, means the
 			// caller is not the browser's session.
 			if len(r.Header.Values("Authorization")) > 0 {
+				if value, ok := appToken(r); ok && this.appSignIn {
+					this.serveSessionCaller(w, r, next, value, kindApp)
+					return
+				}
 				this.serveBearer(w, r, next)
 				return
 			}
@@ -71,11 +75,18 @@ func (this *service) serveCookie(w http.ResponseWriter, r *http.Request, next ht
 		apierror.Write(w, r, apierror.Forbidden("cross-site request refused"))
 		return
 	}
+	this.serveSessionCaller(w, r, next, value, kindWeb)
+}
 
-	row, err := this.lookupSession(value, kindWeb, r.Context().Value(pkghttp.RequestIDKey))
+// serveSessionCaller answers a request whose caller is the session of kind that
+// value holds. Only a cookie's refusal clears the cookie.
+func (this *service) serveSessionCaller(w http.ResponseWriter, r *http.Request, next http.Handler, value, kind string) {
+	row, err := this.lookupSession(value, kind, r.Context().Value(pkghttp.RequestIDKey))
 	switch {
 	case errors.Is(err, errSessionRefused):
-		clearSessionCookie(w)
+		if kind == kindWeb {
+			clearSessionCookie(w)
+		}
 		this.invalidToken(w, r)
 	case errors.Is(err, errSessionBusy):
 		apierror.Write(w, r, apierror.Unavailable("sign-in check busy"))
@@ -137,8 +148,9 @@ func (this *service) lookupSession(value, kind string, requestID any) (Session, 
 // on whatever happens: no row changed means another request touched it first or
 // the session just ended.
 func (this *service) touch(row Session, now time.Time, requestID any) {
-	expiresAt := now.Add(webIdle)
-	if end := row.CreatedAt.Add(webAbsolute); end.Before(expiresAt) {
+	idle, absolute := lifetimes(row.Kind)
+	expiresAt := now.Add(idle)
+	if end := row.CreatedAt.Add(absolute); end.Before(expiresAt) {
 		expiresAt = end
 	}
 	_, err := this.db.Update(

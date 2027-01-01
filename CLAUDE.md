@@ -46,16 +46,18 @@ receivers and comment policy included.
 - main.go is the only composition root: routes, service constructors, config
   struct, DB models all declared there. The exception: a library's gorm model
   types live in its package; `main.go` registers them.
-- Sign-in is `auth.NewService` in the service slice. Public are then
-  `/health`, the metadata paths, the pages (`app.Page`), `/auth/web/callback`
-  and, with `app.WebApp`, `GET /auth/web/start` and `GET`/`HEAD` on a path no
-  route serves outside `app.ReservedPaths`. Every other route needs a caller:
-  it accepts a connector's bearer token and, with `app.WebApp`, a session
-  cookie (never on the connector's own path). Handlers read the
-  caller with `auth.FromContext` (`ok == false` means no verified caller:
-  refuse). **Ownership rule:** sign-up is open, so a
-  valid token only says who the caller is, and every record a handler reads or
-  writes is checked against `Identity.Subject`. See pkg/auth/CLAUDE.md.
+- Sign-in is `auth.NewService` in the service slice. Public are then `/health`,
+  the metadata paths, the pages (`app.Page`), `/auth/web/callback`; with
+  `app.WebApp`, `GET /auth/web/start` and `GET`/`HEAD` on a path no route serves
+  outside `app.ReservedPaths`; and, with `app.AppSignIn`, `GET /auth/app/start`,
+  `GET /auth/app/callback` and `POST /auth/app/token`. Every other route needs a
+  caller: it accepts a connector's bearer token; with `app.WebApp`, a session
+  cookie; or, with `app.AppSignIn`, an app session token. The connector's own
+  path accepts the connector's token only. Handlers read the caller with
+  `auth.FromContext` (`ok == false` means no verified caller: refuse).
+  **Ownership rule:** sign-up is open, so a valid token only says who the caller
+  is, and every record a handler reads or writes is checked against
+  `Identity.Subject`. See pkg/auth/CLAUDE.md.
 - Pages (server-rendered HTML, `app.Page`) and web sign-in
   (`app.WebSignIn`): see app/page/CLAUDE.md.
 - Every directory embodying a distinct pattern carries a CLAUDE.md with the
