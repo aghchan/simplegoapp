@@ -135,7 +135,9 @@ The SDK never sees a body refused at steps 1-3, and no tool call is logged
 for it. The refusals that leave the body unread or read in part (no identity,
 no place, the body read) set `Connection: close` (`refuse`); without it
 net/http tries to discard up to 256 KiB of the unread body before it sends the
-answer, so a slow sender would hold back its own `503`.
+answer, so a slow sender would hold back its own `503`. In an app,
+`pkghttp.BodyGrace` is outside this package's handler, and there the answer
+waits up to 250 ms for the rest of the body with the header or without it.
 
 The SDK then answers in plain text, not problem+json: `400` for a body that
 is not JSON-RPC, an `Accept` without both `application/json` and

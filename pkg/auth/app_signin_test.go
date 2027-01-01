@@ -274,7 +274,7 @@ func TestN4Failures(t *testing.T) {
 		{name: "WorkOS stalls in its answer", scripted: true, set: scripted(func(f *fakeWorkOS) { f.mode = "stall" }), reason: "unavailable", logged: exchangeFailed, exchanges: 1},
 		{name: "every exchange slot held", set: func(t *testing.T, bed *sessionBed, flow phoneFlow) string {
 			for i := 0; i < maxExchangesInFlight; i++ {
-				release, ok := bed.svc.exchanges.start(bed.clock.Now())
+				release, ok := bed.svc.exchanges.start(bed.clock.Now(), "")
 				if !ok {
 					t.Fatalf("%d exchange slots free, want %d", i, maxExchangesInFlight)
 				}

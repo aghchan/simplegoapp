@@ -1,0 +1,5 @@
+{
+  "name": "simplegoapp",
+  "private": true,
+  "packageManager": "pnpm@12.30.1"
+}

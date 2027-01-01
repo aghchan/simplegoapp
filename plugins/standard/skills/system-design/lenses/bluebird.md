@@ -12,3 +12,15 @@ Owns: no heading; every screen, wherever the design describes one.
 - Hover, focus, active and disabled states not drawn in the established style → `unspecified`.
 - If the repo themes light and dark: a new color with one value only → `flaw`.
 - Labels, terms and capitalisation that differ from the existing screens → `flaw`.
+
+## UI standard
+- Apply to each screen of an Expo client that depends on `@simplegoapp/kit`, or that the design proposes to build on it; `kit/` itself is one.
+- Never apply to `basetobase/`, a server-rendered page (`app.Page`) or an email.
+- The standard is `kit/UI_STANDARD.md` in simplegoapp; in an app, `UI_STANDARD.md` inside the installed `@simplegoapp/kit`, with the app's `UI_ADDENDUM.md` and the addendum rows the design proposes. It is the established look.
+- Kit not installed: read `kit/UI_STANDARD.md` from simplegoapp at the commit the design names. No commit named, or the file cannot be read → `unspecified`.
+- A screen built from anything but the kit's components, the addendum's, `FlatList`, `SectionList` and `Platform` and, in a layout file, the router's `Stack`, `Slot` and `Redirect` with the header off and, in the root one, its `ThemeProvider` with token colours, or with a one-off style → `flaw`. A component under `src/ui/` is not a screen here: it may use React Native primitives.
+- A colour, type size, spacing, radius or duration outside the tokens → `flaw`.
+- A new kit component, token, icon or state with no entry added to `kit/UI_STANDARD.md` → `flaw`.
+- An app component with no row in `UI_ADDENDUM.md`, or an interactive one with no states row → `flaw`.
+- An app component that does a kit component's job, or that any app could use → `defend`: name the kit component or the kit change.
+- A `Select`, `ChoiceDialog`, `Columns`, or a list or `Stack` filled from data, with no stated largest count (a list: its page size too) → `unspecified`; a count past the standard's ceiling → `flaw`, unless it is drawn as the standard's Layout says past one: a `FlatList` in a `Screen` with `scroll={false}` (for a `Select` or a `ChoiceDialog`, its picker screen), or one column at a time.

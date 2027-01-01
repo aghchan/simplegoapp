@@ -155,6 +155,8 @@ type bufferedWriter struct {
 	header http.Header
 	buf    bytes.Buffer
 	status int
+	limit  int  // the most bytes buf may hold; 0 is no limit
+	over   bool // a write was refused for the limit
 }
 
 func (this *bufferedWriter) Header() http.Header  { return this.header }
@@ -163,7 +165,23 @@ func (this *bufferedWriter) Write(b []byte) (int, error) {
 	if this.status == 0 {
 		this.status = 200
 	}
+	if this.limit > 0 && this.buf.Len()+len(b) > this.limit {
+		this.over = true
+		return 0, errAnswerTooLarge
+	}
 	return this.buf.Write(b)
+}
+
+// replaceOver turns an answer that lost a write to the limit into the 500
+// problem. The new buffer has no limit, since one can be below the problem's
+// own size.
+func (this *bufferedWriter) replaceOver(r *http.Request, log logger.Logger) {
+	if !this.over {
+		return
+	}
+	log.Error("response too large", "request_id", r.Context().Value(RequestIDKey), "limit", this.limit)
+	*this = bufferedWriter{header: http.Header{}}
+	apierror.Write(this, r, apierror.Internal("internal server error"))
 }
 
 func (this *bufferedWriter) flush(w http.ResponseWriter) {
@@ -227,6 +245,9 @@ func Buffered(d time.Duration, log logger.Logger) Middleware {
 			var mu sync.Mutex
 			cut, finished := false, false
 			done := make(chan bufferedResult, 1)
+			// the handler can outlive the cut, and it still costs its place
+			held := placeFrom(ctx)
+			held.hold()
 			go func() {
 				rr := r.WithContext(ctx)
 				defer func() {
@@ -246,6 +267,10 @@ func Buffered(d time.Duration, log logger.Logger) Middleware {
 					finished = before
 					mu.Unlock()
 
+					// Before the report on done: a client that has its answer
+					// may send its next request at once, and with one place it
+					// would meet a 429.
+					held.drop()
 					switch {
 					case !before:
 						if p != nil && p != http.ErrAbortHandler && log != nil {

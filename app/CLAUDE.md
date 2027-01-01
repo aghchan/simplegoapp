@@ -9,6 +9,8 @@ Startup: main.go gets host and port from `app.ListenAddr` (reads `HOST` and
    `takeWebApp` the `app.WebApp` entry, `takeAppSignIn` the `app.AppSignIn`
    entry, and `takePages` the `app.Page` entries and the `app.WebSignIn` entry,
    raising the mistakes the slice alone shows.
+   The config is loaded and `pkghttp.NewLimits` reads its `limit_*` keys before
+   any constructor runs, so a bad limit stops startup first.
 2. resolver.go topo-sorts (Kahn) and calls each constructor once.
 3. `newRouter` injects singletons into controller fields by type and mounts
    the app's routes, then `/health`.
@@ -29,11 +31,13 @@ Startup: main.go gets host and port from `app.ListenAddr` (reads `HOST` and
    `auth.NewService` registered, the public-path dispatch that answers
    `/health` and the metadata paths itself), `connectorMatch`'s
    `isConnector`, `logged`, `isPublic`, `isWebApp`, `sessions` (set with an
-   `app.WebApp` or `app.AppSignIn` entry) and `budget`, then runs migrations.
+   `app.WebApp` or `app.AppSignIn` entry), `budget`, `limits` and the one
+   `address` and one `subject` limiter, which every `Handler()` shares, then runs
+   migrations.
 
 `Handler()` wraps `inner` in the middleware chain, plus the four page
 wrappers when `isPublic` is set and `webAppSkip` when `isWebApp` is, and
-`Run()` serves it.
+`Run()` serves it ("Run" below).
 
 The router's order is load-bearing: the app's routes, the connector, the pages,
 the web callback, `app.WebApp`'s sign-in start, the session routes, then
@@ -191,31 +195,65 @@ a route that wins the match before a page is never public.
   at `/files/{n:[0-9]+}`) or the probe fails one of its conditions. Each
   serves the paths it matches in place of the framework's route, the
   connector, the page or the callback, with sign-in still applied to it.
-- Middleware chain order in app.go Handler() is load-bearing (logging outside
-  recovery; CORS outside timeout) — do not reorder without reading the rationale
-  in docs/superpowers/specs/2026-07-14-api-standard-design.md §5. Its auth slot
-  holds the sign-in service's middleware, or `pkghttp.Auth()` when none is
-  registered. With `App.sessions` set (an `app.WebApp` or `app.AppSignIn` entry)
-  the slot is chosen per request (`sessionAuth`): a request on the connector's
-  path, whatever its method, gets `Middleware()`, so neither a session cookie
-  nor an app session token is a caller there, and every other request
-  `SessionMiddleware()`, which takes a connector's token, with `app.WebApp` the
-  session cookie and with `app.AppSignIn` an app session token. The budget is
-  the package variable `timeoutBudget` (10 s), which `NewApp` reads once, before
-  `mountPages`, into `App.budget`; `Handler()` gives that to `TimeoutMW` and
-  `mountPages` to `auth.WebCallback`, so the two cannot disagree. The callback
-  refuses a budget under 8 s and ends `SignedIn`'s context at `budget` − 2 s and
+- Middleware chain order in app.go Handler() is load-bearing — do not reorder
+  without reading the rationale in
+  docs/superpowers/specs/2026-07-14-api-standard-design.md §5 and "Fit with
+  existing features" in 2026-12-25-server-limits-design.md beside it. Outermost
+  first:
+
+  | Layer | Why there |
+  |---|---|
+  | `logPathMW`, with a page or a sign-in entry | every layer reads the logged path from its own request |
+  | `BodyGrace` | outside every layer that wraps the writer: inside `statusWriter`, which does not unwrap, it does nothing |
+  | `RequestID`, `RequestLogger`, `Recover` | logging outside recovery |
+  | `CORS` | outside timeout; it answers a preflight before any limit |
+  | `CallerAddress`, the address limiter | ahead of sign-in, outside the timeout slot |
+  | `webAppSkip`, with `app.WebApp` | a file meets neither the cut nor a size limit |
+  | the timeout slot: `TimeoutMW`, then `LimitSizes` | sizes ahead of sign-in, since a declared length costs nothing to refuse, and inside the slot's wrappers |
+  | the auth slot | |
+  | the subject limiter | it needs the verified caller |
+  | `App.inner` | |
+
+  Its auth slot holds the sign-in service's middleware, or `pkghttp.Auth()`
+  when none is registered. With `App.sessions` set (an `app.WebApp` or
+  `app.AppSignIn` entry) the slot is chosen per request (`sessionAuth`): a
+  request on the connector's path, whatever its method, gets `Middleware()`, so
+  neither a session cookie nor an app session token is a caller there, and every
+  other request `SessionMiddleware()`, which takes a connector's token, with
+  `app.WebApp` the session cookie and with `app.AppSignIn` an app session token.
+  The budget is the package variable
+  `timeoutBudget` (10 s), which `NewApp` reads once, before `mountPages`,
+  into `App.budget`; `Handler()` gives that to `TimeoutMW` and `mountPages`
+  to `auth.WebCallback`, so the two cannot disagree. The callback refuses a
+  budget under 8 s and ends `SignedIn`'s context at `budget` − 2 s and
   `Failed`'s at `budget` − 1 s, so both end before the `504`. A test that
-  replaces `timeoutBudget` after `NewApp` changes neither. Its `TimeoutMW` slot
-  holds `pkghttp.TimeoutMW(this.budget)`, or, with an `app.MCP` entry,
-  `skipConnector(this.isConnector, pkghttp.TimeoutMW(this.budget))`: a request
-  the router hands the connector (`connectorMatch`: the connector's route
-  matches it and `router.Match` picks that route first) goes straight on, since
-  `pkg/mcp` cuts and buffers it itself with `pkghttp.Buffered` inside its reader
-  place; every other request, an app route that shadows the connector path under
-  a condition included, keeps `TimeoutMW`. Under `TimeoutMW` a connector answer
-  would leave its place once buffered, so a client that does not read would hold
-  memory outside the places.
+  replaces `timeoutBudget` after `NewApp` changes neither. Its timeout
+  slot holds `pkghttp.TimeoutMW(this.budget)` with `pkghttp.LimitSizes`
+  directly inside it, whose buffer it bounds. With an `app.MCP` entry
+  `skipConnector(this.isConnector, …)` wraps the two together: a
+  request the router hands the connector (`connectorMatch`: the connector's
+  route matches it and `router.Match` picks that route first) goes straight
+  on, since `pkg/mcp` cuts and buffers it itself with `pkghttp.Buffered`
+  inside its reader place; every other request, an app route that shadows
+  the connector path under a condition included, keeps both. So the connector
+  keeps its own 256 KiB each way, and a page or a sign-in route, which
+  `publicTimeout` sends past the slot, its own caps. Under
+  `TimeoutMW` a connector answer would leave its place once buffered, so a
+  client that does not read would hold memory outside the places.
+  Between `CORS` and the timeout slot, in every app, are
+  `pkghttp.CallerAddress` and then the address limiter's `Middleware`: ahead
+  of sign-in, so a refused request costs no token check and no lookup, and
+  outside the timeout slot, so a request keeps its place while its answer is
+  written and after its `504` until its handler returns. The limiter's `light`
+  is `isWebApp`, nil without `app.WebApp`: a web app request spends from its
+  address's rate and takes no place. Places bound database connections and
+  buffered answers, and a file uses neither, while a browser fetches a page's
+  files together, which 8 places would refuse from the 9th on. The check
+  matches the request against every route, so the chain runs it once:
+  `storeWebApp`, directly outside the address limiter, stores the answer, and
+  `App.isWebApp` (`readWebApp`) returns the stored one to the limiter and to
+  `webAppSkip`. The not-found handler, which serves a web app file, matches
+  again.
 - With a page or a sign-in entry (`App.isPublic != nil`), `Handler()` adds four
   wrappers, and with none of them it adds none, so the chain is the one above:
   - `publicTimeout(this.isPublic, this.budget, timeout)` wraps the whole
@@ -253,13 +291,110 @@ a route that wins the match before a page is never public.
   - `uncleanNotFound` wraps `App.inner` and answers an unclean path with
     `notFound` (the rule above). It reads only `r.URL.Path`.
 - With `app.WebApp` (`App.isWebApp != nil`), `webAppSkip` wraps the timeout
-  slot outside `publicTimeout`: a web app request goes past `TimeoutMW` and
-  `Buffered`, which would copy each file, with `true` stored under
+  slot outside `publicTimeout`: a web app request goes past `TimeoutMW`,
+  `LimitSizes` and `Buffered`, which would copy each file, so one larger than
+  `limit_response_bytes` is served whole, with `true` stored under
   `publicKey`, so `publicSkip` sends it past the auth slot. It still passes
   `uncleanNotFound`: an unclean path no route serves, outside the reserved
   ones, is a web app request, so it gets the `404` with or without a caller.
   The not-found handler asks `isWebApp` too, since a miss that is not a web
   app request, a reserved path's among them, also ends there.
+
+## The limits (app.go)
+
+A request meets the refusals in this order:
+
+1. `429` for its address, or `503` with every place held, whatever its body or
+   token.
+2. `413` for a `Content-Length` over `limit_body_bytes`, signed in or not, with
+   no token check and no subject token spent.
+3. `401`.
+4. `429` for its subject.
+
+A chunked body declares no length, so its `413` comes only when the handler
+reads past the limit, after all four. An answer over `limit_response_bytes` is
+replaced with the `500`. An `Upgrade: websocket` header lifts the 10 s cut on an
+app's own route, and none of these.
+
+### The address limit
+
+One address holds at most `limit_address_in_flight` of the app's
+`limit_in_flight` places and spends `limit_address_rate`, with
+`limit_address_burst` at once. Over its own share it gets the `429`, and with
+every place held anyone gets the `503`, whatever the request's body or token.
+pkg/http/CLAUDE.md has the keys, the address rule and the rule for a place.
+
+- Not counted (`notCounted`): `GET /health` exactly, another method or a longer
+  path being counted; and a request the router hands the connector
+  (`isConnector`), whose callers share the addresses of Claude's servers and
+  which has its own places in `pkg/mcp`. `CORS` answers a preflight before the
+  limit. Everything else is counted: API routes, `app.WebApp`'s sign-in routes,
+  pages, the callback, websockets and paths no route serves. A web app request
+  is counted in the rate alone.
+- A websocket holds its place until its handler returns, so an app with sockets
+  sets `limit_in_flight` to the sockets it expects open plus its ordinary
+  requests. An app whose handler hands the socket on and returns counts it
+  itself.
+- Three Warn lines, none with an address or a header's value:
+  - `limits: no client address header, callers behind a proxy share one
+    allowance`, at startup with `ENV=PRODUCTION` and no
+    `limit_client_ip_header`.
+  - `limits: no memory limit, set GOMEMLIMIT`, at startup with
+    `ENV=PRODUCTION`, no `app.MCP` entry and no memory limit. With an entry the
+    connector's panic says it instead.
+  - `limits: client address header missing or not an address, callers share one
+    allowance`, with `header`, the header's name, once an `App`, on the first
+    counted request whose named header gave no address.
+
+### The subject limit
+
+One signed-in person holds at most `limit_subject_in_flight` places and spends
+`limit_subject_rate`, with `limit_subject_burst` at once, from whatever addresses
+they call. Over either they get the `429`.
+
+- It covers a verified caller on the app's own routes and nothing else. The
+  connector's requests pass it by (`skipConnector`); `pkg/mcp` has limits for
+  each person of its own. A page, the callback, a public path, an app without
+  `auth.NewService` and one with a `SetAuthMiddleware` hook have no verified
+  subject, so no subject limit.
+- A place is kept until the answer is written, though the limiter runs inside
+  `TimeoutMW`'s buffer: the address limiter's `Middleware` drops the last hold.
+  So an answer that its client does not read keeps both places.
+- The share is always below `limit_in_flight`, so with that key at 2 one person
+  has one place. A signed-in websocket keeps its place until its handler
+  returns, so an app with sockets raises `limit_subject_in_flight` as well.
+
+## Run (app.go)
+
+`Run()` catches `SIGTERM` and `SIGINT`, listens, and hands the listener to
+`serve`, which answers on it until a signal comes. A test that calls
+`Handler()` meets none of this section.
+
+- `newServer` sets what a connection may take: `limit_header_seconds` for its
+  headers, `limit_header_bytes` for their size (net/http allows 4,096 bytes
+  more, then answers a plain-text `431` itself, since no handler has run),
+  `limit_idle_seconds` between requests, and 15 s each to read a request and to
+  write its answer. A late or idle connection is closed with no answer and no
+  log line.
+- `newServer` also turns off net/http's own answer to `OPTIONS *`, which would run
+  outside `Handler()`: with no body grace, count or log line. `*` is then an
+  unclean path: a `404` in an app with a page, a `401` with sign-in and no
+  token, and mux's redirect in an app with neither.
+- `serve` wraps the listener in `pkghttp.LimitListener`, so at
+  `limit_connections` a new connection waits in the kernel.
+- The stop, in this order: stop catching signals, so that a second one ends the
+  process at once; log Info `stopping server`; `Shutdown`, which refuses new
+  connections, closes idle ones and waits for the requests in flight. `Run`
+  returns when they are answered, so `main` returns and the process exits 0.
+  Past `limit_shutdown_seconds` it logs Warn `requests cut at shutdown` and
+  returns: those callers see the connection drop.
+- A listener that cannot open, or that fails while serving, logs Fatal
+  `server stopped` with `error` and exits 1. Before, the error was dropped and
+  the process exited 0.
+- The stop covers requests and nothing else. A websocket, a handler still
+  running after its `504`, and a goroutine an app started end with the process,
+  with no notice. So background work keeps its state in the database and is
+  resumable; the host may end the process with no signal at all.
 
 ## Tests
 
@@ -282,3 +417,14 @@ its carrier and every session answer is `no-store`; name a new secret with
 replaces `timeoutBudget` sets it before `NewApp` and restores it in `t.Cleanup`.
 `TestD6MemoryLimit` sets the process's memory limit and restores it; no test
 here uses `t.Parallel`.
+Limit tests (limits_test.go) build with `newLimitsApp`, whose config declares
+every `limit_*` key, and hold requests with `holdRoutes`. A test that needs
+several addresses takes them from `apartAddresses`, and one that needs several
+signed-in people from `apartSubjects`: two fixed ones share one of the limiter's
+buckets in 1 run of 4,096. Both probe the app's limiters, so call them before
+anything is held. A body or an answer of a given size is `/v1/size`'s
+(`sizedSpec`). `BodyGrace` does nothing in a test recorder, so a test of it needs
+a real server.
+Tests of `Run` (run_test.go) serve an app with `startApp`, or with `startServe`
+when the test ends the serving itself. A test that must see the process end runs
+itself again with `child`, and takes its child branch when `LIMITS_CHILD` is set.

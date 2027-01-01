@@ -1,0 +1,23 @@
+{
+  "results": [
+    5,
+    "x",
+    null,
+    [],
+    {"latitude": 1, "longitude": 1},
+    {"name": "", "latitude": 1, "longitude": 1},
+    {"name": 7, "latitude": 1, "longitude": 1},
+    {"name": "a", "longitude": 1},
+    {"name": "a", "latitude": 1},
+    {"name": "a", "latitude": "38.7", "longitude": 1},
+    {"name": "a", "latitude": null, "longitude": 1},
+    {"name": "a", "latitude": 90.01, "longitude": 1},
+    {"name": "a", "latitude": -90.01, "longitude": 1},
+    {"name": "a", "latitude": 1, "longitude": 180.01},
+    {"name": "a", "latitude": 1, "longitude": -180.01},
+    {"name": "nw", "latitude": 90, "longitude": -180},
+    {"name": "se", "latitude": -90, "longitude": 180},
+    {"name": "odd", "latitude": 1, "longitude": 2, "admin1": 5, "country": null}
+  ],
+  "generationtime_ms": 0.5
+}

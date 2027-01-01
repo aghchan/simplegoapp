@@ -1,0 +1,7 @@
+packages:
+  - kit
+# a peer that nothing supplies fails the install, so no library drifts past the SDK's pins
+autoInstallPeers: false
+strictPeerDependencies: true
+allowBuilds:
+  '@parcel/watcher': false

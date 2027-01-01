@@ -195,7 +195,7 @@ func TestExchangeLimitUnit(t *testing.T) {
 	t.Run("59, 60 and 61 starts", func(t *testing.T) {
 		l := &exchangeLimit{}
 		for i := 1; i <= 61; i++ {
-			release, ok := l.start(t0)
+			release, ok := l.start(t0, "")
 			if want := i <= 60; ok != want {
 				t.Fatalf("start %d ok = %v, want %v", i, ok, want)
 			}
@@ -207,24 +207,24 @@ func TestExchangeLimitUnit(t *testing.T) {
 
 	t.Run("the window slides", func(t *testing.T) {
 		l := &exchangeLimit{}
-		release, _ := l.start(t0)
+		release, _ := l.start(t0, "")
 		release()
 		for i := 0; i < 59; i++ {
-			release, ok := l.start(t0.Add(30 * time.Second))
+			release, ok := l.start(t0.Add(30*time.Second), "")
 			if !ok {
 				t.Fatalf("start %d refused", i+2)
 			}
 			release()
 		}
-		if _, ok := l.start(t0.Add(60*time.Second - time.Nanosecond)); ok {
+		if _, ok := l.start(t0.Add(60*time.Second-time.Nanosecond), ""); ok {
 			t.Fatal("a 61st start with the first 1 ns short of 60 s old was allowed")
 		}
-		release, ok := l.start(t0.Add(60 * time.Second))
+		release, ok := l.start(t0.Add(60*time.Second), "")
 		if !ok {
 			t.Fatal("a start with the first exactly 60 s old was refused")
 		}
 		release()
-		if _, ok := l.start(t0.Add(60 * time.Second)); ok {
+		if _, ok := l.start(t0.Add(60*time.Second), ""); ok {
 			t.Fatal("a 62nd start was allowed with 60 in the window")
 		}
 	})
@@ -233,13 +233,13 @@ func TestExchangeLimitUnit(t *testing.T) {
 		l := &exchangeLimit{}
 		var releases []func()
 		for i := 0; i < 4; i++ {
-			release, ok := l.start(t0)
+			release, ok := l.start(t0, "")
 			if !ok {
 				t.Fatalf("start %d refused", i+1)
 			}
 			releases = append(releases, release)
 		}
-		if _, ok := l.start(t0); ok {
+		if _, ok := l.start(t0, ""); ok {
 			t.Fatal("a fifth start in flight was allowed")
 		}
 		if l.inFlight != 4 || len(l.starts) != 4 {
@@ -251,11 +251,11 @@ func TestExchangeLimitUnit(t *testing.T) {
 		if l.inFlight != 3 {
 			t.Fatalf("in flight = %d after one release called twice, want 3", l.inFlight)
 		}
-		release, ok := l.start(t0)
+		release, ok := l.start(t0, "")
 		if !ok {
 			t.Fatal("a start after a release was refused")
 		}
-		if _, ok := l.start(t0); ok {
+		if _, ok := l.start(t0, ""); ok {
 			t.Fatal("a fifth start in flight was allowed after a double release")
 		}
 		release()
@@ -264,19 +264,81 @@ func TestExchangeLimitUnit(t *testing.T) {
 	t.Run("refusals by the window record nothing", func(t *testing.T) {
 		l := &exchangeLimit{}
 		for i := 0; i < 60; i++ {
-			release, _ := l.start(t0)
+			release, _ := l.start(t0, "")
 			release()
 		}
 		for i := 0; i < 10; i++ {
-			if _, ok := l.start(t0.Add(30 * time.Second)); ok {
+			if _, ok := l.start(t0.Add(30*time.Second), ""); ok {
 				t.Fatal("a start past 60 was allowed")
 			}
 		}
 		if len(l.starts) != 60 || l.inFlight != 0 {
 			t.Fatalf("starts %d, in flight %d, want 60 and 0", len(l.starts), l.inFlight)
 		}
-		if _, ok := l.start(t0.Add(60 * time.Second)); !ok {
+		if _, ok := l.start(t0.Add(60*time.Second), ""); !ok {
 			t.Fatal("a start once the 60 aged out was refused: a refusal counted")
 		}
+	})
+}
+
+func TestLimitsE1Share(t *testing.T) {
+	t0 := time.Unix(1_700_000_000, 0)
+	// admit starts n exchanges for caller at now, each released at once.
+	admit := func(t *testing.T, l *exchangeLimit, now time.Time, caller string, n int) {
+		t.Helper()
+		for i := 1; i <= n; i++ {
+			release, ok := l.start(now, caller)
+			if !ok {
+				t.Fatalf("start %d of %d for %q was refused", i, n, caller)
+			}
+			release()
+		}
+	}
+	refuse := func(t *testing.T, l *exchangeLimit, now time.Time, caller, why string) {
+		t.Helper()
+		if _, ok := l.start(now, caller); ok {
+			t.Fatalf("a start for %q was allowed: %s", caller, why)
+		}
+	}
+
+	t.Run("a quarter each", func(t *testing.T) {
+		l := &exchangeLimit{}
+		admit(t, l, t0, "a", 15)
+		refuse(t, l, t0, "a", "its 16th")
+		for _, caller := range []string{"b", "c", "d"} {
+			admit(t, l, t0, caller, 15)
+		}
+		refuse(t, l, t0, "e", "the 61st of all callers")
+		admit(t, l, t0.Add(60*time.Second), "a", 1)
+	})
+
+	t.Run("the share slides", func(t *testing.T) {
+		l := &exchangeLimit{}
+		admit(t, l, t0, "a", 1)
+		admit(t, l, t0.Add(30*time.Second), "a", 14)
+		refuse(t, l, t0.Add(60*time.Second-time.Nanosecond), "a", "its first is 1 ns short of 60 s old")
+		admit(t, l, t0.Add(60*time.Second), "a", 1)
+		refuse(t, l, t0.Add(60*time.Second), "a", "it has 15 in the window again")
+	})
+
+	t.Run("no caller", func(t *testing.T) {
+		l := &exchangeLimit{}
+		admit(t, l, t0, "", 60)
+		refuse(t, l, t0, "", "the 61st")
+	})
+
+	t.Run("the 4 in flight are shared", func(t *testing.T) {
+		l := &exchangeLimit{}
+		var releases []func()
+		for i := 1; i <= 4; i++ {
+			release, ok := l.start(t0, "a")
+			if !ok {
+				t.Fatalf("start %d refused", i)
+			}
+			releases = append(releases, release)
+		}
+		refuse(t, l, t0, "b", "4 of a's are in flight")
+		releases[0]()
+		admit(t, l, t0, "b", 1)
 	})
 }

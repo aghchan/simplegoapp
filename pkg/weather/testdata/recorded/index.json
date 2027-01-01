@@ -1,0 +1,70 @@
+{
+  "date": "2027-01-01",
+  "requests": [
+    {
+      "path": "/v1/archive",
+      "query": "daily=temperature_2m_max%2Ctemperature_2m_min%2Cprecipitation_sum%2Cwind_speed_10m_max&end_date=2022-01-17&latitude=38.72509&longitude=-9.1498&start_date=2022-01-16&timezone=auto",
+      "file": "01-archive.json"
+    },
+    {
+      "path": "/v1/archive",
+      "query": "daily=temperature_2m_max%2Ctemperature_2m_min%2Cprecipitation_sum%2Cwind_speed_10m_max&end_date=2022-03-02&latitude=38.72509&longitude=-9.1498&start_date=2022-03-02&timezone=auto",
+      "file": "02-archive.json"
+    },
+    {
+      "path": "/v1/archive",
+      "query": "daily=temperature_2m_max%2Ctemperature_2m_min%2Cprecipitation_sum%2Cwind_speed_10m_max&end_date=2023-01-17&latitude=38.72509&longitude=-9.1498&start_date=2023-01-16&timezone=auto",
+      "file": "03-archive.json"
+    },
+    {
+      "path": "/v1/archive",
+      "query": "daily=temperature_2m_max%2Ctemperature_2m_min%2Cprecipitation_sum%2Cwind_speed_10m_max&end_date=2023-03-02&latitude=38.72509&longitude=-9.1498&start_date=2023-03-02&timezone=auto",
+      "file": "04-archive.json"
+    },
+    {
+      "path": "/v1/archive",
+      "query": "daily=temperature_2m_max%2Ctemperature_2m_min%2Cprecipitation_sum%2Cwind_speed_10m_max&end_date=2024-01-17&latitude=38.72509&longitude=-9.1498&start_date=2024-01-16&timezone=auto",
+      "file": "05-archive.json"
+    },
+    {
+      "path": "/v1/archive",
+      "query": "daily=temperature_2m_max%2Ctemperature_2m_min%2Cprecipitation_sum%2Cwind_speed_10m_max&end_date=2024-03-02&latitude=38.72509&longitude=-9.1498&start_date=2024-03-02&timezone=auto",
+      "file": "06-archive.json"
+    },
+    {
+      "path": "/v1/archive",
+      "query": "daily=temperature_2m_max%2Ctemperature_2m_min%2Cprecipitation_sum%2Cwind_speed_10m_max&end_date=2025-01-17&latitude=38.72509&longitude=-9.1498&start_date=2025-01-16&timezone=auto",
+      "file": "07-archive.json"
+    },
+    {
+      "path": "/v1/archive",
+      "query": "daily=temperature_2m_max%2Ctemperature_2m_min%2Cprecipitation_sum%2Cwind_speed_10m_max&end_date=2025-03-02&latitude=38.72509&longitude=-9.1498&start_date=2025-03-02&timezone=auto",
+      "file": "08-archive.json"
+    },
+    {
+      "path": "/v1/archive",
+      "query": "daily=temperature_2m_max%2Ctemperature_2m_min%2Cprecipitation_sum%2Cwind_speed_10m_max&end_date=2026-01-17&latitude=38.72509&longitude=-9.1498&start_date=2026-01-16&timezone=auto",
+      "file": "09-archive.json"
+    },
+    {
+      "path": "/v1/archive",
+      "query": "daily=temperature_2m_max%2Ctemperature_2m_min%2Cprecipitation_sum%2Cwind_speed_10m_max&end_date=2026-03-02&latitude=38.72509&longitude=-9.1498&start_date=2026-03-02&timezone=auto",
+      "file": "10-archive.json"
+    },
+    {
+      "path": "/v1/forecast",
+      "query": "daily=temperature_2m_max%2Ctemperature_2m_min%2Cprecipitation_sum%2Cprecipitation_probability_max%2Cwind_speed_10m_max%2Cweather_code&end_date=2027-01-06&latitude=38.72509&longitude=-9.1498&start_date=2027-01-04&timezone=auto",
+      "file": "11-forecast.json"
+    },
+    {
+      "path": "/v1/forecast",
+      "query": "daily=temperature_2m_max%2Ctemperature_2m_min%2Cprecipitation_sum%2Cprecipitation_probability_max%2Cwind_speed_10m_max%2Cweather_code&end_date=2027-01-15&latitude=38.72509&longitude=-9.1498&start_date=2027-01-15&timezone=auto",
+      "file": "12-forecast.json"
+    },
+    {
+      "path": "/v1/search",
+      "query": "count=5&format=json&language=en&name=Lisbon",
+      "file": "13-search.json"
+    }
+  ]
+}

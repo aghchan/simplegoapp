@@ -1,0 +1,39 @@
+# kit/ — `@simplegoapp/kit`
+
+The TypeScript package apps build their Expo screens from, on the web and iOS: tokens, components and lint rules,
+shipped as source. The look, the states and the rules of a screen are in `kit/UI_STANDARD.md`; read it first.
+
+## Commands
+
+- `make check-kit` — install, type-check, lint and every test, from the repository root (CI runs this)
+- One test file, from `kit/`: `env -u AI_AGENT -u CLAUDECODE TZ=America/Denver pnpm exec jest --maxWorkers=2 <file>`.
+  `env -u` matters: jest 30 prints only totals when it detects an AI agent, and lists each test otherwise.
+- A file ending `.web.test.tsx` runs under the web preset only, `.ios.test.tsx` under iOS only, any other under both.
+
+## Adding a component
+
+1. The component in `src/ui/`, with a `testID` of `<Component>.<part>` on each part it draws, and its export in
+   `src/ui/index.ts`.
+2. Its row in the document's `## Components`, its parts in the size and colour lists under that table and, when it is
+   interactive, its rows in `## Component states`.
+3. Its subject in `test/subjects.tsx` when it is interactive, its sizes in `test/sizes.tsx`, and its parts in the lists
+   of `src/ui/complete.test.ts`, which fails while any of these is missing.
+4. Its own tests beside it, each seen to fail first.
+5. Its place in the `Gallery`, in each state a prop sets.
+
+## Traps
+
+- Styles are plain objects, never `StyleSheet.create`: jsdom misreads sizes and weights from the class rules that makes,
+  so the size tests could not read them.
+- An overlay leaves on a timer of `motion.exit` (`usePresence`), never on an animation's completion callback: under jest
+  the web's `Animated` ends at once, so a callback would remove it immediately.
+- A web test sends keys with `pressKey` from `test/enter`: jsdom leaves out the click a browser makes for Enter or Space.
+
+## Architecture rules
+- In `src/ui/`, every colour, size, gap, weight, duration and easing comes from the tokens, however it is written: inside a longer string, a template, a variable or arithmetic. An animation always states its duration, so none is a spring. `src/ui/icons.ts` holds node lists and no styles.
+- A screen draws only with the kit's components, the app's `src/ui/`, and the `react-native` and router names the screen rule allows, under whatever name they are imported.
+- A screen whose title shows data passes a fixed `documentTitle`.
+- Every `Stack` navigator sets `headerShown: false`, and no layout file passes an option that styles or draws.
+- Nothing in `src/ui/` makes a request, stores, logs, copies or shares anything, or loads an image, by any package or platform call.
+- An address taken from data leaves a screen only through `LinkButton` or `ListRow`, never through `router`, `Redirect`, `location` or `window.open`.
+- Client source is `.ts` or `.tsx`, under `src/` or a root `app/` only.

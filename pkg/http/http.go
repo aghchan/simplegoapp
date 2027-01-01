@@ -290,6 +290,11 @@ func (this Controller) logTypeOnly(req *http.Request, msg string, err error, kv 
 	return true
 }
 
+// Upgrade makes the request a websocket and starts the goroutine that sends
+// what the handler puts on the returned channel, which the handler must close.
+// A message over the request's body limit closes the socket; a handler that
+// needs another size calls SetReadLimit on the connection before its first
+// read.
 func (this Controller) Upgrade(w http.ResponseWriter, req *http.Request) (*websocket.Conn, chan []byte, error) {
 	conn, err := upgrader.Upgrade(w, req, nil)
 	if err != nil {
@@ -304,6 +309,9 @@ func (this Controller) Upgrade(w http.ResponseWriter, req *http.Request) (*webso
 
 		return nil, nil, err
 	}
+	if limit, ok := req.Context().Value(bodyLimitKey).(int); ok {
+		conn.SetReadLimit(int64(limit))
+	}
 
 	out := make(chan []byte, 1)
 	go func(conn *websocket.Conn, out <-chan []byte) {
@@ -316,7 +324,10 @@ func (this Controller) Upgrade(w http.ResponseWriter, req *http.Request) (*webso
 func (this Controller) ReadSocket(conn *websocket.Conn) ([]byte, error) {
 	_, message, err := conn.ReadMessage()
 	if err != nil {
-		if !errors.Is(err, io.ErrUnexpectedEOF) &&
+		if errors.Is(err, websocket.ErrReadLimit) {
+			// the client's fault, so no Error line that any client can cause
+			this.Logger.Warn("socket message too large")
+		} else if !errors.Is(err, io.ErrUnexpectedEOF) &&
 			!websocket.IsCloseError(err, expectedSocketCloseErrs...) {
 			this.Logger.Error(
 				"reading from socket",
@@ -369,6 +380,9 @@ func (this Controller) ParseParams(req *Request, obj interface{}) error {
 
 func (this Controller) ParseBody(req *Request, obj interface{}) error {
 	err := json.NewDecoder(req.Body).Decode(obj)
+	if isBodyOverLimit(err) {
+		return errBodyOverLimit()
+	}
 	if err != nil {
 		if this.logTypeOnly(req, "parsing payload", err) {
 			return err
@@ -393,7 +407,9 @@ func (this Controller) Bind(req *Request, v interface{}) error {
 		return err
 	}
 
-	if err := codec.Decode(req.Body, v); err != nil {
+	if err := codec.Decode(req.Body, v); isBodyOverLimit(err) {
+		return errBodyOverLimit()
+	} else if err != nil {
 		return apierror.Invalid("malformed request body")
 	}
 
@@ -415,7 +431,8 @@ func (this Controller) Respond(w ResponseWriter, req *Request, status int, v int
 
 	w.Header().Set("Content-Type", codec.MediaType())
 	w.WriteHeader(status)
-	if err := codec.Encode(w, v); err != nil {
+	// LimitSizes logs a refused write itself
+	if err := codec.Encode(w, v); err != nil && !errors.Is(err, errAnswerTooLarge) {
 		if !this.logTypeOnly(req, "encoding response", err) {
 			this.Logger.Error("encoding response", "err", err, "path", req.RequestURI)
 		}
@@ -423,8 +440,11 @@ func (this Controller) Respond(w ResponseWriter, req *Request, status int, v int
 }
 
 // Problem renders err per RFC 9457; unrecognized errors are logged before
-// being masked as generic 500s.
+// being masked as generic 500s. A failed read past the body limit is the 413.
 func (this Controller) Problem(w ResponseWriter, req *Request, err error) {
+	if isBodyOverLimit(err) {
+		err = errBodyOverLimit()
+	}
 	e := &apierror.Error{}
 	requestID := req.Context().Value(RequestIDKey)
 	if !errors.As(err, &e) && !this.logTypeOnly(req, "unhandled error", err, "request_id", requestID) {
@@ -439,9 +459,14 @@ func (this Controller) Problem(w ResponseWriter, req *Request, err error) {
 	apierror.Write(w, req, err)
 }
 
+// writeSocket sends what arrives on out until out is closed. Once a write has
+// failed it discards the rest: a handler left waiting to send would never reach
+// the read that tells it the client has gone.
 func writeSocket(conn *websocket.Conn, out <-chan []byte) {
 	for msg := range out {
 		if err := conn.WriteMessage(websocket.TextMessage, msg); err != nil {
+			for range out {
+			}
 			return
 		}
 	}
