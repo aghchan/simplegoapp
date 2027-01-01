@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptrace"
 	"reflect"
@@ -61,6 +62,9 @@ var (
 		},
 	}
 	expectedSocketCloseErrs = []int{websocket.CloseNoStatusReceived}
+	// socketCloseWait is how long a close frame may take to leave; a client
+	// that has stopped reading gets none.
+	socketCloseWait = time.Second
 )
 
 type (
@@ -321,12 +325,22 @@ func (this Controller) Upgrade(w http.ResponseWriter, req *http.Request) (*webso
 	return conn, out, nil
 }
 
+// ReadSocket reads the next message. A read that meets a deadline the handler
+// set is the socket's stated end and no failure: the client is sent a close
+// with code 1001 and nothing is logged, since any client reaches it by waiting.
 func (this Controller) ReadSocket(conn *websocket.Conn) ([]byte, error) {
 	_, message, err := conn.ReadMessage()
 	if err != nil {
+		var timeout net.Error
 		if errors.Is(err, websocket.ErrReadLimit) {
 			// the client's fault, so no Error line that any client can cause
 			this.Logger.Warn("socket message too large")
+		} else if errors.As(err, &timeout) && timeout.Timeout() {
+			conn.WriteControl(
+				websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.CloseGoingAway, ""),
+				time.Now().Add(socketCloseWait),
+			)
 		} else if !errors.Is(err, io.ErrUnexpectedEOF) &&
 			!websocket.IsCloseError(err, expectedSocketCloseErrs...) {
 			this.Logger.Error(

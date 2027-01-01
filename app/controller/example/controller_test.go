@@ -1,7 +1,6 @@
 package controller
 
 import (
-	"errors"
 	"net"
 	nethttp "net/http"
 	"net/http/httptest"
@@ -15,7 +14,6 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/aghchan/simplegoapp/pkg/http"
-	"github.com/aghchan/simplegoapp/pkg/logger"
 )
 
 func TestSocketEndsAfterItsLife(t *testing.T) {
@@ -23,7 +21,8 @@ func TestSocketEndsAfterItsLife(t *testing.T) {
 	socketLife = 100 * time.Millisecond
 	t.Cleanup(func() { socketLife = life })
 
-	controller := SocketController{Controller: http.Controller{Logger: logger.NewService()}}
+	log := &levelLogger{}
+	controller := SocketController{Controller: http.Controller{Logger: log}}
 	returned := make(chan struct{})
 	srv := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, req *nethttp.Request) {
 		defer close(returned)
@@ -45,15 +44,15 @@ func TestSocketEndsAfterItsLife(t *testing.T) {
 
 	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
 	_, _, err = conn.ReadMessage()
-	var timeout net.Error
-	if err == nil || (errors.As(err, &timeout) && timeout.Timeout()) {
-		t.Errorf("the next read ended with %v, want the socket closed by the server within 2 s", err)
+	if !websocket.IsCloseError(err, websocket.CloseGoingAway) {
+		t.Errorf("the next read ended with %v, want the server's close with code 1001 within 2 s", err)
 	}
 	select {
 	case <-returned:
 	case <-time.After(2 * time.Second):
 		t.Error("the handler has not returned 2 s after the socket's life ended")
 	}
+	log.wantNoFailure(t)
 }
 
 // A handler waiting to send to a client that has stopped reading never reaches
@@ -64,7 +63,8 @@ func TestSocketEndsAfterItsLifeWhenTheClientStopsReading(t *testing.T) {
 	socketLife = 300 * time.Millisecond
 	t.Cleanup(func() { socketLife = life })
 
-	controller := SocketController{Controller: http.Controller{Logger: logger.NewService()}}
+	log := &levelLogger{}
+	controller := SocketController{Controller: http.Controller{Logger: log}}
 	returned := make(chan struct{})
 	srv := httptest.NewUnstartedServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, req *nethttp.Request) {
 		defer close(returned)
@@ -101,6 +101,37 @@ func TestSocketEndsAfterItsLifeWhenTheClientStopsReading(t *testing.T) {
 	case <-returned:
 	case <-time.After(time.Until(start.Add(socketLife + 2*time.Second))):
 		t.Error("the handler has not returned 2 s after the socket's life ended")
+	}
+	log.wantNoFailure(t)
+}
+
+// levelLogger keeps the level and message of each line.
+type levelLogger struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (this *levelLogger) add(level, msg string) {
+	this.mu.Lock()
+	defer this.mu.Unlock()
+	this.lines = append(this.lines, level+": "+msg)
+}
+
+func (this *levelLogger) Info(msg string, _ ...interface{})  { this.add("info", msg) }
+func (this *levelLogger) Warn(msg string, _ ...interface{})  { this.add("warn", msg) }
+func (this *levelLogger) Error(msg string, _ ...interface{}) { this.add("error", msg) }
+func (this *levelLogger) Fatal(msg string, _ ...interface{}) { this.add("fatal", msg) }
+
+// wantNoFailure fails when anything was logged above Info: the end of a
+// socket's life is no failure, and any client reaches it by waiting.
+func (this *levelLogger) wantNoFailure(t *testing.T) {
+	t.Helper()
+	this.mu.Lock()
+	defer this.mu.Unlock()
+	for _, line := range this.lines {
+		if !strings.HasPrefix(line, "info: ") {
+			t.Errorf("logged %q at the end of the socket's life, want nothing above Info", line)
+		}
 	}
 }
 

@@ -228,6 +228,19 @@ func TestW23BeginOrigin(t *testing.T) {
 		})
 	}
 
+	// A header sent twice is no browser's: one value cannot be trusted over the other.
+	for name, second := range map[string]string{"user ?1 twice": "?1", "user ?1 and ?0": "?0"} {
+		t.Run(name, func(t *testing.T) {
+			r := beginRequest()
+			r.Header.Add("Sec-Fetch-User", second)
+			rec := httptest.NewRecorder()
+			if err := s.BeginWebSignIn(rec, r, "MARKER-data-7f3a"); !errors.Is(err, ErrCrossSite) {
+				t.Fatalf("err = %v, want ErrCrossSite", err)
+			}
+			wroteNothing(t, rec)
+		})
+	}
+
 	t.Run("click", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		if err := s.BeginWebSignIn(rec, beginRequest(), "MARKER-data-7f3a"); err != nil {

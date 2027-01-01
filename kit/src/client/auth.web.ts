@@ -38,6 +38,8 @@ export function createAuth({ origin, send, session, queries }: AuthDeps): { auth
   const signingIn = createStore(false);
   /** whose session and data this page holds. The state does not always say: a page kept for Back is `loading`. */
   let holder: string | undefined;
+  /** who this page was last signed in as. Nothing forgets it: the address and the page itself stay theirs. */
+  let last: string | undefined;
   let shell: Shell | undefined;
   let tabs: ReturnType<typeof openTabs> | undefined;
   let checking: { settled: Promise<void>; drop(): void } | undefined;
@@ -84,11 +86,12 @@ export function createAuth({ origin, send, session, queries }: AuthDeps): { auth
   };
 
   const admit = ({ subject, email }: Person): void => {
-    if (holder !== undefined && holder !== subject) return move();
+    if (last !== undefined && last !== subject) return move();
 
     press?.end();
     if (holder === undefined) session.begin();
     holder = subject;
+    last = subject;
     const before = state.get();
     if (before.status === 'signedIn' && before.email === email) return;
     state.set({ status: 'signedIn', subject, email });

@@ -652,6 +652,8 @@ A socket that a signed-in caller holds ends after a stated life, since its
 caller is checked at the handshake alone. Both deadlines are set, before the
 first send: with the read deadline alone, a handler waiting to send to a client
 that has stopped reading never reaches the read, and the socket has no end.
+At the read deadline `ReadSocket` sends the client a close with code 1001 and
+logs nothing: that end is the stated one, and a client reaches it by waiting.
 
 An open socket holds one of the app's places, and its messages are limited in
 size but not in rate: §4, "Limits", says what an app with websockets sets.

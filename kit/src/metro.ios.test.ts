@@ -15,13 +15,28 @@ const metro: Handler = (_, response) => {
 
 let servers: Server[] = [];
 let got: Got[] = [];
+/** the requests the target was still answering when their connection closed */
+let left: string[] = [];
 
 afterEach(async () => {
   const open = servers;
   servers = [];
   got = [];
-  await Promise.all(open.map((server) => new Promise((done) => server.close(done))));
+  left = [];
+  await Promise.all(
+    open.map((server) => new Promise((done) => {
+      server.close(done);
+      // a test that failed may have left one open
+      server.closeAllConnections();
+    })),
+  );
 });
+
+/** waits until `met`, for 2 s at most, so a case that fails ends */
+async function until(met: () => boolean): Promise<void> {
+  const end = Date.now() + 2000;
+  while (!met() && Date.now() < end) await new Promise((done) => setTimeout(done, 5));
+}
 
 /** starts a server on a free port of this computer and gives its address */
 async function listen(handler: (request: IncomingMessage, response: ServerResponse) => void): Promise<string> {
@@ -41,7 +56,12 @@ function target(): Promise<string> {
       const { method, url: address, headers } = incoming;
       got.push({ method, address, headers, body: Buffer.concat(chunks).toString() });
 
-      if (method === 'POST') {
+      if (address === '/v1/cut' || address === '/v1/reset') {
+        response.writeHead(200, { 'Content-Length': '1000' });
+        response.write('{"d', () => (address === '/v1/cut' ? response.destroy() : incoming.socket.resetAndDestroy()));
+      } else if (address === '/v1/never') {
+        response.on('close', () => left.push(address));
+      } else if (method === 'POST') {
         response.writeHead(201, { Location: '/v1/orders/1' }).end('{"id":"1"}');
       } else if (address?.startsWith('/auth/callback')) {
         response.writeHead(303, { Location: '/signin?error=restart' }).end();
@@ -129,10 +149,48 @@ describe('withKit', () => {
     }
     expect(got).toEqual([]);
 
-    for (const path of ['/health', '/auth/session', '/.well-known/x']) {
+    for (const path of ['/health', '/auth/session', '/.well-known/x', '/health?x=1', '/v1?x=1']) {
       expect((await ask(origin, path)).body).toBe('{"data":[]}');
     }
-    expect(got.map(({ address }) => address)).toEqual(['/health', '/auth/session', '/.well-known/x']);
+    expect(got.map(({ address }) => address)).toEqual(['/health', '/auth/session', '/.well-known/x', '/health?x=1', '/v1?x=1']);
+  });
+
+  test.each(['/v1/cut', '/v1/reset'])('K21 an answer cut off after its head: %s', async (path) => {
+    const origin = await proxy(await target());
+
+    const cut = await new Promise<{ status?: number; body: string; ended: boolean } | 'still open'>((done) => {
+      const outgoing = request(origin + path, { agent: false }, (response) => {
+        let body = '';
+        response.on('data', (chunk: Buffer) => (body += chunk.toString()));
+        response.on('error', () => {});
+        response.on('close', () => done({ status: response.statusCode, body, ended: response.complete }));
+      });
+      outgoing.on('error', () => done({ body: '', ended: false }));
+      outgoing.end();
+      const limit = setTimeout(() => {
+        done('still open');
+        outgoing.destroy();
+      }, 2000);
+      outgoing.on('close', () => clearTimeout(limit));
+    });
+
+    expect(cut).toEqual({ status: 200, body: '{"d', ended: false });
+    expect((await ask(origin, '/health')).body).toBe('{"data":[]}');
+  });
+
+  test('K21 a browser that leaves', async () => {
+    const origin = await proxy(await target());
+
+    const outgoing = request(`${origin}/v1/never`, { method: 'POST', agent: false });
+    outgoing.on('error', () => {});
+    outgoing.end('{}');
+    await until(() => got.length > 0);
+    expect(left).toEqual([]);
+    outgoing.destroy();
+    await until(() => left.length > 0);
+
+    expect(left).toEqual(['/v1/never']);
+    expect((await ask(origin, '/health')).body).toBe('{"data":[]}');
   });
 
   test('K21 a request with Upgrade is Metro\'s', async () => {

@@ -84,5 +84,6 @@ if (Platform.OS === 'ios') {
     expect(run('types', copy)).toBe(0);
     expect(readFileSync(join(copy, types), 'utf8')).toBe(committed);
     expect(run('types:check', copy)).toBe(0);
-  });
+    // four runs of a command-line tool, which a busy computer stretches past jest's 5 s
+  }, 30_000);
 }

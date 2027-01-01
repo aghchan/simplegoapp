@@ -311,9 +311,9 @@ func TestG4NoExport(t *testing.T) {
 	}
 }
 
-// TestOtherStartersSignIn holds what the Mainline reviewer, who starts this
+// TestG6OtherStartersSignIn holds what the Mainline reviewer, who starts this
 // server too, is told about sign-in.
-func TestOtherStartersSignIn(t *testing.T) {
+func TestG6OtherStartersSignIn(t *testing.T) {
 	const start = "`AUTH_WEB_SECRET=$(openssl rand -base64 48) go run . "
 	const script = ".basetobase/ci/sign-in.sh"
 

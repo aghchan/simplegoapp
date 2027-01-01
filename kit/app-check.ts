@@ -59,13 +59,21 @@ function under(lines: Line[], index: number): Line[] {
   return end === -1 ? rest : rest.slice(0, end);
 }
 
-/** what the key holds among the nearest entries of lines: its line's text and the lines under it; null for none */
+/**
+ * What the key, bare or in quotes, holds among the nearest entries of lines: its line's text and the lines under it;
+ * null for none.
+ */
 function entry(lines: Line[], key: string): { value: string; inside: Line[] } | null {
   const indent = Math.min(...lines.map((line) => line.indent));
-  const index = lines.findIndex((line) => line.indent === indent && line.text.startsWith(`${key}:`));
+  const values = lines.map((line) =>
+    line.indent === indent ? line.text.match(/^(['"]?)([^'":\s]+)\1\s*:(?:\s+(.*))?$/) : null);
+  const index = values.findIndex((match) => match?.[2] === key);
 
-  return index === -1 ? null : { value: lines[index].text.slice(key.length + 1).trim(), inside: under(lines, index) };
+  return index === -1 ? null : { value: values[index]?.[3]?.trim() ?? '', inside: under(lines, index) };
 }
+
+/** whether an entry's value is a flow mapping, `{…}`, in which this reader finds no key */
+const inFlow = (found: { value: string } | null): boolean => found !== null && found.value.startsWith('{');
 
 const unquoted = (value: string): string => value.replace(/^(['"])(.*)\1$/, '$2');
 
@@ -112,8 +120,9 @@ function kitProblems(manifest: string | null, goMod: string | null): string[] {
 }
 
 function callProblems(path: string, text: string): string[] {
-  return text.split('\n').flatMap((line) => {
-    const ref = line.match(/\buses:\s*['"]?aghchan\/simplegoapp\/[^@\s'"]*@([^\s'"#]*)/)?.[1];
+  return yamlLines(text).flatMap((line) => {
+    // GitHub reads the owner and the repository in any case
+    const ref = line.text.match(/\buses['"]?\s*:\s*['"]?aghchan\/simplegoapp\/[^@\s'"]*@([^\s'"#,}]*)/i)?.[1];
 
     if (ref === undefined || ref === 'main') return [];
 
@@ -132,6 +141,8 @@ function permissionProblems(path: string, text: string): string[] {
   const lines = yamlLines(text);
   const jobs = lines.length === 0 ? null : entry(lines, 'jobs');
   const client = jobs === null || jobs.inside.length === 0 ? null : entry(jobs.inside, 'client');
+  // a shape that cannot be read here is never a pass
+  if (inFlow(jobs) || inFlow(client)) return [`\`${path}\`: write \`jobs\` and the \`client\` job as blocks, a key to a line.`];
   if (client === null) return [];
 
   const own = client.inside.length === 0 ? null : entry(client.inside, 'permissions');
@@ -144,6 +155,7 @@ function permissionProblems(path: string, text: string): string[] {
 function addressProblems(config: string | null): string[] {
   const lines = config === null ? [] : yamlLines(config);
   const auth = lines.length === 0 ? null : entry(lines, 'auth');
+  if (inFlow(auth)) return ['`config.yml`: write `auth` as a block, a key to a line.'];
   const address = auth === null || auth.inside.length === 0 ? null : entry(auth.inside, 'app_redirect_uri');
   const value = address === null ? '' : unquoted(address.value);
 
@@ -153,7 +165,8 @@ function addressProblems(config: string | null): string[] {
 }
 
 function variableProblems(path: string, text: string): string[] {
-  const names = new Set(text.match(/EXPO_PUBLIC_[A-Z0-9_]+/g) ?? []);
+  // Expo puts in the bundle any `process.env` key that starts so, in whatever case the rest is
+  const names = new Set(text.match(/EXPO_PUBLIC_[A-Za-z0-9_$]+/g) ?? []);
   names.delete('EXPO_PUBLIC_API_URL');
 
   return [...names]
@@ -173,7 +186,7 @@ function innerParts(path: string): string[] {
 export function checkApp(root: string): string[] {
   const text = (path: string): string => read(join(root, path)) ?? '';
   const workflows = files(root, '.github/workflows').filter((path) => /\.ya?ml$/.test(path));
-  const sources = files(root, 'client/src').filter((path) => /\.tsx?$/.test(path));
+  const sources = files(root, 'client/src');
   const routes = files(root, 'client/src/app');
 
   return [

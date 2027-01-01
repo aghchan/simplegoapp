@@ -75,6 +75,7 @@ func (this SocketController) SOCKET(w http.ResponseWriter, req *http.Request) {
 	conn.SetWriteDeadline(end)
 
 	for {
+		// at the deadline it tells the client that the socket is over
 		_, err := this.ReadSocket(conn)
 		if err != nil {
 			break

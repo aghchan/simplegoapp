@@ -34,11 +34,19 @@ function withKit(config, options) {
     const outgoing = http.request({ hostname, port, method, path, headers, agent: false }, (answer) => {
       response.writeHead(answer.statusCode ?? 502, answer.statusMessage, answer.rawHeaders);
       answer.pipe(response);
+      // an answer cut off after its head cannot become a 502, so the browser's is cut short too
+      answer.on('close', () => {
+        if (!answer.complete) response.destroy();
+      });
     });
 
+    // a browser that has left is owed nothing more, so the server is asked nothing more
+    response.on('close', () => {
+      if (!response.writableFinished) outgoing.destroy();
+    });
     outgoing.on('error', () => {
-      // an answer already begun cannot become a 502, so it is cut short
-      if (response.headersSent) return void response.destroy();
+      // no 502 for a browser that has left, nor after a head: Node reports a cut after the head on the answer above
+      if (response.destroyed || response.headersSent) return void response.destroy();
 
       response.writeHead(502, { 'Content-Type': 'application/problem+json' });
       response.end(JSON.stringify({
