@@ -48,6 +48,7 @@ export function createAuth({ origin, send, session, queries }: AuthDeps): { auth
     ? { status: 'signedOut', saved: stored !== undefined }
     : { status: 'signedIn', subject: stored.subject, email: stored.email });
   const phase = createStore<Phase>(stored ? 'opening' : 'open');
+  const signingIn = createStore(false);
   let shell: Shell | undefined;
   let attempt: Promise<void> | undefined;
   /** the attempt whose sheet has not opened */
@@ -58,9 +59,11 @@ export function createAuth({ origin, send, session, queries }: AuthDeps): { auth
 
   /** What changes both the keychain and storage runs one at a time, so that no two people's steps mix. */
   const inTurn = (job: () => Promise<void>): Promise<void> => {
-    turn = turn.then(job);
+    const done = turn.then(job);
+    // one that throws does not stop those after it
+    turn = done.catch(() => {});
 
-    return turn;
+    return done;
   };
 
   const openStored = async (): Promise<void> => {
@@ -167,6 +170,7 @@ export function createAuth({ origin, send, session, queries }: AuthDeps): { auth
       shell?.dismissToast();
       queries.clear();
     } else {
+      if (holder === undefined) phase.set('opening');
       // from here on a `401` to the token before says nothing
       session.begin();
     }
@@ -234,10 +238,12 @@ export function createAuth({ origin, send, session, queries }: AuthDeps): { auth
 
     const controller = new AbortController();
     waiting = controller;
+    signingIn.set(true);
     say();
     attempt = enter(controller.signal).then((reason) => {
       attempt = undefined;
       waiting = undefined;
+      signingIn.set(false);
       if (reason) say(reason);
     });
 
@@ -273,6 +279,7 @@ export function createAuth({ origin, send, session, queries }: AuthDeps): { auth
     },
     internals: {
       phase,
+      signingIn,
       showsSaved: () => {
         const now = state.get();
 

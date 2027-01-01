@@ -45,6 +45,9 @@ export function DataView<T>({
   if (error instanceof Error && isFetchNextPageError && !isFetching) pageErrors.add(error);
   const isPageError = isFetchNextPageError || (error instanceof Error && pageErrors.has(error));
 
+  // a request that ended with its session says nothing of the one the person is in now
+  const failedToRefresh = isRefetchError && !isPageError && !(error instanceof ApiError && error.kind === 'ended');
+
   const signIn: Action = { label: 'Sign in', onPress: openSignIn };
   const tryAgain: Action = { label: 'Try again', onPress: () => void refetch() };
   const waitingLabel = waking ? wakingLine : loading;
@@ -81,7 +84,7 @@ export function DataView<T>({
       return { word: 'Signed out.', message: `Showing what was saved at ${time}.`, action: online ? signIn : undefined };
     }
     if (!online) return { word: 'Offline.', message: loaded };
-    if (isRefetchError && !isPageError) {
+    if (failedToRefresh) {
       const word = "Couldn't refresh.";
       if (!isFetching) return { word, message: loaded, action: tryAgain };
 

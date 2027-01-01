@@ -308,12 +308,14 @@ describe('K9', () => {
 
     expect(seen).toStrictEqual(resolved);
     expect(app.auth.getState()).toEqual(signedIn());
-    expect(app.phases).toEqual(['open']);
+    expect(app.phases).toEqual(['open', 'opening', 'open']);
     expect(app.shell.goHome).not.toHaveBeenCalled();
     expect(item()).toEqual({ token: 'second', ...one });
     server.on(orders, { status: 200, body: {} });
     load(app);
     await pass(0);
+    // K1
+    expect(server.calls(orders)[0].url).toBe('https://a.example/v1/orders');
     expect(server.calls(orders)[0].headers.get('Authorization')).toBe('Bearer second');
   });
 
@@ -545,6 +547,7 @@ describe('K10 another person', () => {
     await pass(5_000);
 
     expect(seen).toStrictEqual(ended);
+    expect(app.shell.dismissToast).toHaveBeenCalledTimes(1);
     expect(app.auth.getState()).toEqual(signedIn(two));
     expect(isEmpty(app)).toBe(true);
     expect(saved()).toEqual([]);
@@ -665,9 +668,11 @@ describe('K10 signing out', () => {
   test('signed out with saved data: it sends nothing', async () => {
     const { server, app } = await startEnded();
     const sent = server.calls().length;
+    app.shell.dismissToast.mockClear();
 
     await app.auth.signOut();
 
+    expect(app.shell.dismissToast).toHaveBeenCalledTimes(1);
     expect(app.auth.getState()).toEqual(signedOut);
     expect(item()).toBeNull();
     expect(saved()).toEqual([]);
@@ -855,6 +860,93 @@ test('K10 storage refuses the removal, and the server ended no other session', a
   await app.auth.signOutEverywhere();
 
   expect(app.auth.getState()).toEqual({ ...keeps, hereOnly: true });
+});
+
+describe.each(['read', 'write'] as const)('K13 a %s that never settles, at a sign-out', (what) => {
+  /** the first person's sign-out, ended by the limit */
+  async function leaveHeld() {
+    const { server, app } = await start();
+    server.on(signOut, { status: 204 });
+    if (what === 'write') app.queries.setQueryData(['trip', 1], 'Rome');
+    const letGo = what === 'read' ? storage.holdReads() : storage.holdWrites();
+    await pass(1_000);
+
+    const seen = watch(app.auth.signOut());
+    await pass(0);
+    await pass(9_999);
+    expect(seen).toStrictEqual({});
+    await pass(1);
+    await pass(0);
+    expect(seen).toStrictEqual(resolved);
+
+    return { server, app, letGo };
+  }
+
+  test('it ends as a removal that storage refuses', async () => {
+    const { app } = await leaveHeld();
+
+    expect(app.states).toEqual([signedIn(), keeps]);
+    expect(app.shell.goHome).toHaveBeenCalledTimes(1);
+    expect(item()).toEqual(one);
+
+    const again = watch(app.auth.signOut());
+    await pass(0);
+    await pass(10_000);
+    expect(again).toStrictEqual(resolved);
+    expect(app.auth.getState()).toEqual(keeps);
+  });
+
+  test('what storage does later leaves the next person\'s data', async () => {
+    const { server, app, letGo } = await leaveHeld();
+    server.on(redeem, grant(two, 'second'));
+    app.auth.signIn();
+    await pass(0);
+    await sheet.returnTo(code);
+    await pass(10_000);
+    await pass(0);
+    expect(app.auth.getState()).toEqual(signedIn(two));
+    expect(isEmpty(app)).toBe(true);
+    app.queries.setQueryData(['trip', 1], 'Oslo');
+
+    await letGo();
+    await pass(5_000);
+
+    expect(trip(app)).toBe('Oslo');
+    expect(saved()).toContain('sga.cache/user_2/["trip",1]');
+  });
+});
+
+describe('what an app or a screen throws', () => {
+  test('a listener that throws stops nothing, and its error is not lost', async () => {
+    const { server, app } = await start();
+    server.on(signOut, { status: 204 });
+    const stop = app.auth.subscribe(() => {
+      throw new Error('listener');
+    });
+    const seen = watch(app.auth.signOut());
+    await pass(0);
+    stop();
+    await expect(pass(0)).rejects.toThrow('listener');
+
+    expect(seen).toStrictEqual(resolved);
+    await signIn(server, app, two);
+    expect(app.auth.getState()).toEqual(signedIn(two));
+  });
+
+  test('a step that throws does not stop the next sign-in', async () => {
+    const { server, app } = await startEnded();
+    app.shell.goHome.mockImplementationOnce(() => {
+      throw new Error('router');
+    });
+    await signIn(server, app, two);
+    expect(app.auth.getState()).toMatchObject({ status: 'signedOut', reason: 'unavailable' });
+
+    await signIn(server, app, two, 'third');
+
+    expect(app.auth.getState()).toEqual(signedIn(two));
+    expect(app.internals.phase.get()).toBe('open');
+    expect(item()).toEqual({ token: 'third', ...two });
+  });
 });
 
 test('K13 killed between the two', async () => {

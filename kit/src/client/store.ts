@@ -10,7 +10,16 @@ export function createStore<T>(first: T): Store<T> {
     set: (next) => {
       if (Object.is(value, next)) return;
       value = next;
-      listeners.forEach((listener) => listener());
+      listeners.forEach((listener) => {
+        try {
+          listener();
+        } catch (error) {
+          // an app's listener may not stop the others or the step that changed the value; its error is still reported
+          setTimeout(() => {
+            throw error;
+          });
+        }
+      });
     },
     subscribe: (listener) => {
       listeners.add(listener);

@@ -59,7 +59,7 @@ Choices the design leaves open, or that a trial run settled. A reviewer may over
 3. **`pagehide` changes the state inside `flushSync`** (`react-dom`). Tried: a store's change outside it is drawn only after the handler has returned, and the browser may freeze the page before that.
 4. **`getState()` is right as soon as `createClient` returns; nothing else happens before `AppRoot` mounts.** On the phone the keychain is read then. The first check, the listeners and the opening of the saved copy start with `Internals.attach`, since `createClient` "makes no request by itself".
 5. **`refresh` reads its own `401` too,** beside the two sign-out calls of **`send`**, step 6, since what a check's `401` means depends on whether the page holds a person. Nobody can see the difference.
-6. **Clearing at a sign-out** (SEC-22, FUN-18). The order is: storage, then the query cache, then the keychain item, then home and `signedOut`, those two in one step. When storage refuses, the cache stays as it is, the item is written again without its token, and the state is `signedOut` with `saved` true: Account then offers "Remove saved data". When that offer meets the same refusal, the dialog closes and the screen stays as it is.
+6. **Clearing at a sign-out** (SEC-22, FUN-18). The order is: storage, then the query cache, then the keychain item, then home and `signedOut`, those two in one step. When storage refuses, the cache stays as it is, the item is written again without its token, and the state is `signedOut` with `saved` true: Account then offers "Remove saved data". When that offer meets the same refusal, the dialog closes and the screen stays as it is. Storage that has not answered within `openLimit` counts as refusing, and what it does later empties nobody's cache.
 7. **Opening the saved copy ends within `openLimit`, 10 s, and never rejects** (FUN-15, FUN-19). An item not read by then, or whose read failed, is skipped for that run and stays in storage. A removal of another subject's items that fails is ignored: they are named for that subject, so they are never shown, and the next opening tries again.
 8. **The subject in an item's name goes through `encodeURIComponent`,** so that the subject `a` can never match the items of `a/b`. A WorkOS id is the same either way.
 9. **`LoadMore` signed out is the "Load more" `Button` disabled with "Sign in to load more."** (UX-17), the shape its no-network state has.
@@ -299,6 +299,7 @@ export type Phase = 'open' | 'opening' | 'moving';                  // opening: 
 export type Internals = {
   phase: Store<Phase>;
   waking: Store<boolean>;
+  signingIn: Store<boolean>;                                        // an attempt runs, whichever screen started it
   showsSaved(): boolean;                                            // signed out, `saved`, and something to show
   attach(shell: Shell): () => void;                                 // AppRoot mounted (ruling 4); the function undoes it
   leaveSignIn(): void;                                              // ends an attempt whose sheet has not opened; nothing on the web
@@ -332,7 +333,7 @@ export const focusWindow: () => Promise<void>;
 
 **Rules**
 - The client remembers the subject whose session it holds apart from the state, because `pagehide` leaves it `loading`.
-- An attempt starting, and a restoring `pageshow`, drop `reason`, `ended` and `hereOnly`. The press's timer is cleared when the press ends (UX-21).
+- An attempt starting drops `reason`, `ended` and `hereOnly`. A restoring `pageshow` ends a press with no reason, one whose limit passed while the page was away included; with no press under way it leaves all three. The press's timer is cleared when the press ends (UX-21).
 - `signIn`'s promise settles when the press ends; that is what a screen's busy state follows.
 - **Ending a session**, in its order: `session.end()`, `dismissToast`, `goHome` for `signout` alone, cache cleared, tabs told, state set. All in one turn. Before `attach` the two shell calls are skipped.
 - A tab that was told of an ending does not tell it on.
@@ -348,6 +349,7 @@ export const focusWindow: () => Promise<void>;
 | `K4 leaving` | `signedIn`, `leavePage()` → `loading`; `restorePage` with a held check → still `loading`; `200` of the same subject → `signedIn`; `401` → `signedOut` with `ended`; `503` → `unreachable`, and a `401` after that has `ended` too |
 | `K4 the press` | `page.assign` was called with `/auth/web/start?return=%2Ftrips%2Fab%3Fkeep%3D1` before `signIn()` returned; on `/signin?return=%2Faccount` with `%2Faccount`; on `/signin` with `%2F`; `signIn('/x')` with `%2Fx` |
 | `K4 a press that never leaves` | at 75,000 ms `reason` is `unavailable` and the promise has settled; after `restorePage` there is no `reason`, the promise has settled, and 75 s later there is still none |
+| `K4 a page restored with no press under way` | with `ended`, with `hereOnly`, with an address's reason, and with a press's `unavailable`: the state is the same object after `leavePage`, `restorePage` and a `401` |
 | `K4 the address's reason` | each of the six, and `nonsense` as `unavailable`, once the check's `401` arrives and not before |
 | `K4 a 401 while signed out` | with `ended`, with `hereOnly`, with an address's reason, and with a press's `unavailable`: the state is the same object after `focusWindow` and after `lookAgain`; a `200` then gives `signedIn` |
 | `K4 nothing is stored` | `Storage.prototype.setItem` was never called, `document.cookie` is empty |
@@ -599,7 +601,7 @@ export function useOpenSignIn(): () => void;                              // kee
 
 **Rules**
 - Order: the banner, the button, the waking banner. The button is `primary`; busy label "Signing in…"; with no network disabled with "Signing in needs a connection."
-- Busy lasts while `signIn()`'s promise is pending. The waking banner is `Banner word="Still waiting."` with `wakingRest`: on the web after `useWaited(busy)`, on the iPhone while busy and `useConnection().waking`.
+- Busy lasts while `signIn()`'s promise is pending, and is read from `Internals.signingIn`, so a screen opened meanwhile is busy too. The waking banner is `Banner word="Still waiting."` with `wakingRest`: on the web after `useWaited(busy)`, on the iPhone while busy and `useConnection().waking`.
 - Banners, first that applies: `reason` → "Couldn't sign in." with the design's sentence for it; `hereOnly` → "Only here. Your other browsers and phones may still be signed in. Sign in and choose Sign out everywhere again." after the word "Signed out."; `ended` → "Signed out." "Sign in again to carry on."
 - `SignInRoute` signed in: web, `<Redirect href="/" />`; iPhone, `router.dismissTo(kept ?? '/')`. Unmounted, it calls `leaveSignIn()` and forgets `kept`. The kept address is the whole one, query included (`useUnstableGlobalHref()`); it comes from the router, never from a link.
 
@@ -674,6 +676,7 @@ Design: **`DataView`**; DSN-13.
 
 **Rules**
 - The design's table, in its order. "No network" is `useConnection().online` false; "a further page" is `isFetchNextPageError` or `isFetchingNextPage`.
+- An error of kind `ended` is no failed refresh: after a new sign-in it draws no "Couldn't refresh.".
 - While a retry of "Couldn't refresh." runs, the banner has no action and says "Trying again…"; once `waking`, "Trying again… The server may be waking up."
 - The waking line in place of content is a new `LoadingState`.
 - The boundary stands below the component that calls `useQuery`, and tries its content again each time `dataUpdatedAt` changes.
@@ -834,7 +837,7 @@ git status --short && git diff --stat origin/main -- docs/superpowers/specs
 
 1. **A sign-out clears the saved copy before it deletes the keychain item,** where **Ending a session**, step 3, names the item first, and step 6 makes `saved` true after `expired` alone. With storage refusing, `saved` is now true after a sign-out too (ruling 6). Reason: settled in the review and handed to this plan (SEC-22, FUN-18).
 2. **On the phone the app goes to `/` after the clearing and not before it.** The design's step 3 lists going to `/` first. Reason: the clearing waits on storage, and `/` would be drawn, and would fetch, for a person whose session is over.
-3. **Opening the saved copy has a limit, 10 s,** a constant the design's table lacks (ruling 7). Reason: FUN-15 asks that a read that never settles opens the gate, and names no number.
+3. **Opening the saved copy has a limit, 10 s,** a constant the design's table lacks (ruling 7). Reason: FUN-15 asks that a read that never settles opens the gate, and names no number. **Clearing it has the same limit** (ruling 6), where **The saved copy**, step 4, waits for a write in progress with none. Reason: storage that never answers would keep the sign-out busy, and the token in the keychain, with no end.
 4. **The gate covers the `Stack` through its `layout`, and puts a nested route's address back** (ruling 1), where the design's probe drew the sign-in screen "in place of the `Stack`". Reason: the probe started signed out. With a session that ends later, the router loses the address that E5 and K4 ask to keep.
 5. **`LoadMore` has a sixth state, "Sign in to load more.",** where its step 1 draws nothing while signed out. Reason: UX-17, settled in the review.
 6. **"Couldn't refresh." has a second retry message, "Trying again… The server may be waking up."** Reason: DSN-13, settled in the review.
@@ -844,3 +847,4 @@ git status --short && git diff --stat origin/main -- docs/superpowers/specs
 10. **UI5 and its helper are in `kit/src/peers.test.ts` and `kit/test/peers.ts`,** where the design says "a test in `kit/test/`". Reason: as the kit was built, jest reads `src/` alone.
 11. **`pnpm-workspace.yaml` and `.gitignore` do not change.** The design's table lists both. Reason: their lines are the fixture's and the generated types', which are §2's.
 12. **`refresh` reads its own `401`** (ruling 5), where **`send`**, step 6, allows that to the two sign-out calls. Reason: only the check can tell a first visit from a session that ended.
+13. **The toast gains `clear()`, and `kit/UI_STANDARD.md` the rule "A page the browser keeps for Back (web) loses its toast at once",** where the design calls `ConfirmDialog` the `ui` part's one change. Reason: a toast is drawn above the gate, so closing the gate on `pagehide` left its message, which can hold the person's data, on the page the browser keeps (**Sign-in on the web**, step 6), and `dismiss()` leaves with an animation that the browser may freeze.

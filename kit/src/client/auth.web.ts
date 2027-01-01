@@ -35,6 +35,7 @@ function listen(target: EventTarget, type: string, listener: (event: Event) => v
 export function createAuth({ origin, send, session, queries }: AuthDeps): { auth: Auth; internals: Omit<Internals, 'waking'> } {
   const state = createStore<AuthState>({ status: 'loading' });
   const phase = createStore<Phase>('open');
+  const signingIn = createStore(false);
   /** whose session and data this page holds. The state does not always say: a page kept for Back is `loading`. */
   let holder: string | undefined;
   let shell: Shell | undefined;
@@ -43,6 +44,8 @@ export function createAuth({ origin, send, session, queries }: AuthDeps): { auth
   /** another tab spoke since the running check was sent */
   let outdated = false;
   let press: { ended: Promise<void>; end(reason?: SignInError): void } | undefined;
+  /** the person has left the page, which the browser may keep for Back */
+  let away = false;
   /** the sign-outs in flight */
   const leaving = new Set<{ everywhere: boolean }>();
 
@@ -138,11 +141,6 @@ export function createAuth({ origin, send, session, queries }: AuthDeps): { auth
     await checking.settled;
   };
 
-  /** what the last attempt or session left to say has been read */
-  const forget = (): void => {
-    if (state.get().status === 'signedOut') state.set(signedOut);
-  };
-
   const signIn = (returnPath = returnAddress()): Promise<void> => {
     if (press) return press.ended;
 
@@ -150,18 +148,21 @@ export function createAuth({ origin, send, session, queries }: AuthDeps): { auth
     const ended = new Promise<void>((resolve) => {
       settle = resolve;
     });
-    // a navigation that the person stopped leaves no other sign
-    const limit = setTimeout(() => press?.end('unavailable'), requestLimit);
+    // a navigation that the person stopped leaves no other sign; one that left the page did not fail
+    const limit = setTimeout(() => press?.end(away ? undefined : 'unavailable'), requestLimit);
     press = {
       ended,
       end: (reason) => {
         clearTimeout(limit);
         press = undefined;
+        signingIn.set(false);
         if (reason && state.get().status === 'signedOut') state.set({ ...signedOut, reason });
         settle();
       },
     };
-    forget();
+    signingIn.set(true);
+    // what the last attempt or session left to say has been read
+    if (state.get().status === 'signedOut') state.set(signedOut);
     // in the turn of the press: the server asks for a navigation that a person made
     page.assign(`${origin}/auth/web/start?return=${encodeURIComponent(returnPath)}`);
 
@@ -199,6 +200,7 @@ export function createAuth({ origin, send, session, queries }: AuthDeps): { auth
 
   /** A page the browser keeps for Back hears no other tab, so it keeps nobody's data on screen. */
   const hide = (): void => {
+    away = true;
     dropCheck();
     drawNow(() => {
       shell?.clearToast();
@@ -208,8 +210,8 @@ export function createAuth({ origin, send, session, queries }: AuthDeps): { auth
 
   const restore = (): void => {
     hide();
+    away = false;
     press?.end();
-    forget();
     void refresh();
   };
 
@@ -247,6 +249,6 @@ export function createAuth({ origin, send, session, queries }: AuthDeps): { auth
       signOut: () => leave('/auth/signout', false),
       signOutEverywhere: () => leave('/auth/signout-all', true),
     },
-    internals: { phase, showsSaved: () => false, attach, leaveSignIn: () => {} },
+    internals: { phase, signingIn, showsSaved: () => false, attach, leaveSignIn: () => {} },
   };
 }

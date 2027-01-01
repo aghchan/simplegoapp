@@ -350,6 +350,19 @@ describe.each(ways)('K17 leaving after the sheet, by %s', (_, go) => {
     expect(address).toBe(where);
   });
 
+  test('/signin opened again meanwhile', async () => {
+    const { drawn, answer } = await leaveHeld();
+    await act(async () => router.push('/signin'));
+    expect(drawn.top('Button.label')).toBe('Signing in…');
+    await pass(5_000);
+    expect(drawn.top('Banner.text')).toBe(wakingLine);
+
+    await answer({ status: 400 });
+    await pass(0);
+    expect([drawn.top('Button.label'), drawn.top('Banner.text')])
+      .toEqual(['Continue with Google', `Couldn't sign in. ${sentences.expired}`]);
+  });
+
   test('a failure waits on /signin', async () => {
     const { drawn, answer, where } = await leaveHeld();
     await answer({ status: 400 });

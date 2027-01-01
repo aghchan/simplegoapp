@@ -1,10 +1,9 @@
 import { onlineManager } from '@tanstack/react-query';
-import { useEffect, type ReactNode } from 'react';
-import { FlatList } from 'react-native';
+import { useEffect } from 'react';
 
 import {
-  broken, cityOf, clockOf, drawData, failed, gone, holdRefresh, list, loading, look, missing, now, ok, secret, setOnline,
-  startDay, trips, undrawable, waits, waking, type Item,
+  broken, cityOf, clockOf, drawData, failed, gone, holdRefresh, list, loading, look, missing, now, ok, rows, secret,
+  setOnline, startDay, trips, undrawable, waits, waking, type Item,
 } from '../../test/data';
 import { pass } from '../../test/clock';
 import type { Answer } from '../../test/server';
@@ -251,16 +250,6 @@ describe('K16 a further page', () => {
     expect(look(drawn)).toEqual([`Banner: Couldn't refresh. ${loaded}`, '[More]', '[Try again]', 'data: Paris']);
   });
 });
-
-const Row = ({ item }: { item: Item }) => <Text>{cityOf(item)}</Text>;
-const rows = (items: Item[]): ReactNode => (
-  <FlatList
-    data={items}
-    keyExtractor={(_, index) => `${index}`}
-    keyboardShouldPersistTaps="handled"
-    renderItem={({ item }) => <Row item={item} />}
-  />
-);
 
 describe.each([
   ['a FlatList row', trips({ children: rows })],

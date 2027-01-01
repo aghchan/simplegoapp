@@ -384,6 +384,22 @@ describe('K4 a press that never leaves', () => {
     expect(first.auth.getState()).toEqual(signedOut);
   });
 
+  test('a page restored after the limit', async () => {
+    const { first } = await start(refused);
+    const seen = watch(first.auth.signIn());
+    leavePage();
+    await pass(75_000);
+
+    await restorePage();
+    expect(seen).toStrictEqual(resolved);
+    expect(first.auth.getState()).toEqual(signedOut);
+
+    // back on the page, a press that never leaves is told of again
+    first.auth.signIn();
+    await pass(75_000);
+    expect(first.auth.getState()).toEqual({ ...signedOut, reason: 'unavailable' });
+  });
+
   test('the limit of a press that ended is not the next one\'s', async () => {
     const { first } = await start(refused);
     first.auth.signIn();
@@ -445,12 +461,15 @@ describe('K4 the address\'s reason', () => {
   });
 });
 
-test.each([
+const lefts: [string, object][] = [
   ['ended', { ended: true }],
   ['hereOnly', { hereOnly: true }],
   ['an address\'s reason', { reason: 'denied' }],
   ['a press\'s', { reason: 'unavailable' }],
-])('K4 a 401 while signed out, with %s', async (what, shown) => {
+];
+
+/** a tab signed out with something left to say, and no press under way; each later check gets a `401` */
+async function startLeft(what: string, shown: object) {
   if (what === 'an address\'s reason') window.history.replaceState(null, '', '/signin?error=denied');
   const { server, first } = await start('reason' in shown ? refused : as(one));
   server.on(check, refused);
@@ -463,6 +482,12 @@ test.each([
   }
   const before = first.auth.getState();
   expect(before).toEqual({ ...signedOut, ...shown });
+
+  return { server, first, before };
+}
+
+test.each(lefts)('K4 a 401 while signed out, with %s', async (what, shown) => {
+  const { server, first, before } = await startLeft(what, shown);
   const sent = server.calls(check).length;
 
   await focusWindow();
@@ -475,14 +500,16 @@ test.each([
   expect(first.auth.getState()).toEqual(signedIn());
 });
 
-test('K4 a page restored drops what the last attempt said', async () => {
-  window.history.replaceState(null, '', '/signin?error=denied');
-  const { server, first } = await start(refused);
-  server.on(check, 'never');
+test.each(lefts)('K4 a page restored with no press under way, with %s', async (what, shown) => {
+  const { server, first, before } = await startLeft(what, shown);
+  const sent = server.calls(check).length;
 
+  leavePage();
   await restorePage();
+  await pass(0);
 
-  expect(first.auth.getState()).toEqual(signedOut);
+  expect(server.calls(check)).toHaveLength(sent + 1);
+  expect(first.auth.getState()).toBe(before);
 });
 
 test('K4 nothing is stored', async () => {
@@ -837,4 +864,20 @@ describe('K7 the same person', () => {
     expect(first.auth.getState()).toEqual(signedIn(two));
     expect(seen).toStrictEqual(resolved);
   });
+});
+
+test('K7 the sign-out of another tab, before the first check\'s answer', async () => {
+  const server = fakeServer();
+  const answer = server.hold(check);
+  const first = openTab();
+  await pass(0);
+
+  await hear({ ended: 'signout' });
+  server.on(check, refused);
+  // sent before the sign-out, so it says nothing of who is signed in now
+  await answer(as(one));
+  await pass(0);
+
+  expect(server.calls(check)).toHaveLength(2);
+  expect(first.states).toEqual([{ status: 'loading' }, signedOut]);
 });

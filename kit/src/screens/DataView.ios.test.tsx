@@ -6,10 +6,10 @@ import { AccessibilityInfo } from 'react-native';
 import { drawClient } from '../../test/client';
 import { pass } from '../../test/clock';
 import {
-  broken, clockOf, drawData, gone, holdRefresh, list, look, missing, now, ok, startDay, trips, waits,
+  broken, clockOf, drawData, gone, holdRefresh, list, look, missing, now, ok, rows, startDay, trips, waits,
 } from '../../test/data';
 import { setAppConfig } from '../../test/mocks';
-import { check, one, refused } from '../../test/person';
+import { check, one, refused, signedIn, signIn } from '../../test/person';
 import { restart, setNetwork, storage } from '../../test/phone';
 import { SignInRoute } from '.';
 import { wakingLine } from './waking';
@@ -123,6 +123,35 @@ test('K16 a failed refresh, retried, is announced', async () => {
   ]);
 });
 
+// the error that an ended session leaves on a query says nothing of the next one's refresh
+test.each([
+  ['a refresh\'s 401', async () => {
+    const drawn = await drawData();
+    await drawn.refresh(refused);
+
+    return { drawn, at: now };
+  }],
+  ['a start signed out', async () => ({ drawn: await drawData({ person: one, saved }), at: now - hour })],
+])('K16 signed in again after %s', async (_, draw) => {
+  const { drawn, at } = await draw();
+  expect(drawn.client.auth.getState()).toMatchObject({ status: 'signedOut', saved: true });
+  const answer = drawn.server.hold(list);
+  speak.mockClear();
+
+  await signIn(drawn.server, drawn.client);
+  await pass(0);
+  expect(drawn.client.auth.getState()).toEqual(signedIn());
+  expect([look(drawn), spoken()]).toEqual([['data: Paris'], []]);
+
+  await pass(5_000);
+  expect(look(drawn)).toEqual([
+    `Banner: Refreshing. Showing what was loaded at ${clockOf(at)}. The server may be waking up.`, 'data: Paris',
+  ]);
+  await answer(ok('Rome'));
+  await pass(0);
+  expect(look(drawn)).toEqual(['data: Rome']);
+});
+
 test('K8 the first screen', async () => {
   const drawn = await drawData({ answer: 'never', saved, checked: 'never' });
 
@@ -153,7 +182,7 @@ test('K12 an older shape', async () => {
 });
 
 test('K12 a missing field', async () => {
-  const drawn = await drawData({ saved: { cities: [undefined], at: now - hour } });
+  const drawn = await drawData({ saved: { cities: [undefined], at: now - hour }, route: trips({ children: rows }) });
 
   expect(look(drawn)).toEqual(['data: Paris']);
   expect(drawn.server.calls(list)).toHaveLength(1);

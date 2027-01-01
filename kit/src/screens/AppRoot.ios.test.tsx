@@ -4,9 +4,11 @@ import { AccessibilityInfo } from 'react-native';
 
 import { drawClient, drawSignedIn, Trip, trip } from '../../test/client';
 import { holdClock, pass } from '../../test/clock';
-import { as, check, leave, one, refused, signIn, two } from '../../test/person';
-import { secureStore, storage } from '../../test/phone';
+import { as, check, grant, leave, one, redeem, refused, signIn, two } from '../../test/person';
+import { secureStore, sheet, storage } from '../../test/phone';
 import { fakeServer } from '../../test/server';
+import { show, ToastCaller } from '../../test/toast';
+import { RETURN_ADDRESS } from '../client';
 
 beforeEach(holdClock);
 afterEach(() => jest.restoreAllMocks());
@@ -34,6 +36,25 @@ describe('K15 the table', () => {
     await letGo();
     await pass(0);
     expect(index).toHaveBeenCalled();
+  });
+
+  test('the copy is being opened by a first sign-in', async () => {
+    const server = fakeServer();
+    server.on(redeem, grant(one, 'second'));
+    const drawn = await drawClient();
+    await pass(0);
+    await drawn.press('Button.fill');
+    await pass(0);
+    const letGo = storage.holdReads();
+    await sheet.returnTo(`${RETURN_ADDRESS}?code=c`);
+    await pass(0);
+
+    expect([drawn.text('Screen.title'), drawn.text('LoadingState.label')]).toEqual(['Opening', 'Loading saved data…']);
+    expect([drawn.count('Screen.title'), linksOf(drawn)]).toEqual([1, []]);
+
+    await letGo();
+    await pass(0);
+    expect([drawn.text('Screen.title'), linksOf(drawn)]).toEqual(['Trips', both]);
   });
 
   test('signed out with a saved trip', async () => {
@@ -74,16 +95,19 @@ describe('K15 the table', () => {
 test('K10 another person', async () => {
   const server = fakeServer();
   await leave(one);
-  const drawn = await drawClient({ routes: { trip: Trip, signin: () => null } });
+  const drawn = await drawClient({ routes: { trip: () => <><Trip /><ToastCaller /></>, signin: () => null } });
   await pass(0);
   await act(async () => router.push('/trip'));
   await act(async () => router.push('/signin'));
+  await show({ message: "Couldn't rename Paris.", kind: 'failed' });
   expect(drawn.page()).toContain('To Paris');
+  expect(drawn.count('Toast.message')).toBe(1);
   const speak = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockClear();
 
   await signIn(server, drawn.client, two);
-  await pass(0);
+  await pass(200);
 
+  expect(drawn.count('Toast.message')).toBe(0);
   expect(speak.mock.calls).toEqual([['Loading saved data…']]);
   expect(drawn.page()).not.toContain('Paris');
   // the only screen there is, and it is that of `/`

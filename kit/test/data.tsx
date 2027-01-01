@@ -1,6 +1,6 @@
 import { onlineManager } from '@tanstack/react-query';
-import { act, type ComponentProps } from 'react';
-import { Platform } from 'react-native';
+import { act, type ComponentProps, type ReactNode } from 'react';
+import { FlatList, Platform } from 'react-native';
 
 import { unwrap, useQuery } from '../src/client';
 import { useClient } from '../src/client/context';
@@ -28,6 +28,17 @@ export function cityOf({ city }: Item): string {
 
   return city;
 }
+
+const Row = ({ item }: { item: Item }) => <Text>{cityOf(item)}</Text>;
+/** the list as rows, each of which reads the city as it is drawn */
+export const rows = (items: Item[]): ReactNode => (
+  <FlatList
+    data={items}
+    keyExtractor={(_, index) => `${index}`}
+    keyboardShouldPersistTaps="handled"
+    renderItem={({ item }) => <Row item={item} />}
+  />
+);
 
 /** five past four in the afternoon, wherever the test runs, so that no test meets midnight */
 export const now = new Date(2027, 2, 5, 16, 5).getTime();

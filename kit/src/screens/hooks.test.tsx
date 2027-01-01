@@ -1,13 +1,14 @@
 import { onlineManager } from '@tanstack/react-query';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { Platform } from 'react-native';
 
 import { holdClock, pass } from '../../test/clock';
 import { drawSignedIn } from '../../test/client';
 import { draw } from '../../test/draw';
 import { check, one, orders, refused, signedIn, watch } from '../../test/person';
+import { ended } from '../../test/signin';
 import { ApiError, unwrap, useAuth, useConnection, useFailure, useMutation, type AppClient } from '../client';
-import { Text, UIProvider } from '../ui';
+import { ConfirmDialog, Text, UIProvider } from '../ui';
 import { useWaited } from './waking';
 
 beforeEach(holdClock);
@@ -136,7 +137,11 @@ test('K6 the toast', async () => {
   await press();
   await pass(0);
   expect(drawn.text('Toast.message')).toBe("Couldn't save the trip.");
-  const regions = () => (Platform.OS === 'web' ? ['status', 'alert'].map((name) => drawn.text(`Announcer.${name}`)).join() : '');
+  /** the web's two regions may hold the sign-in screen's own banner, and nothing else */
+  const expectSilence = (): void => {
+    if (Platform.OS !== 'web') return;
+    expect(['alert', 'status'].map((name) => drawn.text(`Announcer.${name}`))).toEqual(['', ended]);
+  };
 
   drawn.server.on(orders, refused);
   const seen = await press();
@@ -146,14 +151,60 @@ test('K6 the toast', async () => {
   expect(seen.error).toMatchObject({ kind: 'ended' });
   expect(drawn.client.auth.getState()).toMatchObject({ status: 'signedOut', ended: true });
   expect(drawn.count('Toast.message')).toBe(0);
-  expect(regions()).not.toContain("Couldn't save");
+  expectSilence();
 
   const later = await press();
   await pass(0);
   await pass(200);
   expect(later.error).toMatchObject({ kind: 'ended' });
   expect(drawn.count('Toast.message')).toBe(0);
-  expect(regions()).not.toContain("Couldn't save");
+  expectSilence();
+});
+
+test('K6 an open dialog', async () => {
+  const index = () => {
+    const [open, setOpen] = useState(true);
+    const [error, setError] = useState<string>();
+    const { mutate, isPending } = useMutation({
+      mutationFn: () => load(drawn.client),
+      onError: (reason) => (reason instanceof ApiError && reason.kind === 'ended' ? setOpen(false) : setError("Couldn't delete it.")),
+    });
+    const waits = isPending ? { busy: true, busyLabel: 'Deleting…' } as const : {};
+
+    return (
+      <ConfirmDialog
+        open={open}
+        title="Delete it?"
+        confirmLabel="Delete"
+        error={error}
+        onConfirm={() => {
+          setError(undefined);
+          mutate();
+        }}
+        onCancel={() => setOpen(false)}
+        {...waits}
+      />
+    );
+  };
+  const drawn = await drawSignedIn({ routes: { index } });
+  const confirm = async () => {
+    await drawn.press('Button.fill', 1);
+    await pass(0);
+  };
+  drawn.server.on(orders, { status: 503 });
+  await confirm();
+  expect(drawn.text('ConfirmDialog.error')).toBe("Error: Couldn't delete it.");
+
+  const answer = drawn.server.hold(orders);
+  await confirm();
+  await answer(refused);
+  await pass(0);
+  expect(drawn.client.auth.getState()).toMatchObject({ status: 'signedOut', ended: true });
+  expect([drawn.count('ConfirmDialog.errorText'), drawn.count('Toast.message')]).toEqual([0, 0]);
+  expect(drawn.page()).not.toContain("Couldn't delete");
+
+  await pass(200);
+  expect(drawn.count('ConfirmDialog.error')).toBe(0);
 });
 
 test('a wait is long once it has lasted five seconds, and the next one starts anew', async () => {

@@ -17,6 +17,8 @@ export type Phase = 'open' | 'opening' | 'moving';
 export type Internals = {
   phase: Store<Phase>;
   waking: Store<boolean>;
+  /** an attempt to sign in is under way, whichever screen started it */
+  signingIn: Store<boolean>;
   /** signed out, with saved data to show */
   showsSaved(): boolean;
   /** `AppRoot` is mounted: the first check and the listeners start, until what this returns is called */

@@ -1,7 +1,9 @@
-import { useState, type JSX } from 'react';
+import type { JSX } from 'react';
 import { Platform } from 'react-native';
 
 import { useAuth, useConnection, type AuthState, type SignInError } from '../client';
+import { useClient } from '../client/context';
+import { useStore } from '../client/hooks';
 import { Banner, Button, Screen } from '../ui';
 import { useWaited, wakingRest, wakingWord } from './waking';
 
@@ -32,21 +34,17 @@ function leftToSay(state: AuthState): { word: string; message: string } | undefi
 export function SignIn({ back }: { back?: { href: string } }): JSX.Element {
   const { signIn, ...state } = useAuth();
   const { online, waking } = useConnection();
-  const [busy, setBusy] = useState(false);
+  // the attempt's and not this screen's: the person can leave, and come back while it runs
+  const busy = useStore(useClient('SignIn').internals.signingIn);
   const waited = useWaited(busy);
   // the phone asks the server itself, and nothing of it is out while the person is in the sheet
   const isLong = Platform.OS === 'web' ? waited : busy && waking;
   const left = leftToSay(state);
 
-  const press = (): void => {
-    setBusy(true);
-    void signIn().then(() => setBusy(false));
-  };
-
   return (
     <Screen title="Sign in" back={back}>
       {left && <Banner word={left.word} message={left.message} />}
-      <SignInButton busy={busy} online={online} onPress={press} />
+      <SignInButton busy={busy} online={online} onPress={() => void signIn()} />
       {isLong && !left && <Banner word={wakingWord} message={wakingRest} />}
     </Screen>
   );

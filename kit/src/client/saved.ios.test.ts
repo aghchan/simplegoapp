@@ -236,6 +236,32 @@ describe('K13', () => {
     expect(saved()).toEqual([]);
   });
 
+  test.each(['read', 'write', 'removal'])('a %s that never settles', async (what) => {
+    const { queries, copy } = await start();
+    queries.setQueryData(trip(1), 1);
+    if (what !== 'write') await pass(1_000);
+    let letGo = async (): Promise<void> => {};
+    if (what === 'read') letGo = storage.holdReads();
+    if (what === 'write') letGo = storage.holdWrites();
+    if (what === 'removal') jest.spyOn(asyncStorage.default, 'multiRemove').mockReturnValueOnce(new Promise(() => {}));
+    await pass(1_000);
+
+    const clearing = copy.clear();
+    const cleared = watch(clearing);
+    await pass(9_999);
+    expect(cleared.settled).toBe(false);
+    await pass(1);
+    expect(cleared.settled).toBe(true);
+    await expect(clearing).rejects.toBeDefined();
+    expect(queries.getQueryData(trip(1))).toBe(1);
+
+    await letGo();
+    await pass(5_000);
+    expect(queries.getQueryData(trip(1))).toBe(1);
+    expect(copy.openFor()).toBe('a');
+    expect(saved()).toEqual([nameOf('a', trip(1))]);
+  });
+
   test('another subject', async () => {
     put('a', trip(1), 'of a');
     put('a%2Fb', trip(2), 'of a/b');

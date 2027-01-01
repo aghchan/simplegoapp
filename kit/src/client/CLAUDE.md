@@ -14,7 +14,8 @@ Each time the session's token goes, what it has in flight rejects with `ended`, 
 
 - **Web.** For a sign-out, home; the query cache is emptied; the other tabs are told; the state is `signedOut`.
 - **Phone, a sign-out.** Storage, the query cache, the keychain item, then home and `signedOut` in one step. When storage
-  refuses, the cache stays, the item is written again without its token, and `signedOut` says `saved`.
+  refuses, or has not answered within `openLimit`, the cache stays, the item is written again without its token, and
+  `signedOut` says `saved`.
 - **Phone, a `401`.** Saving stops, the item loses its token, and the saved copy and the cache stay, to be read signed out.
 - **Another person signs in.** The screens are covered before any of this. The web empties the cache and loads a fresh page
   at `/`. The phone empties it, removes the first person's items, opens the second's, and goes home.

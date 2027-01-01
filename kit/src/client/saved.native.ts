@@ -13,7 +13,10 @@ export type SavedCopy = {
   save(subject: string): void;
   /** saving is off, and ends once what was scheduled is written */
   stop(): Promise<void>;
-  /** removes every item and empties the cache; it rejects when storage refuses, with the cache as it was */
+  /**
+   * removes every item and empties the cache; when storage refuses, or takes longer than `openLimit`, it rejects with the
+   * cache as it was
+   */
   clear(): Promise<void>;
 };
 
@@ -36,6 +39,21 @@ function parse(text: string): Saved | undefined {
     return Array.isArray(key) && data !== undefined && typeof updatedAt === 'number' ? { key, data, updatedAt } : undefined;
   } catch {
     return undefined;
+  }
+}
+
+/** Gives storage `openLimit`, and tells whether `work` ended in it. What is late asks `isOver`, and changes nothing more. */
+async function within(work: (isOver: () => boolean) => Promise<void>): Promise<boolean> {
+  let over = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), openLimit);
+  });
+  try {
+    return await Promise.race([work(() => over).then(() => true), limit]);
+  } finally {
+    clearTimeout(timer);
+    over = true;
   }
 }
 
@@ -106,15 +124,9 @@ export function createSavedCopy(queries: QueryClient): SavedCopy {
 
   return {
     open: async (subject) => {
-      let over = false;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const limit = new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, openLimit);
-      });
       opened = undefined;
-      await Promise.race([fill(subject, () => over).catch(() => {}), limit]);
-      clearTimeout(timer);
-      over = true;
+      // what storage did not give in time, or refused, is skipped for this run
+      await within((isOver) => fill(subject, isOver)).catch(() => {});
       opened = subject;
     },
     openFor: () => opened,
@@ -127,8 +139,13 @@ export function createSavedCopy(queries: QueryClient): SavedCopy {
     stop,
     clear: async () => {
       halt();
-      await Promise.all(writing);
-      await AsyncStorage.multiRemove(await savedNames());
+      const cleared = await within(async (isOver) => {
+        await Promise.all(writing);
+        if (isOver()) return;
+        const names = await savedNames();
+        if (!isOver()) await AsyncStorage.multiRemove(names);
+      });
+      if (!cleared) throw new Error('storage did not answer in time');
       queries.clear();
       opened = undefined;
     },

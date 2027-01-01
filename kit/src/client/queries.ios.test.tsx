@@ -2,7 +2,7 @@ import { focusManager, onlineManager, QueryClientProvider, useQuery } from '@tan
 
 import { holdClock, pass } from '../../test/clock';
 import { draw } from '../../test/draw';
-import { bringToFront, network, setNetwork } from '../../test/phone';
+import { bringToFront, network, restart, returnToFront, sendToBack, setNetwork } from '../../test/phone';
 import { followDevice } from './follow';
 import { createQueries } from './queries';
 
@@ -43,7 +43,11 @@ describe('K3 the device', () => {
   test('the app comes to the front', async () => {
     const { load, stop } = await start();
 
-    await bringToFront();
+    await sendToBack();
+    expect(focusManager.isFocused()).toBe(false);
+    expect(load).toHaveBeenCalledTimes(1);
+    await returnToFront();
+    expect(focusManager.isFocused()).toBe(true);
     expect(load).toHaveBeenCalledTimes(2);
     // what is fresh is not asked for again
     await bringToFront();
@@ -97,5 +101,30 @@ describe('K3 the device', () => {
 
     expect(onlineManager.isOnline()).toBe(true);
     expect(focusManager.isFocused()).toBe(false);
+  });
+
+  test('a first reading that comes once stopped', async () => {
+    let read: (state: { isConnected: boolean }) => void;
+    jest.spyOn(network, 'getNetworkStateAsync').mockReturnValueOnce(new Promise((resolve) => {
+      read = resolve;
+    }));
+    followDevice()();
+
+    read!({ isConnected: false });
+    await pass(0);
+
+    expect(onlineManager.isOnline()).toBe(true);
+  });
+
+  test('a client follows it while its AppRoot is mounted, and no longer', async () => {
+    const detach = restart().internals.attach({ dismissToast: jest.fn(), clearToast: jest.fn(), goHome: jest.fn() });
+    await setNetwork(false);
+    expect(onlineManager.isOnline()).toBe(false);
+    await setNetwork(true);
+
+    detach();
+    await setNetwork(false);
+
+    expect(onlineManager.isOnline()).toBe(true);
   });
 });

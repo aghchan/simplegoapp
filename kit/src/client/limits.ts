@@ -8,7 +8,7 @@ export const wakingAfter = 5_000;
 export const freshFor = 60_000;
 /** The phone writes a query that keeps changing at most this often. */
 export const saveEvery = 1_000;
-/** How long the phone's saved copy may take to open. */
+/** How long the phone's saved copy may take to open, and to be cleared. */
 export const openLimit = 10_000;
 /** The wait before each of a query's retries, when the answer names none. */
 export const retryAfterFailures = [1_000, 2_000];

@@ -211,7 +211,8 @@ export const setNetwork = (next: boolean): Promise<void> => act(async () => {
   networks.tell({ isConnected: next });
 });
 
+const turn = (...next: AppStateStatus[]): Promise<void> => act(async () => next.forEach(states.tell));
+export const sendToBack = (): Promise<void> => turn('inactive', 'background');
+export const returnToFront = (): Promise<void> => turn('inactive', 'active');
 /** the person leaves the app and comes back to it */
-export const bringToFront = (): Promise<void> => act(async () => {
-  (['inactive', 'background', 'inactive', 'active'] as const).forEach(states.tell);
-});
+export const bringToFront = (): Promise<void> => turn('inactive', 'background', 'inactive', 'active');
