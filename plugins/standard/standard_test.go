@@ -873,6 +873,8 @@ func TestSkillReferences(t *testing.T) {
 		"Answer each `note` in one line: revise, or close it `noted: <reason>`. Notes never hold quorum.",
 		"At a closing sweep, close each note `noted: <reason>`; a revision made then owes another closing sweep.",
 		"Answer each `testNotes` line: add the test to \"How we'll know it works\", or decline it with a reason.",
+		"A `blocking` `unspecified`: never guess. Make it an owner question with your proposed answer and its reason.",
+		"An `unspecified` `note`: settle it as a **(designer's call)** in \"Decisions\", or close it `noted: <reason>`.",
 		"Count rounds since the record's last `Quorum:` line, or since the first sweep when there is none; closing sweeps count. From the 12th such round on, before answering each round, put its open `blocking` challenges to the owner in one batch.",
 		"Dispatch one Agent tool subagent on Sonnet.",
 		"Prompt it: `Pre-check. Checklist: <checklist path>. Template: <template path>. Design: <design path>. Changed: <headings>. Return only the JSON array.`",
@@ -902,6 +904,11 @@ func TestSkillReferences(t *testing.T) {
 		if !slices.Contains(lines, "- "+text) {
 			t.Errorf("%s lacks the whole line %q", skillPath, "- "+text)
 		}
+	}
+	if slices.ContainsFunc(lines, func(line string) bool {
+		return strings.HasPrefix(line, "- `unspecified`: never guess")
+	}) {
+		t.Errorf("%s keeps the line that sends every `unspecified` to the owner", skillPath)
 	}
 	if strings.Contains(body, "Add 1 to the revision when your answers changed any section") {
 		t.Errorf("%s keeps the revision rule that ignores the owner's rulings and the pre-check's fixes", skillPath)

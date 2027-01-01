@@ -44,7 +44,8 @@ description: Use after the what and why are agreed, before any code for a change
 - Answer each `note` in one line: revise, or close it `noted: <reason>`. Notes never hold quorum.
 - At a closing sweep, close each note `noted: <reason>`; a revision made then owes another closing sweep.
 - Answer each `testNotes` line: add the test to "How we'll know it works", or decline it with a reason.
-- `unspecified`: never guess. Make it an owner question with your proposed answer and its reason.
+- A `blocking` `unspecified`: never guess. Make it an owner question with your proposed answer and its reason.
+- An `unspecified` `note`: settle it as a **(designer's call)** in "Decisions", or close it `noted: <reason>`.
 - `flaw` or `defend`: revise the design, or reply with evidence from the design or the repo, citing file:line.
 - A `blocking` challenge its lens keeps open after two answers: make it an owner question.
 - Count rounds since the record's last `Quorum:` line, or since the first sweep when there is none; closing sweeps count. From the 12th such round on, before answering each round, put its open `blocking` challenges to the owner in one batch.
