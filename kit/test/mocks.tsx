@@ -34,11 +34,11 @@ export function safeArea(): object {
   };
 }
 
-/** the part of `app.json` that the kit reads */
-export const appConfig: { name?: string } = {};
+/** of `app.json`: the name, which the kit reads, and the version, which must change nothing */
+export const appConfig: { name?: string; version?: string } = {};
 
 export function setAppConfig(next: typeof appConfig): void {
-  appConfig.name = next.name;
+  Object.assign(appConfig, { name: undefined, version: undefined }, next);
 }
 
 export function constants(): object {

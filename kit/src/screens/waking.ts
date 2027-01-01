@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 
+import { useConnection } from '../client';
 import { wakingAfter } from '../client/limits';
 
 export const wakingWord = 'Still waiting.';
@@ -22,4 +23,17 @@ export function useWaited(active: boolean): boolean {
   }, [active]);
 
   return active && waited;
+}
+
+/**
+ * True from the moment the server seems to be waking up, until `active` ends. A request stops counting a moment before
+ * its answer is drawn, and between two tries, and the words before the line would be read out again there.
+ */
+export function useWakingWhile(active: boolean): boolean {
+  const { waking } = useConnection();
+  const [held, setHeld] = useState(false);
+  const isLong = active && (held || waking);
+  if (isLong !== held) setHeld(isLong);
+
+  return isLong;
 }
