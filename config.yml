@@ -17,13 +17,3 @@ postgres:
     user: ""
     password: ""
     sslmode: require
-auth:
-    provider: workos
-    issuer: https://replace-me.invalid
-    resource: https://replace-me.invalid
-    jwks_url: ""
-    client_id: client_REPLACE_ME
-    workos_base_url: ""
-    api_key: ""
-    web_secret: ""
-    app_redirect_uri: exp://app.invalid/auth

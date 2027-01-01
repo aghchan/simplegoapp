@@ -8,7 +8,6 @@ import (
 	"reflect"
 	"sort"
 	"strconv"
-	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -118,58 +117,6 @@ func TestCIConfigTracksConfigYML(t *testing.T) {
 	}
 	if ciValues["postgres.sslmode"] != "disable" {
 		t.Errorf("CI postgres.sslmode = %v, want disable", ciValues["postgres.sslmode"])
-	}
-}
-
-// TestOtherStartersSignIn holds what the Mainline reviewer, who starts this
-// server too, is told about sign-in.
-func TestOtherStartersSignIn(t *testing.T) {
-	const start = "`AUTH_WEB_SECRET=$(openssl rand -base64 48) go run . "
-	const script = ".basetobase/ci/sign-in.sh"
-
-	b, err := os.ReadFile(".basetobase/patrol/mainline.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	mainline := string(b)
-	starts, refusals := 0, 0
-	for _, line := range strings.Split(mainline, "\n") {
-		if strings.Contains(line, "go run . ") {
-			starts++
-			if !strings.Contains(line, start) {
-				t.Errorf("mainline.md starts the server with %q, want a command that begins %s", line, start)
-			}
-		}
-		if strings.Contains(line, "401") && strings.Contains(line, "correct") {
-			refusals++
-		}
-	}
-	if starts != 1 {
-		t.Errorf("mainline.md has %d lines that start the server, want 1", starts)
-	}
-	if refusals == 0 {
-		t.Error("mainline.md has no line that says a 401 is correct")
-	}
-	for _, want := range []string{"`go run ./pkg/auth/authtest/fakeworkos -addr :9100 -client-id client_test", script} {
-		if !strings.Contains(mainline, want) {
-			t.Errorf("mainline.md does not name %s", want)
-		}
-	}
-
-	guide, err := os.ReadFile(".basetobase/CLAUDE.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(guide), "ci/sign-in.sh") {
-		t.Error(".basetobase/CLAUDE.md does not name ci/sign-in.sh")
-	}
-
-	info, err := os.Stat(script)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 != 0o111 {
-		t.Errorf("%s has mode %v, want an executable file", script, info.Mode())
 	}
 }
 

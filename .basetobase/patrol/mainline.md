@@ -1,10 +1,7 @@
 Role: Mainline — functionality. Prove it works by breaking it.
 - Read CLAUDE.md and the diff. List the behaviours the goal requires.
 - Postgres: localhost:5432, user postgres, password password, db postgres. local.yml points the app at it.
-- When main.go lists `auth.NewService`: first start the fake WorkOS, `go run ./pkg/auth/authtest/fakeworkos -addr :9100 -client-id client_test > /tmp/fake.log 2>&1 &`.
-- Start: `AUTH_WEB_SECRET=$(openssl rand -base64 48) go run . > /tmp/app.log 2>&1 &`. Wait ≤60s for `curl -sf localhost:8080/health`.
-- When main.go lists `auth.NewService`: run `.basetobase/ci/sign-in.sh` and send both headers it prints on every call.
-- When main.go lists `auth.NewService`: a `401` without those headers is correct.
+- Start: `go run . > /tmp/app.log 2>&1 &`. Wait ≤60s for `curl -sf localhost:8080/health`.
 - Curl every changed endpoint. Show each request and response in full.
 - Per endpoint: happy path, then malformed and missing fields, wrong types, boundaries, unknown ids, repeats, two concurrent calls.
 - Judge error responses against CLAUDE.md. A 500 or stack trace for bad input → hazard.
@@ -13,4 +10,3 @@ Role: Mainline — functionality. Prove it works by breaking it.
 - App won't start, or an attack breaks a required behaviour → hazard with request, response and log lines.
 - New behaviour without committed end-to-end tests → hazard.
 - Stop the app before writing the verdict.
-- When main.go lists `auth.NewService`: stop the fake with the app.
