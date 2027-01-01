@@ -27,6 +27,7 @@ describe('UI7', () => {
   test.each([
     ['tokens', () => require('@simplegoapp/kit')],
     ['uiRules', () => require('@simplegoapp/kit/eslint')],
+    ['withKit', () => require('@simplegoapp/kit/metro')],
     ['checkInventory', () => require('@simplegoapp/kit/standard-check')],
     ['Gallery', () => require('@simplegoapp/kit/gallery')],
   ])('paths: the one with %s', (name, load) => {
