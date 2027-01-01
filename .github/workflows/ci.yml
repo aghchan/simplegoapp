@@ -54,3 +54,47 @@ jobs:
           node-version: 24
       - run: npm install --global pnpm@12.30.1
       - run: make check-kit
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      EXPO_NO_TELEMETRY: '1'
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: password
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm install --global pnpm@12.30.1
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir kit/fixture exec playwright install --with-deps chromium
+      - run: pnpm --dir kit/fixture run export:web
+      - run: cp .basetobase/ci/local.yml local.yml
+      - run: |
+          secret=$(openssl rand -base64 48)
+          echo "::add-mask::$secret"
+          echo "AUTH_WEB_SECRET=$secret" >> "$GITHUB_ENV"
+      - run: pnpm --dir kit/fixture run e2e
+      - run: kit/fixture/e2e/starters.sh
+      - run: node kit/fixture/e2e/installed.mjs
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-screenshots
+          path: kit/fixture/test-results
+          retention-days: 7
