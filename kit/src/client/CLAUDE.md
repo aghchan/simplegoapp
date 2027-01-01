@@ -11,7 +11,8 @@ goes through it too: with `own401` when it reads its `401` itself, and with `tok
 The credential goes to the app's own origin alone: `serverUrl` on the phone, the page's on the web. A request to another
 host, such as a call that overrides `baseUrl`, carries no credential, the phone's token and a `token` option included, and
 is sent signed out too. Its `401` is an answer like any other and ends nothing. It still ends with the session it was
-sent in.
+sent in. The same holds for a `401` from another host that the app's own server redirected the request to: `send` reads
+the address that answered (`response.url`), and the one it asked where the platform gives none.
 
 ## The phone's code is sent twice at most
 
@@ -49,6 +50,7 @@ On the phone alone, while someone is signed in, from when their saved copy is op
 loads is then written as one item under that person's subject, at most once in `saveEvery`. A query the app removes
 (`removeQueries`), or resets to no data (`resetQueries`), loses its item in the same way, so it is not back at the next
 start; that is how a screen drops a record the person deleted. Signed out, nothing is saved and nothing is removed.
+A clearing that storage refuses leaves the copy in place, so it first gets what was still scheduled, removals included.
 
 ## Extending it
 
