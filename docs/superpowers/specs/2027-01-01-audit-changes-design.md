@@ -1,7 +1,7 @@
 # Five prompt-audit changes to the standard and the patrol
 
 - Size: full
-- Status: in review
+- Status: approved 2027-01-01
 - From: the prompt and harness audit of 2026-12-26, "Findings in the repository, proposed only", rows 12 to 16 (the audit report, kept in the session's scratch directory, not in this repository); the owner's approval of 2026-12-31; session https://claude.ai/code/session_012U8BKMDCPmZpReTXvAzVWm
 
 Paths and line numbers are this repository at be53c76; 758c9cd, where revision 4 was checked, differs from it by this file alone (`git diff --stat be53c76 758c9cd`). "The probe" is revision 3's throwaway copy of be53c76 with that revision's ten rows applied. "The second probe" is revision 4's: a copy of `mainline.md` with blocks E2 and E1 applied, and an extract of the unmerged §2 branch at e87b44d. Both were run on 2027-01-01 and not committed.
