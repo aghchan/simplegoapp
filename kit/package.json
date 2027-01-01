@@ -10,6 +10,7 @@
     "./metro": "./metro.js",
     "./standard-check": "./src/standard-check.ts",
     "./app-check": "./app-check.ts",
+    "./e2e": { "types": "./e2e.d.ts", "default": "./e2e.js" },
     "./gallery": "./src/gallery/Gallery.tsx",
     "./UI_STANDARD.md": "./UI_STANDARD.md"
   },

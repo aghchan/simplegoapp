@@ -3,12 +3,17 @@ import type { JSX } from 'react';
 
 import { ErrorState, Screen, UIProvider } from '../ui';
 import { appName } from './appName';
+import { reloadFor } from './loader';
 
 /** What stands in place of a screen that threw. The error's own text is never shown. */
-export function ScreenError({ retry }: ErrorBoundaryProps): JSX.Element {
+export function ScreenError({ error, retry }: ErrorBoundaryProps): JSX.Element {
+  const tryAgain = () => {
+    if (!reloadFor(error)) void retry();
+  };
+
   return (
     <Screen title="Something went wrong">
-      <ErrorState message="This screen couldn't be shown." action={{ label: 'Try again', onPress: () => void retry() }} />
+      <ErrorState message="This screen couldn't be shown." action={{ label: 'Try again', onPress: tryAgain }} />
     </Screen>
   );
 }

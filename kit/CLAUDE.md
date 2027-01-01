@@ -37,6 +37,9 @@ A new shared screen or `DataView` state is its code in `src/screens/`, its row i
 - `AppRoot`'s gate covers the `Stack` through its `layout` and never unmounts it to hide a screen: a `Stack` that unmounts
   forgets its place, and on the web the address with it.
 - The query library reports a change by a timer, so a test that reads the screen after an answer first does `await pass(0)`.
+- `e2e.js`, the browser harness an app's Playwright tests start from, is under `files` in tsconfig.json and not under
+  `include`: there the compiler drops it for `e2e.d.ts` of the same name, and checks nothing of it. Its tests are the
+  fixture's, `kit/fixture/e2e/harness.e2e.ts`, which need a browser.
 
 ## Architecture rules
 - In `src/ui/`, every colour, size, gap, weight, duration and easing comes from the tokens, however it is written: inside a longer string, a template, a variable or arithmetic. An animation always states its duration, so none is a spring. `src/ui/icons.ts` holds node lists and no styles.

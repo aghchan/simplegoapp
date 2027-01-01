@@ -7,5 +7,6 @@
     "types": ["jest", "node"],
     "moduleSuffixes": [".native", ".web", ""]
   },
-  "include": ["src", "test", "eslint.js", "metro.js", "app-check.ts"]
+  "files": ["e2e.js"],
+  "include": ["src", "test", "eslint.js", "metro.js", "app-check.ts", "e2e.d.ts"]
 }

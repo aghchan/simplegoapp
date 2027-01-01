@@ -17,10 +17,13 @@ function checkTestScript(script: string): string[] {
 }
 
 describe('UI7', () => {
-  test.each(Object.entries(manifest.exports))('paths: %s', (_, path) => {
-    const file = join(__dirname, '..', path);
+  test.each(Object.entries(manifest.exports))('paths: %s', (_, target) => {
+    // an entry with conditions names a file for each
+    for (const path of typeof target === 'string' ? [target] : Object.values(target)) {
+      const file = join(__dirname, '..', path);
 
-    expect(existsSync(file) && statSync(file).isFile()).toBe(true);
+      expect(existsSync(file) && statSync(file).isFile()).toBe(true);
+    }
   });
 
   // `require` and the package's own name, so that what resolves the path is what an app has

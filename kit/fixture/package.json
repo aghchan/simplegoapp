@@ -11,6 +11,7 @@
     "lint": "eslint .",
     "test": "jest",
     "export:web": "expo export --platform web --output-dir dist",
+    "e2e": "go build -C ../.. -o kit/fixture/.e2e/server . && playwright test",
     "export:ios": "expo export --platform ios --output-dir dist-ios",
     "check": "pnpm run types:check && pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run export:web && pnpm run export:ios && node check-bundles.mjs"
   },
