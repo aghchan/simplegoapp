@@ -258,7 +258,7 @@ func TestW4Cookie(t *testing.T) {
 			return string(v), true
 		}, "tampered"},
 		{"another name as associated data", func(ft *flowTest, f flow) (string, bool) {
-			v, err := ft.svc.sealBytes(f.encode(), "__Host-other")
+			v, err := ft.svc.sealBytes(ft.svc.webKey, f.encode(), "__Host-other")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -267,7 +267,7 @@ func TestW4Cookie(t *testing.T) {
 		{"version 2", func(ft *flowTest, f flow) (string, bool) {
 			plain := f.encode()
 			plain[0] = 2
-			v, err := ft.svc.sealBytes(plain, flowCookieName)
+			v, err := ft.svc.sealBytes(ft.svc.webKey, plain, flowCookieName)
 			if err != nil {
 				t.Fatal(err)
 			}

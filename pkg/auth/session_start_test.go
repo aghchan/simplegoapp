@@ -39,16 +39,16 @@ type catalogIndex struct {
 
 func (catalogIndex) TableName() string { return "pg_indexes" }
 
-func catalog(t *testing.T, db postgres.Service) ([]catalogColumn, []catalogIndex) {
+func catalog(t *testing.T, db postgres.Service, table string) ([]catalogColumn, []catalogIndex) {
 	t.Helper()
 	var columns []catalogColumn
-	if err := db.Find(&columns, "table_schema = 'public' AND table_name = ?", "auth_sessions"); err != nil {
+	if err := db.Find(&columns, "table_schema = 'public' AND table_name = ?", table); err != nil {
 		t.Fatal(err)
 	}
 	sort.Slice(columns, func(i, j int) bool { return columns[i].ColumnName < columns[j].ColumnName })
 
 	var indexes []catalogIndex
-	if err := db.Find(&indexes, "schemaname = 'public' AND tablename = ?", "auth_sessions"); err != nil {
+	if err := db.Find(&indexes, "schemaname = 'public' AND tablename = ?", table); err != nil {
 		t.Fatal(err)
 	}
 	sort.Slice(indexes, func(i, j int) bool { return indexes[i].Indexname < indexes[j].Indexname })
@@ -77,7 +77,37 @@ func TestQ3SessionTable(t *testing.T) {
 
 	for _, run := range []string{"first run", "second run"} {
 		db.RunMigrations([]interface{}{&Session{}})
-		columns, indexes := catalog(t, db)
+		columns, indexes := catalog(t, db, "auth_sessions")
+		if !reflect.DeepEqual(columns, wantColumns) {
+			t.Fatalf("%s: columns = %+v, want %+v", run, columns, wantColumns)
+		}
+		if !reflect.DeepEqual(indexes, wantIndexes) {
+			t.Fatalf("%s: indexes = %+v, want %+v", run, indexes, wantIndexes)
+		}
+	}
+	logLacks(t, log, "failed")
+}
+
+func TestQ3HandoffTable(t *testing.T) {
+	log := &recordingLogger{}
+	db := postgrestest.New(t, log)
+
+	wantColumns := []catalogColumn{
+		{"challenge", "character varying", 43, "NO"},
+		{"code_hash", "bytea", 0, "NO"},
+		{"email", "character varying", 320, "NO"},
+		{"expires_at", "timestamp with time zone", 0, "NO"},
+		{"subject", "character varying", 255, "NO"},
+	}
+	wantIndexes := []catalogIndex{
+		{"auth_handoffs_pkey", "CREATE UNIQUE INDEX auth_handoffs_pkey ON public.auth_handoffs USING btree (code_hash)"},
+		{"idx_auth_handoffs_expires_at", "CREATE INDEX idx_auth_handoffs_expires_at ON public.auth_handoffs USING btree (expires_at)"},
+		{"idx_auth_handoffs_subject", "CREATE INDEX idx_auth_handoffs_subject ON public.auth_handoffs USING btree (subject)"},
+	}
+
+	for _, run := range []string{"first run", "second run"} {
+		db.RunMigrations([]interface{}{&Handoff{}})
+		columns, indexes := catalog(t, db, "auth_handoffs")
 		if !reflect.DeepEqual(columns, wantColumns) {
 			t.Fatalf("%s: columns = %+v, want %+v", run, columns, wantColumns)
 		}
@@ -223,6 +253,51 @@ func TestStartSessionFails(t *testing.T) {
 	})
 }
 
+func TestN7StoredExpiry(t *testing.T) {
+	s, log, clock, db := newSessionService(t, "")
+	const day = 24 * time.Hour
+	started := clock.Now()
+	phone, _ := startKind(t, s, "user_phone", kindApp)
+	web, _ := start(t, s, "user_web")
+
+	wantRow := func(subject, kind string, lastSeenAt, expiresAt time.Time) {
+		t.Helper()
+		rows := sessionRows(t, db, subject)
+		if len(rows) != 1 {
+			t.Fatalf("%d rows of %s, want 1", len(rows), subject)
+		}
+		if rows[0].Kind != kind {
+			t.Errorf("kind %q, want %q", rows[0].Kind, kind)
+		}
+		if !rows[0].LastSeenAt.Equal(lastSeenAt) {
+			t.Errorf("%s: last seen %v, want %v", kind, rows[0].LastSeenAt, lastSeenAt)
+		}
+		if !rows[0].ExpiresAt.Equal(expiresAt) {
+			t.Errorf("%s: expires %v, want %v", kind, rows[0].ExpiresAt, expiresAt)
+		}
+	}
+	lookup := func(id []byte, kind string) {
+		t.Helper()
+		if _, err := s.lookupSession(s.checkedValue(kind, id), kind, nil); err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+	}
+
+	wantRow("user_phone", "app", started, started.Add(30*day))
+	wantRow("user_web", "web", started, started.Add(7*day))
+
+	clock.Advance(time.Hour)
+	lookup(phone, kindApp)
+	lookup(web, kindWeb)
+	wantRow("user_phone", "app", clock.Now(), started.Add(30*day))
+	wantRow("user_web", "web", clock.Now(), clock.Now().Add(7*day))
+
+	clock.Advance(29*day - time.Hour)
+	lookup(phone, kindApp)
+	wantRow("user_phone", "app", started.Add(29*day), started.Add(30*day))
+	logLacks(t, log, "failed")
+}
+
 func TestS13SessionCap(t *testing.T) {
 	s, log, clock, db := newSessionService(t, "")
 	start(t, s, "other")
@@ -314,6 +389,40 @@ func TestS13SessionCap(t *testing.T) {
 	wantFreeSlots(t, s)
 }
 
+func TestS13BothKinds(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		oldest, last string
+	}{
+		{"a phone's start drops a web session", kindWeb, kindApp},
+		{"a web start drops a phone's session", kindApp, kindWeb},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s, log, clock, db := newSessionService(t, "")
+			var ids [][]byte
+			for i := 0; i < 20; i++ {
+				kind := tt.oldest
+				if i%2 == 1 {
+					kind = tt.last
+				}
+				clock.Advance(time.Second)
+				_, row := startKind(t, s, "user_01", kind)
+				ids = append(ids, row.IDHash)
+			}
+			rows := sessionRows(t, db, "user_01")
+			wantHashes(t, rows, ids)
+			if rows[0].Kind != tt.oldest {
+				t.Fatalf("the oldest is of kind %q, want %q", rows[0].Kind, tt.oldest)
+			}
+
+			clock.Advance(time.Second)
+			_, row := startKind(t, s, "user_01", tt.last)
+			wantHashes(t, sessionRows(t, db, "user_01"), append(ids[1:], row.IDHash))
+			logLacks(t, log, "failed")
+		})
+	}
+}
+
 func TestS18Sweep(t *testing.T) {
 	s, log, clock, db := newSessionService(t, "")
 	insert := func(subject string, expiresAt time.Time) {
@@ -390,6 +499,113 @@ func TestS18Sweep(t *testing.T) {
 	wantSweeps(3)
 	wantRows("expired", 0)
 	wantFreeSlots(t, s)
+}
+
+func TestS18Handoffs(t *testing.T) {
+	s, log, clock, db := newSessionService(t, "")
+	s.appSignIn = true
+	db.RunMigrations([]interface{}{&Handoff{}})
+
+	insert := func(subject string, expiresAt time.Time) {
+		t.Helper()
+		hash := sha256.Sum256([]byte(subject))
+		row := Handoff{CodeHash: hash[:], Subject: subject, Challenge: strings.Repeat("c", 43), ExpiresAt: expiresAt}
+		if err := db.Insert(&row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantHandoffs := func(want ...string) {
+		t.Helper()
+		var rows []Handoff
+		if err := db.Find(&rows); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, row := range rows {
+			got = append(got, row.Subject)
+		}
+		sort.Strings(got)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("handoffs of %q, want %q", got, want)
+		}
+	}
+	sweeps := 0
+	count := func(call postgrestest.Call) error {
+		if call.Method == "Delete" && hasCond(call, sweepCond) {
+			sweeps++
+		}
+		return nil
+	}
+	db.Before(count)
+
+	hash := sha256.Sum256([]byte("a session"))
+	expired := Session{
+		IDHash:     hash[:],
+		Subject:    "user_expired",
+		Kind:       kindApp,
+		CreatedAt:  clock.Now(),
+		LastSeenAt: clock.Now(),
+		ExpiresAt:  clock.Now().Add(-time.Hour),
+	}
+	if err := db.Insert(&expired); err != nil {
+		t.Fatal(err)
+	}
+	insert("expired", clock.Now().Add(-time.Hour))
+	insert("expiring", clock.Now())
+	insert("live", clock.Now().Add(time.Second))
+	start(t, s, "user_01")
+	if got := len(sessionRows(t, db, "user_expired")); got != 0 {
+		t.Fatalf("%d expired sessions, want 0", got)
+	}
+	wantHandoffs("live")
+	if sweeps != 2 {
+		t.Fatalf("%d sweep statements, want 2", sweeps)
+	}
+
+	clock.Advance(59 * time.Minute)
+	start(t, s, "user_01")
+	wantHandoffs("live")
+	if sweeps != 2 {
+		t.Fatalf("%d sweep statements within the hour, want 2", sweeps)
+	}
+
+	clock.Advance(time.Minute)
+	start(t, s, "user_01")
+	wantHandoffs()
+	if sweeps != 4 {
+		t.Fatalf("%d sweep statements an hour later, want 4", sweeps)
+	}
+	logLacks(t, log, "failed")
+
+	insert("expired", clock.Now())
+	clock.Advance(time.Hour)
+	db.Before(failCond(sweepCond))
+	start(t, s, "user_01")
+	wantHandoffs("expired")
+	if got := countLines(log, "auth: sweep failed"); got != 2 {
+		t.Fatalf("%d sweep lines, want 2", got)
+	}
+	wantFreeSlots(t, s)
+}
+
+func TestN9SweepWithoutTable(t *testing.T) {
+	s, log, _, db := newSessionService(t, "")
+	var models []interface{}
+	db.Before(func(call postgrestest.Call) error {
+		if hasCond(call, sweepCond) {
+			models = append(models, call.Model)
+		}
+		return nil
+	})
+
+	start(t, s, "user_01")
+	if len(models) != 1 {
+		t.Fatalf("%d sweep statements, want 1", len(models))
+	}
+	if _, ok := models[0].(*Session); !ok {
+		t.Fatalf("the sweep deletes a %T, want a *Session", models[0])
+	}
+	logLacks(t, log, "failed")
 }
 
 func TestSessionLimit(t *testing.T) {

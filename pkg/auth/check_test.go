@@ -22,6 +22,7 @@ func TestCheckedValueVector(t *testing.T) {
 	for _, tt := range []struct{ name, list, kind, other, want string }{
 		{"no list, web", "", "web", "app", webVector},
 		{"no list, app", "", "app", "web", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABTsGmztFSzgM3jAsBqwZAI"},
+		{"no list, handoff", "", "handoff", "app", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABw46n3dUuBLe3wTqRWrF5E"},
 		{"a list", "Ana.Named@example.test, kim@example.test", "web", "app", listed},
 		{"the same list in another order", " KIM@example.test,ana.named@example.test,kim@example.test", "web", "app", listed},
 	} {
