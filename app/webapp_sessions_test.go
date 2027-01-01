@@ -239,11 +239,11 @@ func TestS18NoGoroutine(t *testing.T) {
 	bed.db.Before(nil)
 	wantNone("after the held requests")
 
-	// The server lives until the test binary ends: Run has no stop.
+	// The server lives until the test binary ends: only a signal stops Run.
 	bed.app.port = 0
 	go bed.app.Run()
 	serving := func(stack string) bool {
-		return strings.Contains(stack, "app.(*App).Run(") && strings.Contains(stack, "net.(*TCPListener).Accept(")
+		return strings.Contains(stack, "app.(*App).serve.") && strings.Contains(stack, "net.(*TCPListener).Accept(")
 	}
 	for end := time.Now().Add(10 * time.Second); !slices.ContainsFunc(goroutineStacks(), serving); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(end) {
