@@ -197,7 +197,79 @@ describe('Save every', () => {
     await pass(5_000);
 
     expect(storage.writes()).toHaveLength(1);
-    expect(dataOf(nameOf('a', trip(1)))).toBe(1);
+    expect(saved()).toEqual([]);
+  });
+});
+
+describe('a query the app removes or empties', () => {
+  /** a run with two trips saved */
+  async function startSaved() {
+    const app = await start();
+    app.queries.setQueryData(trip(1), 1);
+    app.queries.setQueryData(trip(2), 2);
+    await pass(1_000);
+    expect(saved()).toEqual([nameOf('a', trip(1)), nameOf('a', trip(2))]);
+
+    return app;
+  }
+
+  test.each<[string, (queries: ReturnType<typeof run>['queries']) => void]>([
+    ['removed', (queries) => queries.removeQueries({ queryKey: trip(1) })],
+    ['reset to no data', (queries) => void queries.resetQueries({ queryKey: trip(1) })],
+  ])('%s: its item goes, and it does not come back', async (_, empty) => {
+    const { queries } = await startSaved();
+
+    empty(queries);
+    await pass(1_000);
+    expect(saved()).toEqual([nameOf('a', trip(2))]);
+
+    const next = run();
+    await next.copy.open('a');
+    expect(next.queries.getQueryData(trip(1))).toBeUndefined();
+    expect(next.queries.getQueryData(trip(2))).toBe(2);
+  });
+
+  test('removed and loaded again at once', async () => {
+    const { queries } = await startSaved();
+
+    queries.removeQueries({ queryKey: trip(1) });
+    queries.setQueryData(trip(1), 3);
+    await pass(1_000);
+
+    expect(dataOf(nameOf('a', trip(1)))).toBe(3);
+  });
+
+  test('stop removes what was scheduled', async () => {
+    const { queries, copy } = await startSaved();
+
+    queries.removeQueries({ queryKey: trip(1) });
+    await copy.stop();
+
+    expect(saved()).toEqual([nameOf('a', trip(2))]);
+  });
+
+  test('with saving off, nothing is removed', async () => {
+    const { queries, copy } = await startSaved();
+    await copy.stop();
+
+    queries.removeQueries({ queryKey: trip(1) });
+    void queries.resetQueries({ queryKey: trip(2) });
+    await pass(5_000);
+
+    expect(saved()).toEqual([nameOf('a', trip(1)), nameOf('a', trip(2))]);
+  });
+
+  test('a removal that storage refuses', async () => {
+    const { queries } = await startSaved();
+    storage.refuse('remove');
+
+    queries.removeQueries({ queryKey: trip(1) });
+    await pass(1_000);
+    queries.setQueryData(trip(2), 4);
+    await pass(1_000);
+
+    expect(saved()).toEqual([nameOf('a', trip(1)), nameOf('a', trip(2))]);
+    expect(dataOf(nameOf('a', trip(2)))).toBe(4);
   });
 });
 

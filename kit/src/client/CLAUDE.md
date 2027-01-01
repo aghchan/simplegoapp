@@ -38,7 +38,9 @@ Only a sign-out, "Remove saved data" and another person's sign-in clear the phon
 ## When saving is on
 
 On the phone alone, while someone is signed in, from when their saved copy is open until their session ends. What a query
-loads is then written as one item under that person's subject, at most once in `saveEvery`. Signed out, nothing is saved.
+loads is then written as one item under that person's subject, at most once in `saveEvery`. A query the app removes
+(`removeQueries`), or resets to no data (`resetQueries`), loses its item in the same way, so it is not back at the next
+start; that is how a screen drops a record the person deleted. Signed out, nothing is saved and nothing is removed.
 
 ## Extending it
 

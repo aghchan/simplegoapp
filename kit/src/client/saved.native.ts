@@ -9,7 +9,7 @@ export type SavedCopy = {
   open(subject: string): Promise<void>;
   /** whose copy is open */
   openFor(): string | undefined;
-  /** from now on, what loads or changes is saved as the subject's */
+  /** from now on, what loads or changes is saved as the subject's, and a query removed or reset to no data loses its item */
   save(subject: string): void;
   /** saving is off, and ends once what was scheduled is written */
   stop(): Promise<void>;
@@ -67,11 +67,13 @@ export function createSavedCopy(queries: QueryClient): SavedCopy {
 
   const put = async (subject: string, hash: string): Promise<void> => {
     const query = cache.get(hash);
-    if (query?.state.data === undefined) return;
+    const name = prefixOf(subject) + hash;
+    // the app removed the query, or reset it to nothing: left in storage, it would be back at the next start
+    if (query?.state.data === undefined) return tryToRemove([name]);
     const { data, dataUpdatedAt: updatedAt } = query.state;
     try {
       await AsyncStorage.setItem(
-        prefixOf(subject) + hash,
+        name,
         JSON.stringify({ key: query.queryKey, data, updatedAt } satisfies Saved),
       );
     } catch {
@@ -133,7 +135,12 @@ export function createSavedCopy(queries: QueryClient): SavedCopy {
     save: (subject) => {
       stopListening();
       stopListening = cache.subscribe((event) => {
-        if (event.type === 'updated' && event.action.type === 'success') schedule(subject, event.query.queryHash);
+        const { query } = event;
+        const loaded = event.type === 'updated' && event.action.type === 'success';
+        // `setState` is what a reset does; a query that is only loading, or that failed, has lost nothing
+        const emptied = event.type === 'removed'
+          || (event.type === 'updated' && event.action.type === 'setState' && query.state.data === undefined);
+        if (loaded || emptied) schedule(subject, query.queryHash);
       });
     },
     stop,
