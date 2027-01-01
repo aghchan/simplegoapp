@@ -31,8 +31,9 @@ docs/superpowers/specs/2026-11-27-web-sign-in-and-pages-design.md §2.
 - Every screen of a page, "not found" and "expired" included, is
   `this.RenderPage(w, r, status, page, data)` with the page's own template.
 - Errors from before or around the page's code stay problem+json: the
-  router's 404 and 405, the form checks' 400, 413 and 415, `TimeoutMW`'s 504
-  and `Recover`'s 500. Never write one of them as HTML.
+  router's 404 and 405, the form checks' 400, 413 and 415, the address limit's
+  429 and 503, `TimeoutMW`'s 504 and `Recover`'s 500. Never write one of them
+  as HTML.
 
 ## Web sign-in
 
@@ -73,7 +74,7 @@ docs/superpowers/specs/2026-11-27-web-sign-in-and-pages-design.md §2.
 ## Inputs
 
 - A capability in a page path (an invite code) holds at least 128 random
-  bits; pages have no rate limit.
+  bits: the address limit alone slows a guesser, and only one address of theirs.
 - Check each path variable, query value and form field for length and format
   before use, a capability first for its exact length and alphabet, and show
   the page's own not-found screen for a bad one. Under a `UseEncodedPath`

@@ -449,6 +449,10 @@ func TestV9NoCopy(t *testing.T) {
 	export := testExport()
 	export["big.js"] = &fstest.MapFile{Data: bytes.Repeat([]byte("x"), size)}
 	app, _ := newWebApp(t, webAppOptions{dist: export, log: &kvLogger{}})
+	// the benchmark sends more requests than one address may
+	limits := app.limits
+	limits.AddressRate, limits.AddressBurst = 1_000_000, 1_000_000
+	app.address = addressLimiter(limits, app.isWebApp)
 	h := app.Handler()
 
 	short := 0
