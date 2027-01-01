@@ -322,6 +322,58 @@ describe('K19', () => {
     ]);
   });
 
+  const top = 'permissions:\n  contents: read\n';
+
+  test.each([
+    ['the job', `${top}x: &base\n  permissions: write-all\njobs:\n  client: *base\n`],
+    ['the job, on the line after its key', `${top}x: &base\n  permissions: write-all\njobs:\n  client:\n    *base\n`],
+    ['the jobs', `${top}x: &all\n  client:\n    permissions: write-all\njobs: *all\n`],
+    ['the jobs, on the line after their key', `${top}x: &all\n  client:\n    permissions: write-all\njobs:\n  *all\n`],
+    ['its permissions', `${top}x: &p\n  contents: write\n${clientJob('    permissions: *p')}`],
+    ['its permissions, on the line after their key', `${top}x: &p\n  contents: write\n${clientJob('    permissions:', '      *p')}`],
+    ['the file’s permissions', `x: &p write-all\npermissions: *p\n${clientJob()}`],
+    ['a merge key in the job', `${top}x: &base\n  permissions: write-all\n${clientJob('    <<: *base')}`],
+    ['a merge key in quotes in the job', `${top}x: &base\n  permissions: write-all\n${clientJob('    "<<": *base')}`],
+    ['a merge key among the jobs', `${top}x: &all\n  client:\n    permissions: write-all\njobs:\n  <<: *all\n`],
+    ['a merge key at the top', `${top}x: &all\n  jobs:\n    client:\n      permissions: write-all\n<<: *all\n`],
+    ['jobs behind an anchor of the key', `${top}&k jobs:\n  client:\n    permissions: write-all\n`],
+    ['the job behind a tag of the key', `${top}jobs:\n  !!str client:\n    permissions: write-all\n`],
+    ['the job under a key that is an alias', `${top}x: &k client\njobs:\n  *k :\n    permissions: write-all\n`],
+  ])('K19 a client job that cannot be read: an alias, %s', (_, workflow) => {
+    expect(checkApp(appTree({ '.github/workflows/client.yml': workflow }))).toEqual([
+      '`.github/workflows/client.yml`: write `jobs` and the `client` job as blocks, a key to a line.',
+    ]);
+  });
+
+  test('K19 a right tree: an anchor that a job other than `client` repeats', () => {
+    const workflow = [
+      'jobs:',
+      '  client: &base',
+      '    runs-on: ubuntu-latest',
+      '    permissions:',
+      '      contents: read',
+      '  other: *base',
+      '',
+    ].join('\n');
+
+    expect(checkApp(appTree({ '.github/workflows/client.yml': workflow }))).toEqual([]);
+  });
+
+  test.each([
+    ['auth', 'shared: &shared\n    app_redirect_uri: myapp://auth\nauth: *shared\n'],
+    ['auth, on the line after its key', 'shared: &shared\n    app_redirect_uri: myapp://auth\nauth:\n    *shared\n'],
+    ['the address', 'address: &address myapp://auth\nauth:\n    app_redirect_uri: *address\n'],
+    ['the address, on the line after its key', 'address: &address myapp://auth\nauth:\n    app_redirect_uri:\n        *address\n'],
+    ['a merge key in auth', 'shared: &shared\n    app_redirect_uri: myapp://auth\nauth:\n    <<: *shared\n'],
+    ['a merge key at the top', 'shared: &shared\n    auth:\n        app_redirect_uri: myapp://auth\n<<: *shared\n'],
+    ['auth behind an anchor of the key', '&k auth:\n    app_redirect_uri: myapp://auth\n'],
+    ['the address on the line after its key', 'auth:\n    app_redirect_uri:\n        myapp://auth\n'],
+  ])('K19 an auth section that cannot be read: an alias, %s', (_, config) => {
+    expect(checkApp(appTree({ 'config.yml': config }))).toEqual([
+      '`config.yml`: write `auth` as a block, a key to a line.',
+    ]);
+  });
+
   test('K19 a right tree: auth behind an anchor and a tag, as a block', () => {
     const config = '---\nauth: &a !!map\n    app_redirect_uri: exp://app.invalid/auth\n';
 
@@ -437,6 +489,50 @@ describe('K19', () => {
   test('K19 one with a dot', () => {
     expect(checkApp(appTree({ 'client/src/app/a.b.tsx': screen }))).toEqual([
       '`client/src/app/a.b.tsx`: a route file has no dot in its name.',
+    ]);
+  });
+
+  test.each([
+    ['a.b/index.tsx', ['a.b']],
+    ['(tabs)/a.b/[id].tsx', ['(tabs)/a.b']],
+    ['a.b/c.d/index.tsx', ['a.b', 'a.b/c.d']],
+    ['planner.web/index.tsx', ['planner.web']],
+    ['.hidden/index.tsx', ['.hidden']],
+    ['[id].b/index.tsx', ['[id].b']],
+  ])('K19 a route directory with a dot: %s', (path, directories) => {
+    expect(checkApp(appTree({ [`client/src/app/${path}`]: screen }))).toEqual(
+      directories.map((directory) => `\`client/src/app/${directory}\`: a route directory has no dot in its name.`),
+    );
+  });
+
+  test('K19 a route directory with a dot: once for all its files, after the files’ own', () => {
+    expect(
+      checkApp(appTree({ 'client/src/app/a.b/index.tsx': screen, 'client/src/app/a.b/c.d.web.tsx': screen })),
+    ).toEqual([
+      '`client/src/app/a.b/c.d.web.tsx`: a route file has no platform ending.',
+      '`client/src/app/a.b/c.d.web.tsx`: a route file has no dot in its name.',
+      '`client/src/app/a.b`: a route directory has no dot in its name.',
+    ]);
+  });
+
+  test('K19 a right tree: the dots of a segment that takes the rest of an address', () => {
+    expect(
+      checkApp(
+        appTree({
+          'client/src/app/[...rest].tsx': screen,
+          'client/src/app/[...parts]/index.tsx': screen,
+          'client/src/app/(a.b)/[id]/index.tsx': screen,
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  test('K19 a segment that takes the rest of an address, with a platform ending or a dot', () => {
+    expect(
+      checkApp(appTree({ 'client/src/app/[...rest].web.tsx': screen, 'client/src/app/[...rest].b.tsx': screen })),
+    ).toEqual([
+      '`client/src/app/[...rest].web.tsx`: a route file has no platform ending.',
+      '`client/src/app/[...rest].b.tsx`: a route file has no dot in its name.',
     ]);
   });
 

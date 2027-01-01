@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { RETURN_ADDRESS } from './src/client/returnAddress';
 
 type Line = { indent: number; text: string };
+type Entry = { value: string; inside: Line[] };
 
 const framework = 'github.com/aghchan/simplegoapp';
 const required = ['client/package.json', 'go.mod', 'config.yml', 'client/src/app'];
@@ -63,7 +64,7 @@ function under(lines: Line[], index: number): Line[] {
  * What the key, bare or in quotes, holds among the nearest entries of lines: its line's text and the lines under it;
  * null for none.
  */
-function entry(lines: Line[], key: string): { value: string; inside: Line[] } | null {
+function entry(lines: Line[], key: string): Entry | null {
   const indent = Math.min(...lines.map((line) => line.indent));
   const values = lines.map((line) =>
     line.indent === indent ? line.text.match(/^(['"]?)([^'":\s]+)\1\s*:(?:\s+(.*))?$/) : null);
@@ -75,19 +76,29 @@ function entry(lines: Line[], key: string): { value: string; inside: Line[] } | 
 /** a flow mapping's start, `{`, after any directive, `---`, anchor and tag, on its own line or not */
 const flowStart = /^(?:%.*\n|---\s+|[&!][^\s{]*\s*)*\{/;
 
-/** whether an entry's value, on its line or under it, is a flow mapping, `{…}`, in which this reader finds no key */
-function inFlow(found: { value: string; inside: Line[] } | null): boolean {
-  return found !== null && flowStart.test([found.value, ...found.inside.map((line) => line.text)].join('\n').trimStart());
+/**
+ * Whether an entry's value, on its line or under it, is one this reader finds no key in: a flow mapping, `{…}`, or an
+ * alias, `*name`, which stands for what is written at its anchor.
+ */
+function unreadValue(found: Entry | null): boolean {
+  if (found === null) return false;
+  const value = [found.value, ...found.inside.map((line) => line.text)].join('\n').trimStart();
+
+  return flowStart.test(value) || value.startsWith('*');
 }
 
 /** whether the whole text is one flow mapping, in which this reader finds no key */
 const allFlow = (lines: Line[]): boolean => flowStart.test(lines.map((line) => line.text).join('\n'));
 
-/** whether one of the nearest entries of lines writes its key in the `? key` form, which this reader does not follow */
-function hasAskedKey(lines: Line[]): boolean {
+/**
+ * Whether one of the nearest entries of lines has a key this reader does not follow: one in the `? key` form, one
+ * behind an anchor or a tag, one that is an alias, or the merge key, `<<`, which brings in the keys of an alias.
+ */
+function hasUnreadKey(lines: Line[]): boolean {
+  if (lines.length === 0) return false;
   const indent = Math.min(...lines.map((line) => line.indent));
 
-  return lines.some((line) => line.indent === indent && /^\?(\s|$)/.test(line.text));
+  return lines.some((line) => line.indent === indent && /^(?:\?(?:\s|$)|[&!*]|(['"]?)<<\1\s*:)/.test(line.text));
 }
 
 const unquoted = (value: string): string => value.replace(/^(['"])(.*)\1$/, '$2');
@@ -158,7 +169,7 @@ function callProblems(path: string, text: string): string[] {
 }
 
 /** whether a `permissions:` entry gives `contents: read` and nothing else */
-function readsOnly(permissions: { value: string; inside: Line[] }): boolean {
+function readsOnly(permissions: Entry): boolean {
   if (permissions.value !== '') return /^\{contents:read\}$/.test(permissions.value.replace(/\s/g, ''));
 
   return permissions.inside.length === 1 && /^contents:\s*read$/.test(permissions.inside[0].text);
@@ -168,14 +179,13 @@ function permissionProblems(path: string, text: string): string[] {
   const lines = yamlLines(text);
   const jobs = lines.length === 0 ? null : entry(lines, 'jobs');
   const client = jobs === null || jobs.inside.length === 0 ? null : entry(jobs.inside, 'client');
-  const unread = allFlow(lines) || inFlow(jobs) || inFlow(client)
-    || [lines, jobs?.inside ?? [], client?.inside ?? []].some((inside) => inside.length > 0 && hasAskedKey(inside));
+  const own = client === null || client.inside.length === 0 ? null : entry(client.inside, 'permissions');
+  const permissions = client === null ? null : own ?? entry(lines, 'permissions');
+  const unread = allFlow(lines) || unreadValue(jobs) || unreadValue(client) || unreadValue(permissions)
+    || [lines, jobs?.inside ?? [], client?.inside ?? []].some(hasUnreadKey);
   // a shape that cannot be read here is never a pass
   if (unread) return [`\`${path}\`: write \`jobs\` and the \`client\` job as blocks, a key to a line.`];
   if (client === null) return [];
-
-  const own = client.inside.length === 0 ? null : entry(client.inside, 'permissions');
-  const permissions = own ?? entry(lines, 'permissions');
   if (permissions !== null && readsOnly(permissions)) return [];
 
   return [`\`${path}\`: the \`client\` job needs \`permissions: contents: read\`.`];
@@ -184,10 +194,11 @@ function permissionProblems(path: string, text: string): string[] {
 function addressProblems(config: string | null): string[] {
   const lines = config === null ? [] : yamlLines(config);
   const auth = lines.length === 0 ? null : entry(lines, 'auth');
-  const unread = allFlow(lines) || inFlow(auth)
-    || [lines, auth?.inside ?? []].some((inside) => inside.length > 0 && hasAskedKey(inside));
-  if (unread) return ['`config.yml`: write `auth` as a block, a key to a line.'];
   const address = auth === null || auth.inside.length === 0 ? null : entry(auth.inside, 'app_redirect_uri');
+  // an address is read on its key's line alone
+  const unread = allFlow(lines) || unreadValue(auth) || unreadValue(address) || (address?.inside.length ?? 0) > 0
+    || [lines, auth?.inside ?? []].some(hasUnreadKey);
+  if (unread) return ['`config.yml`: write `auth` as a block, a key to a line.'];
   const value = address === null ? '' : unquoted(address.value);
 
   if (value === '' || value === RETURN_ADDRESS) return [];
@@ -237,9 +248,32 @@ function variableProblems(path: string, text: string, pattern: RegExp): string[]
     .map((name) => `\`${path}\` names ${name}; \`EXPO_PUBLIC_API_URL\` is the only \`EXPO_PUBLIC_\` variable.`);
 }
 
-/** the parts of a route file's name between its first dot and its extension */
-function innerParts(path: string): string[] {
-  return path.slice(path.lastIndexOf('/') + 1).split('.').slice(1, -1);
+const routesAt = 'client/src/app';
+
+/** a segment that puts no text of its own in an address, so that its dots are in none: `(group)`, `[id]`, `[...rest]` */
+const unaddressed = /^(?:\([^()]*\)|\[[^[\]]*\])$/;
+
+const dotted = (segment: string): boolean => segment.includes('.') && !unaddressed.test(segment);
+
+/** a route file's name without its extension, as the segment it is and the platform ending behind that, if any */
+function routeName(path: string): { segment: string; platform: string | null } {
+  const file = path.slice(path.lastIndexOf('/') + 1);
+  const name = file.includes('.') ? file.slice(0, file.lastIndexOf('.')) : file;
+  const platform = platforms.find((ending) => name.endsWith(`.${ending}`)) ?? null;
+
+  return { segment: platform === null ? name : name.slice(0, -platform.length - 1), platform };
+}
+
+/** the directories under client/src/app, on the way to one of its files, with a dot in their name: sorted, each once */
+function dottedDirectories(routes: string[]): string[] {
+  const found = routes.flatMap((path) => {
+    const segments = path.slice(routesAt.length + 1).split('/').slice(0, -1);
+
+    return segments.flatMap((segment, index) =>
+      dotted(segment) ? [`${routesAt}/${segments.slice(0, index + 1).join('/')}`] : []);
+  });
+
+  return [...new Set(found)].sort();
 }
 
 /**
@@ -250,7 +284,7 @@ export function checkApp(root: string): string[] {
   const text = (path: string): string => read(join(root, path)) ?? '';
   const workflows = files(root, '.github/workflows').filter((path) => /\.ya?ml$/.test(path));
   const sources = files(root, 'client/src');
-  const routes = files(root, 'client/src/app');
+  const routes = files(root, routesAt);
 
   return [
     ...required
@@ -263,10 +297,11 @@ export function checkApp(root: string): string[] {
     ...workflows.flatMap((path) => variableProblems(path, text(path), shellName)),
     ...sources.flatMap((path) => variableProblems(path, unescaped(text(path)), sourceName)),
     ...routes
-      .filter((path) => platforms.includes(innerParts(path).at(-1) ?? ''))
+      .filter((path) => routeName(path).platform !== null)
       .map((path) => `\`${path}\`: a route file has no platform ending.`),
     ...routes
-      .filter((path) => innerParts(path).some((part, index, all) => index < all.length - 1 || !platforms.includes(part)))
+      .filter((path) => dotted(routeName(path).segment))
       .map((path) => `\`${path}\`: a route file has no dot in its name.`),
+    ...dottedDirectories(routes).map((path) => `\`${path}\`: a route directory has no dot in its name.`),
   ];
 }
