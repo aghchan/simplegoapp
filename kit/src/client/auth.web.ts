@@ -6,6 +6,7 @@ import { drawNow } from './flush';
 import type { Internals, Phase, Shell } from './internals';
 import { requestLimit } from './limits';
 import { page } from './page';
+import { isPerson, type Person } from './person';
 import { readReason, type SignInError } from './reasons';
 import type { Send } from './send';
 import type { Session } from './session';
@@ -14,15 +15,7 @@ import { openTabs, type TabMessage } from './tabs';
 
 export type AuthDeps = { origin: string; send: Send; session: Session; queries: QueryClient };
 
-type Person = { subject: string; email: string };
-
 const signedOut = { status: 'signedOut', saved: false } as const;
-
-const isPerson = (body: unknown): body is Person => {
-  const { subject, email } = (body ?? {}) as Partial<Person>;
-
-  return typeof subject === 'string' && typeof email === 'string';
-};
 
 function returnAddress(): string {
   const [path, query] = [page.path(), page.query()];

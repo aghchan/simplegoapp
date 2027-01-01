@@ -1,6 +1,10 @@
+import { createHash, randomBytes } from 'crypto';
 import type { NetworkState } from 'expo-network';
 import { act } from 'react';
 import type { AppStateStatus } from 'react-native';
+
+import type { AppClient } from '../src/client/createClient';
+import type { Internals } from '../src/client/internals';
 
 type Listener<T> = (event: T) => void;
 
@@ -14,6 +18,7 @@ function createSource<T>() {
 
       return { remove: () => void listeners.delete(listener) };
     },
+    forget: (): void => listeners.clear(),
   };
 }
 
@@ -131,6 +136,63 @@ export const storage = {
   writes: (): string[] => [...written],
 };
 
+/** in place of `expo-crypto` */
+export const expoCrypto = {
+  CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
+  CryptoEncoding: { BASE64: 'base64' },
+  getRandomBytesAsync: async (count: number): Promise<Uint8Array> => new Uint8Array(randomBytes(count)),
+  digestStringAsync: async (algorithm: string, text: string, { encoding }: { encoding: 'base64' }): Promise<string> =>
+    createHash(algorithm).update(text).digest(encoding),
+};
+
+type SheetResult = { type: 'cancel' } | { type: 'success'; url: string };
+
+const opened: { address: string; returnAddress: string }[] = [];
+let endSheet: ((result: SheetResult) => void) | undefined;
+
+/** in place of `expo-web-browser` */
+export const webBrowser = {
+  openAuthSessionAsync: async (address: string, returnAddress: string): Promise<SheetResult> => {
+    if (endSheet) throw new Error('a sheet is open already');
+    opened.push({ address, returnAddress });
+
+    return new Promise((resolve) => {
+      endSheet = resolve;
+    });
+  },
+};
+
+const finishSheet = (result: SheetResult): Promise<void> => act(async () => {
+  if (!endSheet) throw new Error('no sheet is open');
+  endSheet(result);
+  endSheet = undefined;
+});
+
+/** the system's sign-in sheet */
+export const sheet = {
+  opened: () => [...opened],
+  /** as the person does */
+  close: (): Promise<void> => finishSheet({ type: 'cancel' }),
+  returnTo: (url: string): Promise<void> => finishSheet({ type: 'success', url }),
+};
+
+/** where the phone's server is */
+export const serverUrl = 'https://a.example';
+
+/** The app is killed and starts again: nothing of the last run goes on, and a new client has its keychain and storage. */
+export function restart(): { client: AppClient<any>; internals: Internals } {
+  jest.clearAllTimers();
+  networks.forget();
+  states.forget();
+  endSheet = undefined;
+  // read here, since these import what this file stands in for
+  const { createClient } = jest.requireActual<typeof import('../src/client/createClient')>('../src/client/createClient');
+  const { internalsOf } = jest.requireActual<typeof import('../src/client/internals')>('../src/client/internals');
+  const client = createClient<any>({ serverUrl });
+
+  return { client, internals: internalsOf(client) };
+}
+
 export function resetPhone(): void {
   online = true;
   keychain.clear();
@@ -140,6 +202,8 @@ export function resetPhone(): void {
   holds.read = undefined;
   holds.write = undefined;
   storageRefuses = undefined;
+  opened.length = 0;
+  endSheet = undefined;
 }
 
 export const setNetwork = (next: boolean): Promise<void> => act(async () => {
