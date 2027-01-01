@@ -161,6 +161,13 @@ describe.each(places)('K17 %s', (_, draw) => {
 
     await answer({ status: 503 });
     await pass(0);
+    if (route === redeem) {
+      // the code is sent once more, and the attempt goes on until that answer
+      expect(drawn.top('Button.label')).toBe('Signing in…');
+      await pass(1_000);
+      await pass(0);
+      expect(drawn.server.calls(redeem)).toHaveLength(2);
+    }
     expect([drawn.count('Banner.root'), drawn.top('Banner.text')]).toEqual([1, unavailable]);
     expect(drawn.top('Button.label')).toBe('Continue with Google');
   });

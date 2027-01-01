@@ -340,6 +340,9 @@ describe('K9', () => {
     server.on(redeem, { status: 503, body: { code: 'unavailable', title: 'the-code' } });
     await sheet.returnTo(`${RETURN_ADDRESS}?code=the-code`);
     await pass(0);
+    // the second one, which fails too
+    await pass(1_000);
+    await pass(0);
     const { verifier } = await server.calls(redeem)[0].json();
     await signIn(server, app, one, 'the-token');
     const messages = [signOut, orders].map(async (route) => {
@@ -416,26 +419,141 @@ describe('K9', () => {
     expect(sheet.opened()).toEqual([]);
   });
 
-  test.each<[string, Answer, string]>([
-    ['a 400', { status: 400, body: { code: 'invalid' } }, 'expired'],
-    ['a 503', { status: 503 }, 'unavailable'],
-    ['a 401', refused, 'unavailable'],
-    ['a network failure', 'fails', 'unavailable'],
-    ['a 200 with no token', as(one), 'unavailable'],
-  ])('endings: the token route, %s', async (_, answer, reason) => {
+  test.each<[string, Answer, string, number]>([
+    ['a 400', { status: 400, body: { code: 'invalid' } }, 'expired', 1],
+    ['a 503', { status: 503 }, 'unavailable', 2],
+    ['a 504', { status: 504 }, 'unavailable', 2],
+    ['a 401', refused, 'unavailable', 1],
+    ['a 500', { status: 500 }, 'unavailable', 1],
+    ['a network failure', 'fails', 'unavailable', 2],
+    ['a 200 with no token', as(one), 'unavailable', 1],
+  ])('endings: the token route, %s', async (_, answer, reason, sent) => {
     const { server, app } = await startEnded();
     const [kept, stored] = [chain.item(), storage.items()];
     server.on(redeem, answer);
 
-    app.auth.signIn();
+    const seen = watch(app.auth.signIn());
     await pass(0);
     await sheet.returnTo(code);
     await pass(0);
+    if (sent === 2) {
+      // the one that may pass is asked once more
+      expect(seen).toStrictEqual({});
+      await pass(1_000);
+      await pass(0);
+    }
 
+    expect(seen).toStrictEqual(resolved);
     expect(app.auth.getState()).toEqual({ ...keeps, reason });
+    expect(server.calls(redeem)).toHaveLength(sent);
     expect(chain.item()).toBe(kept);
     expect(storage.items()).toEqual(stored);
     expect(trip(app)).toBe('Paris');
+    await pass(600_000);
+    expect(server.calls(redeem)).toHaveLength(sent);
+  });
+
+  describe('the token route, asked once more', () => {
+    /** a sign-in as far as the token route, which gives each of `answers` in turn */
+    async function redeeming(...answers: Answer[]) {
+      const { server, app } = await startEmpty();
+      server.on(redeem, () => answers.shift() ?? 'fails');
+      const seen = watch(app.auth.signIn());
+      await pass(0);
+      await sheet.returnTo(code);
+      await pass(0);
+
+      return { server, app, seen };
+    }
+
+    test.each<[string, Answer]>([
+      ['a 503', { status: 503, body: { code: 'unavailable' } }], ['a 504', { status: 504 }], ['a dropped connection', 'fails'],
+    ])('%s, then the token', async (_, first) => {
+      const { server, app, seen } = await redeeming(first, grant(one, 'second'));
+      expect(server.calls(redeem)).toHaveLength(1);
+      expect(seen).toStrictEqual({});
+
+      await pass(999);
+      expect(server.calls(redeem)).toHaveLength(1);
+      await pass(1);
+      await pass(0);
+
+      expect(seen).toStrictEqual(resolved);
+      expect(app.auth.getState()).toEqual(signedIn());
+      expect(item()).toEqual({ token: 'second', ...one });
+      const [before, again, ...others] = server.calls(redeem);
+      expect(others).toEqual([]);
+      // the same code and verifier, and still no token of anyone's
+      expect(await again.json()).toEqual(await before.json());
+      expect(again.headers.get('Authorization')).toBeNull();
+    });
+
+    test('a 400 to the second one: start again', async () => {
+      const { server, app, seen } = await redeeming({ status: 504 }, { status: 400, body: { code: 'invalid' } });
+      await pass(1_000);
+      await pass(0);
+
+      expect(seen).toStrictEqual(resolved);
+      expect(app.auth.getState()).toEqual({ ...signedOut, reason: 'expired' });
+      expect(server.calls(redeem)).toHaveLength(2);
+    });
+
+    test('the wait the server names', async () => {
+      const { server, app } = await redeeming({ status: 503, headers: { 'Retry-After': '7' } }, grant(one, 'second'));
+
+      await pass(6_999);
+      expect(server.calls(redeem)).toHaveLength(1);
+      await pass(1);
+      await pass(0);
+
+      expect(app.auth.getState()).toEqual(signedIn());
+    });
+
+    test('never after the code\'s 60 s', async () => {
+      const { server, app } = await startEmpty();
+      const answer = server.hold(redeem);
+      const seen = watch(app.auth.signIn());
+      await pass(0);
+      await sheet.returnTo(code);
+      await pass(59_001);
+
+      await answer({ status: 503 });
+      await pass(0);
+
+      expect(seen).toStrictEqual(resolved);
+      expect(app.auth.getState()).toEqual({ ...signedOut, reason: 'unavailable' });
+      await pass(600_000);
+      expect(server.calls(redeem)).toHaveLength(1);
+    });
+
+    test('a first one that gets no answer ends at the request limit, alone', async () => {
+      const { server, app, seen } = await redeeming('never');
+
+      await pass(74_999);
+      expect(seen).toStrictEqual({});
+      await pass(1);
+      await pass(0);
+
+      expect(seen).toStrictEqual(resolved);
+      expect(app.auth.getState()).toEqual({ ...signedOut, reason: 'unavailable' });
+      await pass(600_000);
+      expect(server.calls(redeem)).toHaveLength(1);
+    });
+
+    test('both end within one request limit', async () => {
+      const { server, app, seen } = await redeeming('fails', 'never');
+      await pass(1_000);
+      expect(server.calls(redeem)).toHaveLength(2);
+
+      await pass(73_999);
+      expect(seen).toStrictEqual({});
+      await pass(1);
+      await pass(0);
+
+      expect(seen).toStrictEqual(resolved);
+      expect(app.auth.getState()).toEqual({ ...signedOut, reason: 'unavailable' });
+      expect(server.calls(redeem)[1].signal.aborted).toBe(true);
+    });
   });
 
   test('two presses', async () => {

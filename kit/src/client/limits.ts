@@ -12,3 +12,5 @@ export const saveEvery = 1_000;
 export const openLimit = 10_000;
 /** The wait before each of a query's retries, when the answer names none. */
 export const retryAfterFailures = [1_000, 2_000];
+/** How long the server keeps a phone's sign-in code (pkg/auth/CLAUDE.md, "The handoff"). */
+export const codeLife = 60_000;

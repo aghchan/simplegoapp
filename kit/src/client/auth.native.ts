@@ -7,6 +7,7 @@ import type { Auth, AuthState } from './createClient';
 import { answerError, ApiError } from './error';
 import type { Internals, Phase, Shell } from './internals';
 import { keychain } from './keychain';
+import { codeLife, requestLimit, retryAfterFailures } from './limits';
 import { isPerson, type Person } from './person';
 import { readReason, type SignInError } from './reasons';
 import { RETURN_ADDRESS } from './returnAddress';
@@ -198,6 +199,41 @@ export function createAuth({ origin, send, session, queries }: AuthDeps): { auth
     if (taken) saved.save(subject);
   };
 
+  /**
+   * The code for the token. A `503`, a `504` or a connection that dropped is asked once more with the same code, as
+   * pkg/auth's rules for the phone app say, while the code lives; a `400` then means that the first one spent it. Both
+   * end within one request limit.
+   */
+  const redeem = async (code: string, verifier: string): Promise<Response> => {
+    const started = Date.now();
+    const limit = new AbortController();
+    const timer = setTimeout(() => limit.abort(new ApiError('timeout')), requestLimit);
+    const ask = (): Promise<Response> => send(new Request(`${origin}/auth/app/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, verifier }),
+    }), { token: null, signal: limit.signal });
+
+    try {
+      const first = await ask().catch((error: unknown) => error);
+      const answered = first instanceof Response;
+      const mayPass = answered ? first.status === 503 || first.status === 504 : first instanceof ApiError && first.kind === 'network';
+      const named = answered ? answerError(first.status, first.headers, undefined).retryAfter : undefined;
+      const wait = named === undefined ? retryAfterFailures[0] : named * 1_000;
+      if (!mayPass || Date.now() - started + wait >= codeLife) {
+        if (answered) return first;
+        throw first;
+      }
+      await new Promise((resolve) => {
+        setTimeout(resolve, wait);
+      });
+
+      return await ask();
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
   /** ends with why it did not work, or with nothing: the person is signed in, or closed the sheet or the screen */
   const enter = async (signal: AbortSignal): Promise<SignInError | undefined> => {
     try {
@@ -212,11 +248,7 @@ export function createAuth({ origin, send, session, queries }: AuthDeps): { auth
 
       const read = readAnswer(result.url);
       if ('reason' in read) return read.reason;
-      const answer = await send(new Request(`${origin}/auth/app/token`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: read.code, verifier }),
-      }), { token: null });
+      const answer = await redeem(read.code, verifier);
       if (!answer.ok) return answer.status === 400 ? 'expired' : 'unavailable';
       const grant: unknown = await answer.json();
       if (!isGrant(grant)) return 'unavailable';

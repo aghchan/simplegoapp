@@ -13,6 +13,14 @@ host, such as a call that overrides `baseUrl`, carries no credential, the phone'
 is sent signed out too. Its `401` is an answer like any other and ends nothing. It still ends with the session it was
 sent in.
 
+## The phone's code is sent twice at most
+
+`POST /auth/app/token` is the one request the kit repeats (pkg/auth/CLAUDE.md, "Rules for the phone app"). After a `503`,
+a `504` or a connection that dropped, the same code goes once more, after 1 s or the answer's `Retry-After`, and only while
+the code's 60 s (`codeLife`) last. A `400` to the second one means the first spent the code: `expired`, start again.
+Anything else that fails is `unavailable`. Both requests end within one `requestLimit` of the first, so one that got no
+answer at all is not repeated.
+
 ## How a session ends
 
 Each time the session's token goes, what it has in flight rejects with `ended`, and its toast leaves. Then:
