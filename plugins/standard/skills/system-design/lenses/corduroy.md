@@ -18,3 +18,11 @@ Owns: "Fit with existing features", "Approaches".
 - Errors to API clients are RFC 9457 problem+json via `apierror`; a page renders its own HTML screens with `RenderPage`. A hand-rolled error body or `http.Error` → `flaw`.
 - A public API endpoint outside `api/v1/openapi.yml` and `app.Spec` → `flaw`. The exceptions: pages registered with `app.Page`, the framework's own routes under `/auth/` and the web app (`app.WebApp`).
 - A new service without a `Service` interface, an unexported `service` struct and a `NewService` constructor added to main.go's service slice → `flaw`.
+
+## TypeScript
+- Apply to `kit/` and to an app's `client/`, never to `basetobase/`.
+- A request made in an app's `client/`, or in `kit/src/` outside `src/client/`, by anything but the kit's `createClient` (`fetch`, another HTTP library) → `flaw`.
+- A kit module copied into an app, or a query library imported from anywhere but the kit → `flaw`.
+- `kit/` importing an app's code → `flaw`.
+- A route file with a platform ending, or web-only code outside a `.web` module → `flaw`.
+- A client type written by hand for something `api/v1/openapi.yml` states, but for the kit's `Problem` → `flaw`.

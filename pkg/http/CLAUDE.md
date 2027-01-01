@@ -105,6 +105,9 @@ subject, and is `""` and false where the address limit did not apply.
   that reads in its loop returns when that read fails. One that only sends must
   also read, in a goroutine of its own, and return when that read fails;
   otherwise it keeps its place after its client has gone.
+- A `ReadSocket` that meets a read deadline the handler set sends the client a
+  close with code 1001 and logs nothing: that is the socket's stated end, which
+  any client reaches by waiting, so it is no Error line.
 
 `LimitListener(l, n)` counts connections, a websocket's included, each from its
 accept until it is closed. At the cap `Accept` waits, and a new client gets no

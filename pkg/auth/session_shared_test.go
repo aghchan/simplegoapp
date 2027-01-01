@@ -189,14 +189,25 @@ func TestS15Refused(t *testing.T) {
 		"Sec-Fetch-Dest": "iframe",
 		"Sec-Fetch-User": "?0",
 	} {
-		t.Run("no "+name, func(t *testing.T) {
-			r := beginRequest()
-			r.Header.Del(name)
-			refused(t, r, testData, ErrCrossSite)
-		})
+		// Without Sec-Fetch-User the sign-in starts: TestG5StartsWithoutSecFetchUser.
+		if name != "Sec-Fetch-User" {
+			t.Run("no "+name, func(t *testing.T) {
+				r := beginRequest()
+				r.Header.Del(name)
+				refused(t, r, testData, ErrCrossSite)
+			})
+		}
 		t.Run(name+" "+wrong, func(t *testing.T) {
 			r := beginRequest()
 			r.Header.Set(name, wrong)
+			refused(t, r, testData, ErrCrossSite)
+		})
+	}
+	for _, site := range []string{"cross-site", "same-site"} {
+		t.Run(site+", no Sec-Fetch-User", func(t *testing.T) {
+			r := beginRequest()
+			r.Header.Set("Sec-Fetch-Site", site)
+			r.Header.Del("Sec-Fetch-User")
 			refused(t, r, testData, ErrCrossSite)
 		})
 	}

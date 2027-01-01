@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -469,5 +470,43 @@ func TestLimitsA12Writer(t *testing.T) {
 	case <-ended:
 	case <-time.After(time.Second):
 		t.Error("the writer had not ended 1 s after out was closed")
+	}
+}
+
+// A read deadline is the handler's own, so the read that meets it is the
+// socket's stated end: any client reaches it by waiting.
+func TestReadSocketAtItsDeadline(t *testing.T) {
+	log := &levelLogger{}
+	c := Controller{Logger: log}
+	read := make(chan error, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, out, err := c.Upgrade(w, r)
+		if err != nil {
+			read <- err
+			return
+		}
+		defer conn.Close()
+		defer close(out)
+		conn.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+		_, err = c.ReadSocket(conn)
+		read <- err
+	}))
+	t.Cleanup(srv.Close)
+	client, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	client.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, _, err := client.ReadMessage(); !websocket.IsCloseError(err, websocket.CloseGoingAway) {
+		t.Errorf("the client read %v, want a close with code 1001", err)
+	}
+	var timeout net.Error
+	if err := <-read; !errors.As(err, &timeout) || !timeout.Timeout() {
+		t.Errorf("ReadSocket returned %v, want the deadline's timeout", err)
+	}
+	if lines := log.lines(); len(lines) != 0 {
+		t.Errorf("logged %+v, want nothing", lines)
 	}
 }

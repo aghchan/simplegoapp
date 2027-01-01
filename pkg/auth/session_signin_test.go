@@ -136,6 +136,9 @@ func TestS2StartNeedsAClick(t *testing.T) {
 		"Sec-Fetch-User": "?0",
 	} {
 		for _, value := range []string{"", wrong} {
+			if name == "Sec-Fetch-User" && value == "" {
+				continue // that request starts a sign-in: TestG5StartsWithoutSecFetchUser
+			}
 			t.Run(name+"="+value, func(t *testing.T) {
 				r := httptest.NewRequest(http.MethodGet, "/auth/web/start?return=/trips/1", nil)
 				clickHeaders(r)
@@ -148,6 +151,27 @@ func TestS2StartNeedsAClick(t *testing.T) {
 				wantNoSetCookie(t, rec)
 			})
 		}
+	}
+	for _, second := range []string{"?1", "?0"} {
+		t.Run("Sec-Fetch-User=?1 and "+second, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/auth/web/start?return=/trips/1", nil)
+			clickHeaders(r)
+			r.Header.Add("Sec-Fetch-User", second)
+			rec := bed.send(t, r)
+			wantAnswer(t, rec, "/signin?error=restart&return=%2Ftrips%2F1")
+			wantNoSetCookie(t, rec)
+		})
+	}
+	for _, site := range []string{"cross-site", "same-site"} {
+		t.Run(site+", no user", func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/auth/web/start?return=/trips/1", nil)
+			clickHeaders(r)
+			r.Header.Set("Sec-Fetch-Site", site)
+			r.Header.Del("Sec-Fetch-User")
+			rec := bed.send(t, r)
+			wantAnswer(t, rec, "/signin?error=restart&return=%2Ftrips%2F1")
+			wantNoSetCookie(t, rec)
+		})
 	}
 }
 

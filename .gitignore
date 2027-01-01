@@ -5,3 +5,10 @@ basetobase/dashboard/dist/
 .env*
 /local.yml
 testdata/panel-eval/partial.json
+kit/fixture/dist/
+kit/fixture/dist-ios/
+kit/fixture/.e2e/
+.expo/
+expo-env.d.ts
+test-results/
+playwright-report/

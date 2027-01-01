@@ -287,11 +287,14 @@ and `auth_issuer`'s AuthKit domain all come from the same WorkOS environment.
 when `auth_client_id` is not set, or web sessions are on and the app has no
 `app.WebSignIn` result (`WebSignInOn()` is then still true), `ErrDataTooLarge`
 for `data` over 1,024 bytes, `ErrCrossSite` unless
-`Sec-Fetch-Site: same-origin`, `Sec-Fetch-Mode: navigate`,
-`Sec-Fetch-Dest: document` and `Sec-Fetch-User: ?1` (a person's click on the
-app's own page; a missing header is refused). With web sessions on, a live
-session then ends the sign-in here ("Shared sign-in" below). Otherwise it makes
-a 32-byte `state` and a 32-byte PKCE verifier, sets the flow cookie and answers
+`Sec-Fetch-Site: same-origin`, `Sec-Fetch-Mode: navigate` and
+`Sec-Fetch-Dest: document` hold (a missing one is refused) and
+`Sec-Fetch-User` is absent or `?1`: a navigation that a page of the app's own
+origin made. Safari never sends `Sec-Fetch-User`, so a script on the app's own
+page could therefore start a sign-in; another site cannot. With web sessions
+on, a live session then ends the sign-in here ("Shared sign-in" below).
+Otherwise it makes a 32-byte `state` and a 32-byte PKCE verifier, sets the flow
+cookie and answers
 `302` to `<auth_workos_base_url>/user_management/authorize`
 (`response_type=code`, `client_id`, `redirect_uri`, `state`, `code_challenge`,
 `code_challenge_method=S256`, `provider=GoogleOAuth`) with
@@ -690,7 +693,7 @@ sessions on. The last three are mounted with `app.WebApp` or `app.AppSignIn`.
 
 | route | caller | answer |
 |---|---|---|
-| `GET /auth/web/start?return=<path>` | anyone, by a click on the app's own page | `302` to WorkOS |
+| `GET /auth/web/start?return=<path>` | anyone, by a navigation from the app's own page | `302` to WorkOS |
 | `GET /auth/session` | anyone signed in | `200` `{"subject","email"}`; `email` is empty for a connector's token |
 | `POST /auth/signout` | a session | `204`; ends that session |
 | `POST /auth/signout-all` | a session | `204`; ends every session of the subject, of both kinds, and with phone sign-in on its unredeemed handoffs |
@@ -704,7 +707,8 @@ ends the sessions that exist; a sign-in still at WorkOS completes afterwards.
 ### The web app's sign-in
 
 `return` is one safe path of at most 512 bytes, else `/`. A start that is not a
-click goes to `/signin?error=restart&return=…`; one that cannot make a flow, to
+navigation from the app's own page goes to `/signin?error=restart&return=…`;
+one that cannot make a flow, to
 `error=unavailable`. The callback runs steps 1 to 7 above, never calls the app's
 result, and answers `303` to the return path with the session cookie. Failures
 go to `/signin?error=<reason>&return=…` with the same four reasons, `expired`,

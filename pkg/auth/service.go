@@ -62,10 +62,10 @@ type Service interface {
 	// PublicPaths are the paths sign-in leaves public: /health, then
 	// MetadataPaths(); a fresh copy.
 	PublicPaths() []string
-	// BeginWebSignIn starts a web sign-in from a person's click on the app's
-	// own page: it sets the flow cookie, carrying data (at most 1,024 bytes)
-	// to the callback, and redirects to WorkOS. With web sessions on, a click
-	// that carries a live session ends here instead: in one call to
+	// BeginWebSignIn starts a web sign-in from a navigation that a page of the
+	// app's own origin made: it sets the flow cookie, carrying data (at most
+	// 1,024 bytes) to the callback, and redirects to WorkOS. With web sessions
+	// on, one that carries a live session ends here instead: in one call to
 	// WebCallback's result, or two when SignedIn fails, and a 303 to the path
 	// it returns. It returns ErrWebSignInOff (auth_client_id is not set, or web
 	// sessions are on and the app has no app.WebSignIn result),

@@ -14,3 +14,4 @@ check-kit:
 	pnpm --filter @simplegoapp/kit run typecheck
 	pnpm --filter @simplegoapp/kit run lint
 	pnpm --filter @simplegoapp/kit run test
+	EXPO_NO_TELEMETRY=1 pnpm --filter @simplegoapp/kit-fixture run check
