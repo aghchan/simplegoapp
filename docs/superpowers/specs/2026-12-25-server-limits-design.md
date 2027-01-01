@@ -1,7 +1,7 @@
 # Server-wide limits
 
 - Size: full
-- Status: in review
+- Status: approved 2027-01-01
 - From: owner ruling Q8, recorded in docs/superpowers/specs/2026-11-17-connector-and-sign-in-design.md:190-203; session https://claude.ai/code/session_012U8BKMDCPmZpReTXvAzVWm
 
 Paths are this repository at 284182b. "The connector design" is docs/superpowers/specs/2026-11-17-connector-and-sign-in-design.md. "The app-sessions design" and "the trips design" are docs/superpowers/specs/2026-12-25-app-sessions-design.md here and docs/superpowers/specs/2026-12-25-trips-design.md in thetraveler, both read on 2026-12-26, the first approved and merged at cebcd43, the second approved and merged at thetraveler f98f90f. `server.go` is net/http's at go1.25.0, the version go.mod:3 names (https://raw.githubusercontent.com/golang/go/go1.25.0/src/net/http/server.go, read 2026-12-26). "The probe" is a throwaway build of this design in a copy of the repository, run on 2026-12-26, before the review and after each of its rounds, on Linux 6.18 with go1.25.0 and not committed. The host's pages are outside this session's network, so a fact marked "search summary" was read on 2026-12-26 in a search engine's summary of the page named and is not verified; reading the page verifies it. "Delegated" marks a decision the coordinator made under the owner's 2026-12-25 authority.
