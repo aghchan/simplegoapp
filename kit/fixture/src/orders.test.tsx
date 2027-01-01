@@ -81,9 +81,9 @@ test('fixture orders: an empty next_cursor', async () => {
   expect(labels(drawn)).toEqual([]);
 });
 
-test('fixture: the header has its two links', async () => {
+test('fixture: the header has its four links', async () => {
   const { drawn } = await open(page(''));
 
   expect(Array.from({ length: drawn.count('Header.label') }, (_, index) => drawn.text('Header.label', index)))
-    .toEqual(['Orders', 'Account']);
+    .toEqual(['Orders', 'Account', 'Gallery', 'Long list']);
 });

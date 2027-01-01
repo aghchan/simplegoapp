@@ -8,8 +8,9 @@ import { client } from '../client';
 export default function Orders(): JSX.Element {
   const query = useInfiniteQuery({
     queryKey: ['orders'],
+    // the layout mounts this screen only where there is a client
     queryFn: async ({ pageParam, signal }) =>
-      unwrap(await client.api.GET('/orders', { params: { query: { limit: 20, cursor: pageParam } }, signal })),
+      unwrap(await client!.api.GET('/orders', { params: { query: { limit: 20, cursor: pageParam } }, signal })),
     initialPageParam: undefined as string | undefined,
     // the server ends the list with an empty cursor
     getNextPageParam: ({ next_cursor }) => next_cursor || undefined,
