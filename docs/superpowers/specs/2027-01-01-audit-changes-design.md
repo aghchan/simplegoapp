@@ -1,7 +1,7 @@
 # Five prompt-audit changes to the standard and the patrol
 
 - Size: short
-- Status: in review
+- Status: approved 2027-01-01
 - From: the prompt and harness audit of 2026-12-26, "Findings in the repository, proposed only", rows 12 to 16 (the audit report, kept in the session's scratch directory, not in this repository); the owner's approval of 2026-12-31; session https://claude.ai/code/session_012U8BKMDCPmZpReTXvAzVWm
 
 Paths and line numbers are this repository at be53c76. "The probe" is the author's throwaway copy of that commit with the ten rows below applied, run on 2027-01-01 and not committed.
