@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"time"
+
 	"github.com/aghchan/simplegoapp/domain/example"
 	"github.com/aghchan/simplegoapp/pkg/http"
 )
@@ -50,6 +52,11 @@ func (this ExampleController) POST(w http.ResponseWriter, req *http.Request) {
 	this.ExampleService.Bye()
 }
 
+// socketLife is how long a socket stays open after its handshake. Its caller
+// is checked at the handshake alone, so a socket with no end would outlive the
+// session that opened it.
+var socketLife = time.Hour
+
 type SocketController struct {
 	http.Controller
 }
@@ -61,6 +68,7 @@ func (this SocketController) SOCKET(w http.ResponseWriter, req *http.Request) {
 	}
 	defer conn.Close()
 	defer close(out)
+	conn.SetReadDeadline(time.Now().Add(socketLife))
 
 	for {
 		_, err := this.ReadSocket(conn)

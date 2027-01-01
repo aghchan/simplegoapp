@@ -17,3 +17,6 @@ interfaces, `logger.Logger`, the config map).
 - Data access goes through the injected `postgres.Service`/`mongo.Service`
   interfaces; the reference `orders` uses an in-memory store only because it
   is a demo.
+- A real app checks `Identity.Subject` on each record it reads or writes. The
+  reference `orders` store does not: every signed-in caller sees the same
+  sample orders, and it is not a shape to copy.

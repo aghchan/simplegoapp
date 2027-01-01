@@ -27,6 +27,10 @@ var ErrNotFound = errors.New("order not found")
 // NewService returns an in-memory orders store; the reference implementation
 // focuses on the API standard, not persistence — real APIs inject
 // pkg/postgres or pkg/mongo here instead.
+//
+// A real app checks Identity.Subject on each record it reads or writes. This
+// store does not: every signed-in caller sees the same sample orders, and it
+// is not a shape to copy.
 func NewService(logger logger.Logger) Service {
 	return &service{logger: logger, byId: map[string]Order{}}
 }

@@ -2,7 +2,16 @@
 
 Go DI framework and template for spec-first JSON APIs. Conventions: [docs/BEST_PRACTICES.md](docs/BEST_PRACTICES.md).
 
-Run locally: start Postgres on localhost:5432, copy [.basetobase/ci/local.yml](.basetobase/ci/local.yml) to `local.yml`, then `go run .`. It serves on localhost:8080; `GET /health` answers once it is up.
+Run locally:
+
+1. Start Postgres on localhost:5432.
+2. Copy [.basetobase/ci/local.yml](.basetobase/ci/local.yml) to `local.yml`.
+3. Start the fake WorkOS, which stands in for sign-in: `go run ./pkg/auth/authtest/fakeworkos -addr :9100 -client-id client_test`
+4. Start the server: `AUTH_WEB_SECRET=$(openssl rand -base64 48) go run .`
+
+It serves on localhost:8080; `GET /health` answers once it is up. `/hello`, `/v1/socket` and the sample orders need a signed-in caller: [.basetobase/ci/sign-in.sh](.basetobase/ci/sign-in.sh) prints the two headers a signed-in call needs, and a call without them gets `401`.
+
+A `local.yml` copied before sign-in was added has no `auth` section, so the server stops at start naming an `auth` key: copy the file again.
 
 ## Reviews
 

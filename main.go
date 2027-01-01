@@ -1,6 +1,9 @@
 package main
 
 import (
+	"io/fs"
+	"os"
+
 	apiv1 "github.com/aghchan/simplegoapp/api/v1"
 	"github.com/aghchan/simplegoapp/app"
 	controller "github.com/aghchan/simplegoapp/app/controller/example"
@@ -8,6 +11,7 @@ import (
 	"github.com/aghchan/simplegoapp/domain/example"
 	"github.com/aghchan/simplegoapp/domain/example2"
 	"github.com/aghchan/simplegoapp/domain/orders"
+	"github.com/aghchan/simplegoapp/pkg/auth"
 	pkghttp "github.com/aghchan/simplegoapp/pkg/http"
 	"github.com/aghchan/simplegoapp/pkg/postgres"
 	"github.com/aghchan/simplegoapp/pkg/ticketmaster"
@@ -39,11 +43,22 @@ type config struct {
 		Database string `yaml:"database" config:"postgres_database" env:"POSTGRES_DATABASE"`
 		SSLMode  string `yaml:"sslmode" config:"postgres_sslmode" env:"POSTGRES_SSLMODE"`
 	} `yaml:"postgres"`
+	Auth struct {
+		Provider      string `yaml:"provider" config:"auth_provider"`
+		Issuer        string `yaml:"issuer" config:"auth_issuer" env:"AUTH_ISSUER"`
+		Resource      string `yaml:"resource" config:"auth_resource" env:"AUTH_RESOURCE"`
+		JWKSURL       string `yaml:"jwks_url" config:"auth_jwks_url" env:"AUTH_JWKS_URL"`
+		ClientID      string `yaml:"client_id" config:"auth_client_id" env:"AUTH_CLIENT_ID"`
+		WorkOSBaseURL string `yaml:"workos_base_url" config:"auth_workos_base_url"`
+		APIKey        string `yaml:"api_key" config:"auth_api_key" env:"AUTH_API_KEY"`
+		WebSecret     string `yaml:"web_secret" config:"auth_web_secret" env:"AUTH_WEB_SECRET"`
+	} `yaml:"auth"`
 }
 
-func main() {
+func routes() []interface{} {
 	ordersController := &ordersctrl.OrdersController{}
-	routes := []interface{}{
+
+	return []interface{}{
 		app.Spec(ordersController, func(r *app.Router) {
 			apiv1.HandlerWithOptions(ordersController, apiv1.GorillaServerOptions{
 				BaseURL:          "/v1",
@@ -53,27 +68,40 @@ func main() {
 		}),
 		"/hello", &controller.ExampleController{},
 		"/v1/socket", &controller.SocketController{},
+		app.WebApp(func() fs.FS { return os.DirFS("kit/fixture/dist") }),
 	}
-	config := config{}
-	models := []interface{}{
+}
+
+func services() []interface{} {
+	return []interface{}{
+		postgres.NewService,
+		//		mongo.NewService,
+		twilio.NewService,
+		ticketmaster.NewService,
+		example2.NewService,
+		example.NewService,
+		orders.NewService,
+		auth.NewService,
+	}
+}
+
+func models() []interface{} {
+	return []interface{}{
 		&SampleModel{},
+		&auth.Session{},
 	}
+}
+
+func main() {
+	config := config{}
 
 	host, port := app.ListenAddr("localhost", 8080)
 	app := app.NewApp(
 		host,
 		port,
-		routes,
-		[]interface{}{
-			postgres.NewService,
-			//		mongo.NewService,
-			twilio.NewService,
-			ticketmaster.NewService,
-			example2.NewService,
-			example.NewService,
-			orders.NewService,
-		},
-		models,
+		routes(),
+		services(),
+		models(),
 		&config,
 	)
 

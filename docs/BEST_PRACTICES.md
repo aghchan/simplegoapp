@@ -626,6 +626,7 @@ func (this SocketController) SOCKET(w http.ResponseWriter, req *http.Request) {
     }
     defer conn.Close()
     defer close(out)
+    conn.SetReadDeadline(time.Now().Add(socketLife)) // the read fails and the loop ends
 
     for {
         msg, err := this.ReadSocket(conn)    // expected-close errors are not logged
@@ -639,6 +640,9 @@ func (this SocketController) SOCKET(w http.ResponseWriter, req *http.Request) {
 
 Writes always go through the `out` channel (never write to the conn directly) —
 a dedicated goroutine owns the write side.
+
+A socket that a signed-in caller holds ends after a stated life, since its
+caller is checked at the handshake alone.
 
 An open socket holds one of the app's places, and its messages are limited in
 size but not in rate: §4, "Limits", says what an app with websockets sets.
