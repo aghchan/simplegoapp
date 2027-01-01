@@ -5,7 +5,7 @@
 **Goal:** The Mainline patrol template reads the approved design a code PR names, on the base, raises no `Defend:` hazard on behaviour that design states, holds the changed code to it, and gives a design PR its own required checks. `.basetobase/CLAUDE.md` says how a template line applies the stance, names Mainline's design rules beside Granite Chief's, and lets a rule carry its reason. Two Go tests, AC1 and AC8, hold every new line word for word.
 
 **Architecture:**
-- Two Markdown files change: `.basetobase/patrol/mainline.md` (rows E1 and E2, and one line from the sign-off) and `.basetobase/CLAUDE.md` (rows E5b, E6a and E6b). No Go product code, API, schema, config key or dependency changes.
+- Two Markdown files change: `.basetobase/patrol/mainline.md` (rows E1 and E2) and `.basetobase/CLAUDE.md` (rows E5b, E6a and E6b). No Go product code, API, schema, config key or dependency changes.
 - Two tests join `main_test.go` (package `main`, repository root), beside `TestG6OtherStartersSignIn`, with one helper that reads a file as lines. Each holds its lines as whole lines, compared for equality.
 - The forwarder builds a reviewer's prompt from `patrol/<role>.md` followed by `patrol/_verdict.md`, read from the default branch's checkout, so the new text applies to patrols that start after the merge. Nothing in `basetobase/` reads the wording.
 - Order: 1 `mainline.md` with AC1; 2 `.basetobase/CLAUDE.md` with AC8; 3 the whole run and the hand-off.
@@ -56,7 +56,7 @@ Ways this can be wrong with both tests green.
 
 ### Task 1: Mainline reads the approved design (E1, E2, AC1)
 
-Design: rows E1 (both) and E2; "Security"; AC1 with FUN-2, FUN-6, the round 1 test note on the `Defend:` clause and the closing sweep's order note; SCL-3 as decided at sign-off (departure 1).
+Design: rows E1 (both) and E2; "Security"; AC1 with FUN-2, FUN-6, the round 1 test note on the `Defend:` clause and the closing sweep's order note. SCL-3 is not built (departure 1).
 
 **Files:** Modify `.basetobase/patrol/mainline.md`, `main_test.go`.
 
@@ -64,7 +64,7 @@ Design: rows E1 (both) and E2; "Security"; AC1 with FUN-2, FUN-6, the round 1 te
 - `func fileLines(t *testing.T, path string) []string` in `main_test.go`: reads the file, fails the test with `t.Fatal` when it cannot, drops one trailing newline and splits on `"\n"`. Task 2 uses it.
 - `func TestAC1MainlineReadsTheDesign(t *testing.T)`, directly after `TestG6OtherStartersSignIn`.
 
-**The file after this task** has 22 lines. Lines 1 and 2 are today's. Lines 3 to 8 are new, in this order. Today's lines 3 to 16 follow as lines 9 to 22, with one change: today's line 11.
+**The file after this task** has 21 lines. Lines 1 and 2 are today's. Lines 3 to 7 are new, in this order. Today's lines 3 to 16 follow as lines 8 to 21, with one change: today's line 11.
 
 Lines 3 to 6, E1:
 
@@ -81,40 +81,36 @@ Line 7, E2:
 - `git diff --name-only --no-renames <base SHA>...<head SHA>` names only `.md` files under `docs/superpowers/specs/`: a design PR, which ships no code. Its required checks are these alone: check the document's claims against the repository, and challenge its decisions. No rule below that starts the app, calls an endpoint, runs a test or asks for committed tests applies, so raise no hazard because its behaviour cannot be run yet.
 ```
 
-Line 8, the sign-off's line (SCL-3, departure 1):
-
-```text
-- A design too long to hold whole in context: read, on the base, the part a `§<n>` names, if one is given, and the passages on the behaviour this PR changes.
-```
-
 Today's line 11, reworded (E1's second row); only "the goal left open" changes, to "the goal and its design left open":
 
 ```text
 - Challenge behaviour the goal and its design left open: status codes, defaults, idempotency, error shapes. Unjustified → Defend hazard.
 ```
 
-Today's lines 2, 8, 9, 10, 13 and 14, which stay word for word and which the test holds:
+Today's lines 2, 3, 8, 9, 10, 12, 13 and 14, which stay word for word and which the test holds:
 
 ```text
 - Read CLAUDE.md and the diff. List the behaviours the goal requires.
+- Postgres: localhost:5432, user postgres, password password, db postgres. local.yml points the app at it.
 - Curl every changed endpoint. Show each request and response in full.
 - Per endpoint: happy path, then malformed and missing fields, wrong types, boundaries, unknown ids, repeats, two concurrent calls.
 - Judge error responses against CLAUDE.md. A 500 or stack trace for bad input → hazard.
 - App won't start, or an attack breaks a required behaviour → hazard with request, response and log lines.
 - New behaviour without committed end-to-end tests → hazard.
+- No HTTP change: run `go test ./... -count=1`, then probe changed functions in a scratch `_test.go`; delete it before the verdict.
 ```
 
 - [ ] **Step 1: Write the failing test** `TestAC1MainlineReadsTheDesign`, over `fileLines(t, ".basetobase/patrol/mainline.md")`. Each assertion reports with `t.Errorf` and names the line it wanted, so one run shows every miss. It asserts:
   1. The file has at least 8 lines (`t.Fatalf` otherwise, so the indexed checks cannot panic) and at most 40.
   2. Line 2 (index 1) equals the "Read CLAUDE.md and the diff" line above.
-  3. Lines 3, 4, 5 and 6 equal E1's four lines, in the order above; line 7 equals E2's line; line 8 equals the sign-off's line. Equality of the whole line, not `strings.Contains`.
-  4. Each of those six lines occurs exactly once in the file.
+  3. Lines 3, 4, 5 and 6 equal E1's four lines, in the order above; line 7 equals E2's line; line 8 equals today's line 3, the Postgres line, so nothing stands between the design's five lines and the first rule that runs the app. Equality of the whole line, not `strings.Contains`.
+  4. Each of the five new lines occurs exactly once in the file.
   5. Some line equals the reworded challenge line, whole.
   6. No line contains `the goal left open:`.
-  7. Each of the five kept lines (today's 8, 9, 10, 13 and 14) is still a whole line of the file.
-- [ ] **Step 2: Run** `go test . -run 'TestAC1MainlineReadsTheDesign' -count=1`. Expected: FAIL. Line 3 is the Postgres line where E1's first line is wanted, lines 4 to 8 likewise, the reworded challenge line is missing and `the goal left open:` is found. Assertions 1, 2 and 7 pass.
-- [ ] **Step 3: Edit** `.basetobase/patrol/mainline.md` as "The file after this task" says. Insert six lines after line 2 and change the three words of today's line 11. Touch no other line.
-- [ ] **Step 4: Run** `go test . -run 'TestAC1MainlineReadsTheDesign|TestG6OtherStartersSignIn' -count=1`. Expected: `ok`. Then `wc -l .basetobase/patrol/mainline.md` prints `22`, and `git diff --stat` names the two files alone.
+  7. Each of the five kept lines (today's 8, 9, 10, 13 and 14), and today's line 12 ("No HTTP change"), is still a whole line of the file.
+- [ ] **Step 2: Run** `go test . -run 'TestAC1MainlineReadsTheDesign' -count=1`. Expected: FAIL. Line 3 is the Postgres line where E1's first line is wanted, lines 4 to 7 likewise, line 8 is not the Postgres line, the reworded challenge line is missing and `the goal left open:` is found. Assertions 1, 2 and 7 pass.
+- [ ] **Step 3: Edit** `.basetobase/patrol/mainline.md` as "The file after this task" says. Insert five lines after line 2 and change the three words of today's line 11. Touch no other line.
+- [ ] **Step 4: Run** `go test . -run 'TestAC1MainlineReadsTheDesign|TestG6OtherStartersSignIn' -count=1`. Expected: `ok`. Then `wc -l .basetobase/patrol/mainline.md` prints `21`, and `git diff --stat` names the two files alone.
 - [ ] **Step 5: Run** `go vet . && gofmt -l main_test.go`. Expected: no output.
 - [ ] **Step 6: Commit** `patrol: Mainline reads the approved design and knows a design PR`.
 
@@ -180,7 +176,7 @@ git status --short && git diff --stat origin/main
   - The description's lines: `Design: docs/superpowers/specs/2027-01-01-audit-changes-design.md §2`, and the `Review:` line of `plugins/standard/rules.md` once `/code-review high` has run on the branch.
   - **Not patrolled** (GOAL-9). `.basetobase/**` is in `unpatrolledGlobs`, so Base to Base posts "Not patrolled until M5" and `/code-review high` with the owner's approval of the design stands in. The design cites PR #65 as the same exception; the correction is that PR #65's code was patrolled once before it merged, and only its `.basetobase` files merged unpatrolled. This part has no patrolled half.
   - **What prompts a revert** (FUN-7), replacing the design's first trigger: a Mainline summary on a code PR that changes an endpoint and lists no per-endpoint attacks, or a hazard on behaviour the named part of an approved design states. The revert is of this part's commits; nothing else is needed.
-  - **Line 8 of `mainline.md`** is not a row of the design (departure 1), with its exact text.
+  - **SCL-3 is still open** (departure 1): `mainline.md` carries the design's five lines alone, and a design too long for Mainline to hold whole in context has no rule. It is an owner question for a design revision.
   - **For the owner at sign-off** (BLD-4), as a designer's call the design lists under "Security" and not under "Decisions": a `Design:` line that names an approved design the code does not belong to would mute `Defend:` hazards on what that design states; Granite Chief holds the PR to its named design. BLD-4's other risk, E3's, is §1's.
   - **Left for a design revision** (QLT-3): splitting E1's and E2's lines into one rule each. It would change lines AC1 pins, so it is not built here.
   - Whether `npm test` ran, and the new size of `mainline.md` in bytes (`wc -c`), since the design's "Scaling" gives 2,881 for 21 lines.
@@ -234,18 +230,18 @@ git status --short && git diff --stat origin/main
 | Test note, closing sweep: E1's four lines and E2's line in order, right after line 2 | AC1, assertions 2 and 3 |
 | GOAL-9 | Task 3, Step 4 |
 | QLT-3 | Task 3, Step 4: left for a design revision |
-| SCL-3 | Task 1, line 8; departure 1 |
+| SCL-3 | not built; departure 1: an owner question for a design revision |
 | BLD-4 | Task 3, Step 4 |
 | GOAL-4 to GOAL-8, SCL-1, SEC-3, BLD-2, BLD-3, the AC3 and AC4 notes | the design's own text or §1's; nothing to build here |
 
 **Left to the builder by the design, settled here:** the test names `TestAC1MainlineReadsTheDesign` and `TestAC8PatrolGuideStanceAndStyle`; lines held as constants or a table is the implementer's choice.
 
-**Not tried before this plan was written.** Nothing here was built or run for it. The design's probe applied its ten rows and passed `go test . -run TestG6`; it did not hold line 8, AC1 or AC8.
+**Not tried before this plan was written.** Nothing here was built or run for it. The design's probe applied its ten rows and passed `go test . -run TestG6`; it did not hold AC1 or AC8.
 
 ## Departures from the design
 
-1. **`mainline.md` gains a sixth new line, line 8, and has 22 lines, not 21.** The design's table has five. Reason: SCL-3 was left by the review as an owner question, and was decided at sign-off under the owner's delegation, as the coordinator records it: a design Mainline cannot hold whole is read for the named `§<n>` part and the passages on the changed behaviour. E1's first line says "whole" and AC1 pins it whole, so the rule cannot go inside E1's wording without changing a pinned line; it is a line of its own, after E2's line so that E1's four lines and E2's stay together. Its wording is this plan's and was not in the design the owner read: the hand-off names it (Task 3). The design's byte figures for the prompt ("Scaling": 1,302 more, 2,881 in all) are higher by this line's length.
-2. **AC1 asserts more than the design's AC1:** the positions of lines 2 to 8, that each new line occurs once, and line 8 itself. Reason: the closing sweep's test note, declined there and carried to this plan as an order assertion, and departure 1.
+1. **SCL-3 is not built.** The design's review left it "not settled here; the plan carries it as an owner question", proposing that a design Mainline cannot hold whole is read for the named `§<n>` part and the passages on the changed behaviour. No owner ruling on it, with a date and the owner's words, is recorded in this repository, and for this part the owner's approval of the design's wording stands in for the patrol, so a line the design does not hold has no reviewer. Such a line would also loosen E1's first line ("whole ... read long output in parts") and the guards of the design's "Security" and "Decisions": the header test for `Status: approved`, and "whichever part states it". So `mainline.md` carries the design's five new lines alone, 21 lines and 2,881 bytes as the design's "Scaling" counts, and the question goes to the owner as a design revision (Task 3, Step 4). An earlier draft of this plan and branch carried the proposal as a sixth line; the review of the branch removed it.
+2. **AC1 asserts more than the design's AC1:** the positions of lines 2 to 8 (line 8 is today's line 3, the Postgres line, so a line added between the design's five and the run rules fails the test), that each new line occurs once, and today's line 12 ("No HTTP change") among the kept lines. Reason: the closing sweep's test note, declined there and carried to this plan as an order assertion; departure 1; and the design's anti-goal that Mainline drops no attack on code, which line 12 is.
 3. **AC8 asserts that E6b's line follows the `patrol/granite-chief.md` line.** The design's AC8 holds the three lines and no position. Reason: the row says "new line after line 7", and the line reads as the second of a pair.
 4. **The first revert trigger is narrowed to a code PR that changes an endpoint** (FUN-7). The design's "Failure and rollback" says "a code PR". Reason: a healthy patrol of a code PR with no HTTP change lists no per-endpoint attacks. This is prose for a person, so it is recorded here and in the hand-off, and no file carries it.
 5. **The exception for this part rests on Base to Base being unable to patrol it, not on PR #65 as a like case** (GOAL-9). The design's decision cites PR #65 as "the same exception". Reason: PR #65's code was patrolled once, and only its `.basetobase` files merged unpatrolled.
