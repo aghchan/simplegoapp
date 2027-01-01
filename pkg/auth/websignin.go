@@ -18,8 +18,8 @@ var ErrWebSignInOff = errors.New("auth: web sign-in is off")
 // ErrDataTooLarge is BeginWebSignIn's answer to data over 1,024 bytes.
 var ErrDataTooLarge = errors.New("auth: web sign-in data over 1 KiB")
 
-// ErrCrossSite is BeginWebSignIn's answer to any request but a person's click
-// on a link on the app's own page.
+// ErrCrossSite is BeginWebSignIn's answer to any request but a navigation that
+// a page of the app's own origin made.
 var ErrCrossSite = errors.New("auth: sign-in must start from a link on the app's own page")
 
 // FailReason says why a web or phone sign-in ended without an identity. A phone
@@ -122,12 +122,17 @@ func (this *service) authorizeURL(redirectURI, state string, verifier [32]byte) 
 	)
 }
 
-// isClick reports whether r is a top-level navigation a person started from a
-// page of the same origin. A missing header fails the check.
+// isClick reports whether r is a navigation that a page of the app's own
+// origin made. Sec-Fetch-User may be absent, since Safari never sends it, so
+// the check no longer proves a press: a script on the app's own page passes
+// it, and another site does not. Any other missing header fails the check,
+// and so does a Sec-Fetch-User that is present and not ?1.
 func isClick(r *http.Request) bool {
 	h := r.Header
+	if user := h.Values("Sec-Fetch-User"); len(user) > 1 || len(user) == 1 && user[0] != "?1" {
+		return false
+	}
 	return h.Get("Sec-Fetch-Site") == "same-origin" &&
 		h.Get("Sec-Fetch-Mode") == "navigate" &&
-		h.Get("Sec-Fetch-Dest") == "document" &&
-		h.Get("Sec-Fetch-User") == "?1"
+		h.Get("Sec-Fetch-Dest") == "document"
 }

@@ -40,8 +40,8 @@ docs/superpowers/specs/2026-11-27-web-sign-in-and-pages-design.md §2.
 - Sign-in starts from a link to a path of the page's own whose `GET` calls
   `this.Auth.BeginWebSignIn(w, r, data)`, never from a form: the page's
   `form-action 'self'` blocks the redirect to WorkOS.
-- On `auth.ErrCrossSite` (another site, a typed address, no click, an old
-  browser) the page shows its link again.
+- On `auth.ErrCrossSite` (another site, a typed address, an old browser) the
+  page shows its link again.
 - With `app.WebApp`, a page's `BeginWebSignIn` from a person who already has a
   session ends inside the page's own request: it calls `SignedIn`, or
   `Failed` after a `SignedIn` that fails, and answers `303` to the path

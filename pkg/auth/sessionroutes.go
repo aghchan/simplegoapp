@@ -32,8 +32,9 @@ func (this *service) EnableWebSessions() WebRoutes {
 	}
 }
 
-// serveStart starts the web app's own sign-in from a click on its sign-in
-// screen. A start it refuses goes back to that screen.
+// serveStart starts the web app's own sign-in from a navigation that a page
+// of the app's own origin made, its sign-in screen's. A start it refuses goes
+// back to that screen.
 func (this *service) serveStart(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	path := startReturn(r)

@@ -200,16 +200,19 @@ func TestW23BeginOrigin(t *testing.T) {
 		return h
 	}
 	refused := map[string]map[string]string{
-		"cross-site":        with(map[string]string{"Sec-Fetch-Site": "cross-site"}),
-		"same-site":         with(map[string]string{"Sec-Fetch-Site": "same-site"}),
-		"none":              with(map[string]string{"Sec-Fetch-Site": "none"}),
-		"no site":           with(map[string]string{"Sec-Fetch-Site": ""}),
-		"image":             with(map[string]string{"Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "image", "Sec-Fetch-User": ""}),
-		"no user":           with(map[string]string{"Sec-Fetch-User": ""}),
-		"iframe":            with(map[string]string{"Sec-Fetch-Dest": "iframe"}),
-		"no mode":           with(map[string]string{"Sec-Fetch-Mode": ""}),
-		"no dest":           with(map[string]string{"Sec-Fetch-Dest": ""}),
-		"no headers at all": {},
+		"cross-site":          with(map[string]string{"Sec-Fetch-Site": "cross-site"}),
+		"same-site":           with(map[string]string{"Sec-Fetch-Site": "same-site"}),
+		"none":                with(map[string]string{"Sec-Fetch-Site": "none"}),
+		"no site":             with(map[string]string{"Sec-Fetch-Site": ""}),
+		"image":               with(map[string]string{"Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "image", "Sec-Fetch-User": ""}),
+		"user ?0":             with(map[string]string{"Sec-Fetch-User": "?0"}),
+		"user empty":          {"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document", "Sec-Fetch-User": ""},
+		"cross-site, no user": with(map[string]string{"Sec-Fetch-Site": "cross-site", "Sec-Fetch-User": ""}),
+		"same-site, no user":  with(map[string]string{"Sec-Fetch-Site": "same-site", "Sec-Fetch-User": ""}),
+		"iframe":              with(map[string]string{"Sec-Fetch-Dest": "iframe"}),
+		"no mode":             with(map[string]string{"Sec-Fetch-Mode": ""}),
+		"no dest":             with(map[string]string{"Sec-Fetch-Dest": ""}),
+		"no headers at all":   {},
 	}
 	for name, headers := range refused {
 		t.Run(name, func(t *testing.T) {
@@ -229,6 +232,44 @@ func TestW23BeginOrigin(t *testing.T) {
 		rec := httptest.NewRecorder()
 		if err := s.BeginWebSignIn(rec, beginRequest(), "MARKER-data-7f3a"); err != nil {
 			t.Fatal(err)
+		}
+		if rec.Code != http.StatusFound {
+			t.Fatalf("status = %d, want 302", rec.Code)
+		}
+		flowCookie(t, rec)
+	})
+}
+
+// Safari never sends Sec-Fetch-User, and Chrome leaves it out of a navigation
+// nobody pressed for.
+func TestG5StartsWithoutSecFetchUser(t *testing.T) {
+	noUser := func(r *http.Request) *http.Request {
+		clickHeaders(r)
+		r.Header.Del("Sec-Fetch-User")
+		return r
+	}
+
+	t.Run("GET /auth/web/start", func(t *testing.T) {
+		bed := newSessionBed(t)
+		r := noUser(httptest.NewRequest(http.MethodGet, "https://a.example/auth/web/start?return=/trips/1", nil))
+		rec := bed.send(t, r)
+		if rec.Code != http.StatusFound {
+			t.Fatalf("status = %d to %q, want 302", rec.Code, rec.Header().Get("Location"))
+		}
+		bed.keepFlow(t, rec, r.URL.Path)
+		base, _, _ := strings.Cut(rec.Header().Get("Location"), "?")
+		if want := bed.workosSrv.URL + "/user_management/authorize"; base != want {
+			t.Fatalf("Location = %q, want %q", base, want)
+		}
+		flowCookie(t, rec)
+	})
+
+	t.Run("BeginWebSignIn", func(t *testing.T) {
+		s, _, _ := newWebService(t, "")
+		rec := httptest.NewRecorder()
+		r := noUser(httptest.NewRequest(http.MethodGet, "https://a.example/invite", nil))
+		if err := s.BeginWebSignIn(rec, r, "MARKER-data-7f3a"); err != nil {
+			t.Fatalf("err = %v, want nil", err)
 		}
 		if rec.Code != http.StatusFound {
 			t.Fatalf("status = %d, want 302", rec.Code)
