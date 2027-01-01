@@ -68,7 +68,11 @@ func (this SocketController) SOCKET(w http.ResponseWriter, req *http.Request) {
 	}
 	defer conn.Close()
 	defer close(out)
-	conn.SetReadDeadline(time.Now().Add(socketLife))
+	// both, since a handler waiting to send to a client that has stopped
+	// reading never reaches the read
+	end := time.Now().Add(socketLife)
+	conn.SetReadDeadline(end)
+	conn.SetWriteDeadline(end)
 
 	for {
 		_, err := this.ReadSocket(conn)

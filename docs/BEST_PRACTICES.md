@@ -626,7 +626,9 @@ func (this SocketController) SOCKET(w http.ResponseWriter, req *http.Request) {
     }
     defer conn.Close()
     defer close(out)
-    conn.SetReadDeadline(time.Now().Add(socketLife)) // the read fails and the loop ends
+    end := time.Now().Add(socketLife)
+    conn.SetReadDeadline(end)  // the read fails and the loop ends
+    conn.SetWriteDeadline(end) // and so does a write to a client that has stopped reading
 
     for {
         msg, err := this.ReadSocket(conn)    // expected-close errors are not logged
@@ -642,7 +644,9 @@ Writes always go through the `out` channel (never write to the conn directly) โ€
 a dedicated goroutine owns the write side.
 
 A socket that a signed-in caller holds ends after a stated life, since its
-caller is checked at the handshake alone.
+caller is checked at the handshake alone. Both deadlines are set, before the
+first send: with the read deadline alone, a handler waiting to send to a client
+that has stopped reading never reaches the read, and the socket has no end.
 
 An open socket holds one of the app's places, and its messages are limited in
 size but not in rate: ยง4, "Limits", says what an app with websockets sets.
