@@ -282,3 +282,12 @@ Pre-check: 6 found, 6 fixed
 Test note: AC9 as worded passes while the `!` globs on basetobase-ci.yml's pull_request paths still exclude files. Also assert that no `!` glob there starts with `.basetobase/`, so a later exclusion cannot silently stop `pins` on a pinned file: added AC9
 Test note: AC9: also assert the job that runs `go test . -count=1` has no `if` and no `needs`; as worded, a job skipped on pull requests passes, so the pinning tests would not run before merge: added AC9
 Test note: AC1: assert lines 21 to 34 equal today's lines 3 to 16 with line 11's change; today's lines 4 to 7, 15 and 16 are otherwise only partly pinned or not at all: added AC1
+
+Round 5:
+Pre-check: 7 found, 7 fixed
+- SCL-5 The size bound and whole read include each design's review record: noted: the bound as written ships nothing broken, since a design over it is still read by Delivery and search; the plan carries sizing and reading only the lines above `## Design review` as a design revision to weigh
+- SCL-6 No bound on a patrol's total design reading: several designs, and searched passages: noted: the design states the missing bound, the failure is visible (never a "clear") and the revert trigger in "Failure and rollback" covers it; the plan carries applying the 100000 bound to the sum of the named designs, and stating the patrols per day that draw on the subscription limit
+Test note: AC9: also assert that `plan` still has `needs: verify` alone and that neither `plan` nor `deploy` needs `pins` (row W, "Failure and rollback"): declined: closing sweep; a fair case, carried to the plan as an assertion in AC9
+Test note: AC9: also assert that the `pins` job and its `go test . -count=1` step carry no `continue-on-error`, and the step no `if`, so a failing pin turns the run red: declined: closing sweep; a fair case, carried to the plan as an assertion in AC9
+
+Quorum: BLD, GOAL, QLT, SCL, INF, SEC, FUN clear on revision 6
