@@ -17,3 +17,13 @@ postgres:
     user: postgres
     password: password
     sslmode: disable
+auth:
+    provider: workos
+    issuer: http://localhost:9100
+    resource: http://localhost:8080
+    jwks_url: ""
+    client_id: client_test
+    workos_base_url: http://localhost:9100
+    api_key: ci-placeholder
+    web_secret: ""
+    app_redirect_uri: exp://app.invalid/auth
