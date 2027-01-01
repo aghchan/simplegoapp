@@ -182,6 +182,30 @@ func TestRulesStateTheStandard(t *testing.T) {
 		}
 	}
 
+	lines := strings.Split(rules, "\n")
+	review := []string{
+		"Before opening a code PR, run `/code-review high` on its branch, and fix or answer each Important finding.",
+		"Put `Review: /code-review high, <n> Important, <m> Nit` in the description, zeros included, or `Review: not run: <reason>` when it cannot run.",
+		"Answer each unfixed Important beneath that line by file:line and kind only, never quoting a secret, token or personal data value.",
+		"A real Important of the access-control, secret, personal-data or caller-input kind is fixed before the PR opens; one the code disproves is answered only with the file:line that disproves it.",
+	}
+	for _, want := range review {
+		if !slices.Contains(lines, want) {
+			t.Errorf("rules.md lacks the line %q", want)
+		}
+	}
+	// the third line's "beneath that line" is the second's `Review:` line
+	if first := slices.Index(lines, review[0]); first >= 0 {
+		if end := first + len(review); end > len(lines) || !slices.Equal(lines[first:end], review) {
+			t.Errorf("rules.md does not hold the code review's four lines one after another, in order, from %q", review[0])
+		}
+	}
+	for _, line := range lines {
+		if strings.Contains(line, "fix or answer each Important finding, and put") {
+			t.Errorf("rules.md keeps the code review as one line: %q", line)
+		}
+	}
+
 	if n := strings.Count(rules, "\n"); n > 40 {
 		t.Errorf("rules.md has %d lines, the house style allows 40", n)
 	}
