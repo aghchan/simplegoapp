@@ -121,6 +121,8 @@ func TestAppState(t *testing.T) {
 		{"513 bytes", strings.Repeat("A", 513), "too large"},
 		{"512 bytes", strings.Repeat("A", 512), "tampered"},
 		{"one character changed", string(flip), "tampered"},
+		{"the last character's spare bits set", good[:149] + string(good[149]+1), "tampered"},
+		{"a line break inside", good[:75] + "\r\n" + good[75:], "tampered"},
 		{"empty", "", "tampered"},
 		{"not base64url", "not base64url!", "tampered"},
 		{"version 2", sealWith(t, s, s.appKey, version2, "app-state"), "old version"},

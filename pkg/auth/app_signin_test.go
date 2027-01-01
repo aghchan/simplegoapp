@@ -239,6 +239,11 @@ func TestN4Failures(t *testing.T) {
 			}
 			return withState(string(changed))(flow)
 		}, reason: "expired", logged: refused("tampered")},
+		{name: "a state's last character changed", set: as(func(flow phoneFlow) string {
+			last := len(flow.state) - 1
+			return returnQuery(flow.state[:last]+string(flow.state[last]+1), flow.code)
+		}), reason: "expired", logged: refused("tampered")},
+		{name: "a state after a line break", set: as(func(flow phoneFlow) string { return "state=%0A" + flow.state + "&code=" + flow.code }), reason: "expired", logged: refused("tampered")},
 		{name: "a state of version 2", set: func(t *testing.T, bed *sessionBed, flow phoneFlow) string {
 			plain := stateBytes(testState(bed.clock))
 			plain[0] = 2
@@ -266,6 +271,7 @@ func TestN4Failures(t *testing.T) {
 		{name: "WorkOS answers 400", scripted: true, set: scripted(func(f *fakeWorkOS) { f.status = 400 }), reason: "expired", logged: exchangeFailed, exchanges: 1},
 		{name: "WorkOS answers 500", scripted: true, set: scripted(func(f *fakeWorkOS) { f.status = 500 }), reason: "unavailable", logged: exchangeFailed, exchanges: 1},
 		{name: "WorkOS hangs", scripted: true, set: scripted(func(f *fakeWorkOS) { f.mode = "hang" }), reason: "unavailable", logged: exchangeFailed, exchanges: 1},
+		{name: "WorkOS stalls in its answer", scripted: true, set: scripted(func(f *fakeWorkOS) { f.mode = "stall" }), reason: "unavailable", logged: exchangeFailed, exchanges: 1},
 		{name: "every exchange slot held", set: func(t *testing.T, bed *sessionBed, flow phoneFlow) string {
 			for i := 0; i < maxExchangesInFlight; i++ {
 				release, ok := bed.svc.exchanges.start(bed.clock.Now())
@@ -361,6 +367,36 @@ func TestN4Boundaries(t *testing.T) {
 			}
 			wantLines(t, bed.log, noUsableEmail, 1)
 		})
+	}
+}
+
+// roundTrip is an http.RoundTripper made of its function.
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (this roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return this(r) }
+
+// The exchange has 5 s in production, when no test replaces the deadlines.
+func TestN4ExchangeDeadline(t *testing.T) {
+	bed := newBed(t, bedOptions{phone: true})
+	flow := bed.startPhone(t, testVerifier)
+
+	var deadlines []time.Time
+	transport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	http.DefaultTransport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		deadline, _ := r.Context().Deadline()
+		deadlines = append(deadlines, deadline)
+		return transport.RoundTrip(r)
+	})
+
+	before := time.Now()
+	bed.handoffCode(t, bed.finishPhone(t, flow))
+	after := time.Now()
+	if len(deadlines) != 1 {
+		t.Fatalf("%d requests to WorkOS, want 1", len(deadlines))
+	}
+	if got := deadlines[0]; got.Before(before.Add(5*time.Second)) || got.After(after.Add(5*time.Second)) {
+		t.Fatalf("the exchange ends %v after the callback began, want 5 s", got.Sub(before))
 	}
 }
 

@@ -97,6 +97,7 @@ func TestW4CookieOpen(t *testing.T) {
 		{"4,097 bytes", strings.Repeat("A", maxFlowCookie+1), "too large"},
 		{"4,096 bytes", strings.Repeat("A", maxFlowCookie), "tampered"},
 		{"one byte changed", string(flip), "tampered"},
+		{"the last character's spare bits set", good[:len(good)-1] + string(good[len(good)-1]+1), "tampered"},
 		{"other associated data", otherName, "tampered"},
 		{"not base64url", good[:40] + "=" + good[41:], "tampered"},
 		{"too short", good[:10], "tampered"},

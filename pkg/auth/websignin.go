@@ -22,7 +22,8 @@ var ErrDataTooLarge = errors.New("auth: web sign-in data over 1 KiB")
 // on a link on the app's own page.
 var ErrCrossSite = errors.New("auth: sign-in must start from a link on the app's own page")
 
-// FailReason says why a web sign-in ended without an identity.
+// FailReason says why a web or phone sign-in ended without an identity. A phone
+// is sent its text.
 type FailReason string
 
 const (

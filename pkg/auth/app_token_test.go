@@ -258,6 +258,13 @@ func TestN5SlotHeld(t *testing.T) {
 				release()
 				t.Errorf("%s ran without a slot", call.Method)
 			}
+			if call.Method == "Delete" {
+				// on a connection of its own, which sees only what is committed
+				handoffs, sessions := len(handoffRows(t, bed.db.Service)), len(allRows(t, bed.db.Service))
+				if handoffs != 0 || sessions != 1 {
+					t.Errorf("the trim or sweep ran before the commit: %d handoffs and %d sessions, want 0 and 1", handoffs, sessions)
+				}
+			}
 			return nil
 		})
 		rec := bed.redeem(t, code, testVerifier)

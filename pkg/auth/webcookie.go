@@ -66,11 +66,15 @@ func (this *service) sealBytes(key, plain []byte, name string) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(sealed), nil
 }
 
-// openBytes opens what sealBytes made under the same key and name. plain holds
-// at least one byte when ok.
+// openBytes opens what sealBytes made under the same key and name, in that one
+// spelling. plain holds at least one byte when ok.
 func openBytes(key []byte, value, name string) (plain []byte, ok bool) {
 	sealed, err := base64.RawURLEncoding.DecodeString(value)
 	if err != nil || len(sealed) < nonceSize {
+		return nil, false
+	}
+	// the decoder skips line breaks and ignores the last character's spare bits
+	if base64.RawURLEncoding.EncodeToString(sealed) != value {
 		return nil, false
 	}
 	plain, err = aeadOf(key).Open(nil, sealed[:nonceSize], sealed[nonceSize:], []byte(name))

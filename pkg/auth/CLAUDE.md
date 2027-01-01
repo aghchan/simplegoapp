@@ -447,7 +447,8 @@ server. The phone opens the start in the system sign-in sheet
 (`openAuthSessionAsync`), gets a one-time code back at `auth_app_redirect_uri`,
 and trades it for a session token. `EnableAppSignIn()` turns this on at startup
 and returns the handlers; it panics with `auth: sessions need postgres` when
-`NewService` got a nil `db`, then `app.AppSignIn requires auth_app_redirect_uri`.
+`NewService` got a nil `db`, then `app.AppSignIn requires auth_client_id: web
+sign-in is off`, then `app.AppSignIn requires auth_app_redirect_uri`.
 `main.go` registers `auth.Session` and `auth.Handoff` in its models. The entry
 works with or without `app.WebApp`.
 
@@ -557,12 +558,14 @@ gets is an ordinary session of that person, up to 30 days, ended by sign-out
 everywhere.
 
 So a deploy that people use registers `app.AppSignIn` with an `exp://` address
-only when both hold; until then its phones use the web app in the browser:
+only when all three hold; until then its phones use the web app in the browser:
 
 - the phone checks D1 and D2 of
   docs/superpowers/specs/2026-12-25-app-sessions-design.md are recorded;
-- an **(owner)** line in that design's "Decisions" accepts this risk for the
-  people on that deploy's `auth_allowed_emails`. Adding a person the line does
+- an **(owner)** line in that design's "Decisions" accepts this risk for that
+  deploy;
+- `auth_allowed_emails` is set on that deploy, since without it anyone can sign
+  in, and holds only the addresses the line covers. Adding a person the line does
   not cover waits for a new line, or takes the entry off first.
 
 ### Phone logs

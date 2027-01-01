@@ -59,10 +59,14 @@ func TestN8EnableAppSignIn(t *testing.T) {
 	config["auth_app_redirect_uri"] = testReturn
 	noPostgres := NewService(config, &recordingLogger{}, nil)
 	noAddress, _, _, _ := newSessionService(t, "")
+	config = authtest.NewIssuer(t).Config(testResource)
+	config["auth_app_redirect_uri"] = testReturn
+	webOff := NewService(config, &recordingLogger{}, noAddress.db)
 
 	for want, svc := range map[string]Service{
-		"auth: sessions need postgres":                 noPostgres,
-		"app.AppSignIn requires auth_app_redirect_uri": noAddress,
+		"auth: sessions need postgres":                              noPostgres,
+		"app.AppSignIn requires auth_client_id: web sign-in is off": webOff,
+		"app.AppSignIn requires auth_app_redirect_uri":              noAddress,
 	} {
 		t.Run(want, func(t *testing.T) {
 			if got := panicMessage(t, func() { svc.EnableAppSignIn() }); got != want {

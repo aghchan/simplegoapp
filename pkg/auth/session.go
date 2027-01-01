@@ -32,8 +32,8 @@ var (
 	errSubject     = fmt.Errorf("auth: session subject must be 1 to %d bytes", maxSubject)
 )
 
-// Session is one live session. An app that lists app.WebApp registers it in
-// its models.
+// Session is one live session. An app that lists app.WebApp or app.AppSignIn
+// registers it in its models.
 type Session struct {
 	IDHash     []byte    `gorm:"primaryKey;type:bytea"` // SHA-256 of the id only the client holds
 	Subject    string    `gorm:"type:varchar(255);not null;index:auth_sessions_subject_seen,priority:1"`

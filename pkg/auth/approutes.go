@@ -17,6 +17,11 @@ func (this *service) EnableAppSignIn() AppRoutes {
 	if this.db == nil {
 		panic("auth: sessions need postgres")
 	}
+	// Checked here, at startup, because the state's cipher panics on the nil key
+	// web sign-in off leaves.
+	if !this.WebSignInOn() {
+		panic("app.AppSignIn requires auth_client_id: web sign-in is off")
+	}
 	if this.appRedirect == "" {
 		panic("app.AppSignIn requires auth_app_redirect_uri")
 	}

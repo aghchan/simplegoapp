@@ -27,6 +27,15 @@ func TestNP9MadeUp(t *testing.T) {
 		"a web session's value":   bed.signIn(t, testSubject, testEmail),
 	}
 	handoff := bed.storeHandoff(t, testSubject, testVerifier)
+	id, ok := bed.svc.checkedID(kindApp, codes["a phone session's value"])
+	if !ok {
+		t.Fatal("the phone session's value does not open")
+	}
+	tokens := map[string]string{
+		"a random value": codes["a random value"],
+		"a code":         handoff,
+		"an id alone":    base64.RawURLEncoding.EncodeToString(id),
+	}
 
 	for name, setUp := range map[string]func(t *testing.T){
 		"as it is":        func(*testing.T) {},
@@ -47,13 +56,15 @@ func TestNP9MadeUp(t *testing.T) {
 					wantRefusedCode(t, rec)
 				})
 			}
-			t.Run("a code as a token", func(t *testing.T) {
-				bed.db.Reset()
-				rec := bed.send(t, withToken("/guarded", tokenPrefix+handoff))
-				wantCalls(t, bed.db, "", 0)
-				wantInvalid(t, rec)
-				wantNoSetCookie(t, rec)
-			})
+			for name, value := range tokens {
+				t.Run(name+" as a token", func(t *testing.T) {
+					bed.db.Reset()
+					rec := bed.send(t, withToken("/guarded", tokenPrefix+value))
+					wantCalls(t, bed.db, "", 0)
+					wantInvalid(t, rec)
+					wantNoSetCookie(t, rec)
+				})
+			}
 			if got := bed.log.Entries()[lines:]; len(got) != 0 {
 				t.Fatalf("log lines = %q, want none", got)
 			}
@@ -91,6 +102,7 @@ func TestNP9KeyChange(t *testing.T) {
 	}{
 		{"a list where there was none", "", withList(testAllowed)},
 		{"one address added", testAllowed, withList(testAllowed + ", lee@example.test")},
+		{"another person taken off", testAllowed, withList("ana.named@example.test")},
 		{"another secret", testAllowed, func(config map[string]interface{}) {
 			config["auth_web_secret"] = strings.Repeat("s", 32)
 		}},

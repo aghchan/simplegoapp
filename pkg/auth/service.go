@@ -54,7 +54,7 @@ type Service interface {
 	EnableWebSessions() WebRoutes
 	// EnableAppSignIn turns phone sign-in on and returns its handlers. Call it
 	// at most once, at startup, before anything is served. It panics without a
-	// postgres.Service or auth_app_redirect_uri.
+	// postgres.Service, with web sign-in off or without auth_app_redirect_uri.
 	EnableAppSignIn() AppRoutes
 	ResourceMetadata() ResourceMetadata
 	// MetadataPaths are the public paths serving the metadata document.
