@@ -5,9 +5,17 @@ lint rules; the client, `src/client/`, which makes every request and signs peopl
 `kit/src/client/CLAUDE.md`); and the shared screens, `src/screens/`, with `AppRoot`, `DataView` and `LoadMore`. The look,
 the states and the rules of a screen are in `kit/UI_STANDARD.md`; read it first.
 
+Three entry points stand beside `src/` and draw nothing: `metro.js` (`withKit`, the development proxy to an app's Go
+server), `app-check.ts` (`checkApp`, which an app's jest test runs over its own files) and `e2e.js` (the browser
+harness). `fixture/` is the smallest app that follows the app checklist, and the kit's own proof in a browser; its guide
+is `kit/fixture/CLAUDE.md`.
+
 ## Commands
 
-- `make check-kit` — install, type-check, lint and every test, from the repository root (CI runs this)
+- `make check-kit` — install, type-check, lint and every test, then the fixture's `check`, from the repository root
+  (CI runs this)
+- `EXPO_NO_TELEMETRY=1 pnpm --dir kit/fixture run check` — the fixture alone: its types, type-check, lint, jest, both
+  exports and the bundle check
 - One test file, from `kit/`: `env -u AI_AGENT -u CLAUDECODE TZ=America/Denver pnpm exec jest --maxWorkers=2 <file>`.
   `env -u` matters: jest 30 prints only totals when it detects an AI agent, and lists each test otherwise.
 - A file ending `.web.test.tsx` runs under the web preset only, `.ios.test.tsx` under iOS only, any other under both.
