@@ -17,10 +17,11 @@ kit/CLAUDE.md. Reusable Go packages go in `pkg/`; the TypeScript package is
 - `make check-api` — fail on codegen drift (CI runs this)
 - `make check-kit` — install, type-check, lint and test `kit/` (CI runs this;
   needs Node and pnpm)
+- `pnpm --dir kit/fixture run e2e` — the browser tests; needs Chromium, Postgres, a `local.yml`, `AUTH_WEB_SECRET` and `pnpm --dir kit/fixture run export:web` first (kit/fixture/CLAUDE.md)
 - `go test ./... -count=1` — datastore integration tests self-skip without their
   Docker containers (start commands are printed in the skip messages)
 
-## The three golden flows
+## The four golden flows
 
 - **New public endpoint:** edit `api/v1/openapi.yml` → `make api` → implement
   the generated `ServerInterface` on a controller → register with `app.Spec`
@@ -34,6 +35,7 @@ kit/CLAUDE.md. Reusable Go packages go in `pkg/`; the TypeScript package is
   per tool → register with `app.MCP` in main.go's routes, with
   `auth.NewService` in the service slice. Never import the SDK. See
   app/tool/CLAUDE.md.
+- **New screen:** a route in client/src/app/ over the kit's components and DataView → its queries through the kit's client → a jest test per state, and a Playwright flow when it writes. Never call fetch, style a screen or copy a kit file. See docs/BEST_PRACTICES.md §10.
 
 ## Architecture rules
 

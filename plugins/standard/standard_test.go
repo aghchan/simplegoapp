@@ -32,7 +32,7 @@ const (
 	fixtureDir    = "../../testdata/precheck"
 	manifestPath  = ".claude-plugin/plugin.json"
 	findingSuffix = "→ a finding."
-	versionFloor  = "0.6.0"
+	versionFloor  = "0.7.0"
 	blockPath     = "review/block.md"
 	reviewPath    = "../../REVIEW.md"
 	// Granite Chief's patrol template reads the panel's prefixes up to ". Why:"
@@ -593,6 +593,146 @@ func TestGoBlock(t *testing.T) {
 	for _, want := range []string{"domain/", "api/", "pkg/http", "apierror", "app/", "main.go"} {
 		if !strings.Contains(block, want) {
 			t.Errorf("corduroy.md's Go block lacks %q", want)
+		}
+	}
+}
+
+func TestTypeScriptBlocks(t *testing.T) {
+	const (
+		heading = "## TypeScript"
+		first   = "- Apply to `kit/` and to an app's `client/`, never to `basetobase/`."
+	)
+
+	for _, tc := range []struct {
+		file  string
+		lines int
+	}{
+		{"corduroy.md", 7},
+		{"kt-22.md", 7},
+		{"summit-six.md", 6},
+	} {
+		lines := strings.Split(readLens(t, tc.file), "\n")
+		start := slices.Index(lines, heading)
+		if start < 0 || slices.Contains(lines[start+1:], heading) {
+			t.Errorf("%s does not have exactly one line %q", tc.file, heading)
+			continue
+		}
+		if goBlock := slices.Index(lines, "## Go"); goBlock < 0 || goBlock > start {
+			t.Errorf("%s's TypeScript block does not follow its ## Go block", tc.file)
+		}
+
+		block := nonEmptyLines(strings.Join(lines[start:], "\n"))
+		if slices.ContainsFunc(block[1:], func(line string) bool { return strings.HasPrefix(line, "## ") }) {
+			t.Errorf("%s has a heading after its TypeScript block", tc.file)
+		}
+		if len(block) != tc.lines {
+			t.Errorf("%s's TypeScript block has %d non-empty lines, want %d", tc.file, len(block), tc.lines)
+		}
+		if len(block) < 2 || block[1] != first {
+			t.Errorf("%s's TypeScript block does not start with %q", tc.file, first)
+		}
+	}
+}
+
+// fileLines reads a file of the repository, named from its root, as lines
+func fileLines(t *testing.T, name string) []string {
+	t.Helper()
+
+	data, err := os.ReadFile(filepath.Join(repoRoot, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(string(data), "\n")
+}
+
+// section returns the lines under a heading, up to the next heading of its level or above.
+// A line inside a code fence is never a heading.
+func section(lines []string, heading string) ([]string, bool) {
+	start := slices.Index(lines, heading)
+	if start < 0 {
+		return nil, false
+	}
+	level, _, _ := strings.Cut(heading, " ")
+	rest := lines[start+1:]
+	fenced := false
+	for i, line := range rest {
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			fenced = !fenced
+			continue
+		}
+		marks, _, found := strings.Cut(line, " ")
+		if !fenced && found && marks != "" && strings.Trim(marks, "#") == "" && len(marks) <= len(level) {
+			return rest[:i], true
+		}
+	}
+	return rest, true
+}
+
+func TestAppClientStandard(t *testing.T) {
+	const (
+		practices = "docs/BEST_PRACTICES.md"
+		guide     = "CLAUDE.md"
+		kitGuide  = "kit/CLAUDE.md"
+		flows     = "## The four golden flows"
+		newScreen = "- **New screen:** a route in client/src/app/ over the kit's components and DataView → its queries through the kit's client → a jest test per state, and a Playwright flow when it writes. Never call fetch, style a screen or copy a kit file. See docs/BEST_PRACTICES.md §10."
+	)
+
+	clients, found := section(fileLines(t, practices), "## 10. App clients (TypeScript)")
+	if !found {
+		t.Fatalf("%s has no line %q", practices, "## 10. App clients (TypeScript)")
+	}
+	checklist, found := section(clients, "### The app checklist")
+	if !found {
+		t.Fatalf("%s's §10 has no line %q", practices, "### The app checklist")
+	}
+	var items []string
+	for _, line := range checklist {
+		if number, _, found := strings.Cut(line, ". "); found && number != "" && strings.Trim(number, "0123456789") == "" {
+			items = append(items, number)
+		}
+	}
+	if want := []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"}; !slices.Equal(items, want) {
+		t.Errorf("%s's app checklist has the items %v, want %v", practices, items, want)
+	}
+
+	guideLines := fileLines(t, guide)
+	for _, want := range []string{flows, newScreen} {
+		if !slices.Contains(guideLines, want) {
+			t.Errorf("%s lacks the line %q", guide, want)
+		}
+	}
+	review, err := os.ReadFile(reviewPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `"The four golden flows"`; !bytes.Contains(review, []byte(want)) {
+		t.Errorf("%s does not hold %s", reviewPath, want)
+	}
+	for name, text := range map[string]string{guide: strings.Join(guideLines, "\n"), reviewPath: string(review)} {
+		if strings.Contains(text, "three golden flows") {
+			t.Errorf("%s still says %q", name, "three golden flows")
+		}
+	}
+
+	rules, found := section(fileLines(t, kitGuide), "## Architecture rules")
+	if !found {
+		t.Fatalf("%s has no ## Architecture rules section", kitGuide)
+	}
+	for _, want := range []string{
+		"- Every request of an app goes through the client `createClient` returns; no `fetch` and no other HTTP library.",
+		"- No API data and no credential in any browser storage. On the phone, only the kit's keychain item and saved copy hold them.",
+		"- No secret in an `EXPO_PUBLIC_` variable; `EXPO_PUBLIC_API_URL` is the only one.",
+		"- Query hooks are imported from the kit, never from the query library.",
+		"- A route file has no platform ending and no dot in its name; web-only code sits in a `.web` module outside `src/app/`.",
+		"- A route's path and query carry opaque ids only.",
+	} {
+		if !slices.Contains(rules, want) {
+			t.Errorf("%s's ## Architecture rules lacks the line %q", kitGuide, want)
+		}
+	}
+	for _, name := range []string{"kit/src/client/CLAUDE.md", "kit/fixture/CLAUDE.md"} {
+		if _, err := os.Stat(filepath.Join(repoRoot, name)); err != nil {
+			t.Errorf("no %s: %v", name, err)
 		}
 	}
 }

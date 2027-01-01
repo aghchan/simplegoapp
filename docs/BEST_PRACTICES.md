@@ -25,15 +25,17 @@ can wire everything automatically.
 │   ├── page/<name>/           # Server-rendered pages (app.Page), one package per page
 │   └── tool/<name>/           # Connector tool sets (app.MCP), one package per set
 ├── domain/<name>/             # Business-logic services (application-specific)
-└── pkg/<name>/                # Infrastructure & integration services (reusable)
-    ├── auth/                  # Sign-in: bearer tokens, web and phone sessions
-    ├── mcp/                   # Connector: serves tool sets as an MCP endpoint
-    ├── logger/                # zap-backed structured logger
-    ├── http/                  # Controller base type, outbound HTTP helpers, websockets
-    ├── postgres/              # gorm-backed Postgres service + migrations
-    ├── mongo/                 # Mongo service
-    ├── twilio/                # SMS integration
-    └── ticketmaster/          # Example third-party REST API client
+├── pkg/<name>/                # Infrastructure & integration services (reusable)
+│   ├── auth/                  # Sign-in: bearer tokens, web and phone sessions
+│   ├── mcp/                   # Connector: serves tool sets as an MCP endpoint
+│   ├── logger/                # zap-backed structured logger
+│   ├── http/                  # Controller base type, outbound HTTP helpers, websockets
+│   ├── postgres/              # gorm-backed Postgres service + migrations
+│   ├── mongo/                 # Mongo service
+│   ├── twilio/                # SMS integration
+│   └── ticketmaster/          # Example third-party REST API client
+└── kit/                       # @simplegoapp/kit: the TypeScript package apps build screens from (§10)
+    └── fixture/               # The smallest app on the kit; the kit's own proof, never deployed
 ```
 
 **Rules of thumb**
@@ -51,6 +53,9 @@ can wire everything automatically.
   dependency graph, routes, config shape, and DB models are declared. The
   exception: a library's gorm model types live in its package; `main.go`
   registers them.
+- `kit/` is the TypeScript package, as `pkg/` is the Go one: what any app's
+  screens could reuse goes there, and it imports no app's code. An app's own
+  screens are in its `client/` (§10).
 
 ---
 
@@ -817,6 +822,9 @@ the plan `superpowers:writing-plans` wrote for that part, in the form
 `plugins/standard/rules.md` gives. Then follow the checklist for the kind of
 change:
 
+**A new screen** is §10's: a route in `client/src/app/` over the kit's
+components, by "The app checklist" there.
+
 **A new domain service**
 
 1. Create `domain/<name>/service.go`.
@@ -884,3 +892,247 @@ change:
    stays empty in `config.yml` and gets an `env:` tag; `local.yml` holds the
    development value and the host's environment holds production's.
 3. Read it in the service constructor via `config["<key>"].(string)`.
+
+---
+
+## 10. App clients (TypeScript)
+
+An app's screens, for the web and the iPhone, are one Expo project in its
+`client/`, built on `@simplegoapp/kit` ([kit/](../kit/CLAUDE.md)). The rules of
+a screen are in [kit/UI_STANDARD.md](../kit/UI_STANDARD.md), the client's in
+[kit/src/client/CLAUDE.md](../kit/src/client/CLAUDE.md), and this section says
+where each is held and repeats none. [kit/fixture/](../kit/fixture/CLAUDE.md)
+is the smallest app that follows the checklist: read its files beside each
+item, and copy none of its screens. `basetobase/` has its own TypeScript and is
+outside this section.
+
+### The app checklist
+
+1. `client/` is a pnpm project of its own:
+   - `package.json`, with a `"packageManager"` field naming pnpm 12.30.1, the
+     script `check`, and every package below at the version shown (a `~` is a
+     range, a bare number is exact). They are the kit
+     ("The kit as a dependency"), each kit peer, `expo-updates`, and what the
+     router needs that no peer covers, `expo-linking` to
+     `@react-native/metro-config`. Installs are strict about peers, so one
+     left out fails the first install.
+     [kit/fixture/e2e/installed.mjs](../kit/fixture/e2e/installed.mjs)
+     installs exactly this list outside the workspace.
+
+     ```json
+     "dependencies": {
+       "@simplegoapp/kit": "github:aghchan/simplegoapp#<commit>&path:/kit",
+       "expo": "58.1.5",
+       "react": "19.3.0",
+       "react-dom": "19.3.0",
+       "react-native": "0.88.2",
+       "react-native-web": "~0.21.4",
+       "expo-router": "~58.1.2",
+       "react-native-safe-area-context": "~5.11.1",
+       "react-native-svg": "15.16.0",
+       "@react-native-community/datetimepicker": "9.2.1",
+       "expo-secure-store": "~58.0.4",
+       "expo-web-browser": "~58.1.0",
+       "expo-crypto": "~58.0.9",
+       "expo-network": "~58.0.6",
+       "expo-constants": "~58.0.16",
+       "@react-native-async-storage/async-storage": "2.2.0",
+       "expo-updates": "~58.0.25",
+       "expo-linking": "~58.0.18",
+       "react-native-screens": "~4.31.0",
+       "react-native-gesture-handler": "~3.3.0",
+       "react-native-reanimated": "4.7.1",
+       "react-native-worklets": "0.13.3",
+       "@react-native/metro-config": "0.88.2"
+     },
+     "devDependencies": {
+       "@playwright/test": "1.66.1",
+       "openapi-typescript": "7.13.0"
+     }
+     ```
+
+     The other development tools (jest, the testing libraries, TypeScript,
+     eslint) are the `devDependencies` of
+     [kit/fixture/package.json](../kit/fixture/package.json), at its versions.
+   - `pnpm-workspace.yaml` with the settings of this repository's
+     [root file](../pnpm-workspace.yaml), and the lockfile.
+   - `tsconfig.json` with the two settings of
+     [kit/fixture/tsconfig.json](../kit/fixture/tsconfig.json), `strict` and
+     `moduleSuffixes`.
+   - `go.mod`, which keeps `client/` out of the app's Go module.
+   - `CLAUDE.md`, with the `## Architecture rules` section of
+     [kit/CLAUDE.md](../kit/CLAUDE.md).
+   - `check` needs no server, database or browser: `types:check`, type-check,
+     lint, jest, both exports, and the bundle check of "Web-only screens" when
+     the app has such a screen.
+2. `app.json`: `name`, `slug`, `platforms: ["ios", "web"]`,
+   `userInterfaceStyle: "automatic"` (the app then follows the phone's scheme;
+   no app sets the status bar, whose default style the system fits to what is
+   under it), `icon` and `web.favicon` (one square image; Expo Go shows the
+   icon in place of a splash screen, so there is none to make),
+   `web.output: "single"`, `runtimeVersion: { "policy": "sdkVersion" }`, and
+   `["expo-router", { "sitemap": false }]`.
+3. `metro.config.js` with `withKit`, `reserved-paths.json` and its Go test
+   (here `TestG3ReservedPaths` in [main_test.go](../main_test.go)); a jest configuration
+   whose transform includes the kit; `eslint.config.js` spreading `uiRules`;
+   `UI_ADDENDUM.md` with its `checkInventory` test; the `checkApp` test
+   ([kit/fixture/src/checks.test.ts](../kit/fixture/src/checks.test.ts) holds
+   both). The `local.yml` the app's CI copies holds
+   `auth.workos_base_url: http://localhost:9100` and
+   `auth.client_id: client_test`, which are what the browser harness's fake
+   WorkOS serves.
+4. `src/client.ts`
+   (`createClient<paths>({ serverUrl: process.env.EXPO_PUBLIC_API_URL ?? '<the deployed origin>' })`),
+   `src/api/schema.d.ts`, and in `src/app/` the layout, `signin.tsx`,
+   `account.tsx` and `+not-found.tsx`. The layout's `links` hold `/` and
+   `/account`, the first named for what the home screen shows:
+   `[{ href: '/', label: 'Trips' }, { href: '/account', label: 'Account' }]`.
+5. Routes: opaque ids only in an address; no dot in a segment; no platform
+   ending; web-only screens as "Web-only screens" says.
+6. Data screens and actions:
+   - Every data screen is a `DataView`, and reads the query's data in
+     `children` alone, but for a title, which has a fallback for a missing
+     field: a throw outside what `children` draws is `ScreenError`'s, whose
+     "Try again" refetches nothing. A paged list passes an explicit `limit` and
+     the API's cursor and ends with `LoadMore`; its design states the page size
+     and the most pages it can hold, which is also how many requests one
+     refresh makes and what the phone saves.
+   - A return to the tab or to the app re-reads every mounted query that is
+     past "Fresh for" (60 s). An app with a read budget counts those reads,
+     and sets `staleTime` on the query that needs fewer.
+   - Every action says what it shows while it runs, when it fails and with no
+     network; one that can wait on a sleeping server shows the waking line,
+     under its button or as its dialog's message. A failure goes through
+     `useFailure` or the place it happened.
+   - A phone screen's design states how many of each query one person can open
+     in a year, ones deleted since included, and the largest answer, since the
+     phone keeps them all until a sign-out and holds them in memory.
+   - A query whose data changes shape keeps its key, and its `select` accepts
+     every shape an earlier version saved; a jest test draws the screen from
+     the older shape.
+   - The harness's 1,875,000 bytes ("Browser tests") are the first load's:
+     `index.html` and the files it names. What a route fetches after that is
+     held to nothing, so a design states the bytes of a heavy route.
+7. No image or font is loaded from a package. pnpm keeps packages under
+   `.pnpm`, the export copies that name into the asset's path, and `app.WebApp`
+   serves no path with a dot-named segment.
+8. CI: one `client` job, which runs `pnpm run check` and then the app's own
+   Playwright flows on the harness, only when `client/` or
+   `api/v1/openapi.yml` changed, and which a new push to the pull request
+   cancels. It has `permissions: contents: read`, checks out with
+   `persist-credentials: false`, and uses no Actions cache (no `cache:` input
+   and no `actions/cache`), so it can write nothing that a job on `main`
+   restores.
+9. Shipping: the deploy image carries the server binary, `config.yml` and
+   `client/dist`, made by `npx expo export --platform web`. The server goes
+   first: a change that makes the client need something new from the API (a
+   route, a field, an accepted value) ships its server half in an earlier pull
+   request, and the client half merges only once that server is live. The API
+   never removes or renames anything a published phone bundle uses in the
+   release that stops using it, since a phone runs an older bundle until it is
+   next opened with a network.
+10. Every record a handler reads or writes is checked against
+    `Identity.Subject` (§5, "Sign-in"). This repository's sample orders are
+    not: every signed-in caller sees the same ones. A real app checks
+    `Identity.Subject` on each record, and that store is not a shape to copy.
+
+What fails when an item is missed: a wrong `reserved-paths.json` fails item 3's
+Go test; a component with no addendum row fails the `checkInventory` test; a
+route file with a platform ending or a dot in its name fails the `checkApp`
+test; a layout without one of item 4's two links throws on the first run. The
+rest is a reviewer's, and the design lenses'
+(`plugins/standard/skills/system-design/lenses/`, the `## TypeScript` blocks).
+
+### Web-only screens
+
+A screen that exists on the web alone has a route file with no platform ending
+that only re-exports a module outside `src/app/`: `src/app/planner.tsx` is
+`export { default } from '../web/Planner'`, beside `src/web/Planner.web.tsx`,
+the screen, and `src/web/Planner.tsx`, a `WebOnlyScreen`. Metro resolves the
+module for each platform, so the iPhone's bundle holds the plain one alone and
+the address still opens there. The fixture's pair is
+[kit/fixture/src/web/](../kit/fixture/src/web/).
+
+An app with such a screen copies
+[kit/fixture/check-bundles.mjs](../kit/fixture/check-bundles.mjs) into its
+`check`, with markers of its own. The script is tooling, not a kit module, so
+the rule against copying a kit file does not cover it.
+
+### Client types
+
+`client/src/api/schema.d.ts` is made from `api/v1/openapi.yml` and committed.
+`pnpm --dir client run types` runs
+`openapi-typescript ../api/v1/openapi.yml -o src/api/schema.d.ts`, and
+`types:check` runs the same with `--check` and fails when the file is out of
+date; `check` starts with it. No client type is written by hand for something
+the spec states, but for the kit's `Problem`. `openapi-typescript` asks for
+TypeScript 5, so the workspace file holds
+`overrides: { 'openapi-typescript>typescript:peer': '>=5' }`.
+
+### The kit as a dependency
+
+`"@simplegoapp/kit": "github:aghchan/simplegoapp#<commit>&path:/kit"`, with the
+40-character commit whose first 12 characters end the framework's
+pseudo-version in the app's go.mod; `checkApp` fails when the two differ. pnpm
+installs that directory of that commit and records its hash in the lockfile,
+and the app's Metro and jest compile the kit's source. Once a release tag
+exists, the same tag stands in both files. No kit file is copied into an app.
+
+### Developing
+
+With `local.yml` and the server on `:8080`:
+
+1. Web: `auth.resource` is `http://localhost:8081`; `pnpm --dir client start`,
+   then `http://localhost:8081` in Chrome or Firefox. `withKit` passes the
+   reserved paths to the server, so the browser sees one origin, as in
+   production. Sign-in uses WorkOS staging, with that origin's callback among
+   its redirects, or the fake:
+   `go run github.com/aghchan/simplegoapp/pkg/auth/authtest/fakeworkos` with
+   `auth.workos_base_url: http://localhost:9100`.
+2. Phone, on the same network:
+   `EXPO_PUBLIC_API_URL=http://<this computer's address>:8081 pnpm --dir client start`,
+   the QR code opened in Expo Go, and the fake with both keys on that address.
+   Google sign-in on the phone needs an https server, so it is tried against a
+   deploy, by setting the variable to its origin. This step has not been run
+   on a device.
+
+Expo Go on an iPhone refuses a development project unless it and the Expo
+command line are signed in to the same Expo account.
+
+The proxy passes the reserved paths alone. A server-rendered page (`app.Page`)
+is not one of them, so in development it is opened on the server's own port,
+`http://localhost:8080/<its path>`.
+
+### Browser tests
+
+An app's Playwright flows start from the kit's harness,
+[kit/e2e.js](../kit/e2e.js) (`@simplegoapp/kit/e2e`);
+[kit/fixture/playwright.config.ts](../kit/fixture/playwright.config.ts) and
+[kit/fixture/e2e/](../kit/fixture/e2e/) show its use.
+
+- `e2eConfig({ root, server, port })` returns the configuration. `root`,
+  required, is the absolute path of the directory that holds the app's go.mod
+  and config.yml; `server` is the command that starts the app's built server;
+  `port` defaults to 8080. It starts the fake WorkOS on `:9100` with the client
+  id `client_test`, then the server, both in `root`, and waits up to 60 s for
+  `/health`. The files are `*.e2e.ts`, run by one worker at two sizes,
+  320 × 640 and 1280 × 800.
+- `test` is Playwright's, and fails every test on a content security policy
+  violation, an uncaught page error, an app file answered `400` or above, or a
+  first load over 1,875,000 bytes, uncompressed.
+- `signIn(page, { id, email })` sets the fake's user and signs in through the
+  real screens.
+- `E2E_CHROMIUM`, when set and not empty, is the Chromium the tests launch,
+  for a machine whose browser belongs to another Playwright. CI leaves it
+  unset and installs its own.
+
+### Signing out
+
+"Sign out" needs the server's answer: the session is ended there, so with no
+network, or with no answer, nobody has been signed out. On a phone, a sign-out
+whose answer was lost says "Couldn't sign out. Try again.", and Account then
+offers "Remove saved data", which needs no network.
+
+Signing out of the app does not sign the browser out of Google. On a shared
+browser, and in a phone's sign-in sheet, which shares the browser's session,
+the next "Continue with Google" may pick the same account without asking.

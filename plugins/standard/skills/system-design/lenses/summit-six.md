@@ -16,3 +16,10 @@ Owns: "Scaling".
 ## Go
 - `postgres.Service` `Find` is unordered and unbounded. A read of a growing table through it → `flaw`; use `Page` with a limit.
 - Services are singletons shared by every request. A mutable field with no stated lock → `flaw`.
+
+## TypeScript
+- Apply to `kit/` and to an app's `client/`, never to `basetobase/`.
+- A screen whose queries have no stated number, answer size and refetch interval → `unspecified`.
+- A list read without the API's cursor and a page size → `flaw`.
+- A phone screen with no stated count and largest size of what one person can open and so save → `unspecified`.
+- Files one page fetches at once over 1,875,000 bytes, uncompressed, with no host shown to compress or buffer → `flaw`.
