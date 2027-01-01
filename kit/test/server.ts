@@ -1,8 +1,11 @@
 import { act } from 'react';
 
-/** `never`: no answer comes. `stalls`: the headers come and the body does not. `fails`: there is no connection. */
+/**
+ * `never`: no answer comes. `stalls`: the headers come and the body does not. `fails`: there is no connection.
+ * `from` is the address that answered, after a redirect that `fetch` followed.
+ */
 export type Answer =
-  | { status: number; body?: unknown; type?: string; headers?: Record<string, string> }
+  | { status: number; body?: unknown; type?: string; headers?: Record<string, string>; from?: string }
   | 'never' | 'stalls' | 'fails';
 
 type Reply = Answer | ((request: Request) => Answer | Promise<Answer>);
@@ -27,12 +30,15 @@ function respond(answer: Exclude<Answer, 'never' | 'fails'>): Response {
       text: read, json: read, blob: read, arrayBuffer: read,
     });
   }
-  const { status, body, type = 'application/json', headers } = answer;
-  if (body === undefined) return new Response(null, { status, headers });
+  const { status, body, type = 'application/json', headers, from } = answer;
+  const response = body === undefined
+    ? new Response(null, { status, headers })
+    : new Response(typeof body === 'string' ? body : JSON.stringify(body), {
+      status, headers: { 'Content-Type': type, ...headers },
+    });
+  if (from) Object.defineProperties(response, { url: { value: from }, redirected: { value: true } });
 
-  return new Response(typeof body === 'string' ? body : JSON.stringify(body), {
-    status, headers: { 'Content-Type': type, ...headers },
-  });
+  return response;
 }
 
 /** Takes `fetch` until the test ends. A route is a method and a path: `GET /v1/orders`. */

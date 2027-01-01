@@ -137,6 +137,32 @@ test('K1 the server\'s own address, written another way', async () => {
   expect(refused).toHaveBeenCalledTimes(1);
 });
 
+describe('K1 the server sends the request on', () => {
+  test('to another host, whose 401 is an answer', async () => {
+    const { server, session, send, refused } = start();
+    server.on('GET /v1/trips', { status: 401, body: { code: 'theirs' }, from: 'https://other.example/elsewhere' });
+    const { id } = session.current();
+
+    const answer = await send(trips());
+
+    expect(answer.status).toBe(401);
+    expect(await answer.json()).toEqual({ code: 'theirs' });
+    expect(refused).not.toHaveBeenCalled();
+    expect(session.current().id).toBe(id);
+  });
+
+  test('to another of its own addresses, whose 401 ends the session', async () => {
+    const { server, send, refused } = start();
+    server.on('GET /v1/trips', { status: 401, from: `${origin}/v2/trips` });
+
+    const seen = watch(send(trips()));
+    await pass(0);
+
+    expect(seen).toEqual(failure('ended'));
+    expect(refused).toHaveBeenCalledTimes(1);
+  });
+});
+
 test('K1 an empty 200', async () => {
   const { send } = start();
 

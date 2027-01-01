@@ -24,7 +24,8 @@ export const wasNeverSent = (error: unknown): boolean => typeof error === 'objec
  * caller aborts, and never retries. `waking` says whether a request has waited past `wakingAfter`.
  *
  * `origin` is the app's own server, and empty on the web, where that is the page's. A request to any other address gets
- * no credential, and its `401` is an answer like any other: it says nothing of the session.
+ * no credential, and its `401` is an answer like any other: it says nothing of the session. So is the `401` of another
+ * address that the app's own server sent the request on to.
  */
 export function createSend(session: Session, origin: string): { send: Send; waking: Store<boolean> } {
   const isOwn = (address: string): boolean => new URL(address).origin === new URL(origin || window.location.origin).origin;
@@ -95,7 +96,9 @@ export function createSend(session: Session, origin: string): { send: Send; waki
     try {
       const { response, body } = await Promise.race([stopped, ask()]);
       const { status, statusText, headers } = response;
-      if (status === 401 && own && !own401) {
+      // a redirect that `fetch` followed may have ended at another host; where the platform names none, it is the one asked
+      const theirs = own && (!response.url || isOwn(response.url));
+      if (status === 401 && theirs && !own401) {
         if (belongs) session.refuse(id);
         throw new ApiError('ended');
       }
