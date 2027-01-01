@@ -6,28 +6,40 @@ import (
 	"runtime/debug"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/aghchan/simplegoapp/pkg/auth"
 	"github.com/aghchan/simplegoapp/pkg/auth/authtest"
 	"github.com/aghchan/simplegoapp/pkg/logger"
 	"github.com/aghchan/simplegoapp/pkg/postgres"
 )
 
-// productionAuth is the auth section D6 adds to the checked-in config.yml:
-// https values, which production requires.
+// productionAuth is the auth section D6 puts in place of the checked-in
+// config.yml's: https values, which production requires.
 const productionAuth = "\nauth:\n  provider: workos\n  issuer: \"https://auth.example\"\n  resource: \"" + a16Resource + "\"\n"
 
 // startProduction builds an app with ENV=PRODUCTION from the checked-in
-// config.yml plus productionAuth, a fake postgres.Service and sign-in. It
-// returns the startup panic, nil when the app started.
+// config.yml with productionAuth as its auth section, a fake postgres.Service
+// and sign-in. It returns the startup panic, nil when the app started.
 func startProduction(t *testing.T, routes []interface{}) (got any) {
 	t.Helper()
 	checkedIn, err := os.ReadFile("../config.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
+	// YAML refuses a repeated section.
+	var sections map[string]any
+	if err := yaml.Unmarshal(checkedIn, &sections); err != nil {
+		t.Fatal(err)
+	}
+	delete(sections, "auth")
+	withoutAuth, err := yaml.Marshal(sections)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("ENV", "PRODUCTION")
 	t.Chdir(t.TempDir())
-	if err := os.WriteFile("config.yml", append(checkedIn, productionAuth...), 0o600); err != nil {
+	if err := os.WriteFile("config.yml", append(withoutAuth, productionAuth...), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
