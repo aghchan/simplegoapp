@@ -1,11 +1,12 @@
 import { page } from '../src/client/page';
 import { Channel, resetBrowser } from './browser';
 import { resetDevice } from './device';
-import { setInsets } from './mocks';
+import { setAppConfig, setInsets } from './mocks';
 
 jest.mock('react-native-web/dist/exports/useColorScheme', () => jest.requireActual('./mocks').colorScheme);
 jest.mock('react-native-web/dist/exports/useWindowDimensions', () => jest.requireActual('./mocks').windowDimensions);
 jest.mock('react-native-safe-area-context', () => jest.requireActual('./mocks').safeArea());
+jest.mock('expo-constants', () => jest.requireActual('./mocks').constants());
 
 class ResizeObserverStub {
   observe() {}
@@ -37,6 +38,7 @@ afterEach(async () => {
 beforeEach(() => {
   resetDevice();
   setInsets({});
+  setAppConfig({ name: 'Fixture' });
   resetBrowser();
   // jsdom cannot leave its page
   page.assign = jest.fn();

@@ -18,6 +18,8 @@ export type Drawn = {
   semantics(id: string, index?: number): Semantics;
   /** whether a control can take focus; on iOS, whether it is not unavailable, since focus there is the system's */
   focusable(id: string, index?: number): boolean;
+  /** every text there is, the document's title and what the inputs hold among them */
+  page(): string;
   press(id: string, index?: number): Promise<void>;
   update(element: ReactElement): Promise<void>;
   unmount(): Promise<void>;

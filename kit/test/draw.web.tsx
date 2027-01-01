@@ -70,6 +70,7 @@ export async function draw(element: ReactElement): Promise<Drawn> {
         hidden: drawn.closest('[aria-hidden="true"]') !== null,
       };
     },
+    page: () => [document.documentElement.textContent, ...[...document.querySelectorAll('input')].map(({ value: typed }) => typed)].join(' '),
     press: async (id, index = 0) => {
       await act(async () => {
         fireEvent.click(node(id, index));

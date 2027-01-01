@@ -27,7 +27,14 @@ const turnPage = (type: 'pagehide' | 'pageshow'): void => {
 };
 
 /** the person leaves the page, and the browser keeps it. No `act` stands around it, so a test sees what the page drew itself. */
-export const leavePage = (): void => turnPage('pagehide');
+export function leavePage(): void {
+  const environment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const before = environment.IS_REACT_ACT_ENVIRONMENT;
+  // React would report each change for the `act` it misses
+  environment.IS_REACT_ACT_ENVIRONMENT = false;
+  turnPage('pagehide');
+  environment.IS_REACT_ACT_ENVIRONMENT = before;
+}
 
 /** the person comes Back to the page the browser kept */
 export const restorePage = (): Promise<void> => act(async () => turnPage('pageshow'));

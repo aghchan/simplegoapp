@@ -19,7 +19,7 @@ function currentOf(href: string, path: string): 'page' | 'true' | undefined {
 
 /**
  * The bar above the screens, drawn once in the root layout. `links` is a fixed list the app writes, never built from
- * data, and is empty while the person is signed out.
+ * data, and is empty while the person is signed out with no saved data to show.
  */
 export function Header({ links }: { links: { href: string; label: string }[] }): JSX.Element {
   const { appName, registerHeader } = useUI('Header');

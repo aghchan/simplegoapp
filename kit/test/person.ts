@@ -1,3 +1,5 @@
+import { act } from 'react';
+
 import type { AuthState } from '../src/client/createClient';
 import { RETURN_ADDRESS } from '../src/client/returnAddress';
 import { pass } from './clock';
@@ -58,9 +60,9 @@ export function watch<T>(promise: Promise<T>): { value?: T; error?: unknown } {
 export const resolved = { value: undefined };
 
 /** the person goes through the sheet, and `person` is who the server says they are */
-export async function signIn(server: ReturnType<typeof fakeServer>, app: App, person = one, token = 'second') {
+export async function signIn(server: ReturnType<typeof fakeServer>, app: Pick<App, 'auth'>, person = one, token = 'second') {
   server.on(redeem, grant(person, token));
-  const seen = watch(app.auth.signIn());
+  const seen = await act(async () => watch(app.auth.signIn()));
   await pass(0);
   await sheet.returnTo(`${RETURN_ADDRESS}?code=c`);
   await pass(0);
