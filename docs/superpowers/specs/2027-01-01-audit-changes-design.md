@@ -179,3 +179,14 @@ Round 2:
 Pre-check: 3 found, 3 fixed
 - GOAL-8 Two of the four design-answered hazards cited for E1 were not `Defend:` hazards, the only kind E1 mutes: revised Why
 - FUN-6 AC1 holds only a fragment of the reworded mainline.md line 11: revised How we'll know it works
+
+Round 3:
+Pre-check: 3 found, 3 fixed
+- GOAL-9 PR #65 is cited as the same exception, but its code was patrolled once before merge: noted: the decision rests on Base to Base being unable to patrol §2 and the owner checks it at sign-off; the plan carries the correction that PR #65's code was patrolled once and only its .basetobase files merged unpatrolled
+- QLT-3 The picked wording packs several rules and some explanation into single template lines: noted: the lines fit the template's limit and existing lines already carry second sentences; a split changes AC1's pinned lines, so the plan carries it as a design revision to weigh
+- SCL-3 Design read is sized against the 20-minute deadline only, not Mainline's context window: noted: fair and not settled here; the plan carries it as an owner question, proposing that a design Mainline cannot hold whole is read for the named `§<n>` part and the passages on the changed behaviour
+- FUN-7 The first revert trigger for §2 also fires on a healthy patrol of a code PR with no HTTP change: noted: the trigger prompts a person to look and builds nothing; the plan carries the narrowing to a code PR that changes an endpoint
+- BLD-4 Two risks accepted in Security are not listed as decisions: noted: a builder's plan is the same either way; the plan carries both to the owner at sign-off as designer's calls
+Test note: AC1: also assert that E1's four lines and E2's line sit, in order, right after line 2. E2 says "No rule below", so a line placed under the run rules would pass a whole-line check and exempt nothing: declined: closing sweep; a fair case, carried to the plan as an order assertion in AC1
+
+Quorum: GOAL, QLT, SCL, SEC, FUN, BLD clear on revision 3
