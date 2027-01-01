@@ -1,0 +1,41 @@
+# kit/src/client/ — requests, sign-in and the phone's saved copy
+
+It draws nothing. `createClient` joins the parts; `auth.web.ts` and `auth.native.ts` are the two sign-ins behind one `Auth`.
+
+## Every request leaves through `send`
+
+`send` gives a request its credential, its limit and its place in the current `Session`, and rejects with an `ApiError`
+when no usable answer comes. A `401` ends the session the request was sent in, never a later one. A new call of the kit's own
+goes through it too: with `own401` when it reads its `401` itself, and with `token` when it belongs to no session.
+
+## How a session ends
+
+Each time the session's token goes, what it has in flight rejects with `ended`, and its toast leaves. Then:
+
+- **Web.** For a sign-out, home; the query cache is emptied; the other tabs are told; the state is `signedOut`.
+- **Phone, a sign-out.** Storage, the query cache, the keychain item, then home and `signedOut` in one step. When storage
+  refuses, the cache stays, the item is written again without its token, and `signedOut` says `saved`.
+- **Phone, a `401`.** Saving stops, the item loses its token, and the saved copy and the cache stay, to be read signed out.
+- **Another person signs in.** The screens are covered before any of this. The web empties the cache and loads a fresh page
+  at `/`. The phone empties it, removes the first person's items, opens the second's, and goes home.
+
+Only a sign-out, "Remove saved data" and another person's sign-in clear the phone. A `401` or an error never does.
+
+## When saving is on
+
+On the phone alone, while someone is signed in, from when their saved copy is open until their session ends. What a query
+loads is then written as one item under that person's subject, at most once in `saveEvery`. Signed out, nothing is saved.
+
+## Extending it
+
+- `internals.ts` is what the kit's own screens use of a client. It is never exported, and never an app's to use.
+- A `.web.ts` or `.native.ts` file is imported without the ending. Limits are in `limits.ts`. A reason the server adds to
+  a failed sign-in goes in `reasons.ts`, with its sentence in `src/screens/SignIn.tsx`.
+
+Helpers, in `kit/test/`:
+
+- `server`: `fakeServer()` takes `fetch`, and a request the test gave no answer for fails it.
+- `browser`: the other tabs' channel, leaving a page and coming Back, and the two live regions.
+- `phone`: the keychain, storage, network and sign-in sheet, and `restart()` for the app's next run.
+- `person`: people, their answers and `open()`, a phone run with no screens. `client` draws a whole app, and `clock` holds
+  time.
