@@ -76,29 +76,29 @@ function entry(lines: Line[], key: string): Entry | null {
 /** a flow mapping's start, `{`, after any directive, `---`, anchor and tag, on its own line or not */
 const flowStart = /^(?:%.*\n|---\s+|[&!][^\s{]*\s*)*\{/;
 
-/**
- * Whether an entry's value, on its line or under it, is one this reader finds no key in: a flow mapping, `{…}`, or an
- * alias, `*name`, which stands for what is written at its anchor.
- */
-function unreadValue(found: Entry | null): boolean {
-  if (found === null) return false;
-  const value = [found.value, ...found.inside.map((line) => line.text)].join('\n').trimStart();
+/** an entry's value as written: what stands on its key's line, then the lines under it */
+const written = (found: Entry): string => [found.value, ...found.inside.map((line) => line.text)].join('\n').trimStart();
 
-  return flowStart.test(value) || value.startsWith('*');
-}
+/** whether an entry's value, on its line or under it, is an alias, `*name`, which stands for what is written at its anchor */
+const isAlias = (found: Entry | null): boolean => found !== null && written(found).startsWith('*');
+
+/** whether an entry's value is one this reader finds no key in: a flow mapping, `{…}`, or an alias */
+const unreadValue = (found: Entry | null): boolean =>
+  found !== null && (flowStart.test(written(found)) || isAlias(found));
 
 /** whether the whole text is one flow mapping, in which this reader finds no key */
 const allFlow = (lines: Line[]): boolean => flowStart.test(lines.map((line) => line.text).join('\n'));
 
 /**
  * Whether one of the nearest entries of lines has a key this reader does not follow: one in the `? key` form, one
- * behind an anchor or a tag, one that is an alias, or the merge key, `<<`, which brings in the keys of an alias.
+ * behind an anchor or a tag, one that is an alias, the merge key, `<<`, which brings in the keys of an alias, or one
+ * in double quotes with a backslash, whose escapes may spell any key.
  */
 function hasUnreadKey(lines: Line[]): boolean {
   if (lines.length === 0) return false;
   const indent = Math.min(...lines.map((line) => line.indent));
 
-  return lines.some((line) => line.indent === indent && /^(?:\?(?:\s|$)|[&!*]|(['"]?)<<\1\s*:)/.test(line.text));
+  return lines.some((line) => line.indent === indent && /^(?:\?(?:\s|$)|[&!*]|(['"]?)<<\1\s*:|"[^"]*\\)/.test(line.text));
 }
 
 const unquoted = (value: string): string => value.replace(/^(['"])(.*)\1$/, '$2');
@@ -168,11 +168,12 @@ function callProblems(path: string, text: string): string[] {
   });
 }
 
-/** whether a `permissions:` entry gives `contents: read` and nothing else */
+/** whether a `permissions:` entry gives `contents: read` and nothing else, as a block or as a flow mapping, `{…}` */
 function readsOnly(permissions: Entry): boolean {
-  if (permissions.value !== '') return /^\{contents:read\}$/.test(permissions.value.replace(/\s/g, ''));
+  const value = written(permissions);
+  if (value.startsWith('{')) return /^\{contents:read\}$/.test(value.replace(/\s/g, ''));
 
-  return permissions.inside.length === 1 && /^contents:\s*read$/.test(permissions.inside[0].text);
+  return permissions.value === '' && permissions.inside.length === 1 && /^contents:\s*read$/.test(value);
 }
 
 function permissionProblems(path: string, text: string): string[] {
@@ -181,7 +182,7 @@ function permissionProblems(path: string, text: string): string[] {
   const client = jobs === null || jobs.inside.length === 0 ? null : entry(jobs.inside, 'client');
   const own = client === null || client.inside.length === 0 ? null : entry(client.inside, 'permissions');
   const permissions = client === null ? null : own ?? entry(lines, 'permissions');
-  const unread = allFlow(lines) || unreadValue(jobs) || unreadValue(client) || unreadValue(permissions)
+  const unread = allFlow(lines) || unreadValue(jobs) || unreadValue(client) || isAlias(permissions)
     || [lines, jobs?.inside ?? [], client?.inside ?? []].some(hasUnreadKey);
   // a shape that cannot be read here is never a pass
   if (unread) return [`\`${path}\`: write \`jobs\` and the \`client\` job as blocks, a key to a line.`];

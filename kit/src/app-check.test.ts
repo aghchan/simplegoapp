@@ -207,6 +207,66 @@ describe('K19', () => {
     ]);
   });
 
+  test.each([
+    ['the job’s', clientJob('    permissions: { contents: read }')],
+    ['the job’s, in quotes and without spaces', clientJob('    "permissions": {contents: read}')],
+    ['the file’s', `permissions: {contents: read}\n${clientJob()}`],
+    ['the job’s, on the line after the key', clientJob('    permissions:', '      { contents: read }')],
+    ['the job’s, over the file’s', `permissions: write-all\n${clientJob('    permissions: { contents: read }')}`],
+  ])('K19 a right tree: permissions on one line, %s', (_, workflow) => {
+    expect(checkApp(appTree({ '.github/workflows/client.yml': workflow }))).toEqual([]);
+  });
+
+  test.each([
+    ['contents: write', clientJob('    permissions: { contents: write }')],
+    ['nothing', clientJob('    permissions: {}')],
+    ['another beside it', clientJob('    permissions: { contents: read, packages: write }')],
+    ['contents: write, the file’s', `permissions: { contents: write }\n${clientJob()}`],
+    ['contents: write on the line after the key', clientJob('    permissions:', '      { contents: write }')],
+    ['contents: read behind an anchor', clientJob('    permissions: &p { contents: read }')],
+  ])('K19 a client job without its permission: permissions on one line with %s', (_, workflow) => {
+    expect(checkApp(appTree({ '.github/workflows/client.yml': workflow }))).toEqual([needsPermission]);
+  });
+
+  test.each([
+    ['the job’s name', 'jobs:\n  "cli\\u0065nt":\n    permissions: write-all\n'],
+    ['`jobs`', '"j\\x6fbs":\n  client:\n    permissions: write-all\n'],
+    ['a merge key', 'x: &base\n  permissions: write-all\njobs:\n  client:\n    "\\x3c<": *base\n'],
+    ['its permissions', clientJob('    "p\\x65rmissions": write-all')],
+  ])('K19 a client job that cannot be read: %s in quotes with an escape', (_, jobs) => {
+    const workflow = `permissions:\n  contents: read\n${jobs}`;
+
+    expect(checkApp(appTree({ '.github/workflows/client.yml': workflow }))).toEqual([
+      '`.github/workflows/client.yml`: write `jobs` and the `client` job as blocks, a key to a line.',
+    ]);
+  });
+
+  test.each([
+    ['`auth`', '"\\x61uth":\n    app_redirect_uri: myapp://auth\n'],
+    ['the key', 'auth:\n    "app_redirect\\x5furi": myapp://auth\n'],
+  ])('K19 an auth section that cannot be read: %s in quotes with an escape', (_, config) => {
+    expect(checkApp(appTree({ 'config.yml': config }))).toEqual([
+      '`config.yml`: write `auth` as a block, a key to a line.',
+    ]);
+  });
+
+  test('K19 a right tree: an escape in a quoted value, and in a key under another job', () => {
+    const workflow = [
+      'permissions:',
+      '  contents: read',
+      '"name": "a\\tb"',
+      'jobs:',
+      '  client:',
+      '    "name": "c\\x6cient"',
+      '    runs-on: ubuntu-latest',
+      '  other:',
+      '    "runs\\x2don": ubuntu-latest',
+      '',
+    ].join('\n');
+
+    expect(checkApp(appTree({ '.github/workflows/client.yml': workflow }))).toEqual([]);
+  });
+
   test('K19 a client job with contents: write: its name in quotes', () => {
     const workflow = 'jobs:\n  "client":\n    permissions:\n      contents: write\n';
 
