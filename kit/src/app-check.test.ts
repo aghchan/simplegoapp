@@ -308,6 +308,120 @@ describe('K19', () => {
     expect(checkApp(appTree({ '.github/workflows/phone.yml': workflow }))).toEqual([]);
   });
 
+  test.each([
+    ['the mapping on the marker’s line', '--- {auth: {app_redirect_uri: "myapp://auth"}}\n'],
+    ['the mapping on the line after its key', 'auth:\n  {app_redirect_uri: "myapp://auth"}\n'],
+    ['the mapping behind an anchor', 'auth: &a {app_redirect_uri: "myapp://auth"}\n'],
+    ['the mapping behind a tag', 'auth: !!map {app_redirect_uri: "myapp://auth"}\n'],
+    ['the mapping behind an anchor, on the line after its key', 'auth: &a\n  {app_redirect_uri: "myapp://auth"}\n'],
+    ['the file as a mapping behind a tag', '!!map {auth: {app_redirect_uri: "myapp://auth"}}\n'],
+    ['the file as a mapping behind a directive, a marker and an anchor', '%YAML 1.2\n---\n&a\n{auth: {app_redirect_uri: "myapp://auth"}}\n'],
+  ])('K19 an auth section that cannot be read: %s', (_, config) => {
+    expect(checkApp(appTree({ 'config.yml': config }))).toEqual([
+      '`config.yml`: write `auth` as a block, a key to a line.',
+    ]);
+  });
+
+  test('K19 a right tree: auth behind an anchor and a tag, as a block', () => {
+    const config = '---\nauth: &a !!map\n    app_redirect_uri: exp://app.invalid/auth\n';
+
+    expect(checkApp(appTree({ 'config.yml': config }))).toEqual([]);
+  });
+
+  test.each([
+    ['the file on the marker’s line', '--- {jobs: {client: {permissions: {contents: write}}}}\n'],
+    ['the file behind a tag', '!!map {jobs: {client: {permissions: {contents: write}}}}\n'],
+    ['jobs behind an anchor', 'jobs: &a {client: {permissions: {contents: write}}}\n'],
+    ['jobs behind a tag', 'jobs: !!map {client: {permissions: {contents: write}}}\n'],
+    ['jobs on the line after its key', 'jobs:\n  {client: {permissions: {contents: write}}}\n'],
+    ['the job behind an anchor', 'jobs:\n  client: &a {permissions: {contents: write}}\n'],
+    ['the job on the line after its key', 'jobs:\n  client:\n    {permissions: {contents: write}}\n'],
+  ])('K19 a client job that cannot be read: %s', (_, jobs) => {
+    const workflow = jobs.startsWith('jobs') ? `permissions:\n  contents: read\n${jobs}` : jobs;
+
+    expect(checkApp(appTree({ '.github/workflows/client.yml': workflow }))).toEqual([
+      '`.github/workflows/client.yml`: write `jobs` and the `client` job as blocks, a key to a line.',
+    ]);
+  });
+
+  test('K19 a right tree: strings that start with the one name and are no key of process.env', () => {
+    const source = [
+      "export const messages = ['sign in first', 'EXPO_PUBLIC_API_URL is not set'];",
+      "export const one = ['EXPO_PUBLIC_API_URL is not set'];",
+      "export const table: Record<string, string> = { 'EXPO_PUBLIC_API_URL is not set': 'x' };",
+      "export const found = table['EXPO_PUBLIC_API_URL is not set'];",
+      "export const told = `set EXPO_PUBLIC_API_URL's value in client/.env`;",
+      '',
+    ].join('\n');
+
+    expect(checkApp(appTree({ 'client/src/client.ts': source }))).toEqual([]);
+  });
+
+  test.each([
+    ['its key in parentheses', "process.env[('EXPO_PUBLIC_API_URL-key')]", 'EXPO_PUBLIC_API_URL-key'],
+    ['a comment after its key', "process.env['EXPO_PUBLIC_API_URL-key' /* c */]", 'EXPO_PUBLIC_API_URL-key'],
+    ['a comment before its key', "process.env[// c\n  'EXPO_PUBLIC_API_URL-key']", 'EXPO_PUBLIC_API_URL-key'],
+    ['the other kind of quote in its key', 'process.env["EXPO_PUBLIC_API_URL\'s"]', "EXPO_PUBLIC_API_URL's"],
+    ['a quote behind a backslash in its key', "process.env['EXPO_PUBLIC_API_URL\\'s']", "EXPO_PUBLIC_API_URL\\'s"],
+    ['an escape in its identifier', 'process.env.EXPO_PUBLIC_API_URL\\u0041', 'EXPO_PUBLIC_API_URLA'],
+    ['an escape in braces in its identifier', 'process.env.EXPO_PUBLIC_API_URL\\u{41}', 'EXPO_PUBLIC_API_URLA'],
+    ['an escape in its prefix, as a key', "process.env['\\u0045XPO_PUBLIC_X']", 'EXPO_PUBLIC_X'],
+    ['an escape in its prefix, as an identifier', 'process.env.EXPO_PUBLI\\u0043_X', 'EXPO_PUBLIC_X'],
+    ['a two-digit escape in its key', "process.env['EXPO_PUBLIC_\\x58-y']", 'EXPO_PUBLIC_X-y'],
+    ['env as a key itself', "process['env']['EXPO_PUBLIC_API_URL-key']", 'EXPO_PUBLIC_API_URL-key'],
+    ['a question mark before its key', "process.env?.['EXPO_PUBLIC_API_URL-key']", 'EXPO_PUBLIC_API_URL-key'],
+  ])('K19 another EXPO_PUBLIC_ name: one written with %s', (_, read, name) => {
+    expect(checkApp(appTree({ 'client/src/client.ts': `export const key = ${read};\n` }))).toEqual([
+      `\`client/src/client.ts\` names ${name}; \`EXPO_PUBLIC_API_URL\` is the only \`EXPO_PUBLIC_\` variable.`,
+    ]);
+  });
+
+  test.each([
+    ['a shell variable', 'EXPO_PUBLIC_$NAME'],
+    ['a shell variable in braces', 'EXPO_PUBLIC_${NAME}'],
+    ['a command', 'EXPO_PUBLIC_$(name)'],
+    ['an expression', 'EXPO_PUBLIC_${{ matrix.name }}'],
+  ])('K19 another EXPO_PUBLIC_ name: one a workflow builds from %s', (_, name) => {
+    const workflow = `jobs:\n  phone:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo "${name}=x" >> "$GITHUB_ENV"\n`;
+
+    expect(checkApp(appTree({ '.github/workflows/phone.yml': workflow }))).toEqual([
+      `\`.github/workflows/phone.yml\` names ${name}; \`EXPO_PUBLIC_API_URL\` is the only \`EXPO_PUBLIC_\` variable.`,
+    ]);
+  });
+
+  test('K19 a right tree: a workflow that searches for the prefix', () => {
+    const workflow = [
+      'jobs:',
+      '  phone:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - run: grep -rE "EXPO_PUBLIC_$|EXPO_PUBLIC_" client/dist # every EXPO_PUBLIC_ name',
+      '',
+    ].join('\n');
+
+    expect(checkApp(appTree({ '.github/workflows/phone.yml': workflow }))).toEqual([]);
+  });
+
+  test.each([
+    ['a comma, in quotes on one line', '{uses: "aghchan/simplegoapp/.github/workflows/phone-update.yml@main,evil"}', 'main,evil'],
+    ['a brace, in quotes on one line', "{uses: 'aghchan/simplegoapp/.github/workflows/phone-update.yml@main}x', secrets: inherit}", 'main}x'],
+    ['a comma, on its own line of a job on several', '{\n    uses: aghchan/simplegoapp/.github/workflows/phone-update.yml@main,evil,\n    secrets: inherit\n  }', 'main,evil,'],
+    ['a number sign', '\n    uses: aghchan/simplegoapp/.github/workflows/phone-update.yml@main#x', 'main#x'],
+    ['a number sign, in quotes', '\n    uses: "aghchan/simplegoapp/.github/workflows/phone-update.yml@main#x"', 'main#x'],
+  ])('K19 a workflow that names a branch whose name starts with main: %s', (_, job, ref) => {
+    expect(checkApp(appTree({ '.github/workflows/phone.yml': `jobs:\n  phone: ${job}\n` }))).toEqual([
+      `\`.github/workflows/phone.yml\` calls aghchan/simplegoapp at \`${ref}\`; it must be \`main\`.`,
+    ]);
+  });
+
+  test.each([
+    ['before another key', '{\n    uses: aghchan/simplegoapp/.github/workflows/phone-update.yml@main,\n    secrets: inherit\n  }'],
+    ['as the last key', '{\n    secrets: inherit,\n    uses: aghchan/simplegoapp/.github/workflows/phone-update.yml@main}'],
+    ['in quotes', '{\n    uses: "aghchan/simplegoapp/.github/workflows/phone-update.yml@main",\n    secrets: inherit\n  }'],
+  ])('K19 a right tree: a call at main in a job on several lines, %s', (_, job) => {
+    expect(checkApp(appTree({ '.github/workflows/phone.yml': `jobs:\n  phone: ${job}\n` }))).toEqual([]);
+  });
+
   test('K19 a route file with a platform ending', () => {
     expect(checkApp(appTree({ 'client/src/app/planner.web.tsx': screen }))).toEqual([
       '`client/src/app/planner.web.tsx`: a route file has no platform ending.',

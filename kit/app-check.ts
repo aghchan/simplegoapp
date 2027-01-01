@@ -72,11 +72,16 @@ function entry(lines: Line[], key: string): { value: string; inside: Line[] } | 
   return index === -1 ? null : { value: values[index]?.[3]?.trim() ?? '', inside: under(lines, index) };
 }
 
-/** whether an entry's value is a flow mapping, `{…}`, in which this reader finds no key */
-const inFlow = (found: { value: string } | null): boolean => found !== null && found.value.startsWith('{');
+/** a flow mapping's start, `{`, after any directive, `---`, anchor and tag, on its own line or not */
+const flowStart = /^(?:%.*\n|---\s+|[&!][^\s{]*\s*)*\{/;
+
+/** whether an entry's value, on its line or under it, is a flow mapping, `{…}`, in which this reader finds no key */
+function inFlow(found: { value: string; inside: Line[] } | null): boolean {
+  return found !== null && flowStart.test([found.value, ...found.inside.map((line) => line.text)].join('\n').trimStart());
+}
 
 /** whether the whole text is one flow mapping, in which this reader finds no key */
-const allFlow = (lines: Line[]): boolean => lines.find((line) => !/^(---|%)/.test(line.text))?.text.startsWith('{') ?? false;
+const allFlow = (lines: Line[]): boolean => flowStart.test(lines.map((line) => line.text).join('\n'));
 
 /** whether one of the nearest entries of lines writes its key in the `? key` form, which this reader does not follow */
 function hasAskedKey(lines: Line[]): boolean {
@@ -130,13 +135,22 @@ function kitProblems(manifest: string | null, goMod: string | null): string[] {
 }
 
 function callProblems(path: string, text: string): string[] {
+  let open = 0;
+
   return yamlLines(text).flatMap((line) => {
+    // a `{` that an earlier line opened and none closed: a flow mapping on several lines
+    const inside = open > 0;
+    open += line.text.split('{').length - line.text.split('}').length;
+
     // GitHub reads the owner and the repository in any case
-    const call = line.text.match(/^(.*)\buses['"]?\s*:\s*['"]?aghchan\/simplegoapp\/[^@\s'"]*@([^\s'"#]*)/i);
+    const call = line.text.match(/^(.*)\buses['"]?\s*:\s*(['"]?)aghchan\/simplegoapp\/[^@\s'"]*@([^\s'"]*)/i);
     if (!call) return [];
 
-    // `,` and `}` are part of a branch's name, except in a flow mapping, where they end the value
-    const ref = call[1].includes('{') ? call[2].replace(/[,}].*$/, '') : call[2];
+    // `,` and `}` are part of a branch's name, except in a flow mapping and outside quotes, where they end the value:
+    // at the first of them on the line that opens the mapping, and a single one at the ref's end on a later line
+    let ref = call[3];
+    if (call[2] === '' && call[1].includes('{')) ref = ref.replace(/[,}].*$/, '');
+    else if (call[2] === '' && inside) ref = ref.replace(/^([^,}]*)[,}]$/, '$1');
     if (ref === 'main') return [];
 
     return [`\`${path}\` calls aghchan/simplegoapp at \`${ref}\`; it must be \`main\`.`];
@@ -181,13 +195,38 @@ function addressProblems(config: string | null): string[] {
   return [`\`config.yml\`: auth.app_redirect_uri must be ${RETURN_ADDRESS}.`];
 }
 
-/** a name as a workflow writes it: there `$` starts the next variable */
-const shellName = /EXPO_PUBLIC_[A-Za-z0-9_]+/g;
+/**
+ * A name as a workflow writes it: there `$` starts the next variable, so a name ends before it, and the prefix with
+ * a variable, a command or an expression directly behind it is a name built when the workflow runs. Not claimed: a
+ * name that goes on with one, `EXPO_PUBLIC_API_URL$SUFFIX`, which reads as the one name before another variable.
+ */
+const shellName = /EXPO_PUBLIC_(?:[A-Za-z0-9_]+|\$(?:\{\{.*?\}\}|\{[^}\n]*\}|\([^)\n]*\)|[A-Za-z_][A-Za-z0-9_]*))/g;
+
+const quote = '[\'"`]';
+/** what may stand between the parts of a key's brackets: space, parentheses and comments */
+const gap = String.raw`(?:[\s()]|\/\*[\s\S]*?\*\/|\/\/[^\n]*)*`;
 /**
  * A name as source writes it. Expo puts in the bundle any `process.env` key that starts so, in whatever case the
- * rest is: an identifier, with any letter and `$`, or a string in brackets, which may hold anything.
+ * rest is: a string in brackets after `env`, which may hold anything up to its own quote, or an identifier, with any
+ * letter and `$`. An identifier is looked for anywhere, a string only as such a key: any other string is prose.
+ * Not claimed: a key whose string goes on over a line's end behind a backslash, and one built when the app runs,
+ * which Expo does not put in the bundle.
  */
-const sourceName = /(['"`])(EXPO_PUBLIC_[^'"`\n]*)\1\s*\]|EXPO_PUBLIC_[\p{ID_Continue}$\u200c\u200d]+/gu;
+const sourceName = new RegExp(
+  String.raw`\benv(?:${quote}${gap}\])?${gap}(?:\?\.)?${gap}\[${gap}(${quote})(EXPO_PUBLIC_(?:\\.|(?!\1)[^\\\n])*)\1${gap}\]` +
+    String.raw`|EXPO_PUBLIC_[\p{ID_Continue}$\u200c\u200d]+`,
+  'gu',
+);
+
+/** source with each `\u` and `\x` escape as the character it stands for, unless that one would end a string or a line */
+function unescaped(source: string): string {
+  return source.replace(/\\(?:u\{([0-9a-fA-F]{1,6})\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2}))/g, (escape, ...digits: string[]) => {
+    const code = parseInt(digits.find((group) => typeof group === 'string') ?? '', 16);
+    const character = code <= 0x10ffff ? String.fromCodePoint(code) : escape;
+
+    return /['"`\\\n\r\u2028\u2029]/.test(character) ? escape : character;
+  });
+}
 
 function variableProblems(path: string, text: string, pattern: RegExp): string[] {
   const names = new Set(Array.from(text.matchAll(pattern), (match) => match[2] ?? match[0]));
@@ -222,7 +261,7 @@ export function checkApp(root: string): string[] {
     ...workflows.flatMap((path) => permissionProblems(path, text(path))),
     ...addressProblems(read(join(root, 'config.yml'))),
     ...workflows.flatMap((path) => variableProblems(path, text(path), shellName)),
-    ...sources.flatMap((path) => variableProblems(path, text(path), sourceName)),
+    ...sources.flatMap((path) => variableProblems(path, unescaped(text(path)), sourceName)),
     ...routes
       .filter((path) => platforms.includes(innerParts(path).at(-1) ?? ''))
       .map((path) => `\`${path}\`: a route file has no platform ending.`),
