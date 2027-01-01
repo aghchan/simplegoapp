@@ -2,7 +2,7 @@ import { screen } from '@testing-library/react';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { act } from 'react';
 
-import { focusWindow, leavePage, restorePage } from '../../test/browser';
+import { focusWindow, leavePage, listen, restorePage } from '../../test/browser';
 import { drawClient, drawSignedIn, Trip, trip } from '../../test/client';
 import { holdClock, pass } from '../../test/clock';
 import { mockMotion } from '../../test/motion';
@@ -19,16 +19,6 @@ afterEach(() => jest.restoreAllMocks());
 const region = (name: 'status' | 'alert') => screen.getByTestId(`Announcer.${name}`);
 const headings = () => screen.getAllByRole('heading', { level: 1 }).map(({ textContent }) => textContent);
 const address = () => window.location.pathname + window.location.search;
-
-/** what is announced from now on, in order */
-function listen(name: 'status' | 'alert'): string[] {
-  const heard: string[] = [];
-  new MutationObserver((changes) => {
-    heard.push(...changes.flatMap(({ addedNodes }) => [...addedNodes].map(({ textContent }) => textContent ?? '')));
-  }).observe(region(name), { childList: true });
-
-  return heard;
-}
 
 /** a route that must not be drawn, at `/account` */
 function closed() {

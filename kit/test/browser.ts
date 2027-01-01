@@ -47,3 +47,13 @@ export const lookAgain = (): Promise<void> => act(async () => {
 export const focusWindow = (): Promise<void> => act(async () => {
   window.dispatchEvent(new Event('focus'));
 });
+
+/** what one of the page's two live regions is given from now on, in order */
+export function listen(name: 'status' | 'alert'): string[] {
+  const heard: string[] = [];
+  new MutationObserver((changes) => {
+    heard.push(...changes.flatMap(({ addedNodes }) => [...addedNodes].map(({ textContent }) => textContent ?? '')));
+  }).observe(document.querySelector(`[data-testid="Announcer.${name}"]`)!, { childList: true });
+
+  return heard;
+}
