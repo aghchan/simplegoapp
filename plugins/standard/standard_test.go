@@ -32,7 +32,7 @@ const (
 	fixtureDir    = "../../testdata/precheck"
 	manifestPath  = ".claude-plugin/plugin.json"
 	findingSuffix = "→ a finding."
-	versionFloor  = "0.7.0"
+	versionFloor  = "0.8.0"
 	blockPath     = "review/block.md"
 	reviewPath    = "../../REVIEW.md"
 	// Granite Chief's patrol template reads the panel's prefixes up to ". Why:"
@@ -757,6 +757,24 @@ func TestAppClientStandard(t *testing.T) {
 	for _, name := range []string{"kit/src/client/CLAUDE.md", "kit/fixture/CLAUDE.md"} {
 		if _, err := os.Stat(filepath.Join(repoRoot, name)); err != nil {
 			t.Errorf("no %s: %v", name, err)
+		}
+	}
+}
+
+func TestHouseStyleLine(t *testing.T) {
+	const (
+		guide = "plugins/CLAUDE.md"
+		style = "- House style binds every agent-read file (`rules.md`, `SKILL.md`, `precheck.md`, the lenses, `_challenge.md`): one imperative rule per line, with its reason in a short clause where the rule would look arbitrary without it. No preamble, hedging or politeness."
+		old   = "rationale, hedging"
+	)
+
+	lines := fileLines(t, guide)
+	if !slices.Contains(lines, style) {
+		t.Errorf("%s lacks the line %q", guide, style)
+	}
+	for _, line := range lines {
+		if strings.Contains(line, old) {
+			t.Errorf("%s still says %q", guide, old)
 		}
 	}
 }
