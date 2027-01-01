@@ -1,0 +1,195 @@
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { RETURN_ADDRESS } from './src/client/returnAddress';
+
+type Line = { indent: number; text: string };
+
+const framework = 'github.com/aghchan/simplegoapp';
+const required = ['client/package.json', 'go.mod', 'config.yml', 'client/src/app'];
+const platforms = ['web', 'ios', 'android', 'native'];
+const kitForm = '"@simplegoapp/kit": "github:aghchan/simplegoapp#<commit or tag>&path:/kit"';
+
+/** the file's text, or null when nothing can be read there */
+function read(path: string): string | null {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** every file under root/directory, as sorted paths from root with `/` between parts; [] when it cannot be read */
+function files(root: string, directory: string): string[] {
+  try {
+    return readdirSync(join(root, directory), { withFileTypes: true })
+      .flatMap((entry) => {
+        const path = `${directory}/${entry.name}`;
+
+        return entry.isDirectory() ? files(root, path) : [path];
+      })
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+/** a YAML text's lines that say something, each with its indentation and without its comment */
+function yamlLines(text: string): Line[] {
+  return text
+    .split('\n')
+    .map((line) => line.replace(/(^|\s)#.*$/, '').trimEnd())
+    .filter((line) => line.trim() !== '')
+    .map((line) => ({ indent: line.length - line.trimStart().length, text: line.trim() }));
+}
+
+/** the lines under the line at index: those that follow it with a deeper indentation */
+function under(lines: Line[], index: number): Line[] {
+  const rest = lines.slice(index + 1);
+  const end = rest.findIndex((line) => line.indent <= lines[index].indent);
+
+  return end === -1 ? rest : rest.slice(0, end);
+}
+
+/** what the key holds among the nearest entries of lines: its line's text and the lines under it; null for none */
+function entry(lines: Line[], key: string): { value: string; inside: Line[] } | null {
+  const indent = Math.min(...lines.map((line) => line.indent));
+  const index = lines.findIndex((line) => line.indent === indent && line.text.startsWith(`${key}:`));
+
+  return index === -1 ? null : { value: lines[index].text.slice(key.length + 1).trim(), inside: under(lines, index) };
+}
+
+const unquoted = (value: string): string => value.replace(/^(['"])(.*)\1$/, '$2');
+
+/** the version go.mod requires the framework at, or null */
+function frameworkVersion(goMod: string): string | null {
+  for (const line of goMod.split('\n')) {
+    const version = line.match(/^\s*(?:require\s+)?github\.com\/aghchan\/simplegoapp\s+(v\S+)/)?.[1];
+    if (version) return version;
+  }
+
+  return null;
+}
+
+/** the commit or tag the manifest takes the kit at, or null when the kit is no dependency of that form */
+function kitRef(manifest: string): string | null {
+  try {
+    const kit: unknown = JSON.parse(manifest)?.dependencies?.['@simplegoapp/kit'];
+
+    if (typeof kit !== 'string') return null;
+
+    return kit.match(/^github:aghchan\/simplegoapp#([^&#]+)&path:\/kit$/)?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function sameCommit(ref: string, version: string): boolean {
+  if (!/^[0-9a-f]{40}$/.test(ref)) return ref === version;
+
+  return /^v\d+\.\d+\.\d+-.+-[0-9a-f]{12}$/.test(version) && version.endsWith(`-${ref.slice(0, 12)}`);
+}
+
+function kitProblems(manifest: string | null, goMod: string | null): string[] {
+  const ref = manifest === null ? undefined : kitRef(manifest);
+  const version = goMod === null ? undefined : frameworkVersion(goMod);
+
+  return [
+    ...(ref === null ? [`\`client/package.json\` must take the kit as ${kitForm}.`] : []),
+    ...(version === null ? [`\`go.mod\` does not require ${framework}.`] : []),
+    ...(ref && version && !sameCommit(ref, version)
+      ? [`The kit is at ${ref} and \`go.mod\` is at ${version}: both must name one commit, or one tag.`]
+      : []),
+  ];
+}
+
+function callProblems(path: string, text: string): string[] {
+  return text.split('\n').flatMap((line) => {
+    const ref = line.match(/\buses:\s*['"]?aghchan\/simplegoapp\/[^@\s'"]*@([^\s'"#]*)/)?.[1];
+
+    if (ref === undefined || ref === 'main') return [];
+
+    return [`\`${path}\` calls aghchan/simplegoapp at \`${ref}\`; it must be \`main\`.`];
+  });
+}
+
+/** whether a `permissions:` entry gives `contents: read` and nothing else */
+function readsOnly(permissions: { value: string; inside: Line[] }): boolean {
+  if (permissions.value !== '') return /^\{contents:read\}$/.test(permissions.value.replace(/\s/g, ''));
+
+  return permissions.inside.length === 1 && /^contents:\s*read$/.test(permissions.inside[0].text);
+}
+
+function permissionProblems(path: string, text: string): string[] {
+  const lines = yamlLines(text);
+  const jobs = lines.length === 0 ? null : entry(lines, 'jobs');
+  const client = jobs === null || jobs.inside.length === 0 ? null : entry(jobs.inside, 'client');
+  if (client === null) return [];
+
+  const own = client.inside.length === 0 ? null : entry(client.inside, 'permissions');
+  const permissions = own ?? entry(lines, 'permissions');
+  if (permissions !== null && readsOnly(permissions)) return [];
+
+  return [`\`${path}\`: the \`client\` job needs \`permissions: contents: read\`.`];
+}
+
+function addressProblems(config: string | null): string[] {
+  const lines = config === null ? [] : yamlLines(config);
+  const auth = lines.length === 0 ? null : entry(lines, 'auth');
+  const address = auth === null || auth.inside.length === 0 ? null : entry(auth.inside, 'app_redirect_uri');
+  const value = address === null ? '' : unquoted(address.value);
+
+  if (value === '' || value === RETURN_ADDRESS) return [];
+
+  return [`\`config.yml\`: auth.app_redirect_uri must be ${RETURN_ADDRESS}.`];
+}
+
+function variableProblems(path: string, text: string): string[] {
+  const names = new Set(text.match(/EXPO_PUBLIC_[A-Z0-9_]+/g) ?? []);
+  names.delete('EXPO_PUBLIC_API_URL');
+
+  return [...names]
+    .sort()
+    .map((name) => `\`${path}\` names ${name}; \`EXPO_PUBLIC_API_URL\` is the only \`EXPO_PUBLIC_\` variable.`);
+}
+
+/** the parts of a route file's name between its first dot and its extension */
+function innerParts(path: string): string[] {
+  return path.slice(path.lastIndexOf('/') + 1).split('.').slice(1, -1);
+}
+
+/**
+ * One sentence for each problem of the app whose repository is at root, and [] for none. It reads text and runs
+ * nothing, and it never throws: a file that is not there is one of the sentences.
+ */
+export function checkApp(root: string): string[] {
+  const text = (path: string): string => read(join(root, path)) ?? '';
+  const workflows = files(root, '.github/workflows').filter((path) => /\.ya?ml$/.test(path));
+  const sources = files(root, 'client/src').filter((path) => /\.tsx?$/.test(path));
+  const routes = files(root, 'client/src/app');
+
+  return [
+    ...required
+      .filter((path) => (path === 'client/src/app' ? !isDirectory(join(root, path)) : read(join(root, path)) === null))
+      .map((path) => `\`${path}\` is missing.`),
+    ...kitProblems(read(join(root, 'client/package.json')), read(join(root, 'go.mod'))),
+    ...workflows.flatMap((path) => callProblems(path, text(path))),
+    ...workflows.flatMap((path) => permissionProblems(path, text(path))),
+    ...addressProblems(read(join(root, 'config.yml'))),
+    ...[...workflows, ...sources].flatMap((path) => variableProblems(path, text(path))),
+    ...routes
+      .filter((path) => platforms.includes(innerParts(path).at(-1) ?? ''))
+      .map((path) => `\`${path}\`: a route file has no platform ending.`),
+    ...routes
+      .filter((path) => innerParts(path).some((part, index, all) => index < all.length - 1 || !platforms.includes(part)))
+      .map((path) => `\`${path}\`: a route file has no dot in its name.`),
+  ];
+}
