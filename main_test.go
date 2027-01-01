@@ -461,6 +461,33 @@ func TestAC1MainlineReadsTheDesign(t *testing.T) {
 	}
 }
 
+func TestAC8PatrolGuideStanceAndStyle(t *testing.T) {
+	const path = ".basetobase/CLAUDE.md"
+	const mainline = "- `patrol/mainline.md`: functionality. It reads the designs a code PR's `Design:` lines name, on the base, and tells a design PR by `granite-chief.md`'s command, limited to `.md` files: change the `Design:` form, the base read and the design-PR test in both together."
+	held := []string{
+		"- Role templates add attacks and one design-challenge line for their criteria; never soften the stance. A line that names the docs that justify a decision, or the checks one kind of PR requires, applies the stance: `_verdict.md` exempts what the docs justify and makes a hazard only of a required check.",
+		mainline,
+		"- Style: one imperative rule per line, ≤40 lines, with its reason in a short clause where the rule would look arbitrary without it. No preamble, hedging or politeness.",
+	}
+
+	lines := fileLines(t, path)
+	count := map[string]int{}
+	for i, line := range lines {
+		count[line]++
+		if strings.Contains(line, "rationale, hedging") {
+			t.Errorf("%s still holds %q", path, line)
+		}
+		if line == mainline && (i == 0 || !strings.HasPrefix(lines[i-1], "- `patrol/granite-chief.md`:")) {
+			t.Errorf("%s line %d, the mainline.md line, does not follow the granite-chief.md line", path, i+1)
+		}
+	}
+	for _, want := range held {
+		if count[want] != 1 {
+			t.Errorf("%s holds %q %d times, want once", path, want, count[want])
+		}
+	}
+}
+
 func TestConfigEnvTags(t *testing.T) {
 	var got []string
 	typ := reflect.TypeOf(config{})
