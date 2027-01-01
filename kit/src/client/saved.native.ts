@@ -15,7 +15,7 @@ export type SavedCopy = {
   stop(): Promise<void>;
   /**
    * removes every item and empties the cache; when storage refuses, or takes longer than `openLimit`, it rejects with the
-   * cache as it was
+   * cache as it was, and what was scheduled is written
    */
   clear(): Promise<void>;
 };
@@ -145,14 +145,20 @@ export function createSavedCopy(queries: QueryClient): SavedCopy {
     },
     stop,
     clear: async () => {
-      halt();
-      const cleared = await within(async (isOver) => {
-        await Promise.all(writing);
-        if (isOver()) return;
-        const names = await savedNames();
-        if (!isOver()) await AsyncStorage.multiRemove(names);
-      });
-      if (!cleared) throw new Error('storage did not answer in time');
+      const left = halt();
+      try {
+        const cleared = await within(async (isOver) => {
+          await Promise.all(writing);
+          if (isOver()) return;
+          const names = await savedNames();
+          if (!isOver()) await AsyncStorage.multiRemove(names);
+        });
+        if (!cleared) throw new Error('storage did not answer in time');
+      } catch (error) {
+        // the copy stays, so it is still owed what was scheduled: a removal dropped here would be back at the next start
+        left.forEach((write) => write());
+        throw error;
+      }
       queries.clear();
       opened = undefined;
     },

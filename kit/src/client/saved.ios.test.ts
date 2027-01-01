@@ -386,6 +386,34 @@ describe('K13', () => {
     expect(next.copy.openFor()).toBe('b');
     expect(next.queries.getQueryCache().getAll()).toEqual([]);
   });
+
+  test.each<[string, () => Promise<void>]>([
+    ['refuses', () => Promise.reject(new Error('refused'))],
+    ['never answers', () => new Promise(() => {})],
+  ])('storage %s the removal, just after the app removed a query', async (_, answer) => {
+    const { queries, copy } = await start('a');
+    queries.setQueryData(trip(1), 1);
+    queries.setQueryData(trip(2), 2);
+    await pass(1_000);
+    queries.removeQueries({ queryKey: trip(1) });
+    queries.setQueryData(trip(2), 3);
+    jest.spyOn(asyncStorage.default, 'multiRemove').mockImplementationOnce(answer);
+
+    const clearing = copy.clear();
+    const cleared = watch(clearing);
+    await pass(0);
+    await pass(10_000);
+    expect(cleared.settled).toBe(true);
+    await expect(clearing).rejects.toBeDefined();
+    expect(queries.getQueryData(trip(2))).toBe(3);
+
+    expect(saved()).toEqual([nameOf('a', trip(2))]);
+    expect(dataOf(nameOf('a', trip(2)))).toBe(3);
+    const next = run();
+    await next.copy.open('a');
+    expect(next.queries.getQueryData(trip(1))).toBeUndefined();
+    expect(next.queries.getQueryData(trip(2))).toBe(3);
+  });
 });
 
 describe('K14', () => {
