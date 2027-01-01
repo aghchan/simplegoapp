@@ -36,7 +36,7 @@ afterEach(() => undo.splice(0).forEach((run) => run()));
 /** a run of the app, over what the runs before it left, with its `AppRoot` mounted */
 export async function open() {
   const { client, internals } = restart();
-  const shell = { dismissToast: jest.fn(), goHome: jest.fn() };
+  const shell = { dismissToast: jest.fn(), clearToast: jest.fn(), goHome: jest.fn() };
   const states: AuthState[] = [client.auth.getState()];
   const phases = [internals.phase.get()];
   undo.push(

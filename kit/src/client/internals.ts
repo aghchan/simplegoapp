@@ -4,6 +4,8 @@ import type { Store } from './store';
 /** what the client needs of `AppRoot` */
 export type Shell = {
   dismissToast(): void;
+  /** with no animation, so that the next drawing has nothing of it */
+  clearToast(): void;
   /** to `/`, with nothing behind it */
   goHome(): void;
 };

@@ -5,8 +5,10 @@ import { act } from 'react';
 import { focusWindow, leavePage, restorePage } from '../../test/browser';
 import { drawClient, drawSignedIn, Trip, trip } from '../../test/client';
 import { holdClock, pass } from '../../test/clock';
+import { mockMotion } from '../../test/motion';
 import { as, check, one, refused, two } from '../../test/person';
 import { fakeServer } from '../../test/server';
+import { dismiss, show, ToastCaller } from '../../test/toast';
 import { typeInto } from '../../test/typing';
 import { page } from '../client/page';
 import { wakingLine } from './waking';
@@ -175,6 +177,29 @@ describe('K4 pagehide', () => {
     expect(drawn.text('Text', 0)).toBe('To Paris');
     expect(screen.getByTestId<HTMLInputElement>('TextField.fill').value).toBe('');
     expect(address()).toBe(start);
+  });
+
+  test.each(['showing', 'on its way out', 'shown once the page was left'])('a toast %s', async (when) => {
+    // without this a toast has no way out to wait for
+    mockMotion(false);
+    const drawn = await drawSignedIn({ routes: { index: () => <ToastCaller /> } });
+    const fail = () => show({ message: "Couldn't save Paris.", kind: 'failed' });
+    await fail();
+    if (when === 'on its way out') await dismiss();
+    expect(drawn.page()).toContain('Paris');
+
+    leavePage();
+    // before anything else has run
+    expect(drawn.page()).not.toContain('Paris');
+    expect(drawn.count('Toast.panel')).toBe(0);
+
+    if (when === 'shown once the page was left') await fail();
+    drawn.server.on(check, { status: 503 });
+    await restorePage();
+    expect(drawn.page()).not.toContain('Paris');
+    await pass(0);
+    expect(drawn.text('ErrorState.message')).toBe("Couldn't reach the server.");
+    expect(drawn.page()).not.toContain('Paris');
   });
 });
 

@@ -124,8 +124,8 @@ describe('K8 a stored token', () => {
     const { internals } = restart();
     const names = jest.spyOn(jest.requireMock('@react-native-async-storage/async-storage').default, 'getAllKeys');
 
-    internals.attach({ dismissToast: jest.fn(), goHome: jest.fn() })();
-    const undo = internals.attach({ dismissToast: jest.fn(), goHome: jest.fn() });
+    internals.attach({ dismissToast: jest.fn(), clearToast: jest.fn(), goHome: jest.fn() })();
+    const undo = internals.attach({ dismissToast: jest.fn(), clearToast: jest.fn(), goHome: jest.fn() });
     await pass(0);
     undo();
     await bringToFront();

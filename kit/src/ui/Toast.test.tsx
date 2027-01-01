@@ -12,6 +12,7 @@ import { mockMotion, recordTimings } from '../../test/motion';
 import { floating, shadowOf } from '../../test/shadow';
 import { dismiss, show, type Shown, ToastCaller } from '../../test/toast';
 import { Button, Screen, Text, tokens, UIProvider, useToast } from '.';
+import { useUI } from './context';
 
 const { layout, line, motion, radius, space, time, type, weight } = tokens.light;
 const onPress = jest.fn();
@@ -185,6 +186,29 @@ test('C14 after dismiss', async () => {
   await show(saved);
   expect(message(drawn)).toBe('Trip saved');
   expect(said(drawn)).toBe('Trip saved');
+});
+
+test.each(['showing', 'on its way out'])('C14 cleared: %s', async (when) => {
+  mockMotion(false);
+  let clear = () => {};
+  const Caller = () => {
+    ({ clear } = useUI('Caller'));
+
+    return null;
+  };
+  const drawn = await drawToasts(<Caller />);
+  await show(failed);
+  if (when === 'on its way out') await dismiss();
+  expect(message(drawn)).toBe(failed.message);
+
+  await act(async () => clear());
+  expect(message(drawn)).toBeUndefined();
+  if (Platform.OS === 'web') expect(said(drawn)).toBe('');
+
+  // what is left of its exit takes nothing away
+  await show(deleted);
+  await pass(motion.exit);
+  expect(message(drawn)).toBe(deleted.message);
 });
 
 test('C14 the function of show', async () => {

@@ -7,7 +7,8 @@ import { useAuth, useConnection, type AppClient } from '../client';
 import { ClientContext, useClient } from '../client/context';
 import { useStore } from '../client/hooks';
 import { internalsOf } from '../client/internals';
-import { ErrorState, Header, LoadingState, Screen, tokens, UIProvider, useToast, useTokens } from '../ui';
+import { ErrorState, Header, LoadingState, Screen, tokens, UIProvider, useTokens } from '../ui';
+import { useUI } from '../ui/context';
 import { appName } from './appName';
 import { SignIn } from './SignIn';
 import { wakingLine } from './waking';
@@ -41,15 +42,15 @@ function Gate({ links }: { links: Links }): JSX.Element {
   const { internals } = useClient('AppRoot');
   const phase = useStore(internals.phase);
   const { status } = useAuth();
-  const { dismiss } = useToast();
+  const { dismiss, clear } = useUI('AppRoot');
   const theme = useRouterTheme();
   const isOpen = phase === 'open' && (status === 'signedIn' || internals.showsSaved());
   const left = useAddressLeft(isOpen);
   const [goesHome, setGoesHome] = useState(false);
 
   useEffect(
-    () => internals.attach({ dismissToast: dismiss, goHome: () => setGoesHome(true) }),
-    [internals, dismiss],
+    () => internals.attach({ dismissToast: dismiss, clearToast: clear, goHome: () => setGoesHome(true) }),
+    [internals, dismiss, clear],
   );
   useEffect(() => {
     if (!goesHome) return;

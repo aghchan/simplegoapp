@@ -200,7 +200,10 @@ export function createAuth({ origin, send, session, queries }: AuthDeps): { auth
   /** A page the browser keeps for Back hears no other tab, so it keeps nobody's data on screen. */
   const hide = (): void => {
     dropCheck();
-    if (state.get().status === 'signedIn') drawNow(() => state.set({ status: 'loading' }));
+    drawNow(() => {
+      shell?.clearToast();
+      if (state.get().status === 'signedIn') state.set({ status: 'loading' });
+    });
   };
 
   const restore = (): void => {

@@ -40,7 +40,7 @@ afterEach(() => undo.splice(0).forEach((run) => run()));
 function openTab() {
   const client = createClient<Paths>({ serverUrl: '' });
   const internals = internalsOf(client);
-  const shell = { dismissToast: jest.fn(), goHome: jest.fn() };
+  const shell = { dismissToast: jest.fn(), clearToast: jest.fn(), goHome: jest.fn() };
   const states = [client.auth.getState()];
   undo.push(client.auth.subscribe(() => states.push(client.auth.getState())), internals.attach(shell));
 
