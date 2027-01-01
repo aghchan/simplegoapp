@@ -814,6 +814,48 @@ describe('K7 another person', () => {
     expect(page.replace).toHaveBeenCalledWith('/');
   });
 
+  test.each([
+    ['expired', 'a check'],
+    ['expired', 'a message'],
+    ['signed out', 'a message'],
+  ])('to a page whose session had %s, by %s', async (how, what) => {
+    const { server, first } = await start();
+    window.history.replaceState(null, '', '/trips/of-one');
+    if (how === 'expired') {
+      server.on(check, refused);
+      await focusWindow();
+      expect(first.auth.getState()).toEqual({ ...signedOut, ended: true });
+    } else {
+      server.on('POST /auth/signout', { status: 204 });
+      await first.auth.signOut();
+      expect(first.auth.getState()).toEqual(signedOut);
+    }
+
+    server.on(check, as(two));
+    if (what === 'a check') await focusWindow();
+    else await hear({ subject: two.subject });
+
+    expect(first.internals.phase.get()).toBe('moving');
+    expect(page.replace).toHaveBeenCalledTimes(1);
+    expect(page.replace).toHaveBeenCalledWith('/');
+    expect(first.states).not.toContainEqual(signedIn(two));
+    expect(first.auth.getState()).toEqual({ status: 'loading' });
+  });
+
+  test('the first person, back in a page whose session had expired, stays', async () => {
+    const { server, first } = await start();
+    window.history.replaceState(null, '', '/trips/of-one');
+    server.on(check, refused);
+    await focusWindow();
+
+    server.on(check, as(one));
+    await focusWindow();
+
+    expect(first.auth.getState()).toEqual(signedIn());
+    expect(first.internals.phase.get()).toBe('open');
+    expect(page.replace).not.toHaveBeenCalled();
+  });
+
   test('the gate closes before anything else', async () => {
     const { first } = await start();
     first.shell.dismissToast.mockImplementation(() => expect(first.internals.phase.get()).toBe('moving'));

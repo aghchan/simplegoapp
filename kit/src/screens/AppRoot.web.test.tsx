@@ -205,11 +205,30 @@ describe('the same address after an ending', () => {
     expect(headings()).toEqual(['Sign in']);
     expect(address()).toBe(start);
 
-    drawn.server.on(check, as(two));
+    drawn.server.on(check, as(one));
     await focusWindow();
     await pass(0);
     expect(headings()).toEqual(['Trip']);
     expect(address()).toBe(start);
+    expect(page.replace).not.toHaveBeenCalled();
+  });
+
+  // the address was the first person's, so the next person gets a fresh page at `/` and never this screen
+  test('another person after it', async () => {
+    const drawn = await drawSignedIn({ start: '/trip?keep=1', routes: { trip: Trip, ...nested } });
+    await pass(0);
+    drawn.server.on(check, refused);
+    await focusWindow();
+    await pass(0);
+    expect(headings()).toEqual(['Sign in']);
+
+    drawn.server.on(check, as(two));
+    await focusWindow();
+    await pass(0);
+    expect(headings()).toEqual(['Opening']);
+    expect(drawn.page()).not.toContain('Paris');
+    expect(page.replace).toHaveBeenCalledTimes(1);
+    expect(page.replace).toHaveBeenCalledWith('/');
   });
 
   test('the browser\'s Back still moves', async () => {
