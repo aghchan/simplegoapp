@@ -1,14 +1,18 @@
 import { resetDevice } from './device';
 import { setInsets } from './mocks';
+import { resetPhone } from './phone';
 
 jest.mock('react-native/Libraries/Utilities/useColorScheme', () => jest.requireActual('./mocks').colorScheme);
 jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => jest.requireActual('./mocks').windowDimensions);
 jest.mock('react-native-safe-area-context', () => jest.requireActual('./mocks').safeArea());
 jest.mock('react-native/Libraries/Modal/Modal', () => jest.requireActual('./modal'));
+jest.mock('react-native/Libraries/AppState/AppState', () => jest.requireActual('./phone').appState);
+jest.mock('expo-network', () => jest.requireActual('./phone').network);
 
 process.env.EXPO_ROUTER_IMPORT_MODE = 'sync';
 
 beforeEach(() => {
   resetDevice();
   setInsets({});
+  resetPhone();
 });
