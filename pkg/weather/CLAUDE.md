@@ -92,7 +92,8 @@ release of it, and paste its output in the PR description:
     WEATHER_LIVE=1 go test ./pkg/weather -run '^TestF9Live$' -count=1 -v
 
 Adding `WEATHER_RECORD=1` rewrites `testdata/recorded/`, which nothing else may
-write.
+write. It holds the recorded answers with their date and URLs, and
+`TestF11Replay` replays them on a clock set to that date.
 
 ## Switching it off
 
