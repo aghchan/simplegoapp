@@ -1,0 +1,10 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "types": ["jest", "node"],
+    "moduleSuffixes": [".native", ".web", ""]
+  },
+  "include": ["src"]
+}

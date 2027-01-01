@@ -475,3 +475,22 @@ func TestMainUsesListenAddr(t *testing.T) {
 		t.Error("main.go has no app.NewApp call with host and port as its first two arguments")
 	}
 }
+
+func TestG3ReservedPaths(t *testing.T) {
+	want := app.ReservedPaths(routes())
+	right, err := json.MarshalIndent(want, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const path = "kit/fixture/reserved-paths.json"
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v\n%s must hold:\n%s", err, path, right)
+	}
+
+	var got []string
+	if err := json.Unmarshal(data, &got); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("%s is not app.ReservedPaths(routes()) (%v). It must hold:\n%s", path, err, right)
+	}
+}

@@ -1,7 +1,11 @@
 packages:
   - kit
+  - kit/fixture
 # a peer that nothing supplies fails the install, so no library drifts past the SDK's pins
 autoInstallPeers: false
 strictPeerDependencies: true
+# openapi-typescript asks for TypeScript 5 and makes this repository's types under 6
+overrides:
+  'openapi-typescript>typescript:peer': '>=5'
 allowBuilds:
   '@parcel/watcher': false

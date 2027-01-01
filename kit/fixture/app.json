@@ -1,0 +1,15 @@
+{
+  "expo": {
+    "name": "Kit fixture",
+    "slug": "kit-fixture",
+    "platforms": ["ios", "web"],
+    "userInterfaceStyle": "automatic",
+    "icon": "./assets/icon.png",
+    "web": {
+      "favicon": "./assets/icon.png",
+      "output": "single"
+    },
+    "runtimeVersion": { "policy": "sdkVersion" },
+    "plugins": [["expo-router", { "sitemap": false }]]
+  }
+}
